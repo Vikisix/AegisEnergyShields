@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TechnologyRecipeUnlocks>
+  <TechnologyRecipeUnlock
+    overrideidentifier="aegis_personal_shielding_unlocks"
+    technologyprefab="aegis_personal_shielding"
+    unlockitemidentifiers="aegis_directional_shield,helios_personal_shield,sanctuary_dome_projector,aegis_prosthetic_arm" />
+  <TechnologyRecipeUnlock
+    overrideidentifier="aegis_hull_containment_unlocks"
+    technologyprefab="aegis_hull_containment"
+    unlockitemidentifiers="subshield_core_360,subshield_breachseal,subshield_capacitor,subshield_console,subshield_retrofit_small,subshield_retrofit_large" />
+  <TechnologyRecipeUnlock
+    overrideidentifier="aegis_phase_shielding_unlocks"
+    technologyprefab="aegis_phase_shielding"
+    unlockitemidentifiers="vanguard_phase_harness,subshield_phase_emp" />
+</TechnologyRecipeUnlocks>

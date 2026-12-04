@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Items>
+  <!-- Home & Harbor Outpost / Submarine Placeable Blueprints (ItemCatalogBlueprint) -->
+  <Item name="" description="" identifier="blueprint_subshield_core_360" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="4800" canbespecial="false" sold="false">
+      <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="1">
+        <Reputation faction="descendants" min="25" />
+      </Price>
+      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="1" />
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="1" />
+    </Price>
+    <Deconstruct time="0.5" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="1,2" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <ItemCatalogBlueprint ItemToPlaceIdentifier="subshield_core_360" InheritCatalogPropertiesFrom="devicecatalog" />
+  </Item>
+
+  <Item name="" description="" identifier="blueprint_subshield_breachseal" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="1600" canbespecial="false" sold="false">
+      <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="2" />
+      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2" />
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="2" />
+    </Price>
+    <Deconstruct time="0.5" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="2,2" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <ItemCatalogBlueprint ItemToPlaceIdentifier="subshield_breachseal" InheritCatalogPropertiesFrom="devicecatalog" />
+  </Item>
+
+  <Item name="" description="" identifier="blueprint_subshield_phase_emp" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="6800" canbespecial="false" sold="false">
+      <Price storeidentifier="merchantresearchdescendants" sold="true" maxavailable="1">
+        <Reputation faction="descendants" min="40" />
+      </Price>
+      <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="1">
+        <Reputation faction="descendants" min="40" />
+      </Price>
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="1" />
+    </Price>
+    <Deconstruct time="0.5" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="3,2" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <ItemCatalogBlueprint ItemToPlaceIdentifier="subshield_phase_emp" InheritCatalogPropertiesFrom="devicecatalog" />
+  </Item>
+
+  <Item name="" description="" identifier="blueprint_subshield_capacitor" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="1400" canbespecial="false" sold="false">
+      <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="3" />
+      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2" />
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="3" />
+    </Price>
+    <Deconstruct time="0.5" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="4,2" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <ItemCatalogBlueprint ItemToPlaceIdentifier="subshield_capacitor" InheritCatalogPropertiesFrom="devicecatalog" />
+  </Item>
+
+  <Item name="" description="" identifier="blueprint_subshield_console" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="1100" canbespecial="false" sold="false">
+      <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="2" />
+      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2" />
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="2" />
+    </Price>
+    <Deconstruct time="0.5" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="5,2" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <ItemCatalogBlueprint ItemToPlaceIdentifier="subshield_console" InheritCatalogPropertiesFrom="devicecatalog" />
+  </Item>
+
+  <Item name="" description="" identifier="blueprint_sanctuary_dome_projector" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="1250" canbespecial="false" sold="false">
+      <Price storeidentifier="merchantarmorydescendants" sold="true" maxavailable="2" />
+      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2" />
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="2" />
+    </Price>
+    <Deconstruct time="0.5" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="6,2" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <ItemCatalogBlueprint ItemToPlaceIdentifier="sanctuary_dome_projector" InheritCatalogPropertiesFrom="devicecatalog" />
+  </Item>
+
+  <!-- Descendant Data Storage Recipe Unlock Drive -->
+  <Item name="" description="" identifier="aegis_data_blueprint" category="Misc" tags="smallitem"
+        UnlockedRecipeInToolTip="aegis_directional_shield;helios_personal_shield;sanctuary_dome_projector;aegis_prosthetic_arm"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="1200" minavailable="1" maxavailable="1" sold="false">
+      <Price storeidentifier="merchantarmorydescendants" sold="true">
+        <Reputation faction="descendants" min="15" />
+      </Price>
+      <Price storeidentifier="merchantresearchdescendants" sold="true">
+        <Reputation faction="descendants" min="15" />
+      </Price>
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="40" spawnprobability="0.015" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="7,2" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="aegis_directional_shield,helios_personal_shield,sanctuary_dome_projector,aegis_prosthetic_arm" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+</Items>

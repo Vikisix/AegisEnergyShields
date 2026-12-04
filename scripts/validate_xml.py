@@ -1,0 +1,488 @@
+#!/usr/bin/env python3
+"""
+Aegis Energy Shields — Comprehensive XML & Cross-Reference Validator (Python 3.13 stdlib).
+
+Usage:
+    python3 scripts/validate_xml.py mod/
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+FORBIDDEN_CUSTOM_COMPONENTS = {
+    "PersonalEnergyShieldComponent",
+    "SubmarineShieldComponent",
+    "DeployableBarrierComponent",
+    "BreachSealComponent",
+}
+
+REQUIRED_SETTINGS = {
+    "PersonalShieldHpScale",
+    "SubShieldHpScale",
+    "SubShieldPowerScale",
+    "EmpDamageMultiplier",
+    "OuterEnvelopePaddingPx",
+    "CrushDepthBufferMeters",
+    "AllowDouble360Stacking",
+    "ShowSonarOverlay",
+}
+
+BARO_ROOT = Path(
+    "/Users/VittorioSelo/Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS"
+)
+DLC_ROOT = Path(
+    "/Users/VittorioSelo/Library/Application Support/Steam/steamapps/common/Barotrauma/DLC/Home & Harbor"
+)
+
+
+def case_sensitive_exists(base: Path, rel_path: str) -> bool:
+    """Verify a relative path exists with exact case on case-insensitive macOS APFS."""
+    current = base
+    parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
+    for part in parts:
+        if not current.is_dir():
+            return False
+        try:
+            entries = os.listdir(current)
+        except OSError:
+            return False
+        if part not in entries:
+            return False
+        current = current / part
+    return current.exists()
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("Usage: python3 scripts/validate_xml.py <mod_dir>", file=sys.stderr)
+        return 2
+
+    mod_dir = Path(sys.argv[1]).resolve()
+    if not mod_dir.is_dir():
+        print(f"ERROR: Mod directory not found: {mod_dir}", file=sys.stderr)
+        return 2
+
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    def err(msg: str) -> None:
+        errors.append(msg)
+
+    def warn(msg: str) -> None:
+        warnings.append(msg)
+
+    # 1. Parse all XML files
+    xml_files = sorted(mod_dir.rglob("*.xml"))
+    if not xml_files:
+        err(f"No XML files found under {mod_dir}")
+        return 1
+
+    parsed: dict[Path, ET.Element] = {}
+    for xf in xml_files:
+        try:
+            tree = ET.parse(xf)
+            parsed[xf] = tree.getroot()
+        except ET.ParseError as exc:
+            err(f"XML parse error in {xf.relative_to(mod_dir)}: {exc}")
+
+    # 2. Check filelist.xml
+    filelist_path = mod_dir / "filelist.xml"
+    if filelist_path not in parsed:
+        err("Missing or invalid mod/filelist.xml")
+    else:
+        fl_root = parsed[filelist_path]
+        if fl_root.tag.lower() != "contentpackage":
+            err(f"filelist.xml root tag must be <contentpackage>, got <{fl_root.tag}>")
+
+        deps = {d.attrib.get("identifier"): d.attrib for d in fl_root.findall("Dependency")}
+        if "luacs" not in deps:
+            err("filelist.xml missing <Dependency identifier='luacs' ... />")
+        else:
+            d = deps["luacs"]
+            if d.get("ids") != "2559634234" or d.get("order") != "Below":
+                err(f"filelist.xml luacs dependency must have ids='2559634234' order='Below', got {d}")
+
+        if "homeandharbor" not in deps:
+            err("filelist.xml missing <Dependency identifier='homeandharbor' ... />")
+        else:
+            d = deps["homeandharbor"]
+            if (
+                d.get("steamappids") != "3714450"
+                or d.get("isoptional", "").lower() != "true"
+                or d.get("order") != "Below"
+            ):
+                err(
+                    f"filelist.xml homeandharbor dependency must have steamappids='3714450' "
+                    f"isoptional='true' order='Below', got {d}"
+                )
+
+        # Check conditionals & FileGroups
+        saw_neq_hh = False
+        saw_eq_hh = False
+        dlc_content_types: list[str] = []
+        for elem in fl_root.iter():
+            file_attr = elem.attrib.get("file")
+            if file_attr:
+                if not file_attr.startswith("%ModDir%/"):
+                    err(f"filelist.xml path should start with %ModDir%/: {file_attr}")
+                else:
+                    rel = file_attr[len("%ModDir%/") :]
+                    if not case_sensitive_exists(mod_dir, rel):
+                        err(f"filelist.xml references missing (or wrong-case) file: {file_attr}")
+
+            if elem.tag == "Conditional":
+                dep_cond = elem.attrib.get("dependencies", "")
+                if "!homeandharbor" in dep_cond:
+                    err("FORBIDDEN conditional syntax '!homeandharbor' — must use 'neq homeandharbor'")
+                if dep_cond == "neq homeandharbor":
+                    saw_neq_hh = True
+                elif dep_cond == "homeandharbor":
+                    saw_eq_hh = True
+
+        for fg in fl_root.findall("FileGroup"):
+            cond = fg.find("Conditional")
+            if cond is not None and cond.attrib.get("dependencies") == "homeandharbor":
+                for child in fg:
+                    if child.tag != "Conditional":
+                        dlc_content_types.append(child.tag)
+
+        if not saw_neq_hh:
+            err("filelist.xml missing standalone <FileGroup> with <Conditional dependencies='neq homeandharbor' />")
+        if not saw_eq_hh:
+            err("filelist.xml missing DLC <FileGroup> with <Conditional dependencies='homeandharbor' />")
+        expected_dlc_types = {"Technology", "TechnologyRecipeUnlock", "OutpostSwappableInfo", "Item"}
+        if set(dlc_content_types) != expected_dlc_types or len(dlc_content_types) != 4:
+            err(
+                f"DLC <FileGroup> must load 4 separate ContentFile XMLs {sorted(expected_dlc_types)}, "
+                f"got {dlc_content_types}"
+            )
+
+    # 3. Check ModConfig.xml
+    modconfig_path = mod_dir / "ModConfig.xml"
+    if modconfig_path not in parsed:
+        err("Missing or invalid mod/ModConfig.xml")
+    else:
+        mc_root = parsed[modconfig_path]
+        if mc_root.tag != "ModConfig":
+            err(f"ModConfig.xml root tag must be <ModConfig>, got <{mc_root.tag}>")
+        cfg = mc_root.find("Config")
+        if cfg is None or cfg.attrib.get("File") != "%ModDir%/Config/SettingsShared.xml":
+            err("ModConfig.xml must include <Config File='%ModDir%/Config/SettingsShared.xml' />")
+        else:
+            if not case_sensitive_exists(mod_dir, "Config/SettingsShared.xml"):
+                err("ModConfig.xml references missing Config/SettingsShared.xml")
+
+        assemblies = {a.attrib.get("Name"): a.attrib for a in mc_root.findall("Assembly")}
+        for expected_name, expected_target in [
+            ("AegisShieldsShared", None),
+            ("AegisShieldsClient", "Client"),
+            ("AegisShieldsServer", "Server"),
+        ]:
+            if expected_name not in assemblies:
+                err(f"ModConfig.xml missing <Assembly Name='{expected_name}' ... />")
+            else:
+                a = assemblies[expected_name]
+                if a.get("IsScript", "").lower() != "true":
+                    err(f"ModConfig.xml assembly {expected_name} must have IsScript='true'")
+                if a.get("FriendlyName") != "AegisEnergyShields":
+                    err(f"ModConfig.xml assembly {expected_name} must have FriendlyName='AegisEnergyShields'")
+                if expected_target and a.get("Target") != expected_target:
+                    err(f"ModConfig.xml assembly {expected_name} must have Target='{expected_target}'")
+
+    # 4. Check Config/SettingsShared.xml
+    settings_path = mod_dir / "Config/SettingsShared.xml"
+    if settings_path not in parsed:
+        err("Missing or invalid mod/Config/SettingsShared.xml")
+    else:
+        s_root = parsed[settings_path]
+        settings_el = s_root.find("Settings")
+        if s_root.tag != "Configuration" or settings_el is None:
+            err("SettingsShared.xml must have <Configuration><Settings>...</Settings></Configuration>")
+        else:
+            found_settings: set[str] = set()
+            for st in settings_el.findall("Setting"):
+                name = st.attrib.get("Name", "")
+                stype = st.attrib.get("Type", "")
+                netsync = st.attrib.get("NetSync", "")
+                found_settings.add(name)
+                if netsync != "ServerAuthority":
+                    err(f"Setting '{name}' must have NetSync='ServerAuthority', got '{netsync}'")
+                if stype in ("rangeFloat", "rangeInt"):
+                    for req_attr in ("Value", "Min", "Max", "Steps"):
+                        if req_attr not in st.attrib:
+                            err(f"Setting '{name}' ({stype}) missing required attribute '{req_attr}'")
+                elif stype == "bool":
+                    if st.attrib.get("Value", "").lower() not in ("true", "false"):
+                        err(f"Bool setting '{name}' has invalid Value='{st.attrib.get('Value')}'")
+            missing_settings = REQUIRED_SETTINGS - found_settings
+            if missing_settings:
+                err(f"SettingsShared.xml missing required settings: {sorted(missing_settings)}")
+
+    # 5. Collect English.xml text keys
+    english_path = mod_dir / "Content/Texts/English.xml"
+    text_keys: set[str] = set()
+    if english_path not in parsed:
+        err("Missing or invalid mod/Content/Texts/English.xml")
+    else:
+        for child in parsed[english_path]:
+            text_keys.add(child.tag.lower())
+
+    # 6. Scan all Content XMLs for forbidden custom ItemComponents & collect entity IDs
+    item_ids: set[str] = set()
+    swappable_item_ids: set[str] = set()
+    recipe_required_item_ids: set[str] = set()
+    affliction_ids: set[str] = set()
+    upgrade_cat_ids: set[str] = set()
+    upgrade_mod_ids: set[str] = set()
+    tech_ids: set[str] = set()
+    custom_interface_keys: set[str] = set()
+    connection_keys: set[str] = set()
+
+    item_files = [
+        mod_dir / "Content/Items/PersonalShields.xml",
+        mod_dir / "Content/Items/SubmarineShields.xml",
+        mod_dir / "Content/Items/ShieldRetrofitKits.xml",
+        mod_dir / "Content/DLC_HomeAndHarbor/ShieldCatalogBlueprints.xml",
+    ]
+
+    for xf, root in parsed.items():
+        rel_str = str(xf.relative_to(mod_dir))
+        for elem in root.iter():
+            if elem.tag in FORBIDDEN_CUSTOM_COMPONENTS:
+                err(f"FORBIDDEN custom XML component <{elem.tag}> found in {rel_str}")
+
+            # Verify %ModDir% texture references
+            tex = elem.attrib.get("texture")
+            if tex and tex.startswith("%ModDir%/"):
+                tex_rel = tex[len("%ModDir%/") :]
+                if not case_sensitive_exists(mod_dir, tex_rel):
+                    err(f"Missing texture referenced in {rel_str}: {tex}")
+
+            # Collect CustomInterface text keys
+            if elem.tag in ("TickBox", "Button") and "text" in elem.attrib:
+                tkey = elem.attrib["text"]
+                if tkey.startswith("shield."):
+                    custom_interface_keys.add(tkey.lower())
+
+            # Collect custom ConnectionPanel displayname keys
+            if elem.tag in ("input", "output") and "displayname" in elem.attrib:
+                dkey = elem.attrib["displayname"]
+                if dkey.startswith("connection.shield"):
+                    connection_keys.add(dkey.lower())
+
+    for ipath in item_files:
+        if ipath not in parsed:
+            err(f"Missing item XML file: {ipath.relative_to(mod_dir)}")
+            continue
+        root = parsed[ipath]
+        for item in root.findall("Item"):
+            iid = item.attrib.get("identifier", "")
+            if not iid:
+                err(f"<Item> without identifier in {ipath.name}")
+                continue
+            if iid in item_ids:
+                err(f"Duplicate item identifier '{iid}' in {ipath.name}")
+            item_ids.add(iid)
+            if item.find("SwappableItem") is not None:
+                swappable_item_ids.add(iid)
+            fab = item.find("Fabricate")
+            if fab is not None and fab.attrib.get("requiresrecipe", "").lower() == "true":
+                recipe_required_item_ids.add(iid)
+            # Check ItemCatalogBlueprint targets later
+
+    # Check Afflictions
+    aff_path = mod_dir / "Content/Afflictions/ShieldAfflictions.xml"
+    if aff_path in parsed:
+        for aff in parsed[aff_path].findall("Affliction"):
+            aid = aff.attrib.get("identifier", "")
+            if aid:
+                affliction_ids.add(aid)
+
+    # Check Upgrades
+    upg_path = mod_dir / "Content/Upgrades/ShieldUpgradeModules.xml"
+    if upg_path in parsed:
+        for cat in parsed[upg_path].findall("UpgradeCategory"):
+            cid = cat.attrib.get("identifier", "")
+            if cid:
+                upgrade_cat_ids.add(cid)
+        for mod in parsed[upg_path].findall("UpgradeModule"):
+            mid = mod.attrib.get("identifier", "")
+            if mid:
+                upgrade_mod_ids.add(mid)
+            cats = [c.strip() for c in mod.attrib.get("categories", "").split(",") if c.strip()]
+            for c in cats:
+                if c not in upgrade_cat_ids:
+                    err(f"UpgradeModule '{mid}' references unknown category '{c}'")
+
+    # Check Technologies
+    tech_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldTechnologies.xml"
+    if tech_path in parsed:
+        for t in parsed[tech_path].findall("Technology"):
+            tid = t.attrib.get("identifier", "")
+            if tid:
+                tech_ids.add(tid)
+
+    # 7. Cross-reference ShieldDefinitions.xml
+    sdef_path = mod_dir / "Content/ShieldDefinitions.xml"
+    if sdef_path not in parsed:
+        err("Missing or invalid mod/Content/ShieldDefinitions.xml")
+    else:
+        sdef_root = parsed[sdef_path]
+        for group_tag in ("PersonalShields", "SubmarineShields"):
+            grp = sdef_root.find(group_tag)
+            if grp is None:
+                err(f"ShieldDefinitions.xml missing <{group_tag}>")
+                continue
+            for sh in grp.findall("Shield"):
+                sid = sh.attrib.get("identifier", "")
+                if sid not in item_ids:
+                    err(f"ShieldDefinitions.xml <{group_tag}> references unknown item '{sid}'")
+
+        # Verify sound file paths if Barotrauma installation exists locally
+        sounds_grp = sdef_root.find("Sounds")
+        if sounds_grp is not None and BARO_ROOT.is_dir():
+            for snd in sounds_grp.findall("Sound"):
+                for attr_name in ("vanilla", "dlc"):
+                    raw_paths = snd.attrib.get(attr_name, "").strip()
+                    if not raw_paths:
+                        continue
+                    for sp in raw_paths.split(";"):
+                        sp = sp.strip()
+                        if not sp:
+                            continue
+                        if sp.startswith("%ModDir:homeandharbor%/"):
+                            rel = sp[len("%ModDir:homeandharbor%/") :]
+                            if DLC_ROOT.is_dir() and not case_sensitive_exists(DLC_ROOT, rel):
+                                err(f"ShieldDefinitions.xml missing DLC sound: {sp}")
+                        else:
+                            if not case_sensitive_exists(BARO_ROOT, sp):
+                                err(f"ShieldDefinitions.xml missing Vanilla sound: {sp}")
+
+    # 8. Cross-reference DLC files
+    ru_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldRecipeUnlocks.xml"
+    dlc_unlocked_items: set[str] = set()
+    if ru_path in parsed:
+        for ru in parsed[ru_path].findall("TechnologyRecipeUnlock"):
+            tp = ru.attrib.get("technologyprefab", "")
+            if tp not in tech_ids:
+                err(f"ShieldRecipeUnlocks.xml references unknown technologyprefab '{tp}'")
+            for uitem in [x.strip() for x in ru.attrib.get("unlockitemidentifiers", "").split(",") if x.strip()]:
+                if uitem not in item_ids:
+                    err(f"ShieldRecipeUnlocks.xml references unknown item '{uitem}'")
+                dlc_unlocked_items.add(uitem)
+
+    osw_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldOutpostSwappables.xml"
+    if osw_path in parsed:
+        for osw in parsed[osw_path].findall("OutpostSwappableInfo"):
+            sw_item = osw.attrib.get("SwappableItem", "")
+            req_tech = osw.attrib.get("RequiredTechnology", "")
+            if sw_item not in swappable_item_ids:
+                err(f"ShieldOutpostSwappables.xml item '{sw_item}' is missing <SwappableItem>")
+            if req_tech not in tech_ids:
+                err(f"ShieldOutpostSwappables.xml references unknown technology '{req_tech}'")
+
+    bp_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldCatalogBlueprints.xml"
+    if bp_path in parsed:
+        for bp in parsed[bp_path].iter("ItemCatalogBlueprint"):
+            target_id = bp.attrib.get("ItemToPlaceIdentifier", "")
+            if target_id not in item_ids:
+                err(f"ItemCatalogBlueprint references unknown target item '{target_id}'")
+
+    # 9. Cross-reference Standalone Talents
+    tal_path = mod_dir / "Content/Standalone/ShieldTalents_Standalone.xml"
+    standalone_unlocked_items: set[str] = set()
+    if tal_path in parsed:
+        for ar in parsed[tal_path].iter("AddedRecipe"):
+            rid = ar.attrib.get("itemidentifier", "")
+            if rid in item_ids:
+                standalone_unlocked_items.add(rid)
+
+    # Every requiresrecipe="true" item MUST be unlocked in BOTH Standalone and DLC!
+    missing_standalone_unlocks = recipe_required_item_ids - standalone_unlocked_items
+    if missing_standalone_unlocks:
+        err(f"Items with requiresrecipe='true' missing Standalone talent unlock: {sorted(missing_standalone_unlocks)}")
+    missing_dlc_unlocks = recipe_required_item_ids - dlc_unlocked_items
+    if missing_dlc_unlocks:
+        err(f"Items with requiresrecipe='true' missing DLC TechnologyRecipeUnlock: {sorted(missing_dlc_unlocks)}")
+
+    # 10. Cross-reference ItemAssembly
+    asm_path = mod_dir / "Content/ItemAssemblies/AegisShieldAssemblies.xml"
+    if asm_path in parsed:
+        asm_root = parsed[asm_path]
+        asm_item_ids = {it.attrib.get("ID") for it in asm_root.findall("Item")}
+        for it in asm_root.findall("Item"):
+            iid = it.attrib.get("identifier", "")
+            if iid not in ("bluewire", "redwire", "greenwire", "orangewire", "blackwire") and iid not in item_ids:
+                err(f"ItemAssembly references unknown item identifier '{iid}'")
+            for lk in it.iter("link"):
+                wid = lk.attrib.get("w")
+                if wid not in asm_item_ids:
+                    err(f"ItemAssembly wire link references missing item ID '{wid}'")
+
+    # 11. Cross-reference English.xml localization keys
+    for iid in sorted(item_ids):
+        if f"entityname.{iid}".lower() not in text_keys:
+            err(f"English.xml missing <entityname.{iid}>")
+        if f"entitydescription.{iid}".lower() not in text_keys:
+            err(f"English.xml missing <entitydescription.{iid}>")
+
+    for aid in sorted(affliction_ids):
+        if f"afflictionname.{aid}".lower() not in text_keys:
+            err(f"English.xml missing <afflictionname.{aid}>")
+        if f"afflictiondescription.{aid}".lower() not in text_keys:
+            err(f"English.xml missing <afflictiondescription.{aid}>")
+
+    for cid in sorted(upgrade_cat_ids):
+        if f"upgradecategory.{cid}".lower() not in text_keys:
+            err(f"English.xml missing <upgradecategory.{cid}>")
+
+    for mid in sorted(upgrade_mod_ids):
+        if f"upgradename.{mid}".lower() not in text_keys:
+            err(f"English.xml missing <upgradename.{mid}>")
+        if f"upgradedescription.{mid}".lower() not in text_keys:
+            err(f"English.xml missing <upgradedescription.{mid}>")
+
+    for tid in sorted(tech_ids):
+        if f"technologyname.{tid}".lower() not in text_keys:
+            err(f"English.xml missing <technologyname.{tid}>")
+        if f"technologydescription.{tid}".lower() not in text_keys:
+            err(f"English.xml missing <technologydescription.{tid}>")
+
+    for key in sorted(custom_interface_keys | connection_keys):
+        if key not in text_keys:
+            err(f"English.xml missing UI/connection key <{key}>")
+
+    for setting_name in sorted(REQUIRED_SETTINGS):
+        dn = f"aegisenergyshields.{setting_name}.displayname".lower()
+        if dn not in text_keys:
+            warn(f"English.xml missing setting display name <AegisEnergyShields.{setting_name}.DisplayName>")
+
+    # Summary
+    print(f"Validated {len(xml_files)} XML files in {mod_dir}")
+    print(
+        f"Inventory: {len(item_ids)} items ({len(swappable_item_ids)} swappable, "
+        f"{len(recipe_required_item_ids)} recipe-gated), {len(affliction_ids)} afflictions, "
+        f"{len(upgrade_mod_ids)} upgrades, {len(tech_ids)} DLC technologies, {len(text_keys)} text keys"
+    )
+
+    if warnings:
+        print(f"\nWARNINGS ({len(warnings)}):")
+        for w in warnings:
+            print(f"  [WARN] {w}")
+
+    if errors:
+        print(f"\nERRORS ({len(errors)}):")
+        for e in errors:
+            print(f"  [ERROR] {e}")
+        return 1
+
+    print("\nPASS: All XML schema, filelist, ModConfig, settings, audio, and cross-reference checks succeeded (0 errors, 0 warnings)." if not warnings else f"\nPASS with {len(warnings)} warning(s) (0 errors).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

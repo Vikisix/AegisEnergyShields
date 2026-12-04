@@ -1,0 +1,19 @@
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Temporary art pipeline outputs
+art_raw/temp/
+
+# Logs, backups, and build artifacts
+*.log
+*.bak
+bin/
+obj/
+.vs/
+.vscode/
+__pycache__/
+*.pyc

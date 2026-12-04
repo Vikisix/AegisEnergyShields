@@ -1,0 +1,1165 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Xml.Linq;
+using Barotrauma.LuaCs;
+using Barotrauma.LuaCs.Data;
+using Microsoft.Xna.Framework;
+
+namespace AegisEnergyShields
+{
+    public enum ShieldCategory
+    {
+        PersonalDirectional,
+        Personal360,
+        DeployableDome,
+        Submarine360,
+        SubmarineDirectional,
+        SubmarineBreachSeal,
+        SubmarinePhaseEmp
+    }
+
+    /// <summary>Global gameplay multipliers loaded from <c>&lt;GlobalRules&gt;</c> in <c>Content/ShieldDefinitions.xml</c>.</summary>
+    public sealed class ShieldGlobalRules
+    {
+        public float FulguriumHpMultiplier { get; set; } = 1.20f;
+        public float FulguriumRechargeMultiplier { get; set; } = 1.15f;
+        public float UnderwaterDelayBonusSeconds { get; set; } = 0.5f;
+        public float UnderwaterDrainMultiplier { get; set; } = 1.25f;
+        public float UnderwaterEmpMultiplier { get; set; } = 1.25f;
+        public float EnergyDamageMultiplier { get; set; } = 1.5f;
+        public float DefaultEmpDamageMultiplier { get; set; } = 3.5f;
+        public float OverchargeAbsorptionBonus { get; set; } = 0.35f;
+        public float OverchargeKnockbackBonus { get; set; } = 0.35f;
+        public float OverchargeConditionDecayPerSec { get; set; } = 2.5f;
+        public float SanctuaryDomeRadiusPx { get; set; } = 180f;
+        public float BreachSealRadiusPx { get; set; } = 400f;
+        public float BreachSealFloodReduction { get; set; } = 0.85f;
+        public float UpgradeCapacityBonusPerLevel { get; set; } = 0.15f;
+        public float UpgradeRechargeBonusPerLevel { get; set; } = 0.15f;
+        public float UpgradeEfficiencyReductionPerLevel { get; set; } = 0.10f;
+    }
+
+    /// <summary>Audio event definition parsed from <c>&lt;Sounds&gt;</c> in <c>Content/ShieldDefinitions.xml</c>.</summary>
+    public sealed class ShieldSoundDefinition
+    {
+        public string EventName { get; set; } = string.Empty;
+        public string[] VanillaPaths { get; set; } = Array.Empty<string>();
+        public string[] DlcPaths { get; set; } = Array.Empty<string>();
+        public float Gain { get; set; } = 0.8f;
+        public float Range { get; set; } = 800f;
+        public bool Loop { get; set; }
+
+        public string[] GetActivePaths(bool dlcActive)
+        {
+            if (dlcActive && DlcPaths.Length > 0)
+            {
+                return DlcPaths;
+            }
+            return VanillaPaths;
+        }
+    }
+
+    /// <summary>
+    /// Static data-driven definition for a personal, deployable, or submarine/outpost energy shield.
+    /// Loaded from <c>Content/ShieldDefinitions.xml</c> with complete 1:1 built-in fallback defaults.
+    /// </summary>
+    public sealed class ShieldDefinition
+    {
+        public string Identifier { get; set; } = string.Empty;
+        public ShieldCategory Category { get; set; } = ShieldCategory.Personal360;
+        public string Slot { get; set; } = string.Empty;
+        public string Mount { get; set; } = string.Empty;
+
+        public float MaxHp { get; set; } = 150f;
+        public float EnergyEffectiveHp { get; set; } = 0f;
+        public float ArcWidthDegrees { get; set; } = 360f;
+        public float RadiusPx { get; set; } = 0f;
+        public bool OneWayFriendlyFire { get; set; } = true;
+
+        public float RechargeDelay { get; set; } = 6.0f;
+        public float CollapseLockout { get; set; } = 10.0f;
+        public float EmpLockoutDuration { get; set; } = 8.0f;
+        public float RechargeRate { get; set; } = 18.0f;
+
+        // Personal / Dome battery + wired power
+        public float IdleBatteryDrainPerSec { get; set; } = 0.5f;
+        public float RechargeBatteryCostPerHp { get; set; } = 0.25f;
+        public float IdlePowerConsumptionKw { get; set; } = 0f;
+        public float MaxRechargePowerKw { get; set; } = 0f;
+        public float ActiveBurstPowerMinKw { get; set; } = 0f;
+        public float ActiveBurstPowerMaxKw { get; set; } = 0f;
+        public float PhaseStealthIdlePowerKw { get; set; } = 0f;
+        public float EfficiencyMultiplier { get; set; } = 1.0f;
+
+        // Damage multipliers & resistances
+        public float EmpMultiplier { get; set; } = 3.5f;
+        public float EnergyMultiplier { get; set; } = 1.5f;
+        public float EmpChargeConversionRatio { get; set; } = 0f;
+        public float FrontEfficiencyMultiplier { get; set; } = 1.0f;
+        public float FrontArcDegrees { get; set; } = 180f;
+
+        // Fulgurium bonuses
+        public float FulguriumHpBonus { get; set; } = 1.20f;
+        public float FulguriumRechargeBonus { get; set; } = 1.15f;
+
+        // Depth / pressure / breach-seal / phase stealth
+        public bool BufferCrushDepth { get; set; }
+        public float CrushDepthBufferMeters { get; set; } = 0f;
+        public float CrushDrainPerSecAtMaxDepth { get; set; } = 0f;
+        public float EmergencyPressureProtectionMeters { get; set; } = 0f;
+        public float FloodReduction { get; set; } = 0f;
+        public float PhaseStealthKineticHpScale { get; set; } = 1.0f;
+        public float PhaseStealthNoiseReduction { get; set; } = 0f;
+
+        // Personal special mechanics
+        public float BashChargeCostFraction { get; set; } = 0f;
+        public float PhaseDischargeRadiusPx { get; set; } = 0f;
+        public float PhaseDischargeThreshold { get; set; } = 100f;
+        public float PhaseChargePerAbsorbedHp { get; set; } = 0.5f;
+        public float PhaseDischargeStun { get; set; } = 3.5f;
+        public float PhaseDischargeImpulse { get; set; } = 140f;
+        public float CreatureSlowFactor { get; set; } = 0.55f;
+        public float CreaturePushForce { get; set; } = 18.0f;
+        public bool AutoActivateOnAim { get; set; }
+        public bool SupportsSilentMode { get; set; }
+        public int InterferencePriority { get; set; }
+
+        // Submarine capabilities & deterioration
+        public bool SupportsSteering { get; set; }
+        public bool SupportsFixedMode { get; set; }
+        public bool SupportsOvercharge { get; set; }
+        public bool SupportsPhaseMode { get; set; }
+        public float ConditionWearPer100Dmg { get; set; } = 0f;
+        public float ConditionWearPerSecActive { get; set; } = 0f;
+
+        // Palette
+        public string ShieldColorHex { get; set; } = "#7EF2FF";
+        public Color ShieldColor { get; set; } = new Color(126, 242, 255, 255);
+        public Color LowColor { get; set; } = new Color(255, 158, 61, 255);
+        public Color CollapseColor { get; set; } = new Color(255, 59, 78, 255);
+
+        public bool IsPersonal =>
+            Category == ShieldCategory.PersonalDirectional ||
+            Category == ShieldCategory.Personal360 ||
+            Category == ShieldCategory.DeployableDome;
+
+        public bool IsSubmarine =>
+            Category == ShieldCategory.Submarine360 ||
+            Category == ShieldCategory.SubmarineDirectional ||
+            Category == ShieldCategory.SubmarineBreachSeal ||
+            Category == ShieldCategory.SubmarinePhaseEmp;
+    }
+
+    /// <summary>
+    /// Snapshot of server-authoritative synced mod settings from <c>Config/SettingsShared.xml</c>.
+    /// </summary>
+    public sealed class ShieldModSettings
+    {
+        public float PersonalShieldHpScale { get; set; } = 1.0f;
+        public float SubShieldHpScale { get; set; } = 1.0f;
+        public float SubShieldPowerScale { get; set; } = 1.0f;
+        public float EmpDamageMultiplier { get; set; } = 3.5f;
+        public float OuterEnvelopePaddingPx { get; set; } = 140f;
+        public float CrushDepthBufferMeters { get; set; } = 500f;
+        public bool AllowDouble360Stacking { get; set; } = false;
+        public bool ShowSonarOverlay { get; set; } = true;
+    }
+
+    /// <summary>
+    /// Registry of all Aegis Energy Shield definitions, global rules, audio events, synced LuaCs settings,
+    /// Home &amp; Harbor DLC detection (reflection-safe), and damage/affliction classification helpers.
+    /// </summary>
+    public static class ShieldDefinitions
+    {
+        public const string ModDisplayName = "Aegis Energy Shields";
+        public const string HomeAndHarborName = "Home & Harbor Expansion";
+        public const ulong HomeAndHarborAppId = 3714450UL;
+
+        // Canonical Personal Shield identifiers
+        public const string IdAegisDirectional = "aegis_directional_shield";
+        public const string IdHelios360 = "helios_personal_shield";
+        public const string IdSanctuaryDome = "sanctuary_dome_projector";
+        public const string IdVanguardHarness = "vanguard_phase_harness";
+        public const string IdAegisProsthetic = "aegis_prosthetic_arm";
+
+        // Canonical Submarine / Outpost Shield identifiers
+        public const string IdSubCore360 = "subshield_core_360";
+        public const string IdSubEmitterSmall = "subshield_emitter_small";
+        public const string IdSubEmitterLarge = "subshield_emitter_large";
+        public const string IdSubRetrofitSmall = "subshield_retrofit_small";
+        public const string IdSubRetrofitLarge = "subshield_retrofit_large";
+        public const string IdSubBreachSeal = "subshield_breachseal";
+        public const string IdSubPhaseEmp = "subshield_phase_emp";
+        public const string IdSubCapacitor = "subshield_capacitor";
+        public const string IdSubCapacitorLoader = "subshield_capacitor_loader";
+        public const string IdSubConsole = "subshield_console";
+
+        // Affliction identifiers
+        public const string AfflictionShieldActive = "energyshield_active";
+        public const string AfflictionShieldEmpDisrupted = "energyshield_emp_disrupted";
+
+        // Upgrade identifiers
+        public const string UpgradeCapacity = "aegis_shield_capacity";
+        public const string UpgradeRecharge = "aegis_shield_recharge";
+        public const string UpgradeEfficiency = "aegis_shield_efficiency";
+
+        private static readonly Dictionary<string, ShieldDefinition> Definitions =
+            new Dictionary<string, ShieldDefinition>(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly Dictionary<string, ShieldSoundDefinition> SoundDefs =
+            new Dictionary<string, ShieldSoundDefinition>(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly HashSet<string> BypassedAfflictionIds =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "oxygenlow",
+                "pressure",
+                "radiationsickness",
+                "jovianradiation",
+                "hawkingradiation",
+                "radiation",
+                "poison",
+                "morbusinepoisoning",
+                "cyanidepoisoning",
+                "sufforinpoisoning",
+                "deliriuminepoisoning",
+                "huskinfection",
+                "bloodloss",
+                "organdamage",
+                "nausea",
+                "psychosis",
+                "drunk",
+                "opiateaddiction",
+                "opiatewithdrawal",
+                "opiateoverdose",
+                "chemaddiction",
+                "chemwithdrawal",
+                "paralysis",
+                "hallucinating",
+                "energyshield_active",
+                "energyshield_emp_disrupted"
+            };
+
+        private static readonly HashSet<string> BypassedAfflictionTypes =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "poison",
+                "alieninfection",
+                "paralysis",
+                "psychosis",
+                "hallucinating",
+                "nausea",
+                "drunk",
+                "addiction",
+                "withdrawal",
+                "talentbuff",
+                "buff",
+                "haste",
+                "strengthbuff",
+                "resistance",
+                "geneticmaterialbuff"
+            };
+
+        private static readonly HashSet<string> EmpAfflictionIds =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "emp"
+            };
+
+        private static readonly HashSet<string> EnergyAfflictionIds =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "burn",
+                "electricshock",
+                "electricalburn"
+            };
+
+        private static readonly HashSet<string> EnergyWeaponTagSet =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "energyweapon",
+                "pulselaser",
+                "laser",
+                "stunbaton",
+                "electrical"
+            };
+
+        private static bool _loaded;
+        private static bool? _cachedDlcActive;
+
+        public static ShieldGlobalRules GlobalRules { get; private set; } = new ShieldGlobalRules();
+        public static ShieldModSettings Settings { get; private set; } = new ShieldModSettings();
+
+        public static IReadOnlyDictionary<string, ShieldDefinition> AllDefinitions
+        {
+            get
+            {
+                EnsureLoaded();
+                return Definitions;
+            }
+        }
+
+        public static IReadOnlyDictionary<string, ShieldSoundDefinition> Sounds
+        {
+            get
+            {
+                EnsureLoaded();
+                return SoundDefs;
+            }
+        }
+
+        public static void EnsureLoaded()
+        {
+            if (!_loaded)
+            {
+                Load();
+            }
+        }
+
+        public static void Load(ContentPackage? modPackage = null)
+        {
+            Definitions.Clear();
+            SoundDefs.Clear();
+            GlobalRules = new ShieldGlobalRules();
+            _cachedDlcActive = null;
+
+            RegisterBuiltInDefaults();
+            RegisterBuiltInSounds();
+
+            string? modDir = ResolveModDirectory(modPackage);
+            if (!string.IsNullOrEmpty(modDir))
+            {
+                string xmlPath = Path.Combine(modDir, "Content", "ShieldDefinitions.xml");
+                if (File.Exists(xmlPath))
+                {
+                    TryMergeFromXml(xmlPath);
+                }
+            }
+
+            RefreshSettings(modPackage);
+            _loaded = true;
+        }
+
+        public static void RefreshSettings(ContentPackage? modPackage = null)
+        {
+            var s = new ShieldModSettings();
+            var pkg = modPackage ?? FindOwnContentPackage();
+            var configSvc = LuaCsSetup.Instance?.ConfigService as ILuaConfigService;
+
+            if (pkg != null && configSvc != null)
+            {
+                s.PersonalShieldHpScale = ReadFloatSetting(configSvc, pkg, "PersonalShieldHpScale", s.PersonalShieldHpScale, 0.25f, 5.0f);
+                s.SubShieldHpScale = ReadFloatSetting(configSvc, pkg, "SubShieldHpScale", s.SubShieldHpScale, 0.25f, 5.0f);
+                s.SubShieldPowerScale = ReadFloatSetting(configSvc, pkg, "SubShieldPowerScale", s.SubShieldPowerScale, 0.25f, 5.0f);
+                s.EmpDamageMultiplier = ReadFloatSetting(configSvc, pkg, "EmpDamageMultiplier", s.EmpDamageMultiplier, 1.0f, 10.0f);
+                s.OuterEnvelopePaddingPx = ReadFloatSetting(configSvc, pkg, "OuterEnvelopePaddingPx", s.OuterEnvelopePaddingPx, 40f, 320f);
+                s.CrushDepthBufferMeters = ReadFloatSetting(configSvc, pkg, "CrushDepthBufferMeters", s.CrushDepthBufferMeters, 0f, 2000f);
+                s.AllowDouble360Stacking = ReadBoolSetting(configSvc, pkg, "AllowDouble360Stacking", s.AllowDouble360Stacking);
+                s.ShowSonarOverlay = ReadBoolSetting(configSvc, pkg, "ShowSonarOverlay", s.ShowSonarOverlay);
+            }
+
+            Settings = s;
+        }
+
+        public static bool TryGet(string? identifier, out ShieldDefinition def)
+        {
+            EnsureLoaded();
+            if (string.IsNullOrEmpty(identifier))
+            {
+                def = null!;
+                return false;
+            }
+            return Definitions.TryGetValue(identifier, out def!);
+        }
+
+        public static bool TryGet(Item? item, out ShieldDefinition def)
+        {
+            if (item == null || item.Prefab == null)
+            {
+                def = null!;
+                return false;
+            }
+            return TryGet(item.Prefab.Identifier.Value, out def);
+        }
+
+        public static bool TryGetSound(string eventName, out ShieldSoundDefinition sound)
+        {
+            EnsureLoaded();
+            if (string.IsNullOrEmpty(eventName))
+            {
+                sound = null!;
+                return false;
+            }
+            return SoundDefs.TryGetValue(eventName, out sound!);
+        }
+
+        /// <summary>
+        /// Checks whether Home &amp; Harbor Expansion is active using <see cref="ContentPackageManager.EnabledPackages"/>
+        /// with ZERO static references to HomeAndHarbor assemblies.
+        /// </summary>
+        public static bool IsHomeAndHarborActive()
+        {
+            if (_cachedDlcActive.HasValue)
+            {
+                return _cachedDlcActive.Value;
+            }
+
+            try
+            {
+                var packages = ContentPackageManager.EnabledPackages.All;
+                if (packages != null)
+                {
+                    foreach (var p in packages)
+                    {
+                        if (p == null) { continue; }
+                        if (p.NameMatches(HomeAndHarborName))
+                        {
+                            _cachedDlcActive = true;
+                            return true;
+                        }
+                        string appIdText = p.SteamDlcAppId.ToString() ?? string.Empty;
+                        if (appIdText.Contains("3714450", StringComparison.Ordinal))
+                        {
+                            _cachedDlcActive = true;
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Safe fallback during early load
+            }
+
+            _cachedDlcActive = false;
+            return false;
+        }
+
+        public static void InvalidateDlcCache()
+        {
+            _cachedDlcActive = null;
+        }
+
+        public static bool IsBypassedAffliction(string? identifier, string? afflictionType = null, bool isBuff = false)
+        {
+            if (isBuff) { return true; }
+            if (!string.IsNullOrEmpty(identifier) && BypassedAfflictionIds.Contains(identifier))
+            {
+                return true;
+            }
+            if (!string.IsNullOrEmpty(afflictionType) && BypassedAfflictionTypes.Contains(afflictionType))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        public static bool IsEmpAffliction(string? identifier, string? afflictionType = null)
+        {
+            if (!string.IsNullOrEmpty(identifier) && EmpAfflictionIds.Contains(identifier)) { return true; }
+            if (!string.IsNullOrEmpty(afflictionType) && string.Equals(afflictionType, "emp", StringComparison.OrdinalIgnoreCase)) { return true; }
+            return false;
+        }
+
+        public static bool IsEnergyAffliction(string? identifier, string? afflictionType = null)
+        {
+            if (!string.IsNullOrEmpty(identifier) && EnergyAfflictionIds.Contains(identifier)) { return true; }
+            if (!string.IsNullOrEmpty(afflictionType) && string.Equals(afflictionType, "burn", StringComparison.OrdinalIgnoreCase)) { return true; }
+            return false;
+        }
+
+        public static bool IsEnergyWeaponItem(Item? item)
+        {
+            if (item == null) { return false; }
+            string id = item.Prefab?.Identifier.Value ?? string.Empty;
+            if (id.IndexOf("laser", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                id.IndexOf("thales", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                id.IndexOf("stunbaton", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                id.IndexOf("emp", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                id.IndexOf("plasma", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+            foreach (string tag in EnergyWeaponTagSet)
+            {
+                if (item.HasTag(new Identifier(tag))) { return true; }
+            }
+            return false;
+        }
+
+        public static float GetEffectiveMaxHp(ShieldDefinition def, bool hasFulguriumCell = false, int capacityUpgradeLevel = 0)
+        {
+            float baseScale = def.IsPersonal ? Settings.PersonalShieldHpScale : Settings.SubShieldHpScale;
+            float hp = def.MaxHp * baseScale;
+            if (hasFulguriumCell && GlobalRules.FulguriumHpMultiplier > 1.0f)
+            {
+                hp *= GlobalRules.FulguriumHpMultiplier;
+            }
+            if (capacityUpgradeLevel > 0)
+            {
+                hp *= 1f + (GlobalRules.UpgradeCapacityBonusPerLevel * capacityUpgradeLevel);
+            }
+            return Math.Max(10f, hp);
+        }
+
+        public static float GetEffectiveEmpMultiplier(ShieldDefinition def)
+        {
+            // Preserve EMP-hardened shields (e.g. Phase-Null EmpMultiplier < 1.0) proportionally to settings
+            float ratio = GlobalRules.DefaultEmpDamageMultiplier > 0.01f
+                ? Settings.EmpDamageMultiplier / GlobalRules.DefaultEmpDamageMultiplier
+                : 1.0f;
+            return Math.Max(0.1f, def.EmpMultiplier * ratio);
+        }
+
+        public static Color ParseHexColor(string? hex, Color fallback)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) { return fallback; }
+            string s = hex.Trim().TrimStart('#');
+            try
+            {
+                if (s.Length == 6)
+                {
+                    byte r = byte.Parse(s.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    byte g = byte.Parse(s.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    byte b = byte.Parse(s.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    return new Color(r, g, b, (byte)255);
+                }
+                if (s.Length == 8)
+                {
+                    byte r = byte.Parse(s.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    byte g = byte.Parse(s.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    byte b = byte.Parse(s.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    byte a = byte.Parse(s.Substring(6, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    return new Color(r, g, b, a);
+                }
+            }
+            catch { }
+            return fallback;
+        }
+
+        public static ContentPackage? FindOwnContentPackage()
+        {
+            if (AegisShieldsMod.OwnPackage != null)
+            {
+                return AegisShieldsMod.OwnPackage;
+            }
+
+            try
+            {
+                var packages = ContentPackageManager.EnabledPackages.All;
+                if (packages != null)
+                {
+                    foreach (var p in packages)
+                    {
+                        if (p == null) { continue; }
+                        if (p.NameMatches(ModDisplayName) ||
+                            (p.Dir != null && p.Dir.IndexOf("AegisEnergyShields", StringComparison.OrdinalIgnoreCase) >= 0))
+                        {
+                            return p;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static string? ResolveModDirectory(ContentPackage? modPackage)
+        {
+            var pkg = modPackage ?? FindOwnContentPackage();
+            if (pkg != null && !string.IsNullOrEmpty(pkg.Dir))
+            {
+                return pkg.Dir;
+            }
+            return null;
+        }
+
+        private static float ReadFloatSetting(ILuaConfigService cfg, ContentPackage pkg, string name, float fallback, float min, float max)
+        {
+            try
+            {
+                if (cfg.TryGetConfig<ISettingBase<float>>(pkg, name, out var setting) && setting != null)
+                {
+                    float val = setting.Value;
+                    if (!float.IsNaN(val) && !float.IsInfinity(val))
+                    {
+                        return Math.Clamp(val, min, max);
+                    }
+                }
+                if (cfg.TryGetConfig<ISettingBase<int>>(pkg, name, out var intSetting) && intSetting != null)
+                {
+                    return Math.Clamp(intSetting.Value, min, max);
+                }
+            }
+            catch { }
+            return fallback;
+        }
+
+        private static bool ReadBoolSetting(ILuaConfigService cfg, ContentPackage pkg, string name, bool fallback)
+        {
+            try
+            {
+                if (cfg.TryGetConfig<ISettingBase<bool>>(pkg, name, out var setting) && setting != null)
+                {
+                    return setting.Value;
+                }
+            }
+            catch { }
+            return fallback;
+        }
+
+        private static void RegisterBuiltInDefaults()
+        {
+            // ---- PERSONAL SHIELDS (5) ----
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdAegisDirectional,
+                Category = ShieldCategory.PersonalDirectional,
+                Slot = "LeftHand",
+                MaxHp = 120f,
+                ArcWidthDegrees = 140f,
+                RechargeDelay = 4.0f,
+                CollapseLockout = 7.0f,
+                EmpLockoutDuration = 6.0f,
+                RechargeRate = 20f,
+                IdleBatteryDrainPerSec = 0.4f,
+                RechargeBatteryCostPerHp = 0.25f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                BashChargeCostFraction = 0.15f,
+                SupportsSilentMode = false,
+                InterferencePriority = 0,
+                ShieldColorHex = "#7EF2FF",
+                ShieldColor = new Color(126, 242, 255, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdHelios360,
+                Category = ShieldCategory.Personal360,
+                Slot = "Bag",
+                MaxHp = 150f,
+                ArcWidthDegrees = 360f,
+                RechargeDelay = 6.0f,
+                CollapseLockout = 10.0f,
+                EmpLockoutDuration = 8.0f,
+                RechargeRate = 18f,
+                IdleBatteryDrainPerSec = 0.6f,
+                RechargeBatteryCostPerHp = 0.25f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                SupportsSilentMode = true,
+                InterferencePriority = 1,
+                ShieldColorHex = "#7EF2FF",
+                ShieldColor = new Color(126, 242, 255, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdSanctuaryDome,
+                Category = ShieldCategory.DeployableDome,
+                Slot = "Deployable",
+                MaxHp = 450f,
+                ArcWidthDegrees = 360f,
+                RadiusPx = 180f,
+                OneWayFriendlyFire = true,
+                RechargeDelay = 8.0f,
+                CollapseLockout = 12.0f,
+                EmpLockoutDuration = 8.0f,
+                RechargeRate = 30f,
+                IdleBatteryDrainPerSec = 0.5f,
+                RechargeBatteryCostPerHp = 0.20f,
+                IdlePowerConsumptionKw = 60f,
+                MaxRechargePowerKw = 180f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                CreatureSlowFactor = 0.55f,
+                CreaturePushForce = 18.0f,
+                InterferencePriority = 0,
+                ShieldColorHex = "#4FE0B0",
+                ShieldColor = new Color(79, 224, 176, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdVanguardHarness,
+                Category = ShieldCategory.Personal360,
+                Slot = "OuterClothes",
+                MaxHp = 260f,
+                ArcWidthDegrees = 360f,
+                FrontArcDegrees = 180f,
+                FrontEfficiencyMultiplier = 0.70f,
+                RechargeDelay = 5.5f,
+                CollapseLockout = 10.0f,
+                EmpLockoutDuration = 8.0f,
+                RechargeRate = 24f,
+                IdleBatteryDrainPerSec = 0.65f,
+                RechargeBatteryCostPerHp = 0.25f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                EmergencyPressureProtectionMeters = 4000f,
+                PhaseDischargeThreshold = 100f,
+                PhaseChargePerAbsorbedHp = 0.5f,
+                PhaseDischargeRadiusPx = 220f,
+                PhaseDischargeStun = 3.5f,
+                PhaseDischargeImpulse = 140f,
+                InterferencePriority = 2,
+                ShieldColorHex = "#FFA5FF",
+                ShieldColor = new Color(255, 165, 255, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdAegisProsthetic,
+                Category = ShieldCategory.PersonalDirectional,
+                Slot = "LeftHandProsthetic",
+                MaxHp = 80f,
+                ArcWidthDegrees = 110f,
+                RechargeDelay = 4.5f,
+                CollapseLockout = 7.5f,
+                EmpLockoutDuration = 8.0f,
+                RechargeRate = 16f,
+                IdleBatteryDrainPerSec = 0.35f,
+                RechargeBatteryCostPerHp = 0.25f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                AutoActivateOnAim = true,
+                InterferencePriority = 0,
+                ShieldColorHex = "#7EF2FF",
+                ShieldColor = new Color(126, 242, 255, 255)
+            });
+
+            // ---- SUBMARINE / OUTPOST SHIELDS (7) ----
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdSubCore360,
+                Category = ShieldCategory.Submarine360,
+                Mount = "Interior",
+                MaxHp = 1200f,
+                ArcWidthDegrees = 360f,
+                RechargeDelay = 5.0f,
+                CollapseLockout = 12.0f,
+                EmpLockoutDuration = 10.0f,
+                RechargeRate = 95f,
+                IdlePowerConsumptionKw = 550f,
+                MaxRechargePowerKw = 3000f,
+                EfficiencyMultiplier = 1.0f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                BufferCrushDepth = true,
+                CrushDepthBufferMeters = 500f,
+                CrushDrainPerSecAtMaxDepth = 90f,
+                SupportsOvercharge = true,
+                ConditionWearPer100Dmg = 0.6f,
+                ShieldColorHex = "#7EF2FF",
+                ShieldColor = new Color(126, 242, 255, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdSubEmitterSmall,
+                Category = ShieldCategory.SubmarineDirectional,
+                Mount = "HardpointSmall",
+                MaxHp = 1000f,
+                ArcWidthDegrees = 110f,
+                RechargeDelay = 3.5f,
+                CollapseLockout = 8.0f,
+                EmpLockoutDuration = 7.0f,
+                RechargeRate = 110f,
+                IdlePowerConsumptionKw = 180f,
+                MaxRechargePowerKw = 1100f,
+                EfficiencyMultiplier = 2.5f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                SupportsSteering = true,
+                SupportsFixedMode = true,
+                SupportsOvercharge = true,
+                ConditionWearPer100Dmg = 0.5f,
+                ShieldColorHex = "#7EF2FF",
+                ShieldColor = new Color(126, 242, 255, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdSubEmitterLarge,
+                Category = ShieldCategory.SubmarineDirectional,
+                Mount = "HardpointLarge",
+                MaxHp = 2000f,
+                ArcWidthDegrees = 120f,
+                RechargeDelay = 4.0f,
+                CollapseLockout = 9.0f,
+                EmpLockoutDuration = 8.0f,
+                RechargeRate = 180f,
+                IdlePowerConsumptionKw = 300f,
+                MaxRechargePowerKw = 1800f,
+                EfficiencyMultiplier = 2.5f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                SupportsSteering = true,
+                SupportsFixedMode = true,
+                SupportsOvercharge = true,
+                ConditionWearPer100Dmg = 0.45f,
+                ShieldColorHex = "#7EF2FF",
+                ShieldColor = new Color(126, 242, 255, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdSubRetrofitSmall,
+                Category = ShieldCategory.SubmarineDirectional,
+                Mount = "ExteriorRetrofit",
+                MaxHp = 850f,
+                ArcWidthDegrees = 100f,
+                RechargeDelay = 4.0f,
+                CollapseLockout = 8.5f,
+                EmpLockoutDuration = 7.5f,
+                RechargeRate = 95f,
+                IdlePowerConsumptionKw = 200f,
+                MaxRechargePowerKw = 1150f,
+                EfficiencyMultiplier = 2.2f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                SupportsSteering = true,
+                SupportsFixedMode = true,
+                SupportsOvercharge = true,
+                ConditionWearPer100Dmg = 0.65f,
+                ShieldColorHex = "#7EF2FF",
+                ShieldColor = new Color(126, 242, 255, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdSubRetrofitLarge,
+                Category = ShieldCategory.SubmarineDirectional,
+                Mount = "ExteriorRetrofit",
+                MaxHp = 1700f,
+                ArcWidthDegrees = 115f,
+                RechargeDelay = 4.5f,
+                CollapseLockout = 9.5f,
+                EmpLockoutDuration = 8.5f,
+                RechargeRate = 155f,
+                IdlePowerConsumptionKw = 330f,
+                MaxRechargePowerKw = 1900f,
+                EfficiencyMultiplier = 2.2f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                SupportsSteering = true,
+                SupportsFixedMode = true,
+                SupportsOvercharge = true,
+                ConditionWearPer100Dmg = 0.55f,
+                ShieldColorHex = "#7EF2FF",
+                ShieldColor = new Color(126, 242, 255, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdSubBreachSeal,
+                Category = ShieldCategory.SubmarineBreachSeal,
+                Mount = "Interior",
+                MaxHp = 600f,
+                ArcWidthDegrees = 360f,
+                RadiusPx = 400f,
+                FloodReduction = 0.85f,
+                RechargeDelay = 4.0f,
+                CollapseLockout = 8.0f,
+                EmpLockoutDuration = 7.0f,
+                RechargeRate = 75f,
+                IdlePowerConsumptionKw = 40f,
+                ActiveBurstPowerMinKw = 900f,
+                ActiveBurstPowerMaxKw = 2200f,
+                MaxRechargePowerKw = 2200f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                ConditionWearPerSecActive = 1.6f,
+                ShieldColorHex = "#4FE0B0",
+                ShieldColor = new Color(79, 224, 176, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdSubPhaseEmp,
+                Category = ShieldCategory.SubmarinePhaseEmp,
+                Mount = "Interior",
+                MaxHp = 900f,
+                EnergyEffectiveHp = 3000f,
+                ArcWidthDegrees = 360f,
+                RechargeDelay = 4.5f,
+                CollapseLockout = 10.0f,
+                EmpLockoutDuration = 3.0f,
+                RechargeRate = 110f,
+                IdlePowerConsumptionKw = 250f,
+                PhaseStealthIdlePowerKw = 150f,
+                MaxRechargePowerKw = 1600f,
+                EmpMultiplier = 0.25f,
+                EmpChargeConversionRatio = 0.35f,
+                EnergyMultiplier = 0.30f,
+                PhaseStealthKineticHpScale = 0.40f,
+                PhaseStealthNoiseReduction = 0.40f,
+                SupportsOvercharge = true,
+                SupportsPhaseMode = true,
+                ConditionWearPer100Dmg = 0.5f,
+                ShieldColorHex = "#FFA5FF",
+                ShieldColor = new Color(255, 165, 255, 255)
+            });
+        }
+
+        private static void RegisterBuiltInSounds()
+        {
+            AddSound("SubActiveHum", "Content/Items/Alien/ALIEN_gravitySphereLoop.ogg", "%ModDir:homeandharbor%/Content/Items/Sounds/MACHINERY_singularityReactorContainmentLoop.ogg", 0.5f, 900f, true);
+            AddSound("PersonalDomeHum", "Content/Items/Alien/ALIEN_artifactHolderLoop.ogg", "%ModDir:homeandharbor%/Content/Items/Sounds/MACHINERY_singularityReactorLoop.ogg", 0.35f, 350f, true);
+            AddSound("ActivateToggle", "Content/Items/Alien/AlienDoorOpen1.ogg;Content/Items/Button/Switch1.ogg", "%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_cuttingLaserChargeUp1.ogg", 0.7f, 500f, false);
+            AddSound("HitLight", "Content/Items/Alien/DAMAGE_guardianPodImpact1.ogg;Content/Items/Alien/DAMAGE_guardianPodImpact2.ogg;Content/Items/Alien/DAMAGE_guardianPodImpact3.ogg;Content/Items/Alien/DAMAGE_guardianPodImpact4.ogg;Content/Items/Alien/DAMAGE_guardianPodImpact5.ogg", "", 0.85f, 800f, false);
+            AddSound("HitHeavy", "Content/Items/Alien/AlienCoil1.ogg;Content/Items/Alien/AlienCoil2.ogg;Content/Items/Alien/AlienCoil3.ogg;Content/Sounds/Damage/HitArmor1.ogg;Content/Sounds/Damage/HitArmor2.ogg", "%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire1.ogg;%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire2.ogg", 1.0f, 2500f, false);
+            AddSound("Collapse", "Content/Sounds/Damage/ArmorBreak1.ogg;Content/Sounds/Damage/ArmorBreak2.ogg;Content/Items/Electricity/MACHINERY_zap_EMP_1.ogg", "%ModDir:homeandharbor%/Content/Items/Sounds/MACHINERY_singularityReactorBlackHoleEvaporated.ogg", 1.0f, 1800f, false);
+            AddSound("EmpDisrupt", "Content/Items/Weapons/Emp.ogg;Content/Items/Electricity/MACHINERY_zap1.ogg;Content/Items/Electricity/MACHINERY_zap2.ogg", "%ModDir:homeandharbor%/Content/Items/Sounds/MACHINERY_singularityReactorStabilizerDamagedLoop.ogg", 0.9f, 1200f, false);
+            AddSound("KineticDischarge", "Content/Items/Weapons/WEAPONS_electricalDischarge1.ogg;Content/Items/Weapons/StunBaton1.ogg", "%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_chaosBazookaShot.ogg", 0.9f, 1000f, false);
+            AddSound("RechargeFull", "Content/Items/Alien/AlienButton.ogg;Content/Items/Reactor/ReactorTemperatureBoostUp.ogg", "%ModDir:homeandharbor%/Content/Items/Prosthetics/OTHER_prostheticToolSwitch.ogg", 0.6f, 450f, false);
+            AddSound("LowShieldAlarm", "Content/Items/AlarmBuzzerLoop.ogg;Content/Items/Reactor/ReactorOverheatAlarm.ogg", "", 0.4f, 1200f, true);
+        }
+
+        private static void AddSound(string eventName, string vanillaCsv, string dlcCsv, float gain, float range, bool loop)
+        {
+            SoundDefs[eventName] = new ShieldSoundDefinition
+            {
+                EventName = eventName,
+                VanillaPaths = SplitSemicolon(vanillaCsv),
+                DlcPaths = SplitSemicolon(dlcCsv),
+                Gain = gain,
+                Range = range,
+                Loop = loop
+            };
+        }
+
+        private static string[] SplitSemicolon(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) { return Array.Empty<string>(); }
+            return raw.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => s.Trim())
+                .Where(s => s.Length > 0)
+                .ToArray();
+        }
+
+        private static void AddDef(ShieldDefinition def)
+        {
+            Definitions[def.Identifier] = def;
+        }
+
+        private static void TryMergeFromXml(string xmlPath)
+        {
+            try
+            {
+                XDocument doc = XDocument.Load(xmlPath);
+                if (doc.Root == null) { return; }
+
+                // 1. Parse <GlobalRules>
+                XElement? rulesEl = doc.Root.Elements()
+                    .FirstOrDefault(e => e.Name.LocalName.Equals("GlobalRules", StringComparison.OrdinalIgnoreCase));
+                if (rulesEl != null)
+                {
+                    GlobalRules.FulguriumHpMultiplier = GetFloatAttr(rulesEl, GlobalRules.FulguriumHpMultiplier, "FulguriumHpMultiplier");
+                    GlobalRules.FulguriumRechargeMultiplier = GetFloatAttr(rulesEl, GlobalRules.FulguriumRechargeMultiplier, "FulguriumRechargeMultiplier");
+                    GlobalRules.UnderwaterDelayBonusSeconds = GetFloatAttr(rulesEl, GlobalRules.UnderwaterDelayBonusSeconds, "UnderwaterDelayBonusSeconds");
+                    GlobalRules.UnderwaterDrainMultiplier = GetFloatAttr(rulesEl, GlobalRules.UnderwaterDrainMultiplier, "UnderwaterDrainMultiplier");
+                    GlobalRules.UnderwaterEmpMultiplier = GetFloatAttr(rulesEl, GlobalRules.UnderwaterEmpMultiplier, "UnderwaterEmpMultiplier");
+                    GlobalRules.EnergyDamageMultiplier = GetFloatAttr(rulesEl, GlobalRules.EnergyDamageMultiplier, "EnergyDamageMultiplier");
+                    GlobalRules.DefaultEmpDamageMultiplier = GetFloatAttr(rulesEl, GlobalRules.DefaultEmpDamageMultiplier, "DefaultEmpDamageMultiplier");
+                    GlobalRules.OverchargeAbsorptionBonus = GetFloatAttr(rulesEl, GlobalRules.OverchargeAbsorptionBonus, "OverchargeAbsorptionBonus");
+                    GlobalRules.OverchargeKnockbackBonus = GetFloatAttr(rulesEl, GlobalRules.OverchargeKnockbackBonus, "OverchargeKnockbackBonus");
+                    GlobalRules.OverchargeConditionDecayPerSec = GetFloatAttr(rulesEl, GlobalRules.OverchargeConditionDecayPerSec, "OverchargeConditionDecayPerSec");
+                    GlobalRules.SanctuaryDomeRadiusPx = GetFloatAttr(rulesEl, GlobalRules.SanctuaryDomeRadiusPx, "SanctuaryDomeRadiusPx");
+                    GlobalRules.BreachSealRadiusPx = GetFloatAttr(rulesEl, GlobalRules.BreachSealRadiusPx, "BreachSealRadiusPx");
+                    GlobalRules.BreachSealFloodReduction = GetFloatAttr(rulesEl, GlobalRules.BreachSealFloodReduction, "BreachSealFloodReduction");
+                    GlobalRules.UpgradeCapacityBonusPerLevel = GetFloatAttr(rulesEl, GlobalRules.UpgradeCapacityBonusPerLevel, "UpgradeCapacityBonusPerLevel");
+                    GlobalRules.UpgradeRechargeBonusPerLevel = GetFloatAttr(rulesEl, GlobalRules.UpgradeRechargeBonusPerLevel, "UpgradeRechargeBonusPerLevel");
+                    GlobalRules.UpgradeEfficiencyReductionPerLevel = GetFloatAttr(rulesEl, GlobalRules.UpgradeEfficiencyReductionPerLevel, "UpgradeEfficiencyReductionPerLevel");
+
+                    MergeCsvIntoSet(GetAttr(rulesEl, "BypassedAfflictions"), BypassedAfflictionIds);
+                    MergeCsvIntoSet(GetAttr(rulesEl, "EnergyAfflictions"), EnergyAfflictionIds);
+                    MergeCsvIntoSet(GetAttr(rulesEl, "EnergyWeaponTags"), EnergyWeaponTagSet);
+                }
+
+                // 2. Parse <PersonalShields> & <SubmarineShields> <Shield> entries
+                foreach (XElement el in doc.Root.Descendants())
+                {
+                    if (!el.Name.LocalName.Equals("Shield", StringComparison.OrdinalIgnoreCase)) { continue; }
+                    string? id = GetAttr(el, "identifier", "id");
+                    if (string.IsNullOrWhiteSpace(id)) { continue; }
+
+                    bool inSubSection = el.Parent != null &&
+                        el.Parent.Name.LocalName.Equals("SubmarineShields", StringComparison.OrdinalIgnoreCase);
+
+                    if (!Definitions.TryGetValue(id, out var def))
+                    {
+                        def = new ShieldDefinition { Identifier = id };
+                        Definitions[id] = def;
+                    }
+
+                    string? arch = GetAttr(el, "archetype", "category");
+                    if (!string.IsNullOrWhiteSpace(arch))
+                    {
+                        def.Category = ParseCategory(arch, inSubSection, def.Category);
+                    }
+
+                    def.Slot = GetAttr(el, "slot") ?? def.Slot;
+                    def.Mount = GetAttr(el, "mount") ?? def.Mount;
+
+                    def.MaxHp = GetFloatAttr(el, def.MaxHp, "maxHp", "maxIntegrity");
+                    def.EnergyEffectiveHp = GetFloatAttr(el, def.EnergyEffectiveHp, "energyEffectiveHp");
+                    def.ArcWidthDegrees = GetFloatAttr(el, def.ArcWidthDegrees, "arcWidthDeg", "arcWidthDegrees");
+                    def.RadiusPx = GetFloatAttr(el, def.RadiusPx, "radiusPx", "sealRadiusPx");
+                    def.OneWayFriendlyFire = GetBoolAttr(el, def.OneWayFriendlyFire, "oneWayFriendlyFire");
+
+                    def.RechargeDelay = GetFloatAttr(el, def.RechargeDelay, "rechargeDelay");
+                    def.CollapseLockout = GetFloatAttr(el, def.CollapseLockout, "collapseLockout");
+                    def.EmpLockoutDuration = GetFloatAttr(el, def.EmpLockoutDuration, "empLockout", "empLockoutDuration");
+                    def.RechargeRate = GetFloatAttr(el, def.RechargeRate, "rechargeRate");
+
+                    def.IdleBatteryDrainPerSec = GetFloatAttr(el, def.IdleBatteryDrainPerSec, "idleBatteryDrainPerSec");
+                    def.RechargeBatteryCostPerHp = GetFloatAttr(el, def.RechargeBatteryCostPerHp, "rechargeBatteryCostPerHp");
+                    def.IdlePowerConsumptionKw = GetFloatAttr(el, def.IdlePowerConsumptionKw, "idlePowerKw", "wiredIdlePowerKw", "idlePowerConsumptionKw");
+                    def.MaxRechargePowerKw = GetFloatAttr(el, def.MaxRechargePowerKw, "maxRechargePowerKw", "wiredRechargePowerKw");
+                    def.ActiveBurstPowerMinKw = GetFloatAttr(el, def.ActiveBurstPowerMinKw, "activeBurstPowerMinKw");
+                    def.ActiveBurstPowerMaxKw = GetFloatAttr(el, def.ActiveBurstPowerMaxKw, "activeBurstPowerMaxKw");
+                    def.PhaseStealthIdlePowerKw = GetFloatAttr(el, def.PhaseStealthIdlePowerKw, "phaseStealthIdlePowerKw");
+                    def.EfficiencyMultiplier = GetFloatAttr(el, def.EfficiencyMultiplier, "efficiencyMultiplier");
+
+                    def.EmpMultiplier = GetFloatAttr(el, def.EmpMultiplier, "empMultiplier");
+                    def.EnergyMultiplier = GetFloatAttr(el, def.EnergyMultiplier, "energyMultiplier");
+                    def.EmpChargeConversionRatio = GetFloatAttr(el, def.EmpChargeConversionRatio, "empChargeConversionRatio");
+                    def.FrontArcDegrees = GetFloatAttr(el, def.FrontArcDegrees, "frontBoostArcDeg", "frontArcDegrees");
+                    def.FrontEfficiencyMultiplier = GetFloatAttr(el, def.FrontEfficiencyMultiplier, "frontDrainMultiplier", "frontEfficiencyMultiplier");
+
+                    def.BufferCrushDepth = GetBoolAttr(el, def.BufferCrushDepth, "bufferCrushDepth");
+                    def.CrushDepthBufferMeters = GetFloatAttr(el, def.CrushDepthBufferMeters, "crushDepthBufferMeters");
+                    def.CrushDrainPerSecAtMaxDepth = GetFloatAttr(el, def.CrushDrainPerSecAtMaxDepth, "crushDrainPerSecAtMaxDepth");
+                    def.EmergencyPressureProtectionMeters = GetFloatAttr(el, def.EmergencyPressureProtectionMeters, "emergencyPressureDepthMeters");
+                    def.FloodReduction = GetFloatAttr(el, def.FloodReduction, "floodReduction");
+                    def.PhaseStealthKineticHpScale = GetFloatAttr(el, def.PhaseStealthKineticHpScale, "phaseStealthKineticHpScale");
+                    def.PhaseStealthNoiseReduction = GetFloatAttr(el, def.PhaseStealthNoiseReduction, "phaseStealthNoiseReduction");
+
+                    float bashPct = GetFloatAttr(el, def.BashChargeCostFraction * 100f, "bashChargeCostPct");
+                    def.BashChargeCostFraction = Math.Clamp(bashPct * 0.01f, 0f, 1f);
+                    def.PhaseDischargeThreshold = GetFloatAttr(el, def.PhaseDischargeThreshold, "phaseChargeMax");
+                    def.PhaseChargePerAbsorbedHp = GetFloatAttr(el, def.PhaseChargePerAbsorbedHp, "phaseChargePerAbsorbedHp");
+                    def.PhaseDischargeRadiusPx = GetFloatAttr(el, def.PhaseDischargeRadiusPx, "phaseDischargeRadiusPx");
+                    def.PhaseDischargeStun = GetFloatAttr(el, def.PhaseDischargeStun, "phaseDischargeStun");
+                    def.PhaseDischargeImpulse = GetFloatAttr(el, def.PhaseDischargeImpulse, "phaseDischargeImpulse");
+                    def.CreatureSlowFactor = GetFloatAttr(el, def.CreatureSlowFactor, "creatureSlowFactor");
+                    def.CreaturePushForce = GetFloatAttr(el, def.CreaturePushForce, "creaturePushForce");
+                    def.AutoActivateOnAim = GetBoolAttr(el, def.AutoActivateOnAim, "autoActivateOnAim");
+                    def.SupportsSilentMode = GetBoolAttr(el, def.SupportsSilentMode, "supportsSilentMode");
+                    def.InterferencePriority = (int)Math.Round(GetFloatAttr(el, def.InterferencePriority, "interferencePriority"));
+
+                    def.SupportsSteering = GetBoolAttr(el, def.SupportsSteering, "supportsSteering");
+                    def.SupportsFixedMode = GetBoolAttr(el, def.SupportsFixedMode, "supportsFixedMode");
+                    def.SupportsOvercharge = GetBoolAttr(el, def.SupportsOvercharge, "supportsOvercharge");
+                    def.SupportsPhaseMode = GetBoolAttr(el, def.SupportsPhaseMode, "supportsPhaseMode");
+                    def.ConditionWearPer100Dmg = GetFloatAttr(el, def.ConditionWearPer100Dmg, "conditionWearPer100Dmg");
+                    def.ConditionWearPerSecActive = GetFloatAttr(el, def.ConditionWearPerSecActive, "conditionWearPerSecActive");
+
+                    string? colorHex = GetAttr(el, "color", "shieldColor");
+                    if (!string.IsNullOrWhiteSpace(colorHex))
+                    {
+                        def.ShieldColorHex = colorHex;
+                        def.ShieldColor = ParseHexColor(colorHex, def.ShieldColor);
+                    }
+                    def.LowColor = ParseHexColor(GetAttr(el, "lowColor"), def.LowColor);
+                    def.CollapseColor = ParseHexColor(GetAttr(el, "collapseColor"), def.CollapseColor);
+                }
+
+                // 3. Parse <Sounds>
+                foreach (XElement soundEl in doc.Root.Descendants())
+                {
+                    if (!soundEl.Name.LocalName.Equals("Sound", StringComparison.OrdinalIgnoreCase)) { continue; }
+                    string? ev = GetAttr(soundEl, "event");
+                    if (string.IsNullOrWhiteSpace(ev)) { continue; }
+                    AddSound(
+                        ev,
+                        GetAttr(soundEl, "vanilla") ?? string.Empty,
+                        GetAttr(soundEl, "dlc") ?? string.Empty,
+                        GetFloatAttr(soundEl, 0.8f, "gain"),
+                        GetFloatAttr(soundEl, 800f, "range"),
+                        GetBoolAttr(soundEl, false, "loop"));
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"Failed parsing ShieldDefinitions.xml (using built-in defaults): {ex.Message}");
+            }
+        }
+
+        private static ShieldCategory ParseCategory(string arch, bool inSubSection, ShieldCategory fallback)
+        {
+            if (Enum.TryParse<ShieldCategory>(arch, true, out var exact))
+            {
+                return exact;
+            }
+            string lower = arch.Trim().ToLowerInvariant();
+            if (inSubSection)
+            {
+                if (lower == "full360") { return ShieldCategory.Submarine360; }
+                if (lower == "directionalarc" || lower == "directional") { return ShieldCategory.SubmarineDirectional; }
+                if (lower == "breachseal") { return ShieldCategory.SubmarineBreachSeal; }
+                if (lower == "phaseemp") { return ShieldCategory.SubmarinePhaseEmp; }
+            }
+            else
+            {
+                if (lower == "directional") { return ShieldCategory.PersonalDirectional; }
+                if (lower == "full360") { return ShieldCategory.Personal360; }
+                if (lower == "dome" || lower == "deployabledome") { return ShieldCategory.DeployableDome; }
+            }
+            return fallback;
+        }
+
+        private static void MergeCsvIntoSet(string? csv, HashSet<string> target)
+        {
+            if (string.IsNullOrWhiteSpace(csv)) { return; }
+            foreach (string part in csv.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string trimmed = part.Trim();
+                if (trimmed.Length > 0) { target.Add(trimmed); }
+            }
+        }
+
+        private static string? GetAttr(XElement? el, params string[] names)
+        {
+            if (el == null) { return null; }
+            foreach (XAttribute attr in el.Attributes())
+            {
+                string ln = attr.Name.LocalName;
+                for (int i = 0; i < names.Length; i++)
+                {
+                    if (ln.Equals(names[i], StringComparison.OrdinalIgnoreCase))
+                    {
+                        return attr.Value;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static float GetFloatAttr(XElement el, float fallback, params string[] names)
+        {
+            string? raw = GetAttr(el, names);
+            if (!string.IsNullOrWhiteSpace(raw) &&
+                float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
+            {
+                return parsed;
+            }
+            return fallback;
+        }
+
+        private static bool GetBoolAttr(XElement el, bool fallback, params string[] names)
+        {
+            string? raw = GetAttr(el, names);
+            if (!string.IsNullOrWhiteSpace(raw) && bool.TryParse(raw, out bool parsed))
+            {
+                return parsed;
+            }
+            return fallback;
+        }
+    }
+}

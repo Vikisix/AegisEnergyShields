@@ -1,0 +1,1683 @@
+#!/usr/bin/env swift
+// Aegis Energy Shields — Hybrid Art Pipeline & Sprite Sheet Packer (macOS CoreGraphics + ImageIO)
+// Usage: swift scripts/sprite_packer.swift [project_root]
+// Automatically ingests any raw PNGs in art_raw/<name>.png (with border flood-fill chroma cutout + despill)
+// and falls back to multi-layered NASA-punk procedural hardware rendering for any missing raw sprite.
+
+import Foundation
+import CoreGraphics
+import ImageIO
+
+// MARK: - RGBA Image Buffer (Top-Left Origin, Straight Alpha)
+
+struct RGBAImage {
+    let width: Int
+    let height: Int
+    var data: [UInt8] // width * height * 4 (R, G, B, A) straight alpha
+
+    init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+        self.data = [UInt8](repeating: 0, count: width * height * 4)
+    }
+
+    @inline(__always)
+    func idx(_ x: Int, _ y: Int) -> Int { (y * width + x) * 4 }
+
+    func toCGImage() -> CGImage? {
+        // Convert straight alpha -> premultiplied RGBA for CGImage
+        var premul = [UInt8](repeating: 0, count: data.count)
+        for i in stride(from: 0, to: data.count, by: 4) {
+            let a = Int(data[i + 3])
+            premul[i + 3] = UInt8(a)
+            if a == 255 {
+                premul[i] = data[i]
+                premul[i + 1] = data[i + 1]
+                premul[i + 2] = data[i + 2]
+            } else if a > 0 {
+                premul[i]     = UInt8((Int(data[i])     * a + 127) / 255)
+                premul[i + 1] = UInt8((Int(data[i + 1]) * a + 127) / 255)
+                premul[i + 2] = UInt8((Int(data[i + 2]) * a + 127) / 255)
+            }
+        }
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let provider = CGDataProvider(data: Data(premul) as CFData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: cs,
+            bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
+    }
+
+    static func fromCGImage(_ cg: CGImage) -> RGBAImage {
+        let w = cg.width
+        let h = cg.height
+        var premul = [UInt8](repeating: 0, count: w * h * 4)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        if let ctx = CGContext(
+            data: &premul,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: cs,
+            bitmapInfo: bitmapInfo
+        ) {
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        var out = RGBAImage(width: w, height: h)
+        for i in stride(from: 0, to: premul.count, by: 4) {
+            let a = Int(premul[i + 3])
+            out.data[i + 3] = UInt8(a)
+            if a == 255 {
+                out.data[i] = premul[i]
+                out.data[i + 1] = premul[i + 1]
+                out.data[i + 2] = premul[i + 2]
+            } else if a > 0 {
+                out.data[i]     = UInt8(min(255, (Int(premul[i])     * 255 + a / 2) / a))
+                out.data[i + 1] = UInt8(min(255, (Int(premul[i + 1]) * 255 + a / 2) / a))
+                out.data[i + 2] = UInt8(min(255, (Int(premul[i + 2]) * 255 + a / 2) / a))
+            }
+        }
+        return out
+    }
+
+    static func load(path: String) -> RGBAImage? {
+        let url = URL(fileURLWithPath: path)
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        return RGBAImage.fromCGImage(cg)
+    }
+
+    @discardableResult
+    func savePNG(to path: String) -> Bool {
+        // Save as standard 8-bit RGBA PNG (color_type=6) via ImageIO
+        guard let cg = toCGImage() else { return false }
+        let url = URL(fileURLWithPath: path)
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else {
+            return false
+        }
+        CGImageDestinationAddImage(dest, cg, nil)
+        return CGImageDestinationFinalize(dest)
+    }
+}
+
+// MARK: - CoreGraphics Drawing Helper (Top-Left Coordinate System)
+
+func renderTopLeft(width: Int, height: Int, _ draw: (CGContext) -> Void) -> RGBAImage {
+    var premul = [UInt8](repeating: 0, count: width * height * 4)
+    let cs = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+    guard let ctx = CGContext(
+        data: &premul,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: width * 4,
+        space: cs,
+        bitmapInfo: bitmapInfo
+    ) else { return RGBAImage(width: width, height: height) }
+    ctx.setAllowsAntialiasing(true)
+    ctx.setShouldAntialias(true)
+    ctx.interpolationQuality = .high
+    // Flip to top-left origin
+    ctx.translateBy(x: 0, y: CGFloat(height))
+    ctx.scaleBy(x: 1, y: -1)
+    draw(ctx)
+    guard let cg = ctx.makeImage() else { return RGBAImage(width: width, height: height) }
+    return RGBAImage.fromCGImage(cg)
+}
+
+func cgColor(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1.0) -> CGColor {
+    CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: [r, g, b, a])!
+}
+
+func hexColor(_ hex: UInt32, _ a: CGFloat = 1.0) -> CGColor {
+    let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+    let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+    let b = CGFloat(hex & 0xFF) / 255.0
+    return cgColor(r, g, b, a)
+}
+
+// MARK: - Palette Constants (Home & Harbor Descendant NASA-Punk)
+
+struct Palette {
+    static let ceramicWhite: UInt32 = 0xE2E8EE
+    static let titanium:     UInt32 = 0x9AA8B6
+    static let slate:        UInt32 = 0x3A4654
+    static let darkSteel:    UInt32 = 0x26303B
+    static let deepRecess:   UInt32 = 0x161C24
+    static let outline:      UInt32 = 0x0B0E13
+    static let brass:        UInt32 = 0xB87D4B
+    static let cyan:         UInt32 = 0x7EF2FF
+    static let cyanCore:     UInt32 = 0xE8FDFF
+    static let cyanDeep:     UInt32 = 0x289AB8
+    static let emerald:      UInt32 = 0x4FE0B0
+    static let emeraldDeep:  UInt32 = 0x1F8A68
+    static let violet:       UInt32 = 0xFFA5FF
+    static let violetDeep:   UInt32 = 0xA349A4
+    static let amber:        UInt32 = 0xFF9E3D
+    static let crimson:      UInt32 = 0xFF3B4E
+}
+
+// MARK: - Chroma Key Cutout, Despill, Trim, Bicubic Fit
+
+enum ChromaHint {
+    case auto
+    case magenta
+    case green
+}
+
+func removeChromaBackground(_ src: RGBAImage, hint: ChromaHint = .auto) -> RGBAImage {
+    let w = src.width
+    let h = src.height
+    var out = src
+
+    // Sample 4 corners (6x6 each) to check existing transparency & background color
+    var sampleR: [Int] = []
+    var sampleG: [Int] = []
+    var sampleB: [Int] = []
+    var sampleA: [Int] = []
+    let patch = min(6, min(w, h) / 4)
+    let corners = [(0, 0), (max(0, w - patch), 0), (0, max(0, h - patch)), (max(0, w - patch), max(0, h - patch))]
+    for (cx, cy) in corners {
+        for dy in 0..<max(1, patch) {
+            for dx in 0..<max(1, patch) {
+                let i = src.idx(min(w - 1, cx + dx), min(h - 1, cy + dy))
+                sampleR.append(Int(src.data[i]))
+                sampleG.append(Int(src.data[i + 1]))
+                sampleB.append(Int(src.data[i + 2]))
+                sampleA.append(Int(src.data[i + 3]))
+            }
+        }
+    }
+    sampleR.sort(); sampleG.sort(); sampleB.sort(); sampleA.sort()
+    let mid = sampleR.count / 2
+    let bgR = Double(sampleR[mid])
+    let bgG = Double(sampleG[mid])
+    let bgB = Double(sampleB[mid])
+    let bgA = sampleA[mid]
+
+    // Already transparent PNG
+    if bgA < 25 {
+        return out
+    }
+
+    // Classify background chroma mode
+    let isMagentaBG: Bool
+    let isGreenBG: Bool
+    switch hint {
+    case .magenta:
+        isMagentaBG = (bgR > 140 && bgB > 140 && bgG < min(bgR, bgB) - 40)
+        isGreenBG = false
+    case .green:
+        isGreenBG = (bgG > 140 && bgR < bgG - 40 && bgB < bgG - 40)
+        isMagentaBG = false
+    case .auto:
+        isMagentaBG = (bgR > 140 && bgB > 140 && bgG < min(bgR, bgB) - 45)
+        isGreenBG = (bgG > 140 && bgR < bgG - 45 && bgB < bgG - 45)
+    }
+
+    @inline(__always)
+    func bgDistance(_ r: Double, _ g: Double, _ b: Double) -> Double {
+        let dr = r - bgR, dg = g - bgG, db = b - bgB
+        return sqrt(dr * dr + dg * dg + db * db)
+    }
+
+    @inline(__always)
+    func isChromaPixel(_ r: Double, _ g: Double, _ b: Double, tight: Bool) -> Bool {
+        if isMagentaBG {
+            let magStrength = min(r, b) - g
+            let balance = abs(r - b)
+            if tight {
+                return (bgDistance(r, g, b) < 95.0 && magStrength > 55.0 && balance < 65.0)
+            }
+            return bgDistance(r, g, b) < 135.0 || (magStrength > 50.0 && balance < 85.0 && g < 165.0)
+        } else if isGreenBG {
+            let grnStrength = g - max(r, b)
+            if tight {
+                return (bgDistance(r, g, b) < 95.0 && grnStrength > 55.0)
+            }
+            return bgDistance(r, g, b) < 135.0 || (grnStrength > 50.0 && max(r, b) < 165.0)
+        } else {
+            // Solid neutral/white/dark fallback background
+            return bgDistance(r, g, b) < (tight ? 28.0 : 52.0)
+        }
+    }
+
+    // BFS border flood-fill
+    var visited = [Bool](repeating: false, count: w * h)
+    var isBG = [Bool](repeating: false, count: w * h)
+    var queue = [Int]()
+    queue.reserveCapacity(w * h / 2)
+
+    func tryEnqueue(_ x: Int, _ y: Int) {
+        let p = y * w + x
+        if visited[p] { return }
+        visited[p] = true
+        let i = p * 4
+        if out.data[i + 3] < 20 || isChromaPixel(Double(out.data[i]), Double(out.data[i + 1]), Double(out.data[i + 2]), tight: false) {
+            isBG[p] = true
+            queue.append(p)
+        }
+    }
+
+    for x in 0..<w { tryEnqueue(x, 0); tryEnqueue(x, h - 1) }
+    for y in 0..<h { tryEnqueue(0, y); tryEnqueue(w - 1, y) }
+
+    var head = 0
+    while head < queue.count {
+        let p = queue[head]; head += 1
+        let x = p % w
+        let y = p / w
+        if x > 0 { tryEnqueue(x - 1, y) }
+        if x + 1 < w { tryEnqueue(x + 1, y) }
+        if y > 0 { tryEnqueue(x, y - 1) }
+        if y + 1 < h { tryEnqueue(x, y + 1) }
+    }
+
+    // Also clear enclosed pure chroma holes (e.g., inside tripod/handles) when strong chroma-key is present
+    if isMagentaBG || isGreenBG {
+        for p in 0..<(w * h) where !isBG[p] {
+            let i = p * 4
+            if isChromaPixel(Double(out.data[i]), Double(out.data[i + 1]), Double(out.data[i + 2]), tight: true) {
+                isBG[p] = true
+            }
+        }
+    }
+
+    // Zero out confirmed background pixels
+    for p in 0..<(w * h) where isBG[p] {
+        let i = p * 4
+        out.data[i] = 0; out.data[i + 1] = 0; out.data[i + 2] = 0; out.data[i + 3] = 0
+    }
+
+    // Edge feathering + chroma despill (3 passes on boundary ring to clean JPEG macroblock fringes)
+    for pass in 0..<3 {
+        let prevAlpha = (0..<(w * h)).map { out.data[$0 * 4 + 3] }
+        for y in 0..<h {
+            for x in 0..<w {
+                let p = y * w + x
+                let a = prevAlpha[p]
+                if a == 0 { continue }
+                // Count transparent 8-neighbors
+                var nearEmpty = 0
+                for dy in -1...1 {
+                    let ny = y + dy
+                    if ny < 0 || ny >= h { nearEmpty += 1; continue }
+                    for dx in -1...1 where !(dx == 0 && dy == 0) {
+                        let nx = x + dx
+                        if nx < 0 || nx >= w || prevAlpha[ny * w + nx] < 24 {
+                            nearEmpty += 1
+                        }
+                    }
+                }
+                if nearEmpty == 0 { continue }
+                let i = p * 4
+                var r = Double(out.data[i])
+                var g = Double(out.data[i + 1])
+                var b = Double(out.data[i + 2])
+                var af = Double(a) / 255.0
+
+                if isMagentaBG {
+                    let spill = min(r, b) - g
+                    if spill > 4.0 {
+                        let factor = pass == 0 ? 1.0 : (pass == 1 ? 0.85 : 0.65)
+                        r = max(0, r - spill * factor)
+                        b = max(0, b - spill * factor)
+                        g = min(255, g + spill * 0.12)
+                        if pass == 0 && (spill > 24.0 || nearEmpty >= 5) {
+                            let dist = bgDistance(Double(out.data[i]), Double(out.data[i + 1]), Double(out.data[i + 2]))
+                            af *= min(1.0, max(0.0, (dist - 85.0) / 115.0))
+                        } else if spill > 36.0 {
+                            af *= 0.45
+                        }
+                    }
+                } else if isGreenBG {
+                    let spill = g - max(r, b)
+                    if spill > 4.0 {
+                        let factor = pass == 0 ? 1.0 : (pass == 1 ? 0.85 : 0.65)
+                        g = max(0, g - spill * factor)
+                        if pass == 0 && (spill > 24.0 || nearEmpty >= 5) {
+                            let dist = bgDistance(Double(out.data[i]), Double(out.data[i + 1]), Double(out.data[i + 2]))
+                            af *= min(1.0, max(0.0, (dist - 85.0) / 115.0))
+                        } else if spill > 36.0 {
+                            af *= 0.45
+                        }
+                    }
+                } else if pass == 0 {
+                    let dist = bgDistance(r, g, b)
+                    if dist < 72.0 {
+                        af *= max(0.0, (dist - 32.0) / 40.0)
+                    }
+                }
+
+                // Kill isolated 1px dust specks (7 or 8 empty neighbors)
+                if nearEmpty >= 7 && af < 0.75 { af = 0.0 }
+
+                out.data[i]     = UInt8(max(0, min(255, Int(r.rounded()))))
+                out.data[i + 1] = UInt8(max(0, min(255, Int(g.rounded()))))
+                out.data[i + 2] = UInt8(max(0, min(255, Int(b.rounded()))))
+                out.data[i + 3] = UInt8(max(0, min(255, Int((af * 255.0).rounded()))))
+            }
+        }
+    }
+
+    // Remove tiny disconnected islands (< 32 px) caused by JPEG artifacts
+    var compVisited = [Bool](repeating: false, count: w * h)
+    var stack = [Int]()
+    for start in 0..<(w * h) {
+        if compVisited[start] || out.data[start * 4 + 3] < 20 { continue }
+        var members = [Int]()
+        stack.removeAll(keepingCapacity: true)
+        stack.append(start)
+        compVisited[start] = true
+        while let p = stack.popLast() {
+            members.append(p)
+            let x = p % w, y = p / w
+            if x > 0 { let n = p - 1; if !compVisited[n] && out.data[n * 4 + 3] >= 20 { compVisited[n] = true; stack.append(n) } }
+            if x + 1 < w { let n = p + 1; if !compVisited[n] && out.data[n * 4 + 3] >= 20 { compVisited[n] = true; stack.append(n) } }
+            if y > 0 { let n = p - w; if !compVisited[n] && out.data[n * 4 + 3] >= 20 { compVisited[n] = true; stack.append(n) } }
+            if y + 1 < h { let n = p + w; if !compVisited[n] && out.data[n * 4 + 3] >= 20 { compVisited[n] = true; stack.append(n) } }
+        }
+        if members.count < 32 {
+            for p in members {
+                let i = p * 4
+                out.data[i] = 0; out.data[i + 1] = 0; out.data[i + 2] = 0; out.data[i + 3] = 0
+            }
+        }
+    }
+
+    return out
+}
+
+func trimAndFit(_ src: RGBAImage, targetW: Int, targetH: Int, pad: Int = 2, alignBottom: Bool = false) -> RGBAImage {
+    let w = src.width, h = src.height
+    var minX = w, minY = h, maxX = -1, maxY = -1
+    for y in 0..<h {
+        for x in 0..<w {
+            if src.data[src.idx(x, y) + 3] > 20 {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
+        }
+    }
+    if maxX < minX || maxY < minY {
+        return RGBAImage(width: targetW, height: targetH)
+    }
+    let cropW = maxX - minX + 1
+    let cropH = maxY - minY + 1
+    var cropped = RGBAImage(width: cropW, height: cropH)
+    for y in 0..<cropH {
+        let srcOff = ((minY + y) * w + minX) * 4
+        let dstOff = (y * cropW) * 4
+        cropped.data[dstOff..<(dstOff + cropW * 4)] = src.data[srcOff..<(srcOff + cropW * 4)]
+    }
+    guard let cg = cropped.toCGImage() else { return RGBAImage(width: targetW, height: targetH) }
+
+    let availW = CGFloat(max(1, targetW - pad * 2))
+    let availH = CGFloat(max(1, targetH - pad * 2))
+    let scale = min(availW / CGFloat(cropW), availH / CGFloat(cropH))
+    let drawW = CGFloat(cropW) * scale
+    let drawH = CGFloat(cropH) * scale
+    let drawX = (CGFloat(targetW) - drawW) * 0.5
+    let drawY = alignBottom ? (CGFloat(targetH) - CGFloat(pad) - drawH) : (CGFloat(targetH) - drawH) * 0.5
+
+    var premul = [UInt8](repeating: 0, count: targetW * targetH * 4)
+    let cs = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+    guard let ctx = CGContext(data: &premul, width: targetW, height: targetH, bitsPerComponent: 8, bytesPerRow: targetW * 4, space: cs, bitmapInfo: bitmapInfo) else {
+        return RGBAImage(width: targetW, height: targetH)
+    }
+    ctx.interpolationQuality = .high
+    // CGContext default bottom-left: convert top-left drawY to bottom-left
+    let cgY = CGFloat(targetH) - drawY - drawH
+    ctx.draw(cg, in: CGRect(x: drawX, y: cgY, width: drawW, height: drawH))
+    guard let outCG = ctx.makeImage() else { return RGBAImage(width: targetW, height: targetH) }
+    return RGBAImage.fromCGImage(outCG)
+}
+
+func cropFraction(_ src: RGBAImage, yStart: Double, yEnd: Double) -> RGBAImage {
+    let w = src.width, h = src.height
+    var minY = h, maxY = -1, minX = w, maxX = -1
+    for y in 0..<h {
+        for x in 0..<w {
+            if src.data[src.idx(x, y) + 3] > 20 {
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+            }
+        }
+    }
+    if maxY < minY { return src }
+    let spanY = Double(maxY - minY + 1)
+    let y0 = max(0, minY + Int(spanY * yStart))
+    let y1 = min(h - 1, minY + Int(spanY * yEnd))
+    let ch = max(1, y1 - y0 + 1)
+    let cw = max(1, maxX - minX + 1)
+    var out = RGBAImage(width: cw, height: ch)
+    for y in 0..<ch {
+        let s = ((y0 + y) * w + minX) * 4
+        let d = (y * cw) * 4
+        out.data[d..<(d + cw * 4)] = src.data[s..<(s + cw * 4)]
+    }
+    return out
+}
+
+func blit(_ src: RGBAImage, into dst: inout RGBAImage, x dx: Int, y dy: Int) {
+    for y in 0..<src.height {
+        let ty = dy + y
+        if ty < 0 || ty >= dst.height { continue }
+        for x in 0..<src.width {
+            let tx = dx + x
+            if tx < 0 || tx >= dst.width { continue }
+            let si = src.idx(x, y)
+            let di = dst.idx(tx, ty)
+            let sa = Int(src.data[si + 3])
+            if sa == 0 { continue }
+            if sa == 255 || dst.data[di + 3] == 0 {
+                dst.data[di]     = src.data[si]
+                dst.data[di + 1] = src.data[si + 1]
+                dst.data[di + 2] = src.data[si + 2]
+                dst.data[di + 3] = src.data[si + 3]
+            } else {
+                let da = Int(dst.data[di + 3])
+                let outA = sa + da * (255 - sa) / 255
+                if outA > 0 {
+                    for c in 0..<3 {
+                        let num = Int(src.data[si + c]) * sa + Int(dst.data[di + c]) * da * (255 - sa) / 255
+                        dst.data[di + c] = UInt8(min(255, num / outA))
+                    }
+                    dst.data[di + 3] = UInt8(min(255, outA))
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Pixel-Aligned State Derivation (Damaged 80%, Broken 0%, Emissive Glow, Icon Outline)
+
+func hash2D(_ x: Int, _ y: Int, _ seed: UInt32) -> Double {
+    let ux = UInt32(truncatingIfNeeded: x)
+    let uy = UInt32(truncatingIfNeeded: y)
+    var n = (ux &* 374761393 &+ uy &* 668265263) ^ seed
+    n = (n ^ (n >> 13)) &* 1274126177
+    n = n ^ (n >> 16)
+    return Double(n & 0xFFFF) / 65535.0
+}
+
+func smoothNoise(_ x: Double, _ y: Double, _ seed: UInt32) -> Double {
+    let xi = Int(floor(x)), yi = Int(floor(y))
+    let xf = x - Double(xi), yf = y - Double(yi)
+    let u = xf * xf * (3 - 2 * xf)
+    let v = yf * yf * (3 - 2 * yf)
+    let a = hash2D(xi, yi, seed)
+    let b = hash2D(xi + 1, yi, seed)
+    let c = hash2D(xi, yi + 1, seed)
+    let d = hash2D(xi + 1, yi + 1, seed)
+    return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v
+}
+
+func fbm(_ x: Double, _ y: Double, _ seed: UInt32) -> Double {
+    0.55 * smoothNoise(x, y, seed) +
+    0.30 * smoothNoise(x * 2.1, y * 2.1, seed &+ 17) +
+    0.15 * smoothNoise(x * 4.3, y * 4.3, seed &+ 53)
+}
+
+func makeDamagedVariant(_ src: RGBAImage, severe: Bool, seed: UInt32 = 42) -> RGBAImage {
+    let w = src.width, h = src.height
+    var out = src
+    // Deterministic scorch, grime, desaturation of glowing parts, and dark blast patches
+    for y in 0..<h {
+        for x in 0..<w {
+            let i = out.idx(x, y)
+            let a = out.data[i + 3]
+            if a < 10 { continue }
+            var r = Double(out.data[i])
+            var g = Double(out.data[i + 1])
+            var b = Double(out.data[i + 2])
+            let maxC = max(r, max(g, b))
+            let minC = min(r, min(g, b))
+            let sat = maxC > 1 ? (maxC - minC) / maxC : 0
+
+            // Dim glowing energy channels heavily when damaged/broken
+            if sat > 0.35 && maxC > 130 {
+                let lum = 0.3 * r + 0.59 * g + 0.11 * b
+                let dim = severe ? 0.22 : 0.48
+                r = (r * 0.25 + lum * 0.75) * dim
+                g = (g * 0.25 + lum * 0.75) * dim
+                b = (b * 0.25 + lum * 0.75) * dim
+            }
+
+            let nx = Double(x) / max(8.0, Double(w) * 0.14)
+            let ny = Double(y) / max(8.0, Double(h) * 0.14)
+            let n = fbm(nx, ny, seed)
+            let sootThresh = severe ? 0.42 : 0.54
+            if n > sootThresh {
+                let t = min(1.0, (n - sootThresh) / (severe ? 0.30 : 0.38))
+                // Scorch charcoal + subtle warm rust edge
+                let rust = (1.0 - t) * t * 4.0
+                r = r * (1.0 - t * (severe ? 0.90 : 0.65)) + rust * (severe ? 28.0 : 42.0)
+                g = g * (1.0 - t * (severe ? 0.92 : 0.70)) + rust * (severe ? 14.0 : 22.0)
+                b = b * (1.0 - t * (severe ? 0.94 : 0.74))
+            }
+
+            // Overall darkening
+            let baseDim = severe ? 0.68 : 0.84
+            out.data[i]     = UInt8(max(0, min(255, Int((r * baseDim).rounded()))))
+            out.data[i + 1] = UInt8(max(0, min(255, Int((g * baseDim).rounded()))))
+            out.data[i + 2] = UInt8(max(0, min(255, Int((b * baseDim).rounded()))))
+        }
+    }
+
+    // Draw organic branching fracture cracks clipped strictly to existing alpha
+    let crackOverlay = renderTopLeft(width: w, height: h) { ctx in
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        let numCracks = severe ? 6 : 3
+        for k in 0..<numCracks {
+            let sx = CGFloat(w) * CGFloat(0.24 + 0.52 * hash2D(k, 1, seed))
+            let sy = CGFloat(h) * CGFloat(0.20 + 0.60 * hash2D(k, 2, seed))
+            var ang = CGFloat(hash2D(k, 9, seed) * Double.pi * 2.0)
+            var cx = sx, cy = sy
+            let segs = severe ? 5 : 3
+            for s in 0..<segs {
+                let jitter = CGFloat((hash2D(k * 17 + s, 7, seed) - 0.5) * 0.95)
+                ang += jitter
+                let len = CGFloat(min(w, h)) * CGFloat(severe ? 0.085 : 0.065) * CGFloat(1.0 - Double(s) * 0.12)
+                let nx = cx + cos(ang) * len
+                let ny = cy + sin(ang) * len
+                let lw = CGFloat(severe ? 2.1 : 1.3) * CGFloat(1.0 - Double(s) * 0.16)
+                ctx.setStrokeColor(cgColor(0.02, 0.03, 0.04, severe ? 0.92 : 0.72))
+                ctx.setLineWidth(max(0.7, lw))
+                ctx.beginPath()
+                ctx.move(to: CGPoint(x: cx, y: cy))
+                ctx.addLine(to: CGPoint(x: nx, y: ny))
+                ctx.strokePath()
+                cx = nx; cy = ny
+            }
+        }
+    }
+    for p in 0..<(w * h) {
+        let i = p * 4
+        let sa = Int(out.data[i + 3])
+        let ca = Int(crackOverlay.data[i + 3])
+        if sa > 30 && ca > 20 {
+            let f = Double(ca) / 255.0
+            out.data[i]     = UInt8(Double(out.data[i])     * (1 - f))
+            out.data[i + 1] = UInt8(Double(out.data[i + 1]) * (1 - f))
+            out.data[i + 2] = UInt8(Double(out.data[i + 2]) * (1 - f))
+        }
+    }
+    return out
+}
+
+func makeEmissiveGlow(_ src: RGBAImage, accentHex: UInt32) -> RGBAImage {
+    let w = src.width, h = src.height
+    let ar = Double((accentHex >> 16) & 0xFF)
+    let ag = Double((accentHex >> 8) & 0xFF)
+    let ab = Double(accentHex & 0xFF)
+
+    // Extract glowing saturated pixels (cyan/emerald/violet/amber lights)
+    var mask = RGBAImage(width: w, height: h)
+    var foundAny = false
+    for p in 0..<(w * h) {
+        let i = p * 4
+        let a = Int(src.data[i + 3])
+        if a < 30 { continue }
+        let r = Double(src.data[i]), g = Double(src.data[i + 1]), b = Double(src.data[i + 2])
+        let maxC = max(r, max(g, b))
+        let minC = min(r, min(g, b))
+        let sat = maxC > 1 ? (maxC - minC) / maxC : 0
+        let distAccent = sqrt((r - ar) * (r - ar) + (g - ag) * (g - ag) + (b - ab) * (b - ab))
+        // Strict saturation gate so matte ceramic-white armor plates NEVER bleed into emissive masks
+        let isCyanOrGreenGlow = (sat > 0.34 && maxC > 130 && (g > r + 24 || b > r + 24))
+        let isVioletGlow = (sat > 0.28 && maxC > 140 && r > g + 22 && b > g + 22)
+        let isAccentMatch = (sat > 0.24 && distAccent < 95 && maxC > 138)
+        if isCyanOrGreenGlow || isVioletGlow || isAccentMatch {
+            foundAny = true
+            let strength = min(1.0, max(0.45, (sat - 0.18) * 1.65))
+            mask.data[i]     = UInt8(min(255, Int((r * 0.50 + ar * 0.50 + 30).rounded())))
+            mask.data[i + 1] = UInt8(min(255, Int((g * 0.50 + ag * 0.50 + 30).rounded())))
+            mask.data[i + 2] = UInt8(min(255, Int((b * 0.50 + ab * 0.50 + 30).rounded())))
+            mask.data[i + 3] = UInt8(min(255, Int((strength * Double(a)).rounded())))
+        }
+    }
+
+    // Fallback subtle central energy halo if source sprite had very muted saturation
+    if !foundAny {
+        return renderTopLeft(width: w, height: h) { ctx in
+            let cx = CGFloat(w) * 0.5, cy = CGFloat(h) * 0.5
+            let rad = CGFloat(min(w, h)) * 0.32
+            let grad = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [hexColor(accentHex, 0.85), hexColor(accentHex, 0.0)] as CFArray,
+                locations: [0.0, 1.0]
+            )!
+            ctx.drawRadialGradient(grad, startCenter: CGPoint(x: cx, y: cy), startRadius: 1, endCenter: CGPoint(x: cx, y: cy), endRadius: rad, options: [])
+        }
+    }
+
+    // Add soft 3px bloom around extracted emissive core
+    var bloom = mask
+    let radius = 3
+    for y in 0..<h {
+        for x in 0..<w {
+            let di = bloom.idx(x, y)
+            if mask.data[di + 3] > 200 { continue }
+            var sumA = 0.0, sumR = 0.0, sumG = 0.0, sumB = 0.0, wSum = 0.0
+            for dy in -radius...radius {
+                let ny = y + dy
+                if ny < 0 || ny >= h { continue }
+                for dx in -radius...radius {
+                    let nx = x + dx
+                    if nx < 0 || nx >= w { continue }
+                    let wt = 1.0 / (1.0 + Double(dx * dx + dy * dy))
+                    let si = mask.idx(nx, ny)
+                    let sa = Double(mask.data[si + 3])
+                    sumA += sa * wt
+                    sumR += Double(mask.data[si]) * sa * wt
+                    sumG += Double(mask.data[si + 1]) * sa * wt
+                    sumB += Double(mask.data[si + 2]) * sa * wt
+                    wSum += wt
+                }
+            }
+            if sumA > 1.0 {
+                let ba = min(195.0, (sumA / wSum) * 1.45)
+                if ba > Double(bloom.data[di + 3]) {
+                    bloom.data[di]     = UInt8(min(255, Int((sumR / sumA).rounded())))
+                    bloom.data[di + 1] = UInt8(min(255, Int((sumG / sumA).rounded())))
+                    bloom.data[di + 2] = UInt8(min(255, Int((sumB / sumA).rounded())))
+                    bloom.data[di + 3] = UInt8(min(255, Int(ba.rounded())))
+                }
+            }
+        }
+    }
+    return bloom
+}
+
+func makeInventoryIcon(_ src: RGBAImage, accentHex: UInt32, blueprintCard: Bool = false) -> RGBAImage {
+    if blueprintCard {
+        // Stylized Descendant blueprint card (64x64) with cyan schematic grid + mini hardware silhouette
+        let mini = trimAndFit(src, targetW: 44, targetH: 44, pad: 2)
+        return renderTopLeft(width: 64, height: 64) { ctx in
+            // Dark blueprint plate
+            let cardRect = CGRect(x: 4, y: 8, width: 56, height: 48)
+            let path = CGPath(roundedRect: cardRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
+            ctx.addPath(path)
+            ctx.setFillColor(hexColor(0x0E2333, 0.96))
+            ctx.fillPath()
+            // Subtle blueprint grid
+            ctx.saveGState()
+            ctx.addPath(path); ctx.clip()
+            ctx.setStrokeColor(hexColor(Palette.cyan, 0.22))
+            ctx.setLineWidth(0.75)
+            for gx in stride(from: 8.0, through: 56.0, by: 8.0) {
+                ctx.move(to: CGPoint(x: gx, y: 8)); ctx.addLine(to: CGPoint(x: gx, y: 56))
+            }
+            for gy in stride(from: 12.0, through: 52.0, by: 8.0) {
+                ctx.move(to: CGPoint(x: 4, y: gy)); ctx.addLine(to: CGPoint(x: 60, y: gy))
+            }
+            ctx.strokePath()
+            // Draw cyan-tinted silhouette of the device
+            var tinted = mini
+            for p in 0..<(mini.width * mini.height) {
+                let i = p * 4
+                if tinted.data[i + 3] > 20 {
+                    let lum = (0.3 * Double(tinted.data[i]) + 0.59 * Double(tinted.data[i + 1]) + 0.11 * Double(tinted.data[i + 2])) / 255.0
+                    let boost = min(1.0, 0.45 + lum * 0.75)
+                    tinted.data[i]     = UInt8(min(255, Int(126.0 * boost)))
+                    tinted.data[i + 1] = UInt8(min(255, Int(242.0 * boost)))
+                    tinted.data[i + 2] = UInt8(min(255, Int(255.0 * boost)))
+                }
+            }
+            if let cg = tinted.toCGImage() {
+                ctx.saveGState()
+                ctx.translateBy(x: 10, y: 54)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 44, height: 44))
+                ctx.restoreGState()
+            }
+            ctx.restoreGState()
+            // Glowing border & corner ticks
+            ctx.addPath(path)
+            ctx.setStrokeColor(hexColor(accentHex, 0.92))
+            ctx.setLineWidth(1.8)
+            ctx.strokePath()
+            // Corner tech badge dot
+            ctx.setFillColor(hexColor(Palette.cyanCore, 1.0))
+            ctx.fillEllipse(in: CGRect(x: 51, y: 11, width: 5, height: 5))
+        }
+    }
+
+    let fitted = trimAndFit(src, targetW: 64, targetH: 64, pad: 4)
+    // Add crisp 1px dark outline so 64x64 icons pop cleanly on dark inventory slots
+    var out = RGBAImage(width: 64, height: 64)
+    for y in 0..<64 {
+        for x in 0..<64 {
+            let i = out.idx(x, y)
+            if fitted.data[i + 3] > 25 { continue }
+            var maxNA: UInt8 = 0
+            for dy in -1...1 {
+                for dx in -1...1 where !(dx == 0 && dy == 0) {
+                    let nx = x + dx, ny = y + dy
+                    if nx >= 0 && nx < 64 && ny >= 0 && ny < 64 {
+                        maxNA = max(maxNA, fitted.data[fitted.idx(nx, ny) + 3])
+                    }
+                }
+            }
+            if maxNA > 90 {
+                out.data[i] = 10; out.data[i + 1] = 14; out.data[i + 2] = 20
+                out.data[i + 3] = UInt8(min(220, Int(maxNA) * 3 / 4))
+            }
+        }
+    }
+    blit(fitted, into: &out, x: 0, y: 0)
+    return out
+}
+
+// MARK: - Holographic Schematic Card Renderer (Matches DLC DescendantsWeaponUI.png: 256x389)
+
+func makeSchematicCard(from src: RGBAImage, label: String) -> RGBAImage {
+    let w = 256, h = 389
+    let fitted = trimAndFit(src, targetW: 210, targetH: 320, pad: 8)
+    var out = RGBAImage(width: w, height: h)
+    let ox = (w - 210) / 2
+    let oy = (h - 320) / 2
+
+    // Convert silhouette to high-contrast silver-white holographic shading + horizontal scanlines
+    for y in 0..<320 {
+        let scanline = ((y % 4) == 0) ? 0.72 : ((y % 4) == 2 ? 0.88 : 1.0)
+        for x in 0..<210 {
+            let si = fitted.idx(x, y)
+            let sa = Int(fitted.data[si + 3])
+            if sa < 12 { continue }
+            // Edge detection for glowing schematic contours
+            var isEdge = false
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let nx = x + dx, ny = y + dy
+                if nx < 0 || nx >= 210 || ny < 0 || ny >= 320 || fitted.data[fitted.idx(nx, ny) + 3] < 40 {
+                    isEdge = true; break
+                }
+            }
+            let r = Double(fitted.data[si]), g = Double(fitted.data[si + 1]), b = Double(fitted.data[si + 2])
+            var lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+            lum = isEdge ? 0.96 : (0.18 + lum * 0.65)
+            let v = UInt8(min(255, Int((lum * scanline * 255.0).rounded())))
+            let di = out.idx(ox + x, oy + y)
+            out.data[di]     = v
+            out.data[di + 1] = v
+            out.data[di + 2] = v
+            out.data[di + 3] = UInt8(min(255, Int((Double(sa) * (isEdge ? 1.0 : 0.86)).rounded())))
+        }
+    }
+
+    // Subtle schematic technical corner brackets + reticle arc
+    let overlay = renderTopLeft(width: w, height: h) { ctx in
+        ctx.setStrokeColor(cgColor(1, 1, 1, 0.35))
+        ctx.setLineWidth(1.5)
+        // Corner ticks
+        let pts: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+            (18, 22, 16, 16), (238, 22, -16, 16), (18, 367, 16, -16), (238, 367, -16, -16)
+        ]
+        for (px, py, dx, dy) in pts {
+            ctx.move(to: CGPoint(x: px + dx, y: py)); ctx.addLine(to: CGPoint(x: px, y: py)); ctx.addLine(to: CGPoint(x: px, y: py + dy))
+        }
+        ctx.strokePath()
+        // Faint dashed energy-arc indicator around top
+        ctx.setLineDash(phase: 0, lengths: [6, 5])
+        ctx.setStrokeColor(cgColor(1, 1, 1, 0.45))
+        ctx.setLineWidth(2.0)
+        ctx.addArc(center: CGPoint(x: 128, y: 175), radius: 108, startAngle: CGFloat.pi * 1.15, endAngle: CGFloat.pi * 1.85, clockwise: false)
+        ctx.strokePath()
+    }
+    blit(overlay, into: &out, x: 0, y: 0)
+    return out
+}
+
+// MARK: - Track B Procedural Vector Atlases (hex_grid.png, AegisUIAtlas.png)
+
+func generateHexGrid() -> RGBAImage {
+    // 256x256 mathematically seamless tileable honeycomb lattice (white on transparent)
+    // Choose periodic grid: cols = 8 (dx = 32), rows = 8 (dy = 32)
+    // A stretched regular-ish hex fits seamlessly in W=256, H=256 when:
+    // Horizontal column spacing = 32 (8 cols -> 256), vertical row spacing = 32 (8 rows -> 256), odd cols shifted +16y!
+    let w = 256, h = 256
+    let dx: CGFloat = 32.0
+    let dy: CGFloat = 32.0
+    let rx: CGFloat = 21.3333 // flat-top hex half-width (dx = 1.5 * rx -> rx = 32/1.5 = 21.3333)
+    let ry: CGFloat = 16.0    // hex half-height (dy = 2 * ry -> ry = 16)
+
+    func hexPath(cx: CGFloat, cy: CGFloat) -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: cx + rx, y: cy))
+        p.addLine(to: CGPoint(x: cx + rx * 0.5, y: cy + ry))
+        p.addLine(to: CGPoint(x: cx - rx * 0.5, y: cy + ry))
+        p.addLine(to: CGPoint(x: cx - rx, y: cy))
+        p.addLine(to: CGPoint(x: cx - rx * 0.5, y: cy - ry))
+        p.addLine(to: CGPoint(x: cx + rx * 0.5, y: cy - ry))
+        p.closeSubpath()
+        return p
+    }
+
+    return renderTopLeft(width: w, height: h) { ctx in
+        // Layer 1: Faint inner hex cell fill gradient for holographic depth
+        for col in -1...9 {
+            for row in -1...9 {
+                let cx = CGFloat(col) * dx
+                let cy = CGFloat(row) * dy + ((col & 1) != 0 ? dy * 0.5 : 0)
+                let p = hexPath(cx: cx, cy: cy)
+                ctx.saveGState()
+                ctx.addPath(p)
+                ctx.clip()
+                let cellAlpha: CGFloat = ((col + row * 3) & 3) == 0 ? 0.11 : 0.06
+                let grad = CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                    colors: [cgColor(1, 1, 1, 0.02), cgColor(1, 1, 1, cellAlpha)] as CFArray,
+                    locations: [0.0, 1.0]
+                )!
+                ctx.drawRadialGradient(grad, startCenter: CGPoint(x: cx, y: cy), startRadius: 0, endCenter: CGPoint(x: cx, y: cy), endRadius: rx, options: [])
+                ctx.restoreGState()
+            }
+        }
+        // Layer 2: Soft outer bloom along hex edges
+        ctx.setLineJoin(.miter)
+        ctx.setStrokeColor(cgColor(1, 1, 1, 0.24))
+        ctx.setLineWidth(5.0)
+        for col in -1...9 {
+            for row in -1...9 {
+                let cx = CGFloat(col) * dx
+                let cy = CGFloat(row) * dy + ((col & 1) != 0 ? dy * 0.5 : 0)
+                ctx.addPath(hexPath(cx: cx, cy: cy))
+            }
+        }
+        ctx.strokePath()
+
+        // Layer 3: Crisp luminous hex wire lattice
+        ctx.setStrokeColor(cgColor(1, 1, 1, 0.92))
+        ctx.setLineWidth(1.75)
+        for col in -1...9 {
+            for row in -1...9 {
+                let cx = CGFloat(col) * dx
+                let cy = CGFloat(row) * dy + ((col & 1) != 0 ? dy * 0.5 : 0)
+                ctx.addPath(hexPath(cx: cx, cy: cy))
+            }
+        }
+        ctx.strokePath()
+
+        // Layer 4: Subtle bright nodes at vertices
+        ctx.setFillColor(cgColor(1, 1, 1, 0.95))
+        for col in -1...9 {
+            for row in -1...9 {
+                let cx = CGFloat(col) * dx
+                let cy = CGFloat(row) * dy + ((col & 1) != 0 ? dy * 0.5 : 0)
+                for (vx, vy) in [(cx + rx, cy), (cx + rx * 0.5, cy + ry), (cx - rx * 0.5, cy + ry)] {
+                    ctx.fillEllipse(in: CGRect(x: vx - 1.5, y: vy - 1.5, width: 3.0, height: 3.0))
+                }
+            }
+        }
+    }
+}
+
+func generateUIAtlas() -> RGBAImage {
+    // 512x512 crisp monochrome HUD/UI/FX atlas
+    return renderTopLeft(width: 512, height: 512) { ctx in
+        func drawShieldCrest(cx: CGFloat, cy: CGFloat, s: CGFloat, fill: CGColor, stroke: CGColor, lw: CGFloat) {
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: cx, y: cy - 42 * s))
+            p.addLine(to: CGPoint(x: cx + 34 * s, y: cy - 28 * s))
+            p.addLine(to: CGPoint(x: cx + 30 * s, y: cy + 12 * s))
+            p.addQuadCurve(to: CGPoint(x: cx, y: cy + 44 * s), control: CGPoint(x: cx + 22 * s, y: cy + 32 * s))
+            p.addQuadCurve(to: CGPoint(x: cx - 30 * s, y: cy + 12 * s), control: CGPoint(x: cx - 22 * s, y: cy + 32 * s))
+            p.addLine(to: CGPoint(x: cx - 34 * s, y: cy - 28 * s))
+            p.closeSubpath()
+            ctx.addPath(p); ctx.setFillColor(fill); ctx.fillPath()
+            ctx.addPath(p); ctx.setStrokeColor(stroke); ctx.setLineWidth(lw); ctx.strokePath()
+        }
+
+        // 1. (0,0,128,128) energyshield_active affliction icon (white monochrome for XML color tinting)
+        drawShieldCrest(cx: 64, cy: 64, s: 1.05, fill: cgColor(1, 1, 1, 0.25), stroke: cgColor(1, 1, 1, 1.0), lw: 6.0)
+        // Inner hexagon core inside shield
+        let hp = CGMutablePath()
+        for k in 0..<6 {
+            let a = CGFloat(k) * CGFloat.pi / 3.0 - CGFloat.pi / 6.0
+            let pt = CGPoint(x: 64 + cos(a) * 20, y: 62 + sin(a) * 20)
+            if k == 0 { hp.move(to: pt) } else { hp.addLine(to: pt) }
+        }
+        hp.closeSubpath()
+        ctx.addPath(hp); ctx.setFillColor(cgColor(1, 1, 1, 0.85)); ctx.fillPath()
+        // Outer field arc brackets
+        ctx.setStrokeColor(cgColor(1, 1, 1, 0.75)); ctx.setLineWidth(3.5)
+        ctx.addArc(center: CGPoint(x: 64, y: 64), radius: 52, startAngle: -0.7, endAngle: 0.7, clockwise: false)
+        ctx.strokePath()
+        ctx.addArc(center: CGPoint(x: 64, y: 64), radius: 52, startAngle: CGFloat.pi - 0.7, endAngle: CGFloat.pi + 0.7, clockwise: false)
+        ctx.strokePath()
+
+        // 2. (128,0,128,128) energyshield_emp_disrupted affliction icon (fractured shield + lightning bolt)
+        ctx.saveGState()
+        drawShieldCrest(cx: 192, cy: 64, s: 1.02, fill: cgColor(1, 1, 1, 0.14), stroke: cgColor(1, 1, 1, 0.90), lw: 5.5)
+        // Lightning bolt cutting through shield
+        let bolt = CGMutablePath()
+        bolt.move(to: CGPoint(x: 204, y: 20))
+        bolt.addLine(to: CGPoint(x: 176, y: 66))
+        bolt.addLine(to: CGPoint(x: 194, y: 66))
+        bolt.addLine(to: CGPoint(x: 180, y: 110))
+        bolt.addLine(to: CGPoint(x: 212, y: 58))
+        bolt.addLine(to: CGPoint(x: 194, y: 58))
+        bolt.closeSubpath()
+        ctx.addPath(bolt); ctx.setFillColor(cgColor(1, 1, 1, 1.0)); ctx.fillPath()
+        ctx.restoreGState()
+
+        // 3. (256,0,128,128) MinimapIcon: 360-deg Shield Core
+        ctx.setStrokeColor(cgColor(1, 1, 1, 0.95)); ctx.setLineWidth(5.5)
+        ctx.strokeEllipse(in: CGRect(x: 274, y: 18, width: 92, height: 92))
+        ctx.setLineDash(phase: 0, lengths: [10, 6]); ctx.setLineWidth(3.5)
+        ctx.strokeEllipse(in: CGRect(x: 290, y: 34, width: 60, height: 60))
+        ctx.setLineDash(phase: 0, lengths: [])
+        ctx.setFillColor(cgColor(1, 1, 1, 0.95))
+        ctx.fillEllipse(in: CGRect(x: 308, y: 52, width: 24, height: 24))
+
+        // 4. (384,0,128,128) MinimapIcon: Directional Shield Emitter
+        ctx.setStrokeColor(cgColor(1, 1, 1, 1.0)); ctx.setLineWidth(7.0); ctx.setLineCap(.round)
+        ctx.addArc(center: CGPoint(x: 448, y: 82), radius: 46, startAngle: CGFloat.pi * 1.15, endAngle: CGFloat.pi * 1.85, clockwise: false)
+        ctx.strokePath()
+        ctx.setLineWidth(4.5)
+        ctx.addArc(center: CGPoint(x: 448, y: 82), radius: 30, startAngle: CGFloat.pi * 1.2, endAngle: CGFloat.pi * 1.8, clockwise: false)
+        ctx.strokePath()
+        ctx.setFillColor(cgColor(1, 1, 1, 0.95))
+        ctx.fill(CGRect(x: 432, y: 76, width: 32, height: 24))
+        ctx.fill(CGRect(x: 418, y: 96, width: 60, height: 12))
+
+        // 5. (0,128,128,80) UpgradePreviewSprite: Small Emitter
+        ctx.setFillColor(cgColor(1, 1, 1, 0.92))
+        ctx.fill(CGRect(x: 24, y: 182, width: 80, height: 14))
+        ctx.addArc(center: CGPoint(x: 64, y: 182), radius: 26, startAngle: CGFloat.pi, endAngle: 0, clockwise: false)
+        ctx.fillPath()
+        ctx.fill(CGRect(x: 56, y: 138, width: 16, height: 26))
+        ctx.setStrokeColor(cgColor(1, 1, 1, 0.9)); ctx.setLineWidth(3.5)
+        ctx.addArc(center: CGPoint(x: 64, y: 158), radius: 24, startAngle: CGFloat.pi * 1.2, endAngle: CGFloat.pi * 1.8, clockwise: false)
+        ctx.strokePath()
+
+        // 6. (128,128,128,80) UpgradePreviewSprite: Large Emitter
+        ctx.setFillColor(cgColor(1, 1, 1, 0.92))
+        ctx.fill(CGRect(x: 142, y: 182, width: 100, height: 16))
+        ctx.addArc(center: CGPoint(x: 192, y: 182), radius: 34, startAngle: CGFloat.pi, endAngle: 0, clockwise: false)
+        ctx.fillPath()
+        ctx.fill(CGRect(x: 174, y: 138, width: 12, height: 28))
+        ctx.fill(CGRect(x: 198, y: 138, width: 12, height: 28))
+        ctx.setStrokeColor(cgColor(1, 1, 1, 0.95)); ctx.setLineWidth(4.5)
+        ctx.addArc(center: CGPoint(x: 192, y: 162), radius: 32, startAngle: CGFloat.pi * 1.15, endAngle: CGFloat.pi * 1.85, clockwise: false)
+        ctx.strokePath()
+
+        // 7. (256,128,128,80) UpgradePreviewSprite: Core
+        ctx.setFillColor(cgColor(1, 1, 1, 0.92))
+        ctx.fill(CGRect(x: 276, y: 142, width: 88, height: 54))
+        ctx.setFillColor(cgColor(0, 0, 0, 0.65))
+        ctx.fillEllipse(in: CGRect(x: 298, y: 147, width: 44, height: 44))
+        ctx.setStrokeColor(cgColor(1, 1, 1, 1.0)); ctx.setLineWidth(4.0)
+        ctx.strokeEllipse(in: CGRect(x: 304, y: 153, width: 32, height: 32))
+
+        // 8. (0,256,128,128) Soft radial hit-ripple ring
+        let rGrad = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: [
+                cgColor(1, 1, 1, 0.0),
+                cgColor(1, 1, 1, 0.12),
+                cgColor(1, 1, 1, 0.95),
+                cgColor(1, 1, 1, 0.40),
+                cgColor(1, 1, 1, 0.0)
+            ] as CFArray,
+            locations: [0.0, 0.55, 0.80, 0.90, 1.0]
+        )!
+        ctx.drawRadialGradient(rGrad, startCenter: CGPoint(x: 64, y: 320), startRadius: 0, endCenter: CGPoint(x: 64, y: 320), endRadius: 62, options: [])
+
+        // 9. (128,256,128,128) Soft directional glow flare
+        let fGrad = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: [cgColor(1, 1, 1, 1.0), cgColor(1, 1, 1, 0.45), cgColor(1, 1, 1, 0.0)] as CFArray,
+            locations: [0.0, 0.35, 1.0]
+        )!
+        ctx.drawRadialGradient(fGrad, startCenter: CGPoint(x: 192, y: 320), startRadius: 0, endCenter: CGPoint(x: 192, y: 320), endRadius: 62, options: [])
+
+        // 10. (256,256,64,64) Aegis Console UI emblem
+        drawShieldCrest(cx: 288, cy: 288, s: 0.62, fill: hexColor(Palette.cyan, 0.30), stroke: hexColor(Palette.cyan, 1.0), lw: 3.0)
+        ctx.setFillColor(hexColor(Palette.cyanCore, 0.95))
+        ctx.fillEllipse(in: CGRect(x: 282, y: 282, width: 12, height: 12))
+
+        // 11. (320,256,64,36) WeaponIndicator HUD icon
+        ctx.setStrokeColor(cgColor(1, 1, 1, 0.95)); ctx.setLineWidth(3.0)
+        ctx.addArc(center: CGPoint(x: 344, y: 274), radius: 14, startAngle: -CGFloat.pi * 0.42, endAngle: CGFloat.pi * 0.42, clockwise: false)
+        ctx.strokePath()
+        ctx.setFillColor(cgColor(1, 1, 1, 0.95))
+        ctx.fill(CGRect(x: 326, y: 267, width: 18, height: 14))
+        ctx.fill(CGRect(x: 344, y: 271, width: 22, height: 6))
+    }
+}
+
+// MARK: - Multi-Layer Procedural NASA-Punk Hardware Fallback Renderers
+// High-detail beveled industrial hardware matching Home & Harbor Descendant aesthetics.
+// Automatically bypassed whenever art_raw/<name>.png is present!
+
+func drawMetalRect(_ ctx: CGContext, _ rect: CGRect, topHex: UInt32, botHex: UInt32, radius: CGFloat = 4, strokeHex: UInt32 = Palette.outline, lw: CGFloat = 2.0) {
+    let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    ctx.saveGState()
+    ctx.addPath(path); ctx.clip()
+    let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [hexColor(topHex), hexColor(botHex)] as CFArray, locations: [0, 1])!
+    ctx.drawLinearGradient(grad, start: CGPoint(x: rect.minX, y: rect.minY), end: CGPoint(x: rect.minX, y: rect.maxY), options: [])
+    // Top specular highlight bevel
+    ctx.setStrokeColor(cgColor(1, 1, 1, 0.28)); ctx.setLineWidth(1.5)
+    ctx.move(to: CGPoint(x: rect.minX + radius, y: rect.minY + 1.5))
+    ctx.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY + 1.5))
+    ctx.strokePath()
+    ctx.restoreGState()
+    ctx.addPath(path); ctx.setStrokeColor(hexColor(strokeHex)); ctx.setLineWidth(lw); ctx.strokePath()
+}
+
+func drawRivets(_ ctx: CGContext, pts: [(CGFloat, CGFloat)], r: CGFloat = 2.2) {
+    for (x, y) in pts {
+        ctx.setFillColor(hexColor(Palette.deepRecess))
+        ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+        ctx.setFillColor(cgColor(1, 1, 1, 0.35))
+        ctx.fillEllipse(in: CGRect(x: x - r * 0.5, y: y - r * 0.6, width: r, height: r))
+    }
+}
+
+func drawGlowOrb(_ ctx: CGContext, cx: CGFloat, cy: CGFloat, r: CGFloat, hex: UInt32) {
+    let grad = CGGradient(
+        colorsSpace: CGColorSpaceCreateDeviceRGB(),
+        colors: [hexColor(Palette.cyanCore, 1.0), hexColor(hex, 0.85), hexColor(hex, 0.0)] as CFArray,
+        locations: [0.0, 0.42, 1.0]
+    )!
+    ctx.drawRadialGradient(grad, startCenter: CGPoint(x: cx, y: cy), startRadius: 0, endCenter: CGPoint(x: cx, y: cy), endRadius: r, options: [])
+}
+
+func fallbackHardware(_ name: String) -> RGBAImage {
+    switch name {
+    case "aegis_directional_shield":
+        return renderTopLeft(width: 128, height: 592) { ctx in
+            // Central ceramic-white/slate spine & hardlight emitter prongs
+            drawMetalRect(ctx, CGRect(x: 40, y: 12, width: 48, height: 568), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 14, lw: 4)
+            drawMetalRect(ctx, CGRect(x: 50, y: 40, width: 28, height: 512), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 8, lw: 3)
+            // Upper & lower emitter prongs
+            drawMetalRect(ctx, CGRect(x: 24, y: 58, width: 80, height: 42), topHex: Palette.titanium, botHex: Palette.slate, radius: 8, lw: 3)
+            drawMetalRect(ctx, CGRect(x: 24, y: 492, width: 80, height: 42), topHex: Palette.titanium, botHex: Palette.slate, radius: 8, lw: 3)
+            // Center reactor boss
+            drawMetalRect(ctx, CGRect(x: 18, y: 236, width: 92, height: 120), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 16, lw: 4)
+            // Vertical cyan hardlight energy strip
+            ctx.setFillColor(hexColor(Palette.cyan, 0.95))
+            ctx.fill(CGRect(x: 58, y: 66, width: 12, height: 460))
+            drawGlowOrb(ctx, cx: 64, cy: 296, r: 44, hex: Palette.cyan)
+            ctx.setStrokeColor(hexColor(Palette.cyan, 0.9)); ctx.setLineWidth(4)
+            ctx.strokeEllipse(in: CGRect(x: 34, y: 266, width: 60, height: 60))
+            drawRivets(ctx, pts: [(34, 79), (94, 79), (34, 513), (94, 513), (30, 252), (98, 252), (30, 340), (98, 340)], r: 3.5)
+        }
+
+    case "helios_personal_shield":
+        return renderTopLeft(width: 224, height: 112) { ctx in
+            // Heavy tactical waist strap
+            drawMetalRect(ctx, CGRect(x: 8, y: 32, width: 208, height: 48), topHex: Palette.slate, botHex: Palette.deepRecess, radius: 10, lw: 3.5)
+            // Side battery pods
+            drawMetalRect(ctx, CGRect(x: 24, y: 22, width: 44, height: 68), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 8, lw: 3)
+            drawMetalRect(ctx, CGRect(x: 156, y: 22, width: 44, height: 68), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 8, lw: 3)
+            // Central 360 emitter buckle
+            drawMetalRect(ctx, CGRect(x: 76, y: 14, width: 72, height: 84), topHex: Palette.ceramicWhite, botHex: Palette.titanium, radius: 14, lw: 4)
+            ctx.setFillColor(hexColor(Palette.deepRecess))
+            ctx.fillEllipse(in: CGRect(x: 88, y: 32, width: 48, height: 48))
+            drawGlowOrb(ctx, cx: 112, cy: 56, r: 26, hex: Palette.cyan)
+            // Side cyan conduit bars
+            ctx.setFillColor(hexColor(Palette.cyan, 0.92))
+            ctx.fill(CGRect(x: 34, y: 48, width: 24, height: 14))
+            ctx.fill(CGRect(x: 166, y: 48, width: 24, height: 14))
+            drawRivets(ctx, pts: [(86, 24), (138, 24), (86, 88), (138, 88)], r: 3)
+        }
+
+    case "sanctuary_dome_projector":
+        return renderTopLeft(width: 256, height: 256) { ctx in
+            // Wide tripod base feet
+            drawMetalRect(ctx, CGRect(x: 22, y: 204, width: 212, height: 34), topHex: Palette.slate, botHex: Palette.deepRecess, radius: 8, lw: 4)
+            drawMetalRect(ctx, CGRect(x: 48, y: 156, width: 160, height: 54), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 10, lw: 4)
+            // Central projector pylon
+            drawMetalRect(ctx, CGRect(x: 82, y: 78, width: 92, height: 86), topHex: Palette.ceramicWhite, botHex: Palette.titanium, radius: 12, lw: 4)
+            // Top emerald emitter crystal dome
+            ctx.setFillColor(hexColor(Palette.deepRecess))
+            ctx.fillEllipse(in: CGRect(x: 78, y: 22, width: 100, height: 100))
+            drawGlowOrb(ctx, cx: 128, cy: 72, r: 48, hex: Palette.emerald)
+            ctx.setStrokeColor(hexColor(Palette.emerald, 0.95)); ctx.setLineWidth(5)
+            ctx.strokeEllipse(in: CGRect(x: 84, y: 28, width: 88, height: 88))
+            // Side cooling fins
+            drawMetalRect(ctx, CGRect(x: 54, y: 92, width: 26, height: 58), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 5, lw: 3)
+            drawMetalRect(ctx, CGRect(x: 176, y: 92, width: 26, height: 58), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 5, lw: 3)
+            ctx.setFillColor(hexColor(Palette.emerald, 0.9))
+            ctx.fill(CGRect(x: 102, y: 174, width: 52, height: 14))
+            drawRivets(ctx, pts: [(60, 170), (196, 170), (36, 220), (220, 220)], r: 3.5)
+        }
+
+    case "vanguard_phase_harness":
+        return renderTopLeft(width: 256, height: 360) { ctx in
+            // Shoulder pauldrons
+            drawMetalRect(ctx, CGRect(x: 18, y: 18, width: 76, height: 74), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 16, lw: 4)
+            drawMetalRect(ctx, CGRect(x: 162, y: 18, width: 76, height: 74), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 16, lw: 4)
+            // Main chest cuirass
+            drawMetalRect(ctx, CGRect(x: 34, y: 54, width: 188, height: 210), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 22, lw: 4.5)
+            // Abdominal armor segments
+            drawMetalRect(ctx, CGRect(x: 54, y: 256, width: 148, height: 84), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 14, lw: 4)
+            // Violet phase-capacitor core
+            ctx.setFillColor(hexColor(Palette.deepRecess))
+            ctx.fillEllipse(in: CGRect(x: 78, y: 102, width: 100, height: 100))
+            drawGlowOrb(ctx, cx: 128, cy: 152, r: 46, hex: Palette.violet)
+            ctx.setStrokeColor(hexColor(Palette.violet, 0.95)); ctx.setLineWidth(5)
+            ctx.strokeEllipse(in: CGRect(x: 84, y: 108, width: 88, height: 88))
+            // Rib phase bars
+            ctx.setFillColor(hexColor(Palette.violet, 0.85))
+            ctx.fill(CGRect(x: 74, y: 276, width: 108, height: 12))
+            ctx.fill(CGRect(x: 84, y: 302, width: 88, height: 10))
+            drawRivets(ctx, pts: [(50, 74), (206, 74), (50, 240), (206, 240)], r: 4)
+        }
+
+    case "aegis_prosthetic_arm":
+        return renderTopLeft(width: 96, height: 264) { ctx in
+            // Elbow joint at top, forearm vertical, articulated mechanical hand at bottom (matches Prosthetics.png!)
+            drawMetalRect(ctx, CGRect(x: 24, y: 8, width: 48, height: 40), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 14, lw: 3)
+            drawMetalRect(ctx, CGRect(x: 20, y: 40, width: 56, height: 142), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 12, lw: 3.5)
+            // Forearm cyan shield emitter rail
+            ctx.setFillColor(hexColor(Palette.deepRecess)); ctx.fill(CGRect(x: 34, y: 54, width: 28, height: 112))
+            drawGlowOrb(ctx, cx: 48, cy: 110, r: 24, hex: Palette.cyan)
+            ctx.setFillColor(hexColor(Palette.cyan, 0.95)); ctx.fill(CGRect(x: 42, y: 58, width: 12, height: 104))
+            // Wrist & cybernetic hand at bottom
+            drawMetalRect(ctx, CGRect(x: 26, y: 184, width: 44, height: 24), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 6, lw: 3)
+            drawMetalRect(ctx, CGRect(x: 20, y: 206, width: 56, height: 48), topHex: Palette.titanium, botHex: Palette.slate, radius: 10, lw: 3)
+            for fx in [28, 40, 52, 62] {
+                ctx.setStrokeColor(hexColor(Palette.outline)); ctx.setLineWidth(2)
+                ctx.move(to: CGPoint(x: fx, y: 226)); ctx.addLine(to: CGPoint(x: fx, y: 252)); ctx.strokePath()
+            }
+        }
+
+    case "aegis_data_blueprint":
+        return renderTopLeft(width: 224, height: 96) { ctx in
+            drawMetalRect(ctx, CGRect(x: 10, y: 16, width: 204, height: 64), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 10, lw: 3.5)
+            drawMetalRect(ctx, CGRect(x: 26, y: 28, width: 130, height: 40), topHex: 0x0E2333, botHex: 0x091622, radius: 5, lw: 2.5)
+            ctx.setFillColor(hexColor(Palette.cyan, 0.92))
+            ctx.fill(CGRect(x: 36, y: 38, width: 70, height: 6))
+            ctx.fill(CGRect(x: 36, y: 50, width: 104, height: 6))
+            drawGlowOrb(ctx, cx: 184, cy: 48, r: 18, hex: Palette.cyan)
+        }
+
+    case "subshield_core_360", "subshield_phase_emp":
+        let accent = (name == "subshield_phase_emp") ? Palette.violet : Palette.cyan
+        return renderTopLeft(width: 512, height: 512) { ctx in
+            // Heavy pedestal + NASA-punk octagonal housing inspired by SingularityReactor.png
+            drawMetalRect(ctx, CGRect(x: 24, y: 432, width: 464, height: 58), topHex: Palette.slate, botHex: Palette.deepRecess, radius: 8, lw: 5)
+            drawMetalRect(ctx, CGRect(x: 42, y: 66, width: 428, height: 374), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 28, lw: 5)
+            // Top geodesic cap
+            drawMetalRect(ctx, CGRect(x: 120, y: 22, width: 272, height: 54), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 18, lw: 4)
+            // Side cooling louvres
+            for i in 0..<5 {
+                let ly = CGFloat(126 + i * 52)
+                drawMetalRect(ctx, CGRect(x: 62, y: ly, width: 58, height: 32), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 5, lw: 2.5)
+                drawMetalRect(ctx, CGRect(x: 392, y: ly, width: 58, height: 32), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 5, lw: 2.5)
+            }
+            // Central heavy circular containment ring
+            ctx.setFillColor(hexColor(Palette.titanium))
+            ctx.fillEllipse(in: CGRect(x: 116, y: 112, width: 280, height: 280))
+            ctx.setStrokeColor(hexColor(Palette.outline)); ctx.setLineWidth(5)
+            ctx.strokeEllipse(in: CGRect(x: 116, y: 112, width: 280, height: 280))
+            ctx.setFillColor(hexColor(Palette.deepRecess))
+            ctx.fillEllipse(in: CGRect(x: 146, y: 142, width: 220, height: 220))
+            // Glowing segmented ring + core orb
+            drawGlowOrb(ctx, cx: 256, cy: 252, r: 108, hex: accent)
+            ctx.setStrokeColor(hexColor(accent, 0.98)); ctx.setLineWidth(10)
+            ctx.setLineDash(phase: 0, lengths: [18, 10])
+            ctx.strokeEllipse(in: CGRect(x: 162, y: 158, width: 188, height: 188))
+            ctx.setLineDash(phase: 0, lengths: [])
+            // Inner hex cage
+            let hp = CGMutablePath()
+            for k in 0..<6 {
+                let a = CGFloat(k) * CGFloat.pi / 3.0
+                let pt = CGPoint(x: 256 + cos(a) * 56, y: 252 + sin(a) * 56)
+                if k == 0 { hp.move(to: pt) } else { hp.addLine(to: pt) }
+            }
+            hp.closeSubpath()
+            ctx.addPath(hp); ctx.setStrokeColor(hexColor(Palette.cyanCore, 0.95)); ctx.setLineWidth(5); ctx.strokePath()
+            drawRivets(ctx, pts: [(64, 90), (448, 90), (64, 412), (448, 412), (144, 44), (368, 44)], r: 5)
+        }
+
+    case "subshield_breachseal":
+        return renderTopLeft(width: 256, height: 256) { ctx in
+            drawMetalRect(ctx, CGRect(x: 22, y: 22, width: 212, height: 212), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 20, lw: 4.5)
+            drawMetalRect(ctx, CGRect(x: 42, y: 42, width: 172, height: 172), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 14, lw: 3.5)
+            // Emerald stabilizer dish
+            drawGlowOrb(ctx, cx: 128, cy: 128, r: 68, hex: Palette.emerald)
+            ctx.setStrokeColor(hexColor(Palette.emerald, 0.95)); ctx.setLineWidth(6)
+            ctx.strokeEllipse(in: CGRect(x: 72, y: 72, width: 112, height: 112))
+            // 4 diagonal emitter arms
+            ctx.setStrokeColor(hexColor(Palette.titanium)); ctx.setLineWidth(10)
+            for (x1, y1, x2, y2) in [(48, 48, 94, 94), (208, 48, 162, 94), (48, 208, 94, 162), (208, 208, 162, 162)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
+                ctx.move(to: CGPoint(x: x1, y: y1)); ctx.addLine(to: CGPoint(x: x2, y: y2))
+            }
+            ctx.strokePath()
+            drawRivets(ctx, pts: [(38, 38), (218, 38), (38, 218), (218, 218)], r: 4)
+        }
+
+    case "subshield_capacitor", "subshield_capacitor_loader":
+        return renderTopLeft(width: 256, height: 320) { ctx in
+            // Reserves top strip for native Barotrauma PowerContainer charge indicator!
+            drawMetalRect(ctx, CGRect(x: 18, y: 12, width: 220, height: 296), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 16, lw: 4.5)
+            // Top dark recess for charge bar
+            drawMetalRect(ctx, CGRect(x: 48, y: 24, width: 160, height: 28), topHex: Palette.deepRecess, botHex: Palette.deepRecess, radius: 4, lw: 2.5)
+            // 3 vertical high-voltage capacitor cells
+            for cx in [44, 102, 160] as [CGFloat] {
+                drawMetalRect(ctx, CGRect(x: cx, y: 72, width: 52, height: 196), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 10, lw: 3)
+                ctx.setFillColor(hexColor(Palette.cyan, 0.9))
+                ctx.fill(CGRect(x: cx + 16, y: 88, width: 20, height: 164))
+                drawGlowOrb(ctx, cx: cx + 26, cy: 170, r: 30, hex: Palette.cyan)
+            }
+            // Loader collar highlight if capacitor loader
+            if name == "subshield_capacitor_loader" {
+                drawMetalRect(ctx, CGRect(x: 34, y: 266, width: 188, height: 30), topHex: Palette.brass, botHex: 0x7A4E2A, radius: 6, lw: 3)
+            }
+            drawRivets(ctx, pts: [(32, 30), (224, 30), (32, 290), (224, 290)], r: 4)
+        }
+
+    case "subshield_console":
+        return renderTopLeft(width: 320, height: 256) { ctx in
+            drawMetalRect(ctx, CGRect(x: 14, y: 16, width: 292, height: 224), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 16, lw: 4.5)
+            // Tactical display screen
+            drawMetalRect(ctx, CGRect(x: 32, y: 34, width: 256, height: 142), topHex: 0x0B1E2C, botHex: 0x07131D, radius: 8, lw: 3.5)
+            // Wireframe sub ellipse + shield arcs on screen
+            ctx.setStrokeColor(hexColor(Palette.cyan, 0.92)); ctx.setLineWidth(3.5)
+            ctx.strokeEllipse(in: CGRect(x: 74, y: 62, width: 172, height: 86))
+            ctx.setLineWidth(2.0); ctx.setStrokeColor(hexColor(Palette.emerald, 0.85))
+            ctx.strokeEllipse(in: CGRect(x: 98, y: 78, width: 124, height: 54))
+            // Lower keypad & indicator LEDs
+            drawMetalRect(ctx, CGRect(x: 36, y: 190, width: 170, height: 34), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 5, lw: 2.5)
+            for bx in stride(from: 46, through: 186, by: 22) {
+                ctx.setFillColor(hexColor(Palette.cyan, 0.85))
+                ctx.fill(CGRect(x: bx, y: 200, width: 14, height: 14))
+            }
+            drawGlowOrb(ctx, cx: 252, cy: 207, r: 16, hex: Palette.emerald)
+        }
+
+    case "subshield_emitter_small_base", "subshield_emitter_large_base":
+        let isLarge = (name == "subshield_emitter_large_base")
+        let w = isLarge ? 448 : 256
+        let h = isLarge ? 384 : 256
+        return renderTopLeft(width: w, height: h) { ctx in
+            // Semicircular industrial turret cradle sitting at bottom (matches CuttingLaserTurret.png!)
+            let cx = CGFloat(w) * 0.5
+            let baseY = CGFloat(h) - 20
+            let rad = CGFloat(w) * 0.42
+            ctx.saveGState()
+            let dome = CGMutablePath()
+            dome.addArc(center: CGPoint(x: cx, y: baseY - 22), radius: rad, startAngle: CGFloat.pi, endAngle: 0, clockwise: false)
+            dome.closeSubpath()
+            ctx.addPath(dome); ctx.clip()
+            let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [hexColor(Palette.titanium), hexColor(Palette.darkSteel)] as CFArray, locations: [0, 1])!
+            ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: baseY - 22 - rad), end: CGPoint(x: 0, y: baseY), options: [])
+            ctx.restoreGState()
+            ctx.addPath(dome); ctx.setStrokeColor(hexColor(Palette.outline)); ctx.setLineWidth(4.5); ctx.strokePath()
+            // Inner concentric bearing ring
+            ctx.setStrokeColor(hexColor(Palette.cyan, 0.75)); ctx.setLineWidth(4)
+            ctx.addArc(center: CGPoint(x: cx, y: baseY - 22), radius: rad * 0.65, startAngle: CGFloat.pi, endAngle: 0, clockwise: false)
+            ctx.strokePath()
+            // Heavy chamfered hull mount flange
+            drawMetalRect(ctx, CGRect(x: 10, y: baseY - 26, width: CGFloat(w) - 20, height: 34), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 6, lw: 4)
+            drawRivets(ctx, pts: [(28, baseY - 10), (CGFloat(w) - 28, baseY - 10), (cx - rad * 0.5, baseY - 10), (cx + rad * 0.5, baseY - 10)], r: 4)
+        }
+
+    case "subshield_emitter_small_barrel", "subshield_emitter_large_barrel":
+        let isLarge = (name == "subshield_emitter_large_barrel")
+        let w = isLarge ? 256 : 128
+        let h = isLarge ? 384 : 256
+        return renderTopLeft(width: w, height: h) { ctx in
+            // UP-pointing symmetrical twin-prong shield emitter dish (matches CuttingLaserTurret.png orientation!)
+            let cx = CGFloat(w) * 0.5
+            // Rear turret housing block
+            drawMetalRect(ctx, CGRect(x: cx - CGFloat(w) * 0.34, y: CGFloat(h) * 0.52, width: CGFloat(w) * 0.68, height: CGFloat(h) * 0.42), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 14, lw: 4)
+            // Twin focusing rails pointing UP
+            let prongW = CGFloat(w) * 0.22
+            drawMetalRect(ctx, CGRect(x: cx - CGFloat(w) * 0.36, y: 18, width: prongW, height: CGFloat(h) * 0.56), topHex: Palette.ceramicWhite, botHex: Palette.darkSteel, radius: 8, lw: 3.5)
+            drawMetalRect(ctx, CGRect(x: cx + CGFloat(w) * 0.14, y: 18, width: prongW, height: CGFloat(h) * 0.56), topHex: Palette.ceramicWhite, botHex: Palette.darkSteel, radius: 8, lw: 3.5)
+            // Central concave parabolic emitter dish pointing UP
+            ctx.setStrokeColor(hexColor(Palette.cyan, 0.98)); ctx.setLineWidth(isLarge ? 10 : 6)
+            ctx.addArc(center: CGPoint(x: cx, y: CGFloat(h) * 0.26), radius: CGFloat(w) * 0.28, startAngle: CGFloat.pi * 0.15, endAngle: CGFloat.pi * 0.85, clockwise: false)
+            ctx.strokePath()
+            drawGlowOrb(ctx, cx: cx, cy: CGFloat(h) * 0.34, r: CGFloat(w) * 0.30, hex: Palette.cyan)
+            // Central core conduit
+            ctx.setFillColor(hexColor(Palette.cyan, 0.95))
+            ctx.fill(CGRect(x: cx - (isLarge ? 12 : 6), y: CGFloat(h) * 0.24, width: isLarge ? 24 : 12, height: CGFloat(h) * 0.48))
+        }
+
+    case "subshield_retrofit_small", "subshield_retrofit_large":
+        let isLarge = (name == "subshield_retrofit_large")
+        let w = isLarge ? 320 : 256
+        let h = isLarge ? 112 : 96
+        return renderTopLeft(width: w, height: h) { ctx in
+            // Low-profile exterior hull-clamp emitter inspired by dischargecoil
+            drawMetalRect(ctx, CGRect(x: 8, y: CGFloat(h) - 40, width: CGFloat(w) - 16, height: 32), topHex: Palette.slate, botHex: Palette.deepRecess, radius: 8, lw: 3.5)
+            drawMetalRect(ctx, CGRect(x: 34, y: 20, width: CGFloat(w) - 68, height: CGFloat(h) - 48), topHex: Palette.ceramicWhite, botHex: Palette.titanium, radius: 14, lw: 3.5)
+            // Glowing arc emitter strip along top
+            ctx.setFillColor(hexColor(Palette.cyan, 0.95))
+            ctx.fill(CGRect(x: 56, y: 14, width: CGFloat(w) - 112, height: 14))
+            drawGlowOrb(ctx, cx: CGFloat(w) * 0.5, cy: 26, r: isLarge ? 38 : 28, hex: Palette.cyan)
+            drawRivets(ctx, pts: [(24, CGFloat(h) - 24), (CGFloat(w) - 24, CGFloat(h) - 24), (50, CGFloat(h) * 0.5), (CGFloat(w) - 50, CGFloat(h) * 0.5)], r: 3.5)
+        }
+
+    default:
+        return RGBAImage(width: 128, height: 128)
+    }
+}
+
+// MARK: - Raw Art Loader (Prefers art_raw/<name>.png|.jpg|.jpeg, Falls Back to Procedural Hardware)
+
+func loadHardware(_ name: String, artRawDir: String, hint: ChromaHint = .magenta) -> (img: RGBAImage, fromRaw: Bool, ext: String) {
+    for ext in ["png", "jpg", "jpeg"] {
+        let p = (artRawDir as NSString).appendingPathComponent("\(name).\(ext)")
+        if FileManager.default.fileExists(atPath: p), let raw = RGBAImage.load(path: p) {
+            let clean = removeChromaBackground(raw, hint: hint)
+            return (clean, true, ext)
+        }
+    }
+    return (fallbackHardware(name), false, "proc")
+}
+
+// MARK: - Main Packing Pipeline
+
+let rootDir: String
+if CommandLine.arguments.count > 1 {
+    rootDir = CommandLine.arguments[1]
+} else {
+    let cwd = FileManager.default.currentDirectoryPath
+    rootDir = cwd.hasSuffix("AegisEnergyShields") ? cwd : (cwd as NSString).appendingPathComponent("AegisEnergyShields")
+}
+
+let artRawDir = (rootDir as NSString).appendingPathComponent("art_raw")
+let outDir    = (rootDir as NSString).appendingPathComponent("mod/Content/Textures")
+try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+
+print("=== Aegis Energy Shields Sprite Packer ===")
+print("art_raw: \(artRawDir)")
+print("output : \(outDir)")
+
+var rawCount = 0
+var fallbackCount = 0
+func fetch(_ name: String, hint: ChromaHint = .magenta) -> RGBAImage {
+    let res = loadHardware(name, artRawDir: artRawDir, hint: hint)
+    if res.fromRaw {
+        rawCount += 1
+        print("  [RAW]      \(name).\(res.ext) (\(res.img.width)x\(res.img.height))")
+    } else {
+        fallbackCount += 1
+        print("  [FALLBACK] \(name) (\(res.img.width)x\(res.img.height))")
+    }
+    return res.img
+}
+
+// Fetch all 17 hardware sprites
+let sAegisDir      = fetch("aegis_directional_shield", hint: .magenta)
+let sHelios        = fetch("helios_personal_shield", hint: .magenta)
+let sSanctuary     = fetch("sanctuary_dome_projector", hint: .magenta)
+let sVanguard      = fetch("vanguard_phase_harness", hint: .green)
+let sProsthetic    = fetch("aegis_prosthetic_arm", hint: .magenta)
+let sDataDrive     = fetch("aegis_data_blueprint", hint: .magenta)
+let sCore360       = fetch("subshield_core_360", hint: .magenta)
+let sPhaseEmp      = fetch("subshield_phase_emp", hint: .green)
+let sBreachSeal    = fetch("subshield_breachseal", hint: .magenta)
+let sCapacitor     = fetch("subshield_capacitor", hint: .magenta)
+let sConsole       = fetch("subshield_console", hint: .magenta)
+let sEmitSmBase    = fetch("subshield_emitter_small_base", hint: .magenta)
+let sEmitSmBarrel  = fetch("subshield_emitter_small_barrel", hint: .magenta)
+let sEmitLgBase    = fetch("subshield_emitter_large_base", hint: .magenta)
+let sEmitLgBarrel  = fetch("subshield_emitter_large_barrel", hint: .magenta)
+let sRetroSmall    = fetch("subshield_retrofit_small", hint: .magenta)
+let sRetroLarge    = fetch("subshield_retrofit_large", hint: .magenta)
+
+// Dedicated capacitor loader icon: prefers raw override, else derives from AI subshield_capacitor + brass loader collar
+let sCapLoader: RGBAImage = {
+    let res = loadHardware("subshield_capacitor_loader", artRawDir: artRawDir, hint: .magenta)
+    if res.fromRaw {
+        rawCount += 1
+        return res.img
+    }
+    var base = trimAndFit(sCapacitor, targetW: 128, targetH: 160, pad: 4)
+    let collar = renderTopLeft(width: 128, height: 160) { ctx in
+        drawMetalRect(ctx, CGRect(x: 16, y: 126, width: 96, height: 24), topHex: Palette.brass, botHex: 0x6E4422, radius: 5, lw: 2.5)
+        ctx.setFillColor(hexColor(Palette.cyan, 0.95))
+        ctx.fill(CGRect(x: 42, y: 134, width: 44, height: 8))
+    }
+    blit(collar, into: &base, x: 0, y: 0)
+    return base
+}()
+
+var manifest: [String: [String: [Int]]] = [:]
+func record(_ atlas: String, _ key: String, _ x: Int, _ y: Int, _ w: Int, _ h: Int) {
+    manifest[atlas, default: [:]][key] = [x, y, w, h]
+}
+
+// -----------------------------------------------------------------------------
+// 1. PersonalShields.png (512x512)
+// -----------------------------------------------------------------------------
+var personalAtlas = RGBAImage(width: 512, height: 512)
+
+let pAegisIntact = trimAndFit(sAegisDir, targetW: 64, targetH: 296, pad: 2)
+let pAegisBroken = makeDamagedVariant(pAegisIntact, severe: true, seed: 101)
+let pAegisGlow   = makeEmissiveGlow(pAegisIntact, accentHex: Palette.cyan)
+blit(pAegisIntact, into: &personalAtlas, x: 0, y: 0);   record("PersonalShields.png", "aegis_directional_intact", 0, 0, 64, 296)
+blit(pAegisBroken, into: &personalAtlas, x: 64, y: 0);  record("PersonalShields.png", "aegis_directional_broken", 64, 0, 64, 296)
+blit(pAegisGlow,   into: &personalAtlas, x: 128, y: 0); record("PersonalShields.png", "aegis_directional_emissive", 128, 0, 64, 296)
+
+let pHeliosIntact = trimAndFit(sHelios, targetW: 112, targetH: 56, pad: 2)
+let pHeliosGlow   = makeEmissiveGlow(pHeliosIntact, accentHex: Palette.cyan)
+blit(pHeliosIntact, into: &personalAtlas, x: 192, y: 0);  record("PersonalShields.png", "helios_belt_intact", 192, 0, 112, 56)
+blit(pHeliosGlow,   into: &personalAtlas, x: 192, y: 64); record("PersonalShields.png", "helios_belt_emissive", 192, 64, 112, 56)
+
+let pSancIntact = trimAndFit(sSanctuary, targetW: 128, targetH: 128, pad: 2, alignBottom: true)
+let pSancGlow   = makeEmissiveGlow(pSancIntact, accentHex: Palette.emerald)
+let pSancBroken = makeDamagedVariant(pSancIntact, severe: true, seed: 202)
+blit(pSancIntact, into: &personalAtlas, x: 192, y: 128); record("PersonalShields.png", "sanctuary_intact", 192, 128, 128, 128)
+blit(pSancGlow,   into: &personalAtlas, x: 192, y: 256); record("PersonalShields.png", "sanctuary_emissive", 192, 256, 128, 128)
+blit(pSancBroken, into: &personalAtlas, x: 192, y: 384); record("PersonalShields.png", "sanctuary_broken", 192, 384, 128, 128)
+
+let pVangIntact = trimAndFit(sVanguard, targetW: 128, targetH: 180, pad: 2)
+let pVangGlow   = makeEmissiveGlow(pVangIntact, accentHex: Palette.violet)
+blit(pVangIntact, into: &personalAtlas, x: 320, y: 0);   record("PersonalShields.png", "vanguard_intact", 320, 0, 128, 180)
+blit(pVangGlow,   into: &personalAtlas, x: 320, y: 256); record("PersonalShields.png", "vanguard_emissive", 320, 256, 128, 180)
+
+let pProstWorld   = trimAndFit(sProsthetic, targetW: 32, targetH: 88, pad: 1)
+let pProstForearm = trimAndFit(cropFraction(sProsthetic, yStart: 0.0, yEnd: 0.72), targetW: 24, targetH: 56, pad: 1)
+let pProstHand    = trimAndFit(cropFraction(sProsthetic, yStart: 0.70, yEnd: 1.0), targetW: 24, targetH: 24, pad: 1)
+let pProstGlow    = makeEmissiveGlow(pProstForearm, accentHex: Palette.cyan)
+blit(pProstWorld,   into: &personalAtlas, x: 0, y: 304);  record("PersonalShields.png", "prosthetic_world", 0, 304, 32, 88)
+blit(pProstForearm, into: &personalAtlas, x: 36, y: 304); record("PersonalShields.png", "prosthetic_forearm", 36, 304, 24, 56)
+blit(pProstHand,    into: &personalAtlas, x: 64, y: 304); record("PersonalShields.png", "prosthetic_hand", 64, 304, 24, 24)
+blit(pProstGlow,    into: &personalAtlas, x: 92, y: 304); record("PersonalShields.png", "prosthetic_emissive", 92, 304, 24, 56)
+
+let pDataWorld = trimAndFit(sDataDrive, targetW: 112, targetH: 48, pad: 2)
+blit(pDataWorld, into: &personalAtlas, x: 0, y: 400); record("PersonalShields.png", "aegis_data_blueprint_world", 0, 400, 112, 48)
+
+personalAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("PersonalShields.png"))
+
+// -----------------------------------------------------------------------------
+// 2. SubShieldDevices.png (1024x1024)
+// -----------------------------------------------------------------------------
+var devAtlas = RGBAImage(width: 1024, height: 1024)
+
+func pack4States(_ raw: RGBAImage, prefix: String, w: Int, h: Int, x0: Int, y0: Int, accent: UInt32, seed: UInt32, alignBottom: Bool = true) {
+    let intact  = trimAndFit(raw, targetW: w, targetH: h, pad: 2, alignBottom: alignBottom)
+    let damaged = makeDamagedVariant(intact, severe: false, seed: seed)
+    let broken  = makeDamagedVariant(intact, severe: true, seed: seed + 13)
+    let glow    = makeEmissiveGlow(intact, accentHex: accent)
+    blit(intact,  into: &devAtlas, x: x0,         y: y0); record("SubShieldDevices.png", "\(prefix)_intact",   x0,         y0, w, h)
+    blit(damaged, into: &devAtlas, x: x0 + w,     y: y0); record("SubShieldDevices.png", "\(prefix)_damaged",  x0 + w,     y0, w, h)
+    blit(broken,  into: &devAtlas, x: x0 + w * 2, y: y0); record("SubShieldDevices.png", "\(prefix)_broken",   x0 + w * 2, y0, w, h)
+    blit(glow,    into: &devAtlas, x: x0 + w * 3, y: y0); record("SubShieldDevices.png", "\(prefix)_emissive", x0 + w * 3, y0, w, h)
+}
+
+pack4States(sCore360,    prefix: "subshield_core_360",   w: 256, h: 256, x0: 0,   y0: 0,   accent: Palette.cyan,    seed: 301)
+pack4States(sPhaseEmp,   prefix: "subshield_phase_emp",  w: 256, h: 256, x0: 0,   y0: 256, accent: Palette.violet,  seed: 302)
+pack4States(sCapacitor,  prefix: "subshield_capacitor",  w: 128, h: 160, x0: 0,   y0: 512, accent: Palette.cyan,    seed: 303)
+pack4States(sBreachSeal, prefix: "subshield_breachseal", w: 128, h: 128, x0: 512, y0: 512, accent: Palette.emerald, seed: 304)
+pack4States(sConsole,    prefix: "subshield_console",    w: 160, h: 128, x0: 0,   y0: 688, accent: Palette.cyan,    seed: 305)
+
+// Row 4: Exterior Hull Retrofit Clamps
+let rSmIntact = trimAndFit(sRetroSmall, targetW: 256, targetH: 96, pad: 2, alignBottom: true)
+let rSmGlow   = makeEmissiveGlow(rSmIntact, accentHex: Palette.cyan)
+blit(rSmIntact, into: &devAtlas, x: 0,   y: 832); record("SubShieldDevices.png", "subshield_retrofit_small_intact",   0,   832, 256, 96)
+blit(rSmGlow,   into: &devAtlas, x: 256, y: 832); record("SubShieldDevices.png", "subshield_retrofit_small_emissive", 256, 832, 256, 96)
+
+let rLgIntact = trimAndFit(sRetroLarge, targetW: 320, targetH: 112, pad: 2, alignBottom: true)
+let rLgRotor  = makeEmissiveGlow(trimAndFit(sRetroLarge, targetW: 128, targetH: 112, pad: 2), accentHex: Palette.cyan)
+blit(rLgIntact, into: &devAtlas, x: 512, y: 832); record("SubShieldDevices.png", "subshield_retrofit_large_intact", 512, 832, 320, 112)
+blit(rLgRotor,  into: &devAtlas, x: 840, y: 832); record("SubShieldDevices.png", "subshield_retrofit_large_emissive", 840, 832, 128, 112)
+
+devAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("SubShieldDevices.png"))
+
+// -----------------------------------------------------------------------------
+// 3. SubShieldTurrets.png (1024x1024)
+// -----------------------------------------------------------------------------
+var turAtlas = RGBAImage(width: 1024, height: 1024)
+
+// Clean unclipped rear mounting rail/gimbal silhouette (prevents flat sliced top edges)
+func makeTurretRailFromBarrel(_ barrel: RGBAImage) -> RGBAImage {
+    var out = barrel
+    for p in 0..<(out.width * out.height) {
+        let i = p * 4
+        if out.data[i + 3] < 10 { continue }
+        out.data[i]     = UInt8(Int(Double(out.data[i])     * 0.78))
+        out.data[i + 1] = UInt8(Int(Double(out.data[i + 1]) * 0.80))
+        out.data[i + 2] = UInt8(Int(Double(out.data[i + 2]) * 0.84))
+    }
+    return out
+}
+
+// Small Bastion Turret
+let tSmBase   = trimAndFit(sEmitSmBase,   targetW: 256, targetH: 256, pad: 4, alignBottom: true)
+let tSmBarrel = trimAndFit(sEmitSmBarrel, targetW: 128, targetH: 256, pad: 2)
+let tSmRail   = makeTurretRailFromBarrel(tSmBarrel)
+let tSmGlow   = makeEmissiveGlow(tSmBarrel, accentHex: Palette.cyan)
+let tChargeBar = renderTopLeft(width: 16, height: 64) { ctx in
+    drawMetalRect(ctx, CGRect(x: 2, y: 2, width: 12, height: 60), topHex: Palette.cyanCore, botHex: Palette.cyan, radius: 4, strokeHex: Palette.cyanDeep, lw: 1.5)
+}
+blit(tSmBase,    into: &turAtlas, x: 0,   y: 0); record("SubShieldTurrets.png", "emitter_small_base",   0,   0, 256, 256)
+blit(tSmRail,    into: &turAtlas, x: 256, y: 0); record("SubShieldTurrets.png", "emitter_small_rail",   256, 0, 128, 256)
+blit(tSmBarrel,  into: &turAtlas, x: 384, y: 0); record("SubShieldTurrets.png", "emitter_small_barrel", 384, 0, 128, 256)
+blit(tSmGlow,    into: &turAtlas, x: 512, y: 0); record("SubShieldTurrets.png", "emitter_small_emissive", 512, 0, 128, 256)
+blit(tChargeBar, into: &turAtlas, x: 656, y: 0); record("SubShieldTurrets.png", "emitter_charge_bar",   656, 0, 16,  64)
+
+// Heavy Bastion Turret
+let tLgBase    = trimAndFit(sEmitLgBase,   targetW: 448, targetH: 384, pad: 4, alignBottom: true)
+let tLgBarrel  = trimAndFit(sEmitLgBarrel, targetW: 256, targetH: 384, pad: 4)
+let tLgRail    = makeTurretRailFromBarrel(tLgBarrel)
+let tLgGlow    = makeEmissiveGlow(trimAndFit(sEmitLgBarrel, targetW: 256, targetH: 320, pad: 4), accentHex: Palette.cyan)
+let tLgBaseDmg = makeDamagedVariant(trimAndFit(sEmitLgBase, targetW: 448, targetH: 320, pad: 4, alignBottom: true), severe: true, seed: 404)
+blit(tLgBase,    into: &turAtlas, x: 0,   y: 288); record("SubShieldTurrets.png", "emitter_large_base",    0,   288, 448, 384)
+blit(tLgRail,    into: &turAtlas, x: 448, y: 288); record("SubShieldTurrets.png", "emitter_large_rail",    448, 288, 256, 384)
+blit(tLgBarrel,  into: &turAtlas, x: 704, y: 288); record("SubShieldTurrets.png", "emitter_large_barrel",  704, 288, 256, 384)
+blit(tLgGlow,    into: &turAtlas, x: 0,   y: 688); record("SubShieldTurrets.png", "emitter_large_emissive", 0,  688, 256, 320)
+blit(tLgBaseDmg, into: &turAtlas, x: 256, y: 688); record("SubShieldTurrets.png", "emitter_large_damaged", 256, 688, 448, 320)
+
+turAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("SubShieldTurrets.png"))
+
+// -----------------------------------------------------------------------------
+// 4. AegisIconsAtlas.png (512x256, 64x64 grid — slot (5,0) = subshield_capacitor_loader)
+// -----------------------------------------------------------------------------
+var iconsAtlas = RGBAImage(width: 512, height: 256)
+
+// Composite turret preview icons (base + barrel combined)
+func composeTurretPreview(base: RGBAImage, barrel: RGBAImage) -> RGBAImage {
+    var comp = RGBAImage(width: 256, height: 256)
+    blit(trimAndFit(base,   targetW: 220, targetH: 150, pad: 2, alignBottom: true), into: &comp, x: 18, y: 100)
+    blit(trimAndFit(barrel, targetW: 140, targetH: 210, pad: 2), into: &comp, x: 58, y: 10)
+    return comp
+}
+let sEmitSmPreview = composeTurretPreview(base: sEmitSmBase, barrel: sEmitSmBarrel)
+let sEmitLgPreview = composeTurretPreview(base: sEmitLgBase, barrel: sEmitLgBarrel)
+
+let iconSpecs: [(Int, Int, String, RGBAImage, UInt32, Bool)] = [
+    // Row 0 (Personal + Loader)
+    (0, 0, "aegis_directional_shield",   sAegisDir,      Palette.cyan,    false),
+    (1, 0, "helios_personal_shield",     sHelios,        Palette.cyan,    false),
+    (2, 0, "sanctuary_dome_projector",   sSanctuary,     Palette.emerald, false),
+    (3, 0, "vanguard_phase_harness",     sVanguard,      Palette.violet,  false),
+    (4, 0, "aegis_prosthetic_arm",       sProsthetic,    Palette.cyan,    false),
+    (5, 0, "subshield_capacitor_loader", sCapLoader,     Palette.cyan,    false),
+    // Row 1 (Submarine / Devices)
+    (0, 1, "subshield_core_360",         sCore360,       Palette.cyan,    false),
+    (1, 1, "subshield_emitter_small",    sEmitSmPreview, Palette.cyan,    false),
+    (2, 1, "subshield_emitter_large",    sEmitLgPreview, Palette.cyan,    false),
+    (3, 1, "subshield_breachseal",       sBreachSeal,    Palette.emerald, false),
+    (4, 1, "subshield_phase_emp",        sPhaseEmp,      Palette.violet,  false),
+    (5, 1, "subshield_capacitor",        sCapacitor,     Palette.cyan,    false),
+    (6, 1, "subshield_console",          sConsole,       Palette.cyan,    false),
+    (7, 1, "subshield_retrofit_small",   sRetroSmall,    Palette.cyan,    false),
+    // Row 2 (Retrofit Heavy + Blueprints + Data Storage)
+    (0, 2, "subshield_retrofit_large",        sRetroLarge, Palette.cyan,    false),
+    (1, 2, "blueprint_subshield_core_360",    sCore360,    Palette.cyan,    true),
+    (2, 2, "blueprint_subshield_breachseal",  sBreachSeal, Palette.emerald, true),
+    (3, 2, "blueprint_subshield_phase_emp",   sPhaseEmp,   Palette.violet,  true),
+    (4, 2, "blueprint_subshield_capacitor",   sCapacitor,  Palette.cyan,    true),
+    (5, 2, "blueprint_subshield_console",     sConsole,    Palette.cyan,    true),
+    (6, 2, "blueprint_sanctuary_dome",        sSanctuary,  Palette.emerald, true),
+    (7, 2, "aegis_data_blueprint",            sDataDrive,  Palette.cyan,    false),
+]
+
+for (col, row, key, img, accent, isBP) in iconSpecs {
+    let icon = makeInventoryIcon(img, accentHex: accent, blueprintCard: isBP)
+    blit(icon, into: &iconsAtlas, x: col * 64, y: row * 64)
+    record("AegisIconsAtlas.png", key, col * 64, row * 64, 64, 64)
+}
+iconsAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("AegisIconsAtlas.png"))
+
+// -----------------------------------------------------------------------------
+// 5. AegisSchematics.png (1024x512, 4x 256x389 holographic cards)
+// -----------------------------------------------------------------------------
+var schemAtlas = RGBAImage(width: 1024, height: 512)
+blit(makeSchematicCard(from: sEmitSmPreview, label: "BASTION-S"), into: &schemAtlas, x: 0,   y: 0); record("AegisSchematics.png", "schematic_emitter_small", 0,   0, 256, 389)
+blit(makeSchematicCard(from: sEmitLgPreview, label: "BASTION-H"), into: &schemAtlas, x: 256, y: 0); record("AegisSchematics.png", "schematic_emitter_large", 256, 0, 256, 389)
+blit(makeSchematicCard(from: sCore360,       label: "AEGIS-360"), into: &schemAtlas, x: 512, y: 0); record("AegisSchematics.png", "schematic_core_360",      512, 0, 256, 389)
+blit(makeSchematicCard(from: sPhaseEmp,      label: "PHASE-NULL"),into: &schemAtlas, x: 768, y: 0); record("AegisSchematics.png", "schematic_phase_emp",     768, 0, 256, 389)
+schemAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("AegisSchematics.png"))
+
+// -----------------------------------------------------------------------------
+// 6. AegisUIAtlas.png (512x512)
+// -----------------------------------------------------------------------------
+let uiAtlas = generateUIAtlas()
+uiAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("AegisUIAtlas.png"))
+record("AegisUIAtlas.png", "affliction_energyshield_active",        0,   0, 128, 128)
+record("AegisUIAtlas.png", "affliction_energyshield_emp_disrupted", 128, 0, 128, 128)
+record("AegisUIAtlas.png", "minimap_shield_360",                    256, 0, 128, 128)
+record("AegisUIAtlas.png", "minimap_shield_directional",            384, 0, 128, 128)
+record("AegisUIAtlas.png", "upgrade_preview_emitter_small",         0, 128, 128, 80)
+record("AegisUIAtlas.png", "upgrade_preview_emitter_large",         128, 128, 128, 80)
+record("AegisUIAtlas.png", "upgrade_preview_core",                  256, 128, 128, 80)
+record("AegisUIAtlas.png", "fx_hit_ripple",                         0, 256, 128, 128)
+record("AegisUIAtlas.png", "fx_glow_flare",                         128, 256, 128, 128)
+record("AegisUIAtlas.png", "console_ui_emblem",                     256, 256, 64, 64)
+record("AegisUIAtlas.png", "weapon_indicator_hud",                  320, 256, 64, 36)
+
+// -----------------------------------------------------------------------------
+// 7. hex_grid.png (256x256 seamless tileable)
+// -----------------------------------------------------------------------------
+let hexGrid = generateHexGrid()
+hexGrid.savePNG(to: (outDir as NSString).appendingPathComponent("hex_grid.png"))
+record("hex_grid.png", "hex_grid_tile", 0, 0, 256, 256)
+
+// Write manifest JSON for automated verification
+if let jsonData = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys]) {
+    let manifestPath = (outDir as NSString).appendingPathComponent("sprite_manifest.json")
+    try? jsonData.write(to: URL(fileURLWithPath: manifestPath))
+}
+
+print("DONE: Packed 7 atlases (raw ingested=\(rawCount), procedural fallback=\(fallbackCount)).")

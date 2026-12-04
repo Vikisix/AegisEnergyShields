@@ -1,0 +1,521 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Xml.Linq;
+using HarmonyLib;
+using Microsoft.Xna.Framework;
+
+namespace AegisEnergyShields
+{
+    /// <summary>
+    /// Per-item runtime shield state attached via <see cref="ConditionalWeakTable{TKey, TValue}"/>
+    /// (zero custom XML ItemComponent required under LuaCs runtime C#, GC-safe on item removal).
+    /// </summary>
+    public sealed class ShieldRuntimeState
+    {
+        public Item Item { get; }
+        public ShieldDefinition ShieldDef { get; set; }
+
+        public float CurrentHp { get; set; }
+        public float MaxHp { get; set; }
+        public float RechargeDelayTimer { get; set; }
+        public float LockoutTimer { get; set; }
+        public float EmpLockoutTimer { get; set; }
+
+        public float FacingAngleDeg { get; set; }
+        public bool FixedMode { get; set; }
+        public bool IsEnabled { get; set; } = true;
+        public bool SilentMode { get; set; }
+        public bool PhaseMode { get; set; }
+        public bool OverchargeMode { get; set; }
+
+        public float PhaseCharge { get; set; }
+        public float RechargeRatePct { get; set; } = 1.0f;
+        public float LastImpactAngleDeg { get; set; }
+        public double LastHitTime { get; set; } = -999.0;
+        public Vector2 LastHitWorldPos { get; set; }
+        public bool IsInterferenceDisabled { get; set; }
+        public bool DirtyFlag { get; set; } = true;
+
+        // Auxiliary runtime fields (not persisted)
+        public bool HasPower { get; set; } = true;
+        public bool HasFulguriumCell { get; set; }
+        public bool IsUnderwater { get; set; }
+        public Character? OwnerCharacter { get; set; }
+        public double LastSyncTime { get; set; } = -999.0;
+        public bool NotifiedInterference { get; set; }
+        public bool UiInitialized { get; set; }
+        public float LastSyncedHp { get; set; } = -1f;
+        public byte LastSyncedFlags { get; set; }
+
+        public ShieldRuntimeState(Item item, ShieldDefinition def)
+        {
+            Item = item;
+            ShieldDef = def;
+            MaxHp = ShieldDefinitions.GetEffectiveMaxHp(def);
+            CurrentHp = MaxHp;
+        }
+
+        public float NormalizedCharge => MaxHp > 0.001f ? Math.Clamp(CurrentHp / MaxHp, 0f, 1f) : 0f;
+        public bool IsCollapsed => LockoutTimer > 0f;
+        public bool IsEmpDisrupted => EmpLockoutTimer > 0f;
+        public bool IsOperational =>
+            Item != null &&
+            !Item.Removed &&
+            IsEnabled &&
+            !IsInterferenceDisabled &&
+            HasPower &&
+            EmpLockoutTimer <= 0f &&
+            CurrentHp > 0.001f;
+
+        /// <summary>Packs boolean mode &amp; status flags into a single byte for compact network sync.</summary>
+        public byte PackStateFlags()
+        {
+            byte f = 0;
+            if (IsEnabled) { f |= 1 << 0; }
+            if (SilentMode) { f |= 1 << 1; }
+            if (FixedMode) { f |= 1 << 2; }
+            if (PhaseMode) { f |= 1 << 3; }
+            if (OverchargeMode) { f |= 1 << 4; }
+            if (IsInterferenceDisabled) { f |= 1 << 5; }
+            if (EmpLockoutTimer > 0f) { f |= 1 << 6; }
+            if (LockoutTimer > 0f) { f |= 1 << 7; }
+            return f;
+        }
+
+        /// <summary>Applies packed client-received state flags from authoritative server sync.</summary>
+        public void ApplySyncedState(float currentHp, float maxHp, byte flags, float facingAngleDeg, float phaseCharge)
+        {
+            MaxHp = Math.Max(1f, maxHp);
+            CurrentHp = Math.Clamp(currentHp, 0f, MaxHp);
+            FacingAngleDeg = ShieldMath.NormalizeAngleDeg(facingAngleDeg);
+            PhaseCharge = Math.Clamp(phaseCharge, 0f, ShieldDef.PhaseDischargeThreshold);
+
+            IsEnabled = (flags & (1 << 0)) != 0;
+            SilentMode = (flags & (1 << 1)) != 0;
+            FixedMode = (flags & (1 << 2)) != 0;
+            PhaseMode = (flags & (1 << 3)) != 0;
+            OverchargeMode = (flags & (1 << 4)) != 0;
+            IsInterferenceDisabled = (flags & (1 << 5)) != 0;
+
+            bool empActive = (flags & (1 << 6)) != 0;
+            bool collapsed = (flags & (1 << 7)) != 0;
+            if (empActive && EmpLockoutTimer <= 0f) { EmpLockoutTimer = 1f; }
+            else if (!empActive) { EmpLockoutTimer = 0f; }
+
+            if (collapsed && LockoutTimer <= 0f) { LockoutTimer = 1f; }
+            else if (!collapsed) { LockoutTimer = 0f; }
+
+            HasPower = IsEnabled && (CurrentHp > 0f || collapsed || empActive);
+        }
+
+        public void MarkDirty()
+        {
+            DirtyFlag = true;
+        }
+    }
+
+    /// <summary>
+    /// Scoped explosion context pushed on <c>Explosion.Explode</c> Prefix and popped in Finalizer.
+    /// Prevents external blasts/EMP absorbed by a submarine shield or Sanctuary Dome from double-draining
+    /// interior crew, personal shields, or ship equipment.
+    /// </summary>
+    public sealed class ExplosionContextScope
+    {
+        public Vector2 WorldPosition { get; }
+        public float Range { get; }
+        public float EmpStrength { get; }
+        public Entity? DamageSource { get; }
+        public Character? Attacker { get; }
+
+        public HashSet<Submarine> AbsorbedSubmarines { get; } = new HashSet<Submarine>();
+        public Dictionary<Submarine, float> SubOverflowRatios { get; } = new Dictionary<Submarine, float>();
+        public HashSet<ushort> AbsorbedDomeIds { get; } = new HashSet<ushort>();
+        public HashSet<ushort> DedupEmpItemIds { get; } = new HashSet<ushort>();
+        public HashSet<ushort> DedupEmpCharacterIds { get; } = new HashSet<ushort>();
+
+        public ExplosionContextScope(
+            Vector2 worldPosition,
+            float range,
+            float empStrength,
+            Entity? damageSource,
+            Character? attacker)
+        {
+            WorldPosition = worldPosition;
+            Range = range;
+            EmpStrength = empStrength;
+            DamageSource = damageSource;
+            Attacker = attacker;
+        }
+
+        public bool IsSubmarineFullyShielded(Submarine? sub)
+        {
+            return sub != null && AbsorbedSubmarines.Contains(sub);
+        }
+
+        public float GetSubmarineOverflowRatio(Submarine? sub)
+        {
+            if (sub == null) { return 1f; }
+            if (AbsorbedSubmarines.Contains(sub)) { return 0f; }
+            return SubOverflowRatios.TryGetValue(sub, out float ratio) ? ratio : 1f;
+        }
+
+        public bool TryClaimEmpOnItem(Item? item)
+        {
+            if (item == null) { return false; }
+            return DedupEmpItemIds.Add(item.ID);
+        }
+
+        public bool TryClaimEmpOnCharacter(Character? character)
+        {
+            if (character == null) { return false; }
+            return DedupEmpCharacterIds.Add(character.ID);
+        }
+    }
+
+    /// <summary>
+    /// Per-character transient overflow scaling carried across nested damage calls.
+    /// </summary>
+    public sealed class OverflowScale
+    {
+        public float Ratio = 1f;
+        public bool SkipBecauseAbsorbed;
+    }
+
+    /// <summary>
+    /// Central runtime store for all tracked personal, dome, submarine, and breach-seal shields,
+    /// plus scoped explosion/EMP deduplication and campaign XML save/load persistence.
+    /// </summary>
+    public static class ShieldStateStore
+    {
+        private static readonly object SyncLock = new object();
+
+        private static readonly ConditionalWeakTable<Item, ShieldRuntimeState> StateTable =
+            new ConditionalWeakTable<Item, ShieldRuntimeState>();
+
+        private static readonly List<ShieldRuntimeState> _activePersonalShields = new List<ShieldRuntimeState>();
+        private static readonly List<ShieldRuntimeState> _activeDomes = new List<ShieldRuntimeState>();
+        private static readonly List<ShieldRuntimeState> _activeSubShields = new List<ShieldRuntimeState>();
+        private static readonly List<ShieldRuntimeState> _activeBreachSeals = new List<ShieldRuntimeState>();
+        private static readonly List<ShieldRuntimeState> _allTracked = new List<ShieldRuntimeState>();
+
+        private static readonly Stack<ExplosionContextScope> ExplosionStack = new Stack<ExplosionContextScope>();
+
+        private static readonly ConditionalWeakTable<Character, OverflowScale> CharacterOverflowTable =
+            new ConditionalWeakTable<Character, OverflowScale>();
+
+        // Snapshot read-only views (callers should iterate via Copy* or standard indexed loops on main thread)
+        public static IReadOnlyList<ShieldRuntimeState> ActivePersonalShields => _activePersonalShields;
+        public static IReadOnlyList<ShieldRuntimeState> ActiveDomes => _activeDomes;
+        public static IReadOnlyList<ShieldRuntimeState> ActiveSubShields => _activeSubShields;
+        public static IReadOnlyList<ShieldRuntimeState> ActiveBreachSeals => _activeBreachSeals;
+        public static IReadOnlyList<ShieldRuntimeState> AllTrackedStates => _allTracked;
+
+        public static ExplosionContextScope? CurrentExplosionScope =>
+            ExplosionStack.Count > 0 ? ExplosionStack.Peek() : null;
+
+        /// <summary>
+        /// Gets existing runtime state for a shield item or creates &amp; registers it if the item matches a known definition.
+        /// </summary>
+        public static ShieldRuntimeState? GetOrCreate(Item? item)
+        {
+            if (item == null || item.Removed) { return null; }
+
+            if (StateTable.TryGetValue(item, out var existing))
+            {
+                return existing;
+            }
+
+            if (!ShieldDefinitions.TryGet(item, out var def))
+            {
+                return null;
+            }
+
+            lock (SyncLock)
+            {
+                if (StateTable.TryGetValue(item, out existing))
+                {
+                    return existing;
+                }
+
+                var created = new ShieldRuntimeState(item, def);
+                StateTable.Add(item, created);
+                RegisterInCategoryList(created);
+                return created;
+            }
+        }
+
+        public static bool TryGet(Item? item, out ShieldRuntimeState state)
+        {
+            if (item == null)
+            {
+                state = null!;
+                return false;
+            }
+            return StateTable.TryGetValue(item, out state!);
+        }
+
+        public static ShieldRuntimeState? FindByItemId(ushort itemId)
+        {
+            if (itemId == 0) { return null; }
+            for (int i = 0; i < _allTracked.Count; i++)
+            {
+                var st = _allTracked[i];
+                if (st.Item != null && !st.Item.Removed && st.Item.ID == itemId)
+                {
+                    return st;
+                }
+            }
+
+            if (Entity.FindEntityByID(itemId) is Item item)
+            {
+                return GetOrCreate(item);
+            }
+            return null;
+        }
+
+        private static void RegisterInCategoryList(ShieldRuntimeState state)
+        {
+            _allTracked.Add(state);
+            switch (state.ShieldDef.Category)
+            {
+                case ShieldCategory.PersonalDirectional:
+                case ShieldCategory.Personal360:
+                    _activePersonalShields.Add(state);
+                    break;
+                case ShieldCategory.DeployableDome:
+                    _activeDomes.Add(state);
+                    break;
+                case ShieldCategory.SubmarineBreachSeal:
+                    _activeBreachSeals.Add(state);
+                    break;
+                case ShieldCategory.Submarine360:
+                case ShieldCategory.SubmarineDirectional:
+                case ShieldCategory.SubmarinePhaseEmp:
+                    _activeSubShields.Add(state);
+                    break;
+            }
+        }
+
+        /// <summary>Removes entries whose underlying <see cref="Item"/> was removed/disposed.</summary>
+        public static void PruneRemoved()
+        {
+            lock (SyncLock)
+            {
+                PruneList(_activePersonalShields);
+                PruneList(_activeDomes);
+                PruneList(_activeSubShields);
+                PruneList(_activeBreachSeals);
+                PruneList(_allTracked);
+            }
+        }
+
+        private static void PruneList(List<ShieldRuntimeState> list)
+        {
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                var st = list[i];
+                if (st == null || st.Item == null || st.Item.Removed)
+                {
+                    list.RemoveAt(i);
+                }
+            }
+        }
+
+        public static void ResetAll()
+        {
+            lock (SyncLock)
+            {
+                _activePersonalShields.Clear();
+                _activeDomes.Clear();
+                _activeSubShields.Clear();
+                _activeBreachSeals.Clear();
+                _allTracked.Clear();
+                ExplosionStack.Clear();
+            }
+        }
+
+        // ---- Explosion Context Stack ----
+
+        public static ExplosionContextScope BeginExplosionScope(
+            Vector2 worldPosition,
+            float range,
+            float empStrength,
+            Entity? damageSource,
+            Character? attacker)
+        {
+            var scope = new ExplosionContextScope(worldPosition, range, empStrength, damageSource, attacker);
+            ExplosionStack.Push(scope);
+            return scope;
+        }
+
+        public static void EndExplosionScope(ExplosionContextScope? expected = null)
+        {
+            if (ExplosionStack.Count == 0) { return; }
+            if (expected == null || ReferenceEquals(ExplosionStack.Peek(), expected))
+            {
+                ExplosionStack.Pop();
+            }
+            else
+            {
+                // Unwind defensively if an exception skipped a nested pop
+                while (ExplosionStack.Count > 0)
+                {
+                    var top = ExplosionStack.Pop();
+                    if (ReferenceEquals(top, expected)) { break; }
+                }
+            }
+        }
+
+        // ---- Character Overflow Context ----
+
+        public static void SetCharacterOverflow(Character character, float ratio, bool skipBecauseAbsorbed)
+        {
+            if (character == null) { return; }
+            var entry = CharacterOverflowTable.GetOrCreateValue(character);
+            entry.Ratio = Math.Clamp(ratio, 0f, 1f);
+            entry.SkipBecauseAbsorbed = skipBecauseAbsorbed;
+        }
+
+        public static bool TryPeekCharacterOverflow(Character? character, out OverflowScale scale)
+        {
+            if (character == null)
+            {
+                scale = null!;
+                return false;
+            }
+            return CharacterOverflowTable.TryGetValue(character, out scale!);
+        }
+
+        public static void ClearCharacterOverflow(Character? character)
+        {
+            if (character == null) { return; }
+            CharacterOverflowTable.Remove(character);
+        }
+
+        // ---- Campaign Save / Load Persistence (Item.Save / Item.Load Harmony Postfixes) ----
+
+        internal static void RegisterPersistencePatches(Harmony harmony)
+        {
+            var saveMethod = AccessTools.Method(typeof(Item), nameof(Item.Save), new[] { typeof(XElement) });
+            if (saveMethod != null)
+            {
+                harmony.Patch(
+                    saveMethod,
+                    postfix: new HarmonyMethod(typeof(ShieldStateStore), nameof(ItemSavePostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogWarning("Could not locate Item.Save(XElement) for shield persistence.");
+            }
+
+            var loadMethod = AccessTools.Method(
+                typeof(Item),
+                nameof(Item.Load),
+                new[] { typeof(ContentXElement), typeof(Submarine), typeof(IdRemap), typeof(bool) });
+            if (loadMethod != null)
+            {
+                harmony.Patch(
+                    loadMethod,
+                    postfix: new HarmonyMethod(typeof(ShieldStateStore), nameof(ItemLoadPostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogWarning("Could not locate Item.Load(ContentXElement, Submarine, IdRemap, bool) for shield persistence.");
+            }
+        }
+
+        private static void ItemSavePostfix(Item __instance, XElement __result)
+        {
+            if (__instance == null || __result == null) { return; }
+            if (!TryGet(__instance, out var state)) { return; }
+
+            try
+            {
+                __result.SetAttributeValue("aegis_angle", state.FacingAngleDeg.ToString("F1", CultureInfo.InvariantCulture));
+                __result.SetAttributeValue("aegis_fixed", state.FixedMode ? "true" : "false");
+                __result.SetAttributeValue("aegis_recharge", state.RechargeRatePct.ToString("F3", CultureInfo.InvariantCulture));
+                __result.SetAttributeValue("aegis_enabled", state.IsEnabled ? "true" : "false");
+                __result.SetAttributeValue("aegis_silent", state.SilentMode ? "true" : "false");
+                __result.SetAttributeValue("aegis_phase", state.PhaseMode ? "true" : "false");
+                __result.SetAttributeValue("aegis_hp", state.CurrentHp.ToString("F1", CultureInfo.InvariantCulture));
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogError($"Item.Save persistence error on {__instance.Prefab?.Identifier}: {ex.Message}");
+            }
+        }
+
+        private static void ItemLoadPostfix(ContentXElement element, Item __result)
+        {
+            if (__result == null || element == null) { return; }
+            if (!ShieldDefinitions.TryGet(__result, out _)) { return; }
+
+            try
+            {
+                var state = GetOrCreate(__result);
+                if (state == null) { return; }
+
+                XElement? xel = element.Element;
+                if (xel == null) { return; }
+
+                if (TryReadFloat(xel, "aegis_angle", out float angle))
+                {
+                    state.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(angle);
+                }
+                if (TryReadBool(xel, "aegis_fixed", out bool fixedMode))
+                {
+                    state.FixedMode = fixedMode;
+                }
+                if (TryReadFloat(xel, "aegis_recharge", out float rechargePct))
+                {
+                    state.RechargeRatePct = Math.Clamp(rechargePct, 0f, 1f);
+                }
+                if (TryReadBool(xel, "aegis_enabled", out bool enabled))
+                {
+                    state.IsEnabled = enabled;
+                }
+                if (TryReadBool(xel, "aegis_silent", out bool silent))
+                {
+                    state.SilentMode = silent;
+                }
+                if (TryReadBool(xel, "aegis_phase", out bool phase))
+                {
+                    state.PhaseMode = phase;
+                }
+                if (TryReadFloat(xel, "aegis_hp", out float hp))
+                {
+                    state.CurrentHp = Math.Clamp(hp, 0f, state.MaxHp);
+                }
+                state.MarkDirty();
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogError($"Item.Load persistence error on {__result.Prefab?.Identifier}: {ex.Message}");
+            }
+        }
+
+        private static bool TryReadFloat(XElement el, string name, out float val)
+        {
+            var attr = el.Attribute(name);
+            if (attr != null && float.TryParse(attr.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out val))
+            {
+                return true;
+            }
+            val = 0f;
+            return false;
+        }
+
+        private static bool TryReadBool(XElement el, string name, out bool val)
+        {
+            var attr = el.Attribute(name);
+            if (attr != null && bool.TryParse(attr.Value, out val))
+            {
+                return true;
+            }
+            val = false;
+            return false;
+        }
+    }
+}

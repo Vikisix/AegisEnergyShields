@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8"?>
+<infotexts language="English" nowhitespace="false" translatedname="English">
+  <!-- Personal Energy Shields -->
+  <entityname.aegis_directional_shield>Aegis-IV Hardlight Buckler</entityname.aegis_directional_shield>
+  <entitydescription.aegis_directional_shield>A left-hand directional hardlight buckler projecting a 140° containment arc while keeping your right hand free for sidearms or tools. Left-click performs a Kinetic Repulse Bash that spends 15% shield charge to stun and push back attackers. Powered by a standard or Fulgurium battery cell.</entitydescription.aegis_directional_shield>
+
+  <entityname.helios_personal_shield>Helios-360 Containment Belt</entityname.helios_personal_shield>
+  <entitydescription.helios_personal_shield>A Bag-slot 360° personal containment field compatible with diving suits for EVA operations. Absorbs physical, ballistic, and burn trauma until depleted; vulnerable to EMP disruption. Includes a Silent Mode toggle to suppress glow and hum near abyssal fauna.</entitydescription.helios_personal_shield>
+
+  <entityname.sanctuary_dome_projector>Sanctuary Dome Projector</entityname.sanctuary_dome_projector>
+  <entitydescription.sanctuary_dome_projector>A deployable hardlight pylon projecting a 3.2-meter one-way containment dome. Stops incoming hostile projectiles and slows hostile creatures at the perimeter while allowing friendly crew inside to fire outward. Runs on two battery cells or wired grid power for outpost defense.</entitydescription.sanctuary_dome_projector>
+
+  <entityname.vanguard_phase_harness>Vanguard Phase-Capacitor Harness</entityname.vanguard_phase_harness>
+  <entitydescription.vanguard_phase_harness>Heavy Tier-3 OuterClothes breacher rig combining ballistic plating, a 360° alien-phase shield with boosted 180° frontal efficiency, and a 4,000-meter powered emergency pressure seal. Absorbed impacts build Phase Charge for a radial kinetic/EMP stagger discharge.</entitydescription.vanguard_phase_harness>
+
+  <entityname.aegis_prosthetic_arm>Aegis-Link Cybernetic Shield Arm</entityname.aegis_prosthetic_arm>
+  <entitydescription.aegis_prosthetic_arm>An augmented left forearm prosthetic fitted with a miniaturized 110° hardlight arc emitter. Activates automatically while aiming so operators keep both hands free for two-handed weapons. Vulnerable to EMP limb disruption.</entitydescription.aegis_prosthetic_arm>
+
+  <!-- Submarine & Outpost Energy Shields -->
+  <entityname.subshield_core_360>Aegis-360 Hull Containment Core</entityname.subshield_core_360>
+  <entitydescription.subshield_core_360>Interior Descendant containment core projecting a conformal 360° hull shield that intercepts incoming projectiles and impacts ~140 px outside the hull. Provides an Emergency Crush-Depth Buffer (+500 m) at heavy power draw. Wrench-mountable onto interior walls and wireable to submarine power and automation circuits.</entitydescription.subshield_core_360>
+
+  <entityname.subshield_emitter_small>Bastion Directional Arc Emitter</entityname.subshield_emitter_small>
+  <entitydescription.subshield_emitter_small>Hardpoint-mounted 110° directional shield emitter swapping into any small turret slot. Delivers 2.5× absorption efficiency per kilowatt compared to 360° cores, supporting both periscope/signal steering and fixed quadrant lock.</entitydescription.subshield_emitter_small>
+
+  <entityname.subshield_emitter_large>Bastion Heavy Arc Emitter</entityname.subshield_emitter_large>
+  <entitydescription.subshield_emitter_large>Heavy 120° directional containment emitter swapping into any large turret hardpoint. Built to halt railgun slugs, torpedoes, and abyssal leviathan charges along a focused bearing with rapid capacitor recovery.</entitydescription.subshield_emitter_large>
+
+  <entityname.subshield_retrofit_small>Bastion Hull Retrofit Emitter (Small)</entityname.subshield_retrofit_small>
+  <entitydescription.subshield_retrofit_small>An EVA exterior-mountable directional shield kit that clamps directly onto solid outer submarine or outpost hulls without consuming a turret hardpoint. Wires directly through the hull to interior junction boxes or periscopes.</entitydescription.subshield_retrofit_small>
+
+  <entityname.subshield_retrofit_large>Bastion Hull Retrofit Emitter (Heavy)</entityname.subshield_retrofit_large>
+  <entitydescription.subshield_retrofit_large>Heavy EVA exterior-mountable directional shield kit that bolts onto outer submarine or outpost hulls. Projects a wide 115° high-capacity containment arc with through-hull wiring and signal-steerable aiming.</entitydescription.subshield_retrofit_large>
+
+  <entityname.subshield_breachseal>Hardlight Breach-Seal Projector</entityname.subshield_breachseal>
+  <entitydescription.subshield_breachseal>Interior bulkhead projector that deploys localized emerald hardlight patches across hull breaches within 400 px, cutting flooding by 85% and holding back crawlers while mechanics weld. Draws heavy burst power and wears rapidly under deep-water pressure.</entitydescription.subshield_breachseal>
+
+  <entityname.subshield_phase_emp>Phase-Null Stealth / EMP Core</entityname.subshield_phase_emp>
+  <entitydescription.subshield_phase_emp>Tier-3 alien-tech containment core hardened against EMP and energy weapons (0.25× EMP damage with partial capacitor charge conversion). Toggleable Acoustic Phase Mode reduces kinetic shield strength in exchange for a 40% reduction in submarine noise signature.</entitydescription.subshield_phase_emp>
+
+  <entityname.subshield_capacitor>Shield Capacitor Bank</entityname.subshield_capacitor>
+  <entitydescription.subshield_capacitor>High-discharge capacitor bank tuned for Aegis hull containment cores and Bastion directional emitters. Buffers grid power surges and prevents reactor brownouts during peak shield recharge.</entitydescription.subshield_capacitor>
+
+  <entityname.subshield_capacitor_loader>Hardpoint Shield Capacitor</entityname.subshield_capacitor_loader>
+  <entitydescription.subshield_capacitor_loader>Automatically installed inside the hull when a turret hardpoint is converted to a Bastion Directional Arc Emitter. Supplies buffered burst charge directly to the exterior shield dish.</entitydescription.subshield_capacitor_loader>
+
+  <entityname.subshield_console>Aegis Shield Control Console</entityname.subshield_console>
+  <entitydescription.subshield_console>Tactical containment control station providing master shield power, overcharge, phase stealth, and sector-angle controls alongside full circuit signal I/O.</entitydescription.subshield_console>
+
+  <!-- Home & Harbor Blueprints & Data Storage -->
+  <entityname.blueprint_subshield_core_360>Aegis-360 Core (Blueprint)</entityname.blueprint_subshield_core_360>
+  <entitydescription.blueprint_subshield_core_360>Outpost and submarine construction blueprint for installing an Aegis-360 Hull Containment Core.</entitydescription.blueprint_subshield_core_360>
+
+  <entityname.blueprint_subshield_breachseal>Hardlight Breach-Seal Projector (Blueprint)</entityname.blueprint_subshield_breachseal>
+  <entitydescription.blueprint_subshield_breachseal>Outpost and submarine construction blueprint for installing a Hardlight Breach-Seal Projector.</entitydescription.blueprint_subshield_breachseal>
+
+  <entityname.blueprint_subshield_phase_emp>Phase-Null Stealth / EMP Core (Blueprint)</entityname.blueprint_subshield_phase_emp>
+  <entitydescription.blueprint_subshield_phase_emp>Outpost and submarine construction blueprint for installing a Phase-Null Stealth / EMP Barrier Core.</entitydescription.blueprint_subshield_phase_emp>
+
+  <entityname.blueprint_subshield_capacitor>Shield Capacitor Bank (Blueprint)</entityname.blueprint_subshield_capacitor>
+  <entitydescription.blueprint_subshield_capacitor>Outpost and submarine construction blueprint for installing a Shield Capacitor Bank.</entitydescription.blueprint_subshield_capacitor>
+
+  <entityname.blueprint_subshield_console>Aegis Shield Control Console (Blueprint)</entityname.blueprint_subshield_console>
+  <entitydescription.blueprint_subshield_console>Outpost and submarine construction blueprint for installing an Aegis Shield Control Console.</entitydescription.blueprint_subshield_console>
+
+  <entityname.blueprint_sanctuary_dome_projector>Sanctuary Dome Projector (Blueprint)</entityname.blueprint_sanctuary_dome_projector>
+  <entitydescription.blueprint_sanctuary_dome_projector>Outpost and submarine construction blueprint for mounting a wired Sanctuary Dome Projector at defensive chokepoints.</entitydescription.blueprint_sanctuary_dome_projector>
+
+  <entityname.aegis_data_blueprint>Descendant Containment Schematics</entityname.aegis_data_blueprint>
+  <entitydescription.aegis_data_blueprint>An encrypted Descendant data drive containing personal containment field fabrication schematics. Hold secondary use to decrypt and unlock Aegis personal shield recipes.</entitydescription.aegis_data_blueprint>
+
+  <!-- Afflictions -->
+  <afflictionname.energyshield_active>Energy Shield Active</afflictionname.energyshield_active>
+  <afflictiondescription.energyshield_active>An active personal energy shield is absorbing incoming kinetic, ballistic, and thermal impacts.</afflictiondescription.energyshield_active>
+
+  <afflictionname.energyshield_emp_disrupted>Shield EMP Disruption</afflictionname.energyshield_emp_disrupted>
+  <afflictiondescription.energyshield_emp_disrupted>Electromagnetic interference has forced personal containment fields into a reboot lockout.</afflictiondescription.energyshield_emp_disrupted>
+
+  <!-- Connection Panel Pin Names -->
+  <connection.shieldsetangle>set_angle</connection.shieldsetangle>
+  <connection.shieldsetrecharge>set_recharge_rate</connection.shieldsetrecharge>
+  <connection.shieldoverchargein>overcharge_in</connection.shieldoverchargein>
+  <connection.shieldphasemodein>phase_mode_in</connection.shieldphasemodein>
+  <connection.shieldhpout>shield_hp_out</connection.shieldhpout>
+  <connection.shieldcapchargeout>capacitor_charge_out</connection.shieldcapchargeout>
+  <connection.shieldstateout>state_out</connection.shieldstateout>
+  <connection.shieldhitout>hit_detected_out</connection.shieldhitout>
+  <connection.shieldimpactangleout>impact_angle_out</connection.shieldimpactangleout>
+  <connection.shieldoverloadout>overload_out</connection.shieldoverloadout>
+  <connection.shieldhpin>shield_hp_in</connection.shieldhpin>
+  <connection.shieldhitin>hit_detected_in</connection.shieldhitin>
+  <connection.shieldsetstateout>set_state_out</connection.shieldsetstateout>
+  <connection.shieldoverchargeout>overcharge_out</connection.shieldoverchargeout>
+  <connection.shieldphasemodeout>phase_mode_out</connection.shieldphasemodeout>
+  <connection.shieldangleout>angle_out</connection.shieldangleout>
+
+  <!-- Shipyard Upgrades -->
+  <upgradecategory.shieldgenerators>Energy Shields</upgradecategory.shieldgenerators>
+
+  <upgradename.aegis_shield_capacity>Containment Field Capacity</upgradename.aegis_shield_capacity>
+  <upgradedescription.aegis_shield_capacity>Increases maximum shield integrity of all submarine shield cores and directional emitters by 15% per level.</upgradedescription.aegis_shield_capacity>
+
+  <upgradename.aegis_shield_recharge>Capacitor Recovery Rate</upgradename.aegis_shield_recharge>
+  <upgradedescription.aegis_shield_recharge>Increases shield regeneration speed of all submarine shield cores and directional emitters by 15% per level.</upgradedescription.aegis_shield_recharge>
+
+  <upgradename.aegis_shield_efficiency>Harmonic Power Efficiency</upgradename.aegis_shield_efficiency>
+  <upgradedescription.aegis_shield_efficiency>Reduces idle and recharge power draw of all submarine shield cores and directional emitters by 10% per level.</upgradedescription.aegis_shield_efficiency>
+
+  <!-- Home & Harbor Research Technologies -->
+  <technologyname.aegis_personal_shielding>Personal Containment Fields</technologyname.aegis_personal_shielding>
+  <technologydescription.aegis_personal_shielding>Unlocks miniaturized electromagnetic containment gear for crew and security forces, including the Aegis-IV Hardlight Buckler, Helios-360 Belt, Sanctuary Dome Projector, and Aegis-Link Cybernetic Shield Arm.</technologydescription.aegis_personal_shielding>
+
+  <technologyname.aegis_hull_containment>Hull Containment Engineering</technologyname.aegis_hull_containment>
+  <technologydescription.aegis_hull_containment>Adapts Descendant singularity stabilization into full-scale submarine and outpost defenses, unlocking the Aegis-360 Hull Core, Bastion Directional Emitters, Exterior Retrofit Kits, Hardlight Breach-Seals, Shield Capacitors, and Control Console.</technologydescription.aegis_hull_containment>
+
+  <technologyname.aegis_phase_shielding>Phase-Null Containment</technologyname.aegis_phase_shielding>
+  <technologydescription.aegis_phase_shielding>Unlocks Tier-3 alien-derived phase barriers hardened against EMP disruption, including the Vanguard Phase-Capacitor Harness and the Phase-Null Stealth / EMP Core.</technologydescription.aegis_phase_shielding>
+
+  <!-- CustomInterface Controls & HUD Labels -->
+  <shield.toggleactive>Shield Active</shield.toggleactive>
+  <shield.silentmode>Silent Mode</shield.silentmode>
+  <shield.phasedischarge>Phase Discharge</shield.phasedischarge>
+  <shield.overcharge>Overcharge (+35%)</shield.overcharge>
+  <shield.phasemode>Acoustic Phase Mode</shield.phasemode>
+  <shield.fixedmode>Fixed Quadrant Lock</shield.fixedmode>
+  <shield.angleminus15>Rotate -15°</shield.angleminus15>
+  <shield.angleplus15>Rotate +15°</shield.angleplus15>
+  <shield.rechargeminus>Recharge -10%</shield.rechargeminus>
+  <shield.rechargeplus>Recharge +10%</shield.rechargeplus>
+
+  <shield.console.masterenable>Master Shield Grid</shield.console.masterenable>
+  <shield.console.overchargeall>Grid Overcharge</shield.console.overchargeall>
+  <shield.console.phasestealth>Phase Stealth Mode</shield.console.phasestealth>
+
+  <shield.hud.active>SHIELD ONLINE</shield.hud.active>
+  <shield.hud.recharging>RECHARGING</shield.hud.recharging>
+  <shield.hud.collapsed>SHIELD COLLAPSED</shield.hud.collapsed>
+  <shield.hud.empdisrupted>EMP DISRUPTED</shield.hud.empdisrupted>
+  <shield.hud.interference>Field Interference: Only one 360° personal shield can operate at a time.</shield.hud.interference>
+  <shield.hud.phasecharged>PHASE DISCHARGE READY</shield.hud.phasecharged>
+  <shield.hud.crushbuffer>CRUSH DEPTH BUFFER ACTIVE</shield.hud.crushbuffer>
+  <shield.hud.overcharge>OVERCHARGE ACTIVE</shield.hud.overcharge>
+
+  <!-- LuaCs Synced Settings Labels -->
+  <AegisEnergyShields.PersonalShieldHpScale.DisplayName>Personal Shield HP Scale</AegisEnergyShields.PersonalShieldHpScale.DisplayName>
+  <AegisEnergyShields.PersonalShieldHpScale.Tooltip>Global multiplier applied to all personal energy shield maximum HP pools.</AegisEnergyShields.PersonalShieldHpScale.Tooltip>
+  <AegisEnergyShields.PersonalShieldHpScale.DisplayCategory>Balance</AegisEnergyShields.PersonalShieldHpScale.DisplayCategory>
+
+  <AegisEnergyShields.SubShieldHpScale.DisplayName>Submarine Shield HP Scale</AegisEnergyShields.SubShieldHpScale.DisplayName>
+  <AegisEnergyShields.SubShieldHpScale.Tooltip>Global multiplier applied to all submarine and outpost energy shield maximum HP pools.</AegisEnergyShields.SubShieldHpScale.Tooltip>
+  <AegisEnergyShields.SubShieldHpScale.DisplayCategory>Balance</AegisEnergyShields.SubShieldHpScale.DisplayCategory>
+
+  <AegisEnergyShields.SubShieldPowerScale.DisplayName>Submarine Shield Power Scale</AegisEnergyShields.SubShieldPowerScale.DisplayName>
+  <AegisEnergyShields.SubShieldPowerScale.Tooltip>Global multiplier applied to submarine shield idle and recharge electrical power draw.</AegisEnergyShields.SubShieldPowerScale.Tooltip>
+  <AegisEnergyShields.SubShieldPowerScale.DisplayCategory>Balance</AegisEnergyShields.SubShieldPowerScale.DisplayCategory>
+
+  <AegisEnergyShields.EmpDamageMultiplier.DisplayName>EMP Damage Multiplier</AegisEnergyShields.EmpDamageMultiplier.DisplayName>
+  <AegisEnergyShields.EmpDamageMultiplier.Tooltip>Damage multiplier dealt by EMP explosions and EMP weapons against standard energy shields.</AegisEnergyShields.EmpDamageMultiplier.Tooltip>
+  <AegisEnergyShields.EmpDamageMultiplier.DisplayCategory>Balance</AegisEnergyShields.EmpDamageMultiplier.DisplayCategory>
+
+  <AegisEnergyShields.OuterEnvelopePaddingPx.DisplayName>Outer Shield Envelope Padding (px)</AegisEnergyShields.OuterEnvelopePaddingPx.DisplayName>
+  <AegisEnergyShields.OuterEnvelopePaddingPx.Tooltip>Distance in world pixels outside the submarine hull where incoming projectiles and lasers are intercepted.</AegisEnergyShields.OuterEnvelopePaddingPx.Tooltip>
+  <AegisEnergyShields.OuterEnvelopePaddingPx.DisplayCategory>Submarine Shields</AegisEnergyShields.OuterEnvelopePaddingPx.DisplayCategory>
+
+  <AegisEnergyShields.CrushDepthBufferMeters.DisplayName>Crush-Depth Buffer (m)</AegisEnergyShields.CrushDepthBufferMeters.DisplayName>
+  <AegisEnergyShields.CrushDepthBufferMeters.Tooltip>Additional emergency depth protection in meters granted by active 360° hull containment cores.</AegisEnergyShields.CrushDepthBufferMeters.Tooltip>
+  <AegisEnergyShields.CrushDepthBufferMeters.DisplayCategory>Submarine Shields</AegisEnergyShields.CrushDepthBufferMeters.DisplayCategory>
+
+  <AegisEnergyShields.AllowDouble360Stacking.DisplayName>Allow Double 360° Personal Shield Stacking</AegisEnergyShields.AllowDouble360Stacking.DisplayName>
+  <AegisEnergyShields.AllowDouble360Stacking.Tooltip>When disabled, wearing two 360° personal shields (e.g., Helios-360 Belt + Vanguard Harness) triggers Field Interference on the lower-priority shield.</AegisEnergyShields.AllowDouble360Stacking.Tooltip>
+  <AegisEnergyShields.AllowDouble360Stacking.DisplayCategory>Personal Shields</AegisEnergyShields.AllowDouble360Stacking.DisplayCategory>
+
+  <AegisEnergyShields.ShowSonarOverlay.DisplayName>Show Shield Sonar Overlay</AegisEnergyShields.ShowSonarOverlay.DisplayName>
+  <AegisEnergyShields.ShowSonarOverlay.Tooltip>Displays active submarine 360° and directional shield sector arcs directly on sonar screens.</AegisEnergyShields.ShowSonarOverlay.Tooltip>
+  <AegisEnergyShields.ShowSonarOverlay.DisplayCategory>Visuals</AegisEnergyShields.ShowSonarOverlay.DisplayCategory>
+</infotexts>

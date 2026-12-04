@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <Settings>
+    <Setting Name="PersonalShieldHpScale" Type="rangeFloat" Value="1.0" Min="0.25" Max="3.0" Steps="55" NetSync="ServerAuthority" />
+    <Setting Name="SubShieldHpScale" Type="rangeFloat" Value="1.0" Min="0.25" Max="3.0" Steps="55" NetSync="ServerAuthority" />
+    <Setting Name="SubShieldPowerScale" Type="rangeFloat" Value="1.0" Min="0.25" Max="3.0" Steps="55" NetSync="ServerAuthority" />
+    <Setting Name="EmpDamageMultiplier" Type="rangeFloat" Value="3.5" Min="1.0" Max="8.0" Steps="28" NetSync="ServerAuthority" />
+    <Setting Name="OuterEnvelopePaddingPx" Type="rangeInt" Value="140" Min="40" Max="300" Steps="26" NetSync="ServerAuthority" />
+    <Setting Name="CrushDepthBufferMeters" Type="rangeInt" Value="500" Min="0" Max="1500" Steps="30" NetSync="ServerAuthority" />
+    <Setting Name="AllowDouble360Stacking" Type="bool" Value="false" NetSync="ServerAuthority" />
+    <Setting Name="ShowSonarOverlay" Type="bool" Value="true" NetSync="ServerAuthority" />
+  </Settings>
+</Configuration>

@@ -1,0 +1,444 @@
+using System;
+using Microsoft.Xna.Framework;
+
+namespace AegisEnergyShields
+{
+    /// <summary>
+    /// Pure result struct for shield damage absorption and overflow bleed-through.
+    /// </summary>
+    public readonly struct AbsorptionResult
+    {
+        /// <summary>Amount of Shield HP actually removed from the shield pool.</summary>
+        public readonly float Absorbed;
+
+        /// <summary>Remaining Shield HP after absorption (clamped &gt;= 0).</summary>
+        public readonly float RemainingHp;
+
+        /// <summary>
+        /// Fraction of incoming attack that bleeds through to the target [0, 1].
+        /// 0 = 100% absorbed; 1 = shield was already depleted or absorbed nothing;
+        /// (0, 1) = shield broke mid-hit and excess damage overflows proportionally.
+        /// </summary>
+        public readonly float OverflowRatio;
+
+        /// <summary>True if the shield transitioned from &gt; 0 HP to 0 HP on this hit.</summary>
+        public readonly bool Broke;
+
+        /// <summary>Effective damage presented to the shield pool after multipliers.</summary>
+        public readonly float EffectiveDamage;
+
+        public AbsorptionResult(float absorbed, float remainingHp, float overflowRatio, bool broke, float effectiveDamage)
+        {
+            Absorbed = absorbed;
+            RemainingHp = remainingHp;
+            OverflowRatio = overflowRatio;
+            Broke = broke;
+            EffectiveDamage = effectiveDamage;
+        }
+    }
+
+    /// <summary>
+    /// Pure result struct for deterministic shield timer &amp; recharge stepping.
+    /// </summary>
+    public readonly struct ShieldStepResult
+    {
+        public readonly float NewHp;
+        public readonly float NewDelayTimer;
+        public readonly float NewLockoutTimer;
+        public readonly float NewEmpLockoutTimer;
+        public readonly float HpRestored;
+        public readonly bool JustRechargedFull;
+
+        public ShieldStepResult(
+            float newHp,
+            float newDelayTimer,
+            float newLockoutTimer,
+            float newEmpLockoutTimer,
+            float hpRestored,
+            bool justRechargedFull)
+        {
+            NewHp = newHp;
+            NewDelayTimer = newDelayTimer;
+            NewLockoutTimer = newLockoutTimer;
+            NewEmpLockoutTimer = newEmpLockoutTimer;
+            HpRestored = hpRestored;
+            JustRechargedFull = justRechargedFull;
+        }
+    }
+
+    /// <summary>
+    /// Pure static, allocation-free math, geometry, absorption, and state-stepping functions
+    /// shared across Personal Shields, Sanctuary Domes, Submarine Shields, and <see cref="SelfTests"/>.
+    /// </summary>
+    public static class ShieldMath
+    {
+        public const float DegToRad = (float)(Math.PI / 180.0);
+        public const float RadToDeg = (float)(180.0 / Math.PI);
+        private const float Epsilon = 1e-5f;
+
+        /// <summary>Normalizes any angle in degrees into [0, 360).</summary>
+        public static float NormalizeAngleDeg(float deg)
+        {
+            if (float.IsNaN(deg) || float.IsInfinity(deg)) { return 0f; }
+            float m = deg % 360f;
+            if (m < 0f) { m += 360f; }
+            if (m >= 360f) { m -= 360f; }
+            return m;
+        }
+
+        /// <summary>Signed shortest angular difference (aDeg - bDeg) in [-180, 180].</summary>
+        public static float DeltaAngleDeg(float aDeg, float bDeg)
+        {
+            float d = NormalizeAngleDeg(aDeg - bDeg);
+            if (d > 180f) { d -= 360f; }
+            return d;
+        }
+
+        /// <summary>
+        /// Returns true if <paramref name="testAngleDeg"/> falls within <paramref name="arcWidthDeg"/>
+        /// centered on <paramref name="facingAngleDeg"/> (handles 0/360 wraparound seamlessly).
+        /// </summary>
+        public static bool IsAngleInArc(float testAngleDeg, float facingAngleDeg, float arcWidthDeg)
+        {
+            if (arcWidthDeg <= 0f) { return false; }
+            if (arcWidthDeg >= 360f) { return true; }
+            float halfArc = arcWidthDeg * 0.5f;
+            return Math.Abs(DeltaAngleDeg(testAngleDeg, facingAngleDeg)) <= halfArc + 1e-4f;
+        }
+
+        /// <summary>Converts a 2D direction vector into degrees [0, 360) using Barotrauma world coords (+X right, +Y up).</summary>
+        public static float VectorToAngleDeg(Vector2 dir)
+        {
+            if (dir.LengthSquared() < Epsilon * Epsilon) { return 0f; }
+            return NormalizeAngleDeg((float)Math.Atan2(dir.Y, dir.X) * RadToDeg);
+        }
+
+        /// <summary>Converts degrees into a unit 2D vector.</summary>
+        public static Vector2 AngleDegToVector(float deg)
+        {
+            float rad = deg * DegToRad;
+            return new Vector2((float)Math.Cos(rad), (float)Math.Sin(rad));
+        }
+
+        /// <summary>
+        /// Computes the world-space outer shield ellipse surrounding a submarine or outpost hull
+        /// padded by <paramref name="paddingPx"/> (default ~140 px).
+        /// </summary>
+        public static bool TryGetSubmarineEnvelope(
+            Submarine? sub,
+            float paddingPx,
+            out Vector2 centerWorld,
+            out float rx,
+            out float ry)
+        {
+            if (sub == null || sub.Removed)
+            {
+                centerWorld = Vector2.Zero;
+                rx = 0f;
+                ry = 0f;
+                return false;
+            }
+
+            Rectangle borders = sub.Borders;
+            // Barotrauma Submarine.Borders is in sub-local coordinates centered around sub.WorldPosition
+            // with Y pointing up (Top = maxY or Y = bottom depending on sub bounds; Center uses X + W/2, Y - H/2 or Y + H/2).
+            // In Barotrauma, Submarine.Borders has X=minX, Y=maxY (top), Width=maxX-minX, Height=maxY-minY.
+            float localCenterX = borders.X + borders.Width * 0.5f;
+            float localCenterY = borders.Y - borders.Height * 0.5f;
+            centerWorld = sub.WorldPosition + new Vector2(localCenterX, localCenterY);
+
+            float pad = Math.Max(16f, paddingPx);
+            rx = Math.Max(64f, borders.Width * 0.5f) + pad;
+            ry = Math.Max(48f, borders.Height * 0.5f) + pad;
+            return true;
+        }
+
+        /// <summary>Returns true if <paramref name="point"/> lies strictly inside or on the ellipse.</summary>
+        public static bool IsPointInsideEllipse(Vector2 point, Vector2 center, float rx, float ry)
+        {
+            if (rx <= Epsilon || ry <= Epsilon) { return false; }
+            float nx = (point.X - center.X) / rx;
+            float ny = (point.Y - center.Y) / ry;
+            return (nx * nx + ny * ny) <= 1.0f;
+        }
+
+        /// <summary>Returns true if <paramref name="point"/> lies inside or on the circle.</summary>
+        public static bool IsPointInsideCircle(Vector2 point, Vector2 center, float radius)
+        {
+            if (radius <= Epsilon) { return false; }
+            float dx = point.X - center.X;
+            float dy = point.Y - center.Y;
+            return (dx * dx + dy * dy) <= radius * radius;
+        }
+
+        /// <summary>
+        /// Swept line-segment intersection against an axis-aligned ellipse.
+        /// Finds the earliest entry intersection <paramref name="t"/> in [0, 1] along p0 -&gt; p1.
+        /// If p0 is already inside and p1 exits, returns the boundary crossing t in [0, 1].
+        /// </summary>
+        public static bool TryIntersectSegmentEllipse(
+            Vector2 p0,
+            Vector2 p1,
+            Vector2 center,
+            float rx,
+            float ry,
+            out Vector2 hitWorldPos,
+            out float t)
+        {
+            hitWorldPos = Vector2.Zero;
+            t = 0f;
+            if (rx <= Epsilon || ry <= Epsilon) { return false; }
+
+            // Transform into normalized unit-circle coordinates
+            float ox = (p0.X - center.X) / rx;
+            float oy = (p0.Y - center.Y) / ry;
+            float dx = (p1.X - p0.X) / rx;
+            float dy = (p1.Y - p0.Y) / ry;
+
+            float a = dx * dx + dy * dy;
+            float b = 2f * (ox * dx + oy * dy);
+            float c = ox * ox + oy * oy - 1f;
+
+            if (a < 1e-10f)
+            {
+                // Degenerate zero-length segment: hit only if on boundary
+                if (Math.Abs(c) <= 1e-3f)
+                {
+                    hitWorldPos = p0;
+                    t = 0f;
+                    return true;
+                }
+                return false;
+            }
+
+            float disc = b * b - 4f * a * c;
+            if (disc < 0f) { return false; }
+
+            float sqrtDisc = (float)Math.Sqrt(disc);
+            float inv2A = 0.5f / a;
+            float t0 = (-b - sqrtDisc) * inv2A;
+            float t1 = (-b + sqrtDisc) * inv2A;
+
+            if (t0 >= 0f && t0 <= 1f)
+            {
+                t = t0;
+                hitWorldPos = p0 + (p1 - p0) * t;
+                return true;
+            }
+
+            if (t1 >= 0f && t1 <= 1f)
+            {
+                t = t1;
+                hitWorldPos = p0 + (p1 - p0) * t;
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Hitscan ray intersection against an axis-aligned ellipse up to <paramref name="maxRange"/>.
+        /// Returns normalized <paramref name="t"/> in [0, 1] along <paramref name="origin"/> -&gt; origin + unit(dir)*maxRange.
+        /// </summary>
+        public static bool TryIntersectRayEllipse(
+            Vector2 origin,
+            Vector2 dir,
+            float maxRange,
+            Vector2 center,
+            float rx,
+            float ry,
+            out Vector2 hitWorldPos,
+            out float t)
+        {
+            hitWorldPos = Vector2.Zero;
+            t = 0f;
+            if (maxRange <= Epsilon) { return false; }
+            float lenSq = dir.LengthSquared();
+            if (lenSq < 1e-10f) { return false; }
+            Vector2 unitDir = dir / (float)Math.Sqrt(lenSq);
+            Vector2 endPos = origin + unitDir * maxRange;
+            return TryIntersectSegmentEllipse(origin, endPos, center, rx, ry, out hitWorldPos, out t);
+        }
+
+        /// <summary>
+        /// Swept line-segment intersection against a circle (e.g., Sanctuary Dome 180 px radius).
+        /// Returns earliest boundary intersection <paramref name="t"/> in [0, 1].
+        /// </summary>
+        public static bool TryIntersectSegmentCircle(
+            Vector2 p0,
+            Vector2 p1,
+            Vector2 center,
+            float radius,
+            out Vector2 hitWorldPos,
+            out float t)
+        {
+            return TryIntersectSegmentEllipse(p0, p1, center, radius, radius, out hitWorldPos, out t);
+        }
+
+        /// <summary>
+        /// Hitscan ray intersection against a circle up to <paramref name="maxRange"/>.
+        /// </summary>
+        public static bool TryIntersectRayCircle(
+            Vector2 origin,
+            Vector2 dir,
+            float maxRange,
+            Vector2 center,
+            float radius,
+            out Vector2 hitWorldPos,
+            out float t)
+        {
+            return TryIntersectRayEllipse(origin, dir, maxRange, center, radius, radius, out hitWorldPos, out t);
+        }
+
+        /// <summary>
+        /// Evaluates the one-way outward friendly-fire rule shared by Submarine Outer Envelopes (~140 px)
+        /// and Sanctuary Deployable Domes (~180 px).
+        /// Returns true if the shot should pass through UNBLOCKED.
+        /// </summary>
+        public static bool IsOutwardFriendlyShot(
+            Vector2 launchPos,
+            Vector2 hitPos,
+            Vector2 vel,
+            Vector2 envCenter,
+            bool isInsideOrigin,
+            bool isFriendlyTeam)
+        {
+            if (!isFriendlyTeam) { return false; }
+
+            // Compute outward normal at boundary crossing (or from launch origin if hit == center)
+            Vector2 outward = hitPos - envCenter;
+            if (outward.LengthSquared() < Epsilon * Epsilon)
+            {
+                outward = launchPos - envCenter;
+            }
+
+            float dot = Vector2.Dot(vel, outward);
+
+            // Friendly shots originating inside the envelope pass outward freely
+            if (isInsideOrigin && dot >= -Epsilon)
+            {
+                return true;
+            }
+
+            // Friendly shots fired from an exterior hardpoint/turret right on the envelope directed outward also pass freely
+            if (dot > Epsilon)
+            {
+                Vector2 fromLaunchToHit = hitPos - launchPos;
+                if (Vector2.Dot(fromLaunchToHit, outward) >= 0f && isInsideOrigin)
+                {
+                    return true;
+                }
+            }
+
+            // Friendly shots already traveling away from the envelope center pass outward
+            if (isInsideOrigin)
+            {
+                return dot >= 0f;
+            }
+
+            // Friendly fire originating outside and traveling outward away from the envelope (grazing exit) passes
+            return dot > Epsilon && Vector2.Dot(launchPos - envCenter, vel) > 0f;
+        }
+
+        /// <summary>
+        /// Computes shield absorption, remaining HP, overflow bleed-through ratio, and collapse flag.
+        /// Preserves anti-shield-gating overflow so lethal hits bleed excess damage through cleanly.
+        /// </summary>
+        public static AbsorptionResult ComputeAbsorption(
+            float currentHp,
+            float rawDamage,
+            bool isEmp,
+            bool isEnergy,
+            float empMult,
+            float energyMult,
+            bool isUnderwater,
+            float frontBoostMult = 1.0f)
+        {
+            if (rawDamage <= 0f)
+            {
+                return new AbsorptionResult(0f, Math.Max(0f, currentHp), 0f, false, 0f);
+            }
+
+            if (currentHp <= Epsilon)
+            {
+                return new AbsorptionResult(0f, 0f, 1f, false, rawDamage);
+            }
+
+            float mult = Math.Max(0.1f, frontBoostMult);
+            if (isEmp)
+            {
+                mult *= Math.Max(1.0f, empMult);
+                if (isUnderwater) { mult *= 1.25f; }
+            }
+            else if (isEnergy)
+            {
+                mult *= Math.Max(1.0f, energyMult);
+                if (isUnderwater) { mult *= 1.15f; }
+            }
+
+            float effectiveDamage = rawDamage * mult;
+            if (effectiveDamage <= Epsilon)
+            {
+                return new AbsorptionResult(0f, currentHp, 0f, false, 0f);
+            }
+
+            if (currentHp >= effectiveDamage)
+            {
+                float rem = currentHp - effectiveDamage;
+                bool brokeExact = rem <= Epsilon;
+                if (brokeExact) { rem = 0f; }
+                return new AbsorptionResult(effectiveDamage, rem, 0f, brokeExact, effectiveDamage);
+            }
+
+            // Partial absorption: shield breaks and proportional overflow bleeds through
+            float absorbed = currentHp;
+            float overflowRatio = Math.Clamp((effectiveDamage - absorbed) / effectiveDamage, 0f, 1f);
+            return new AbsorptionResult(absorbed, 0f, overflowRatio, true, effectiveDamage);
+        }
+
+        /// <summary>
+        /// Deterministic shield timer and recharge stepper.
+        /// Recharge only begins once delay, collapse lockout, and EMP lockout have all reached 0.
+        /// <paramref name="availableEnergyHp"/> caps how much HP the power source (battery/capacitor) can supply this tick.
+        /// </summary>
+        public static ShieldStepResult StepRechargeState(
+            float currentHp,
+            float maxHp,
+            float delayTimer,
+            float lockoutTimer,
+            float empLockoutTimer,
+            float rechargeRate,
+            float availableEnergyHp,
+            float dt)
+        {
+            if (dt <= 0f || maxHp <= 0f)
+            {
+                return new ShieldStepResult(
+                    Math.Clamp(currentHp, 0f, Math.Max(0f, maxHp)),
+                    Math.Max(0f, delayTimer),
+                    Math.Max(0f, lockoutTimer),
+                    Math.Max(0f, empLockoutTimer),
+                    0f,
+                    false);
+            }
+
+            float clampedHp = Math.Clamp(currentHp, 0f, maxHp);
+            float newDelay = Math.Max(0f, delayTimer - dt);
+            float newLockout = Math.Max(0f, lockoutTimer - dt);
+            float newEmpLockout = Math.Max(0f, empLockoutTimer - dt);
+
+            if (newDelay > 0f || newLockout > 0f || newEmpLockout > 0f || clampedHp >= maxHp - Epsilon || rechargeRate <= 0f || availableEnergyHp <= 0f)
+            {
+                return new ShieldStepResult(clampedHp, newDelay, newLockout, newEmpLockout, 0f, false);
+            }
+
+            float desired = Math.Min(maxHp - clampedHp, rechargeRate * dt);
+            float restored = Math.Min(desired, availableEnergyHp);
+            float nextHp = Math.Min(maxHp, clampedHp + restored);
+            bool justFull = (clampedHp < maxHp - Epsilon) && (nextHp >= maxHp - Epsilon);
+            if (justFull) { nextHp = maxHp; }
+
+            return new ShieldStepResult(nextHp, 0f, 0f, 0f, restored, justFull);
+        }
+    }
+}
