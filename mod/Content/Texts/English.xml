@@ -141,36 +141,36 @@
   <shield.hud.crushbuffer>CRUSH DEPTH BUFFER ACTIVE</shield.hud.crushbuffer>
   <shield.hud.overcharge>OVERCHARGE ACTIVE</shield.hud.overcharge>
 
-  <!-- LuaCs Synced Settings Labels -->
-  <AegisEnergyShields.PersonalShieldHpScale.DisplayName>Personal Shield HP Scale</AegisEnergyShields.PersonalShieldHpScale.DisplayName>
-  <AegisEnergyShields.PersonalShieldHpScale.Tooltip>Global multiplier applied to all personal energy shield maximum HP pools.</AegisEnergyShields.PersonalShieldHpScale.Tooltip>
-  <AegisEnergyShields.PersonalShieldHpScale.DisplayCategory>Balance</AegisEnergyShields.PersonalShieldHpScale.DisplayCategory>
+  <!-- LuaCs Synced Settings Labels (XmlConvert.EncodeLocalName("Aegis Energy Shields")) -->
+  <Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>Personal Shield HP Scale</Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>
+  <Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.Tooltip>Global multiplier applied to all personal energy shield maximum HP pools.</Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.Tooltip>
+  <Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayCategory>Balance</Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayCategory>
 
-  <AegisEnergyShields.SubShieldHpScale.DisplayName>Submarine Shield HP Scale</AegisEnergyShields.SubShieldHpScale.DisplayName>
-  <AegisEnergyShields.SubShieldHpScale.Tooltip>Global multiplier applied to all submarine and outpost energy shield maximum HP pools.</AegisEnergyShields.SubShieldHpScale.Tooltip>
-  <AegisEnergyShields.SubShieldHpScale.DisplayCategory>Balance</AegisEnergyShields.SubShieldHpScale.DisplayCategory>
+  <Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.DisplayName>Submarine Shield HP Scale</Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.DisplayName>
+  <Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.Tooltip>Global multiplier applied to all submarine and outpost energy shield maximum HP pools.</Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.Tooltip>
+  <Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.DisplayCategory>Balance</Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.DisplayCategory>
 
-  <AegisEnergyShields.SubShieldPowerScale.DisplayName>Submarine Shield Power Scale</AegisEnergyShields.SubShieldPowerScale.DisplayName>
-  <AegisEnergyShields.SubShieldPowerScale.Tooltip>Global multiplier applied to submarine shield idle and recharge electrical power draw.</AegisEnergyShields.SubShieldPowerScale.Tooltip>
-  <AegisEnergyShields.SubShieldPowerScale.DisplayCategory>Balance</AegisEnergyShields.SubShieldPowerScale.DisplayCategory>
+  <Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.DisplayName>Submarine Shield Power Scale</Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.DisplayName>
+  <Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.Tooltip>Global multiplier applied to submarine shield idle and recharge electrical power draw.</Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.Tooltip>
+  <Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.DisplayCategory>Balance</Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.DisplayCategory>
 
-  <AegisEnergyShields.EmpDamageMultiplier.DisplayName>EMP Damage Multiplier</AegisEnergyShields.EmpDamageMultiplier.DisplayName>
-  <AegisEnergyShields.EmpDamageMultiplier.Tooltip>Damage multiplier dealt by EMP explosions and EMP weapons against standard energy shields.</AegisEnergyShields.EmpDamageMultiplier.Tooltip>
-  <AegisEnergyShields.EmpDamageMultiplier.DisplayCategory>Balance</AegisEnergyShields.EmpDamageMultiplier.DisplayCategory>
+  <Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.DisplayName>EMP Damage Multiplier</Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.DisplayName>
+  <Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.Tooltip>Damage multiplier dealt by EMP explosions and EMP weapons against standard energy shields.</Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.Tooltip>
+  <Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.DisplayCategory>Balance</Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.DisplayCategory>
 
-  <AegisEnergyShields.OuterEnvelopePaddingPx.DisplayName>Outer Shield Envelope Padding (px)</AegisEnergyShields.OuterEnvelopePaddingPx.DisplayName>
-  <AegisEnergyShields.OuterEnvelopePaddingPx.Tooltip>Distance in world pixels outside the submarine hull where incoming projectiles and lasers are intercepted.</AegisEnergyShields.OuterEnvelopePaddingPx.Tooltip>
-  <AegisEnergyShields.OuterEnvelopePaddingPx.DisplayCategory>Submarine Shields</AegisEnergyShields.OuterEnvelopePaddingPx.DisplayCategory>
+  <Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.DisplayName>Outer Shield Envelope Padding (px)</Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.DisplayName>
+  <Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.Tooltip>Distance in world pixels outside the submarine hull where incoming projectiles and lasers are intercepted.</Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.Tooltip>
+  <Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.DisplayCategory>Submarine Shields</Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.DisplayCategory>
 
-  <AegisEnergyShields.CrushDepthBufferMeters.DisplayName>Crush-Depth Buffer (m)</AegisEnergyShields.CrushDepthBufferMeters.DisplayName>
-  <AegisEnergyShields.CrushDepthBufferMeters.Tooltip>Additional emergency depth protection in meters granted by active 360° hull containment cores.</AegisEnergyShields.CrushDepthBufferMeters.Tooltip>
-  <AegisEnergyShields.CrushDepthBufferMeters.DisplayCategory>Submarine Shields</AegisEnergyShields.CrushDepthBufferMeters.DisplayCategory>
+  <Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.DisplayName>Crush-Depth Buffer (m)</Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.DisplayName>
+  <Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.Tooltip>Additional emergency depth protection in meters granted by active 360° hull containment cores.</Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.Tooltip>
+  <Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.DisplayCategory>Submarine Shields</Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.DisplayCategory>
 
-  <AegisEnergyShields.AllowDouble360Stacking.DisplayName>Allow Double 360° Personal Shield Stacking</AegisEnergyShields.AllowDouble360Stacking.DisplayName>
-  <AegisEnergyShields.AllowDouble360Stacking.Tooltip>When disabled, wearing two 360° personal shields (e.g., Helios-360 Belt + Vanguard Harness) triggers Field Interference on the lower-priority shield.</AegisEnergyShields.AllowDouble360Stacking.Tooltip>
-  <AegisEnergyShields.AllowDouble360Stacking.DisplayCategory>Personal Shields</AegisEnergyShields.AllowDouble360Stacking.DisplayCategory>
+  <Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.DisplayName>Allow Double 360° Personal Shield Stacking</Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.DisplayName>
+  <Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.Tooltip>When disabled, wearing two 360° personal shields (e.g., Helios-360 Belt + Vanguard Harness) triggers Field Interference on the lower-priority shield.</Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.Tooltip>
+  <Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.DisplayCategory>Personal Shields</Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.DisplayCategory>
 
-  <AegisEnergyShields.ShowSonarOverlay.DisplayName>Show Shield Sonar Overlay</AegisEnergyShields.ShowSonarOverlay.DisplayName>
-  <AegisEnergyShields.ShowSonarOverlay.Tooltip>Displays active submarine 360° and directional shield sector arcs directly on sonar screens.</AegisEnergyShields.ShowSonarOverlay.Tooltip>
-  <AegisEnergyShields.ShowSonarOverlay.DisplayCategory>Visuals</AegisEnergyShields.ShowSonarOverlay.DisplayCategory>
+  <Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.DisplayName>Show Shield Sonar Overlay</Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.DisplayName>
+  <Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.Tooltip>Displays active submarine 360° and directional shield sector arcs directly on sonar screens.</Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.Tooltip>
+  <Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.DisplayCategory>Visuals</Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.DisplayCategory>
 </infotexts>

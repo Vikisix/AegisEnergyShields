@@ -26,7 +26,7 @@ Framed in the Descendants' "NASA-punk" electromagnetic containment aesthetic, ev
 6. **Shield Capacitor Bank** (`subshield_capacitor`) & **Aegis Shield Control Console** (`subshield_console`) — High-discharge shield capacitor bank and dedicated tactical status/control monitor, plus rich `ConnectionPanel` automation pins including `impact_angle_out` (0–360° last hit bearing).
 
 ### Dual-Mode Vanilla & Home & Harbor DLC Integration
-- **Required Dependency:** `LuaCsForBarotrauma` (Steam Workshop ID `2559634234`, loaded below this mod).
+- **Required Dependency:** `LuaCsForBarotrauma` (Steam Workshop ID `2559634234`, placed below `Aegis Energy Shields` in the mod list).
 - **Optional DLC (`Home & Harbor Expansion`, Steam App ID `3714450`):**
   - **Without DLC (Standalone):** Recipes unlock via Vanilla Security, Engineer, and Mechanic talents (`ShieldTalents_Standalone.xml`), items appear in Vanilla outposts, and Shipyard hardpoint swaps + 3-tier `shieldgenerators` upgrades work on every submarine.
   - **With Home & Harbor DLC:** Automatically activates 3 dedicated Alien/Advanced Research technologies (`aegis_personal_shielding`, `aegis_hull_containment`, `aegis_phase_shielding`), `TechnologyRecipeUnlocks`, `OutpostSwappableInfos`, `ItemCatalogBlueprint` outpost construction items, Descendant Data Storage unlock drives, and optional DLC audio enhancements.
@@ -67,9 +67,9 @@ This cleanly syncs `mod/` into:
 `/Users/VittorioSelo/Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS/LocalMods/AegisEnergyShields/`
 
 ### 3. Enable in Barotrauma & Run Self-Tests
-1. Enable **LuaCsForBarotrauma** and **Aegis Energy Shields** in Barotrauma's Mods menu (ensure **LuaCsForBarotrauma** is ordered below **Aegis Energy Shields**).
-2. When prompted by LuaCs, click **Enable C# for this session** (or enable C# in LuaCs Settings).
-3. Press `F3` to open the Debug Console and run:
+1. Enable **LuaCsForBarotrauma** and **Aegis Energy Shields** in Barotrauma's Mods menu (ensure **Aegis Energy Shields** sits above **LuaCsForBarotrauma** and **Home & Harbor Expansion**).
+2. In **Settings → Mods → LuaCsForBarotrauma**, set **Are C# Mods Allowed** (`CsRunPolicy`) to **Enabled** (or click **Apply** in Mods again after LuaCs is active and choose **Enable C# for this session**).
+3. Enter **Sub Editor**, **Singleplayer**, or **Test Screen** — LuaCs only compiles and executes C# mods once you leave the Main Menu — then press `F3` and run:
    ```text
    aegis_selftest
    ```

@@ -103,8 +103,8 @@ def main() -> int:
             err("filelist.xml missing <Dependency identifier='luacs' ... />")
         else:
             d = deps["luacs"]
-            if d.get("ids") != "2559634234" or d.get("order") != "Below":
-                err(f"filelist.xml luacs dependency must have ids='2559634234' order='Below', got {d}")
+            if d.get("ids") != "2559634234" or d.get("order") != "Above":
+                err(f"filelist.xml luacs dependency must have ids='2559634234' order='Above', got {d}")
 
         if "homeandharbor" not in deps:
             err("filelist.xml missing <Dependency identifier='homeandharbor' ... />")
@@ -113,11 +113,11 @@ def main() -> int:
             if (
                 d.get("steamappids") != "3714450"
                 or d.get("isoptional", "").lower() != "true"
-                or d.get("order") != "Below"
+                or d.get("order") != "Above"
             ):
                 err(
                     f"filelist.xml homeandharbor dependency must have steamappids='3714450' "
-                    f"isoptional='true' order='Below', got {d}"
+                    f"isoptional='true' order='Above', got {d}"
                 )
 
         # Check conditionals & FileGroups
@@ -457,9 +457,9 @@ def main() -> int:
             err(f"English.xml missing UI/connection key <{key}>")
 
     for setting_name in sorted(REQUIRED_SETTINGS):
-        dn = f"aegisenergyshields.{setting_name}.displayname".lower()
+        dn = f"aegis_x0020_energy_x0020_shields.{setting_name}.displayname".lower()
         if dn not in text_keys:
-            warn(f"English.xml missing setting display name <AegisEnergyShields.{setting_name}.DisplayName>")
+            warn(f"English.xml missing setting display name <Aegis_x0020_Energy_x0020_Shields.{setting_name}.DisplayName>")
 
     # Summary
     print(f"Validated {len(xml_files)} XML files in {mod_dir}")
