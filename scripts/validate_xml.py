@@ -48,6 +48,27 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.facing",
     "shield.ui.rate",
     "shield.ui.console.summary",
+    "shield.ui.power",
+    "shield.ui.overcharge",
+    "shield.ui.recharge",
+    "shield.ui.mode.360",
+    "shield.ui.mode.focus",
+    "shield.ui.mode.stealth",
+    "shield.ui.mode.steer",
+    "shield.ui.mode.fixed",
+    "shield.ui.aim",
+    "shield.ui.clicktoaim",
+    "shield.ui.crushready",
+    "shield.ui.crush360only",
+    "shield.ui.silent",
+    "shield.ui.discharge",
+    "shield.ui.phasecharge",
+    "shield.ui.fleet",
+    "shield.ui.nodetectedshields",
+    "shield.ui.cell",
+    "shield.ui.dome",
+    "shield.ui.breaches",
+    "shield.ui.empbonus",
 }
 
 BARO_ROOT = Path(
@@ -419,6 +440,24 @@ def main() -> int:
             fab = item.find("Fabricate")
             if fab is not None and fab.attrib.get("requiresrecipe", "").lower() == "true":
                 recipe_required_item_ids.add(iid)
+
+            # Focus Mode ConnectionPanel pin regression checks
+            if iid in ("subshield_core_360", "subshield_phase_emp", "subshield_console"):
+                cp = item.find("ConnectionPanel")
+                if cp is None:
+                    err(f"{ipath.name} ({iid}) missing <ConnectionPanel>")
+                else:
+                    in_pins = {p.attrib.get("name", "") for p in cp.findall("input")}
+                    out_pins = {p.attrib.get("name", "") for p in cp.findall("output")}
+                    if iid in ("subshield_core_360", "subshield_phase_emp"):
+                        for req_in in ("focus_mode_in", "set_angle"):
+                            if req_in not in in_pins:
+                                err(f"Focus Mode regression in {ipath.name} ({iid}): missing <input name='{req_in}' />")
+                        if "focus_mode_out" not in out_pins:
+                            err(f"Focus Mode regression in {ipath.name} ({iid}): missing <output name='focus_mode_out' />")
+                    elif iid == "subshield_console":
+                        if "focus_mode_out" not in out_pins:
+                            err(f"Focus Mode regression in {ipath.name} ({iid}): missing <output name='focus_mode_out' />")
             # Check ItemCatalogBlueprint targets later
 
     # Check Afflictions
@@ -472,6 +511,33 @@ def main() -> int:
                     err(f"ShieldDefinitions.xml <{group_tag}> '{sid}' missing defaultEnabled attribute")
                 if group_tag == "SubmarineShields" and "activeWearPerSec" not in sh.attrib:
                     err(f"ShieldDefinitions.xml <SubmarineShields> '{sid}' missing activeWearPerSec attribute")
+                if group_tag == "SubmarineShields":
+                    sfm = sh.attrib.get("supportsFocusMode")
+                    if sfm is None or sfm.lower() not in ("true", "false"):
+                        err(f"ShieldDefinitions.xml <SubmarineShields> '{sid}' missing valid supportsFocusMode='true|false'")
+                    elif sfm.lower() == "true":
+                        for req_focus in (
+                            "focusArcWidthDeg",
+                            "focusDamageMultiplier",
+                            "focusPowerMultiplier",
+                            "focusKnockbackBonus",
+                        ):
+                            if req_focus not in sh.attrib:
+                                err(
+                                    f"ShieldDefinitions.xml <SubmarineShields> '{sid}' has supportsFocusMode='true' "
+                                    f"but is missing '{req_focus}'"
+                                )
+                            else:
+                                try:
+                                    val = float(sh.attrib[req_focus])
+                                    if req_focus == "focusArcWidthDeg" and not (30.0 <= val <= 270.0):
+                                        err(f"ShieldDefinitions.xml '{sid}' focusArcWidthDeg out of range: {val}")
+                                    if req_focus in ("focusDamageMultiplier", "focusPowerMultiplier") and not (0.1 <= val <= 1.0):
+                                        err(f"ShieldDefinitions.xml '{sid}' {req_focus} out of range (0.1..1.0): {val}")
+                                    if req_focus == "focusKnockbackBonus" and not (0.0 <= val <= 2.0):
+                                        err(f"ShieldDefinitions.xml '{sid}' focusKnockbackBonus out of range: {val}")
+                                except ValueError as exc:
+                                    err(f"ShieldDefinitions.xml '{sid}' invalid float for {req_focus}: {exc}")
 
         # Verify sound file paths if Barotrauma installation exists locally
         sounds_grp = sdef_root.find("Sounds")

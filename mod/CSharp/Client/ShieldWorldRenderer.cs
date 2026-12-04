@@ -588,9 +588,10 @@ namespace AegisEnergyShields.Client
                     continue;
                 }
 
-                if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
+                bool isFocusedCore = state.FocusMode && state.ShieldDef.SupportsFocusMode;
+                if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional || isFocusedCore)
                 {
-                    DrawSubmarineDirectionalArc(sb, state, centerWorld, rx, ry, now);
+                    DrawSubmarineDirectionalArc(sb, state, centerWorld, rx, ry, now, isFocusedCore);
                 }
                 else
                 {
@@ -669,8 +670,14 @@ namespace AegisEnergyShields.Client
             Vector2 centerWorld,
             float rx,
             float ry,
-            double now)
+            double now,
+            bool isFocusedCore = false)
         {
+            float effectiveArcDeg = Math.Clamp(
+                ShieldMath.ComputeEffectiveArcWidthDeg(state.ShieldDef, state.FocusMode),
+                15f,
+                359f);
+
             if (!state.IsOperational)
             {
                 // Draw subtle rebooting sector edge markers if collapsed with power
@@ -678,8 +685,8 @@ namespace AegisEnergyShields.Client
                 {
                     Vector2 cDrawOff = WorldToDraw(centerWorld);
                     float rFail = ComputeEllipseRadiusAtAngle(rx, ry, state.FacingAngleDeg) + 8f;
-                    float arcRadOff = Math.Clamp(state.ShieldDef.ArcWidthDegrees, 15f, 359f) * ShieldMath.DegToRad;
-                    float rotRadOff = WorldArcToDonutRotation(state.FacingAngleDeg, state.ShieldDef.ArcWidthDegrees);
+                    float arcRadOff = effectiveArcDeg * ShieldMath.DegToRad;
+                    float rotRadOff = WorldArcToDonutRotation(state.FacingAngleDeg, effectiveArcDeg);
                     float blink = 0.18f + 0.22f * (0.5f + 0.5f * (float)Math.Sin(now * 18.0));
                     Color failCol = (state.IsEmpDisrupted ? new Color(185, 100, 255, 255) : state.ShieldDef.CollapseColor) * blink;
                     GUI.DrawDonutSection(sb, cDrawOff, new Barotrauma.Range<float>(rFail - 6f, rFail), arcRadOff, failCol, 0.05f, rotRadOff);
@@ -689,18 +696,20 @@ namespace AegisEnergyShields.Client
 
             Vector2 centerDraw = WorldToDraw(centerWorld);
             float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
-            float arcDeg = Math.Clamp(state.ShieldDef.ArcWidthDegrees, 15f, 359f);
+            float arcDeg = effectiveArcDeg;
             float arcRad = arcDeg * ShieldMath.DegToRad;
             float rotRad = WorldArcToDonutRotation(facingDeg, arcDeg);
 
-            // Place the directional band just outside the hull envelope along the aimed bearing
-            float outerR = ComputeEllipseRadiusAtAngle(rx, ry, facingDeg) + 14f;
-            float bandWidth = state.ShieldDef.MaxHp >= 1500f ? 44f : 34f;
+            // Place the directional band just outside the hull envelope along the aimed bearing;
+            // Focused 360° cores project a thicker, brighter concentrated 110° hardlight barrier.
+            float outerR = ComputeEllipseRadiusAtAngle(rx, ry, facingDeg) + (isFocusedCore ? 18f : 14f);
+            float bandWidth = isFocusedCore ? 56f : (state.ShieldDef.MaxHp >= 1500f ? 44f : 34f);
             float innerR = Math.Max(32f, outerR - bandWidth);
 
             Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
-            float bandAlpha = Math.Clamp((0.26f + hitBoost * 0.34f) * alphaMult, 0.08f, 0.78f);
-            float rimAlpha = Math.Clamp((0.72f + hitBoost * 0.28f) * alphaMult, 0.20f, 1.0f);
+            float baseBand = isFocusedCore ? 0.34f : 0.26f;
+            float bandAlpha = Math.Clamp((baseBand + hitBoost * 0.36f) * alphaMult, 0.08f, 0.86f);
+            float rimAlpha = Math.Clamp(((isFocusedCore ? 0.84f : 0.72f) + hitBoost * 0.28f) * alphaMult, 0.22f, 1.0f);
 
             // 1. Primary swept glowing sector band via Barotrauma.GUI.DrawDonutSection
             GUI.DrawDonutSection(
@@ -724,13 +733,25 @@ namespace AegisEnergyShields.Client
                     facingDeg,
                     arcDeg,
                     24,
-                    tint * (bandAlpha * 0.25f),
-                    tint * (bandAlpha * 1.15f),
+                    tint * (bandAlpha * 0.28f),
+                    tint * (bandAlpha * (isFocusedCore ? 1.30f : 1.15f)),
                     (float)(now * 0.08),
                     0.055f);
             }
 
-            // 3. Bright outer containment edge via GUI.DrawDonutSection
+            // 3. Soft wide focused outer halo (Focused 360° Core) + bright outer containment edge
+            if (isFocusedCore)
+            {
+                GUI.DrawDonutSection(
+                    sb,
+                    centerDraw,
+                    new Barotrauma.Range<float>(outerR - 9f, outerR + 8f),
+                    arcRad,
+                    tint * (rimAlpha * 0.34f),
+                    0.048f,
+                    rotRad);
+            }
+
             GUI.DrawDonutSection(
                 sb,
                 centerDraw,
@@ -741,10 +762,10 @@ namespace AegisEnergyShields.Client
                 rotRad);
 
             // 4. Crisp rim highlight polyline & radial end-caps along FacingAngleDeg ± ArcWidthDeg / 2
-            DrawArcRimAndCaps(sb, centerDraw, innerR, outerR, facingDeg, arcDeg, 24, tint * rimAlpha, 3.0f);
+            DrawArcRimAndCaps(sb, centerDraw, innerR, outerR, facingDeg, arcDeg, 24, tint * rimAlpha, isFocusedCore ? 3.8f : 3.0f);
 
-            // 5. Emitter focal glow at the mounted hardware item itself
-            if (state.Item != null && !state.Item.Removed)
+            // 5. Emitter focal glow at the mounted hardware item itself (skip for interior Focused 360° cores)
+            if (!isFocusedCore && state.Item != null && !state.Item.Removed)
             {
                 Vector2 emitterDraw = WorldToDraw(state.Item.WorldPosition);
                 ShapeExtensions.DrawCircle(sb, emitterDraw, 14f, 16, tint * (rimAlpha * 0.7f), 2.0f);

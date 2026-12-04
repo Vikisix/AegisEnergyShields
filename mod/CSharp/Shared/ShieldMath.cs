@@ -444,7 +444,8 @@ namespace AegisEnergyShields
         /// <summary>
         /// Computes exact dynamic submarine/outpost shield electrical load in kW.
         /// Guarantees 0 kW when disabled, models heavy Aegis-360 sustain + combat recharge + Overcharge (+25%),
-        /// Phase-Null stealth idle drop, Breach-Seal standby vs active breach burst, and Shipyard efficiency upgrades.
+        /// Focus Mode sustain scaling (0.80x when focused &amp; not in Phase Stealth), Phase-Null stealth idle drop,
+        /// Breach-Seal standby vs active breach burst, and Shipyard efficiency upgrades.
         /// </summary>
         public static float ComputeSubmarinePowerDemandKw(
             ShieldDefinition def,
@@ -458,7 +459,8 @@ namespace AegisEnergyShields
             float rechargeRatePct,
             int sealedBreachCount,
             float globalPowerScale,
-            int efficiencyUpgradeLevel)
+            int efficiencyUpgradeLevel,
+            bool focusMode = false)
         {
             if (def == null || !isEnabled || isEmpDisrupted) { return 0f; }
 
@@ -495,11 +497,14 @@ namespace AegisEnergyShields
             // Standard 360, Directional Arc, and Phase-Null cores
             if (isCollapsed && !isRecharging) { return 0f; }
 
-            float sustainKw = (phaseMode && def.SupportsPhaseMode && def.PhaseStealthIdlePowerKw > 0f)
-                ? def.PhaseStealthIdlePowerKw
-                : def.IdlePowerConsumptionKw;
+            bool inStealth = phaseMode && def.SupportsPhaseMode && def.PhaseStealthIdlePowerKw > 0f;
+            float sustainKw = inStealth ? def.PhaseStealthIdlePowerKw : def.IdlePowerConsumptionKw;
+            if (!inStealth && focusMode && def.SupportsFocusMode)
+            {
+                sustainKw *= Math.Max(0.1f, def.FocusPowerMultiplier);
+            }
 
-            rawKw = (isOperational || isRecharging) ? sustainKw : sustainKw;
+            rawKw = sustainKw;
             if (isRecharging)
             {
                 rawKw += def.MaxRechargePowerKw * clampedRate;
@@ -511,6 +516,52 @@ namespace AegisEnergyShields
             }
 
             return rawKw * scale;
+        }
+
+        /// <summary>
+        /// Returns effective angular coverage width in degrees, narrowing to <c>FocusArcWidthDeg</c>
+        /// when Focus Mode is active on a Focus-capable 360 core.
+        /// </summary>
+        public static float ComputeEffectiveArcWidthDeg(ShieldDefinition def, bool focusMode)
+        {
+            if (def == null) { return 0f; }
+            return (focusMode && def.SupportsFocusMode) ? def.FocusArcWidthDeg : def.ArcWidthDegrees;
+        }
+
+        /// <summary>
+        /// Returns incoming damage drain multiplier for Focus Mode (e.g. 0.55x on Aegis-360, 0.60x on Phase-Null).
+        /// </summary>
+        public static float ComputeFocusDamageMultiplier(ShieldDefinition def, bool focusMode)
+        {
+            if (def == null) { return 1f; }
+            return (focusMode && def.SupportsFocusMode) ? Math.Clamp(def.FocusDamageMultiplier, 0.1f, 2f) : 1f;
+        }
+
+        /// <summary>
+        /// Returns melee repulsion knockback multiplier for Focus Mode (e.g. 1.30x on Aegis-360, 1.20x on Phase-Null).
+        /// </summary>
+        public static float ComputeFocusKnockbackMultiplier(ShieldDefinition def, bool focusMode)
+        {
+            if (def == null) { return 1f; }
+            return (focusMode && def.SupportsFocusMode) ? (1f + Math.Max(0f, def.FocusKnockbackBonus)) : 1f;
+        }
+
+        /// <summary>
+        /// Returns true only when a shield supports Crush-Depth buffering, is active/operational, AND is in full 360° mode
+        /// (Focused Directional mode leaves flanks exposed and disables crush-depth protection).
+        /// </summary>
+        public static bool CanBufferCrushDepth(ShieldDefinition def, bool isEnabled, bool isOperational, bool focusMode)
+        {
+            return def != null && def.BufferCrushDepth && isEnabled && isOperational && !focusMode;
+        }
+
+        /// <summary>
+        /// Converts a UI screen-space delta (X right, Y down) into Barotrauma world-space bearing degrees [0, 360)
+        /// (0° bow/right, 90° dorsal/up, 180° stern/left, 270° ventral/down).
+        /// </summary>
+        public static float ScreenDeltaToWorldBearingDeg(Vector2 screenDelta)
+        {
+            return VectorToAngleDeg(new Vector2(screenDelta.X, -screenDelta.Y));
         }
 
         /// <summary>

@@ -70,6 +70,13 @@ namespace AegisEnergyShields
             RunCase("Bug2D_LinkedCapacitor_PeakAssist_And_DefaultStates", TestBug2DPeakAssistAndDefaults);
             RunCase("PowerBalance_Aegis360_Draw_And_ThermalWear", TestPowerBalanceAndThermalWear);
 
+            // Diegetic UI, Focus Mode, 16-bit Control Protocol & Submarine Diagram regression tests
+            RunCase("FocusMode_Coverage_DrainMult_And_Knockback", TestFocusModeCoverageDrainAndKnockback);
+            RunCase("FocusMode_PowerDraw_And_CrushDepthDisabled", TestFocusModePowerAndCrushDepth);
+            RunCase("FocusMode_PhaseNull_MutualExclusion_With_Stealth", TestFocusModePhaseStealthExclusion);
+            RunCase("ControlProtocol_Flags16_And_RechargeQuantization", TestControlProtocolFlagsAndQuantization);
+            RunCase("DiagramCoordinate_BearingConversion", TestDiagramBearingConversion);
+
             return new TestSummary(passed, failed, logs);
         }
 
@@ -639,6 +646,148 @@ namespace AegisEnergyShields
             AssertNear(breachIdle, 60f, 0.5f, "Breach-Seal armed draw");
             AssertNear(breachOne, 1200f, 0.5f, "Breach-Seal 1-breach draw");
             AssertNear(breachThree, 2600f, 0.5f, "Breach-Seal 3-breach draw");
+        }
+
+        private static void TestFocusModeCoverageDrainAndKnockback()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var core), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phase), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var bastion), "Missing subshield_emitter_small");
+
+            // Aegis-360 Focus Mode: 110 deg arc, 0.55x drain (~2,181.8 eff. HP), 1.30x knockback
+            Assert(core.SupportsFocusMode, "subshield_core_360 must support Focus Mode");
+            AssertNear(ShieldMath.ComputeEffectiveArcWidthDeg(core, focusMode: false), 360f, 0.01f, "Core 360 arc");
+            float focusArc = ShieldMath.ComputeEffectiveArcWidthDeg(core, focusMode: true);
+            AssertNear(focusArc, 110f, 0.01f, "Core Focus 110 arc");
+
+            // Aimed bow (0 deg): +/-55 deg protected, dorsal/stern/ventral flanks exposed
+            Assert(ShieldMath.IsAngleInArc(0f, 0f, focusArc), "Bow 0 deg covered");
+            Assert(ShieldMath.IsAngleInArc(50f, 0f, focusArc), "50 deg covered");
+            Assert(ShieldMath.IsAngleInArc(310f, 0f, focusArc), "310 deg covered");
+            Assert(!ShieldMath.IsAngleInArc(90f, 0f, focusArc), "Dorsal flank 90 deg exposed");
+            Assert(!ShieldMath.IsAngleInArc(180f, 0f, focusArc), "Stern flank 180 deg exposed");
+            Assert(!ShieldMath.IsAngleInArc(270f, 0f, focusArc), "Ventral flank 270 deg exposed");
+
+            float coreDrainMult = ShieldMath.ComputeFocusDamageMultiplier(core, focusMode: true);
+            AssertNear(coreDrainMult, 0.55f, 0.001f, "Core Focus damage mult 0.55x");
+            // 1200 HP / 0.55 = 2181.818 eff. HP => taking 2000 raw damage drains 1100 HP and leaves 100 HP!
+            var coreAbs = ShieldMath.ComputeAbsorption(core.MaxHp, 2000f, false, false, 3.5f, 1.5f, false, frontBoostMult: coreDrainMult);
+            AssertNear(coreAbs.Absorbed, 1100f, 0.5f, "Core Focus absorbs 2000 raw as 1100 shield HP");
+            AssertNear(coreAbs.RemainingHp, 100f, 0.5f, "Core Focus remaining HP");
+            Assert(!coreAbs.Broke, "Core Focus must survive 2000 raw damage (~2181 eff HP)");
+            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(core, focusMode: true), 1.30f, 0.001f, "Core Focus +30% knockback");
+            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(core, focusMode: false), 1.00f, 0.001f, "Core 360 1.0x knockback");
+
+            // Phase-Null Focus Mode: 110 deg arc, 0.60x drain, 1.20x knockback
+            Assert(phase.SupportsFocusMode, "subshield_phase_emp must support Focus Mode");
+            AssertNear(ShieldMath.ComputeEffectiveArcWidthDeg(phase, true), 110f, 0.01f, "Phase Focus arc");
+            AssertNear(ShieldMath.ComputeFocusDamageMultiplier(phase, true), 0.60f, 0.001f, "Phase Focus damage mult 0.60x");
+            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(phase, true), 1.20f, 0.001f, "Phase Focus +20% knockback");
+
+            // Dedicated Bastion directional does not toggle Focus Mode
+            Assert(!bastion.SupportsFocusMode, "Bastion Small SupportsFocusMode must be false");
+            AssertNear(ShieldMath.ComputeFocusDamageMultiplier(bastion, true), 1.0f, 0.001f, "Bastion unaffected by focus flag");
+        }
+
+        private static void TestFocusModePowerAndCrushDepth()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var core), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phase), "Missing subshield_phase_emp");
+
+            // Aegis-360: 2,200 kW (360) -> 1,760 kW (Focus 0.80x)
+            float core360Kw = ShieldMath.ComputeSubmarinePowerDemandKw(core, true, true, false, false, false, false, false, 1f, 0, 1f, 0, focusMode: false);
+            float coreFocusKw = ShieldMath.ComputeSubmarinePowerDemandKw(core, true, true, false, false, false, false, false, 1f, 0, 1f, 0, focusMode: true);
+            AssertNear(core360Kw, 2200f, 0.5f, "Core 360 sustain 2200 kW");
+            AssertNear(coreFocusKw, 1760f, 0.5f, "Core Focus sustain 1760 kW");
+
+            // Phase-Null: 1,100 kW (360) -> 880 kW (Focus 0.80x)
+            float phase360Kw = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, false, 1f, 0, 1f, 0, focusMode: false);
+            float phaseFocusKw = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, false, 1f, 0, 1f, 0, focusMode: true);
+            AssertNear(phase360Kw, 1100f, 0.5f, "Phase 360 sustain 1100 kW");
+            AssertNear(phaseFocusKw, 880f, 0.5f, "Phase Focus sustain 880 kW");
+
+            // Crush-depth buffer: enabled ONLY in 360 mode, disabled in Focus Mode or when OFF
+            Assert(ShieldMath.CanBufferCrushDepth(core, isEnabled: true, isOperational: true, focusMode: false), "360 mode buffers crush depth");
+            Assert(!ShieldMath.CanBufferCrushDepth(core, isEnabled: true, isOperational: true, focusMode: true), "Focus mode disables crush depth buffer");
+            Assert(!ShieldMath.CanBufferCrushDepth(core, isEnabled: false, isOperational: true, focusMode: false), "OFF core cannot buffer crush depth");
+            Assert(!ShieldMath.CanBufferCrushDepth(phase, isEnabled: true, isOperational: true, focusMode: false), "Phase core does not buffer crush depth");
+        }
+
+        private static void TestFocusModePhaseStealthExclusion()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phase), "Missing subshield_phase_emp");
+
+            var st = new ShieldRuntimeState(null!, phase) { IsEnabled = true, HasPower = true };
+
+            // Enable Focus -> Focus=true, Phase=false, 880 kW
+            ShieldControlDispatcher.ApplyPhaseFocusExclusivity(st, settingFocus: true, enabledValue: true);
+            Assert(st.FocusMode && !st.PhaseMode, "Enabling Focus sets FocusMode=true and PhaseMode=false");
+            float focusKw = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, st.PhaseMode, 1f, 0, 1f, 0, st.FocusMode);
+            AssertNear(focusKw, 880f, 0.5f, "Phase-Null Focus sustain 880 kW");
+
+            // Enable Stealth -> Phase=true, Focus=false, 300 kW
+            ShieldControlDispatcher.ApplyPhaseFocusExclusivity(st, settingFocus: false, enabledValue: true);
+            Assert(st.PhaseMode && !st.FocusMode, "Enabling Stealth clears FocusMode");
+            float stealthKw = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, st.PhaseMode, 1f, 0, 1f, 0, st.FocusMode);
+            AssertNear(stealthKw, 300f, 0.5f, "Phase-Null Stealth sustain 300 kW");
+
+            // Re-enable Focus -> Focus=true, Phase=false, 880 kW
+            ShieldControlDispatcher.ApplyPhaseFocusExclusivity(st, settingFocus: true, enabledValue: true);
+            Assert(st.FocusMode && !st.PhaseMode, "Re-enabling Focus clears PhaseMode");
+            float focusAgainKw = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, st.PhaseMode, 1f, 0, 1f, 0, st.FocusMode);
+            AssertNear(focusAgainKw, 880f, 0.5f, "Phase-Null back to 880 kW Focus");
+        }
+
+        private static void TestControlProtocolFlagsAndQuantization()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var core), "Missing subshield_core_360");
+
+            var st = new ShieldRuntimeState(null!, core)
+            {
+                IsEnabled = true,
+                OverchargeMode = true,
+                FocusMode = true,
+                RechargeRatePct = 0.65f
+            };
+
+            ushort packed = st.PackStateFlags();
+            Assert((packed & (1 << 0)) != 0, "Bit 0 IsEnabled set");
+            Assert((packed & (1 << 4)) != 0, "Bit 4 OverchargeMode set");
+            Assert((packed & (1 << 8)) != 0, "Bit 8 FocusMode set");
+
+            var rx = new ShieldRuntimeState(null!, core);
+            rx.ApplySyncedState(900f, 1200f, packed, 45f, 0f, 1760f, 84f, ShieldRuntimeState.DequantizeRechargePct(ShieldRuntimeState.QuantizeRechargePct(0.65f)));
+            Assert(rx.IsEnabled && rx.OverchargeMode && rx.FocusMode, "8-arg ApplySyncedState restores bit-8 FocusMode");
+            AssertNear(rx.RechargeRatePct, 0.65f, 0.011f, "RechargeRatePct round-trip");
+
+            // Recharge quantization clamping [10..100]
+            Assert(ShieldRuntimeState.QuantizeRechargePct(0.02f) == 10, "Low recharge clamps to 10");
+            Assert(ShieldRuntimeState.QuantizeRechargePct(2.5f) == 100, "High recharge clamps to 100");
+            AssertNear(ShieldRuntimeState.DequantizeRechargePct(10), 0.10f, 0.001f, "Dequantize 10 -> 0.10");
+            AssertNear(ShieldRuntimeState.DequantizeRechargePct(100), 1.00f, 0.001f, "Dequantize 100 -> 1.00");
+
+            // ClampControlValue sanitization
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetEnabled, float.NaN), 0f, 0.001f, "NaN toggle -> 0");
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetFacingAngle, float.NaN), 0f, 0.001f, "NaN angle -> 0");
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetFacingAngle, 375f), 15f, 0.001f, "Wrap 375 -> 15");
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetFacingAngle, -30f), 330f, 0.001f, "Wrap -30 -> 330");
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetRechargeRate, 0.02f), 0.10f, 0.001f, "Clamp recharge 0.02 -> 0.10");
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetRechargeRate, 5.0f), 1.00f, 0.001f, "Clamp recharge 5.0 -> 1.00");
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetRechargeRate, float.NaN), 0.10f, 0.001f, "Clamp recharge NaN -> 0.10");
+        }
+
+        private static void TestDiagramBearingConversion()
+        {
+            // Screen coordinates: +X right, +Y down -> World bearings: 0 bow/right, 90 dorsal/up, 180 stern/left, 270 ventral/down
+            AssertNear(ShieldMath.ScreenDeltaToWorldBearingDeg(new Vector2(1f, 0f)), 0f, 0.01f, "(1,0) -> 0 deg bow");
+            AssertNear(ShieldMath.ScreenDeltaToWorldBearingDeg(new Vector2(0f, -1f)), 90f, 0.01f, "(0,-1) -> 90 deg dorsal/up");
+            AssertNear(ShieldMath.ScreenDeltaToWorldBearingDeg(new Vector2(-1f, 0f)), 180f, 0.01f, "(-1,0) -> 180 deg stern");
+            AssertNear(ShieldMath.ScreenDeltaToWorldBearingDeg(new Vector2(0f, 1f)), 270f, 0.01f, "(0,1) -> 270 deg ventral/down");
+            AssertNear(ShieldMath.ScreenDeltaToWorldBearingDeg(new Vector2(1f, -1f)), 45f, 0.01f, "(1,-1) -> 45 deg dorsal-bow");
         }
     }
 }

@@ -45,6 +45,7 @@ namespace AegisEnergyShields
         public bool SilentMode { get; set; }
         public bool PhaseMode { get; set; }
         public bool OverchargeMode { get; set; }
+        public bool FocusMode { get; set; }
 
         public float PhaseCharge { get; set; }
         public float RechargeRatePct { get; set; } = 1.0f;
@@ -63,7 +64,7 @@ namespace AegisEnergyShields
         public bool NotifiedInterference { get; set; }
         public bool UiInitialized { get; set; }
         public float LastSyncedHp { get; set; } = -1f;
-        public byte LastSyncedFlags { get; set; }
+        public ushort LastSyncedFlags { get; set; }
 
         /// <summary>Authoritative live electrical load in kW (0 when OFF).</summary>
         public float LivePowerDemandKw;
@@ -147,10 +148,23 @@ namespace AegisEnergyShields
             return quantized < 0 ? -1f : quantized;
         }
 
-        /// <summary>Packs boolean mode &amp; status flags into a single byte for compact network sync.</summary>
-        public byte PackStateFlags()
+        /// <summary>Quantizes recharge rate [0.1..1.0] into a compact percentage byte [10..100].</summary>
+        public static byte QuantizeRechargePct(float rate)
         {
-            byte f = 0;
+            if (float.IsNaN(rate) || float.IsInfinity(rate)) { return 100; }
+            return (byte)Math.Clamp((int)MathF.Round(rate * 100f), 10, 100);
+        }
+
+        /// <summary>Dequantizes a network-synced recharge percentage byte [10..100] back to [0.1..1.0].</summary>
+        public static float DequantizeRechargePct(byte quantized)
+        {
+            return Math.Clamp((int)quantized, 10, 100) / 100f;
+        }
+
+        /// <summary>Packs boolean mode &amp; status flags into a 16-bit bitmask (bits 0..7 core, bit 8 FocusMode, bits 9..15 reserved).</summary>
+        public ushort PackStateFlags()
+        {
+            ushort f = 0;
             if (IsEnabled) { f |= 1 << 0; }
             if (SilentMode) { f |= 1 << 1; }
             if (FixedMode) { f |= 1 << 2; }
@@ -159,24 +173,39 @@ namespace AegisEnergyShields
             if (IsInterferenceDisabled) { f |= 1 << 5; }
             if (EmpLockoutTimer > 0f) { f |= 1 << 6; }
             if (LockoutTimer > 0f) { f |= 1 << 7; }
+            if (FocusMode) { f |= 1 << 8; }
             return f;
         }
 
         /// <summary>Applies packed client-received state flags from authoritative server sync (legacy 5-arg overload).</summary>
-        public void ApplySyncedState(float currentHp, float maxHp, byte flags, float facingAngleDeg, float phaseCharge)
+        public void ApplySyncedState(float currentHp, float maxHp, ushort flags, float facingAngleDeg, float phaseCharge)
         {
-            ApplySyncedState(currentHp, maxHp, flags, facingAngleDeg, phaseCharge, LivePowerDemandKw, LinkedCapacitorChargePct);
+            ApplySyncedState(currentHp, maxHp, flags, facingAngleDeg, phaseCharge, LivePowerDemandKw, LinkedCapacitorChargePct, RechargeRatePct);
         }
 
-        /// <summary>Applies packed client-received state flags and live power/capacitor telemetry from server sync.</summary>
+        /// <summary>Applies packed client-received state flags and live power/capacitor telemetry (legacy 7-arg overload).</summary>
         public void ApplySyncedState(
             float currentHp,
             float maxHp,
-            byte flags,
+            ushort flags,
             float facingAngleDeg,
             float phaseCharge,
             float livePowerKw,
             float linkedCapPct)
+        {
+            ApplySyncedState(currentHp, maxHp, flags, facingAngleDeg, phaseCharge, livePowerKw, linkedCapPct, RechargeRatePct);
+        }
+
+        /// <summary>Applies full 16-bit flags, Focus Mode, recharge rate, and live power/capacitor telemetry from server sync.</summary>
+        public void ApplySyncedState(
+            float currentHp,
+            float maxHp,
+            ushort flags,
+            float facingAngleDeg,
+            float phaseCharge,
+            float livePowerKw,
+            float linkedCapPct,
+            float rechargeRatePct)
         {
             MaxHp = Math.Max(1f, maxHp);
             CurrentHp = Math.Clamp(currentHp, 0f, MaxHp);
@@ -189,6 +218,7 @@ namespace AegisEnergyShields
             PhaseMode = (flags & (1 << 3)) != 0;
             OverchargeMode = (flags & (1 << 4)) != 0;
             IsInterferenceDisabled = (flags & (1 << 5)) != 0;
+            FocusMode = (flags & (1 << 8)) != 0;
 
             bool empActive = (flags & (1 << 6)) != 0;
             bool collapsed = (flags & (1 << 7)) != 0;
@@ -200,6 +230,7 @@ namespace AegisEnergyShields
 
             LivePowerDemandKw = IsEnabled ? Math.Max(0f, livePowerKw) : 0f;
             LinkedCapacitorChargePct = linkedCapPct < 0f ? -1f : Math.Clamp(linkedCapPct, 0f, 100f);
+            RechargeRatePct = Math.Clamp(rechargeRatePct, 0.1f, 1.0f);
             HasPower = IsEnabled && (LivePowerDemandKw > 0f || CurrentHp > 0f || collapsed || empActive);
         }
 
@@ -532,6 +563,7 @@ namespace AegisEnergyShields
                 __result.SetAttributeValue("aegis_enabled", state.IsEnabled ? "true" : "false");
                 __result.SetAttributeValue("aegis_silent", state.SilentMode ? "true" : "false");
                 __result.SetAttributeValue("aegis_phase", state.PhaseMode ? "true" : "false");
+                __result.SetAttributeValue("aegis_focus", state.FocusMode ? "true" : "false");
                 __result.SetAttributeValue("aegis_hp", state.CurrentHp.ToString("F1", CultureInfo.InvariantCulture));
             }
             catch (Exception ex)
@@ -576,6 +608,11 @@ namespace AegisEnergyShields
                 if (TryReadBool(xel, "aegis_phase", out bool phase))
                 {
                     state.PhaseMode = phase;
+                }
+                if (TryReadBool(xel, "aegis_focus", out bool focus))
+                {
+                    state.FocusMode = focus && state.ShieldDef.SupportsFocusMode;
+                    if (state.FocusMode) { state.PhaseMode = false; }
                 }
                 if (TryReadFloat(xel, "aegis_hp", out float hp))
                 {

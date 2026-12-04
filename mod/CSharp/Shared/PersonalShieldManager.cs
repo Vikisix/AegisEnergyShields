@@ -38,6 +38,7 @@ namespace AegisEnergyShields
             Patches.PersonalDamagePatches.Register(harmony);
             ShieldEventHub.OnServerTick += TickServer;
             ShieldEventHub.OnRoundEnded += HandleRoundEnded;
+            ShieldControlDispatcher.OnPersonalControlRequested += HandlePersonalControlRequest;
         }
 
         public void OnLoadCompleted()
@@ -49,6 +50,7 @@ namespace AegisEnergyShields
         {
             ShieldEventHub.OnServerTick -= TickServer;
             ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
+            ShieldControlDispatcher.OnPersonalControlRequested -= HandlePersonalControlRequest;
             if (ReferenceEquals(Instance, this))
             {
                 Instance = null;
@@ -1129,8 +1131,61 @@ namespace AegisEnergyShields
             else if (key.Contains("toggle") || key.Contains("power") || key.Contains("active"))
             {
                 state.IsEnabled = !state.IsEnabled;
+                SyncCustomInterfaceElementStates(state);
                 state.MarkDirty();
                 ShieldEventHub.RaiseShieldStateChanged(state);
+            }
+        }
+
+        /// <summary>
+        /// Handles Barotrauma-native diegetic UI control commands routed through <see cref="ShieldControlDispatcher"/>
+        /// for all 5 personal shields and deployed Sanctuary Dome Projectors.
+        /// </summary>
+        private bool HandlePersonalControlRequest(Item item, ShieldControlOp op, float value, Character? actor)
+        {
+            if (!AegisShieldsMod.IsAuthoritative || item == null || item.Removed) { return false; }
+            var state = ShieldStateStore.GetOrCreate(item);
+            if (state == null || !state.ShieldDef.IsPersonal) { return false; }
+
+            switch (op)
+            {
+                case ShieldControlOp.SetEnabled:
+                    state.IsEnabled = value >= 0.5f;
+                    SyncCustomInterfaceElementStates(state);
+                    return true;
+
+                case ShieldControlOp.SetSilentMode:
+                    if (!state.ShieldDef.SupportsSilentMode) { return false; }
+                    state.SilentMode = value >= 0.5f;
+                    SyncCustomInterfaceElementStates(state);
+                    return true;
+
+                case ShieldControlOp.TriggerPhaseDischarge:
+                    return TryTriggerVanguardDischarge(actor ?? state.OwnerCharacter, state);
+
+                default:
+                    return false;
+            }
+        }
+
+        private static void SyncCustomInterfaceElementStates(ShieldRuntimeState state)
+        {
+            var ci = state.Item?.GetComponent<CustomInterface>();
+            if (ci?.customInterfaceElementList == null) { return; }
+
+            for (int i = 0; i < ci.customInterfaceElementList.Count; i++)
+            {
+                var elem = ci.customInterfaceElementList[i];
+                if (elem == null) { continue; }
+                string key = $"{elem.Signal} {elem.Label}".ToLowerInvariant();
+                if (key.Contains("silent"))
+                {
+                    elem.State = state.SilentMode;
+                }
+                else if (i == 0 || key.Contains("toggle") || key.Contains("active"))
+                {
+                    elem.State = state.IsEnabled;
+                }
             }
         }
 
@@ -1458,7 +1513,7 @@ namespace AegisEnergyShields
             if (!state.DirtyFlag) { return; }
             if (now - state.LastSyncTime < 0.10) { return; }
 
-            byte flags = state.PackStateFlags();
+            ushort flags = state.PackStateFlags();
             if (Math.Abs(state.CurrentHp - state.LastSyncedHp) >= 0.5f || flags != state.LastSyncedFlags)
             {
                 state.LastSyncedHp = state.CurrentHp;

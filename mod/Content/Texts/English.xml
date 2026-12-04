@@ -81,6 +81,8 @@
   <connection.shieldsetrecharge>set_recharge_rate</connection.shieldsetrecharge>
   <connection.shieldoverchargein>overcharge_in</connection.shieldoverchargein>
   <connection.shieldphasemodein>phase_mode_in</connection.shieldphasemodein>
+  <connection.shieldfocusmodein>Focus Mode In (0=360, 1=Focus)</connection.shieldfocusmodein>
+  <connection.shieldfocusmodeout>Focus Mode Out</connection.shieldfocusmodeout>
   <connection.shieldhpout>shield_hp_out</connection.shieldhpout>
   <connection.shieldcapchargeout>capacitor_charge_out</connection.shieldcapchargeout>
   <connection.shieldstateout>state_out</connection.shieldstateout>
@@ -158,6 +160,27 @@
   <shield.ui.facing>FACING</shield.ui.facing>
   <shield.ui.rate>RECHARGE</shield.ui.rate>
   <shield.ui.console.summary>SUBMARINE SHIELD GRID</shield.ui.console.summary>
+  <shield.ui.power>POWER</shield.ui.power>
+  <shield.ui.overcharge>OVERCHARGE</shield.ui.overcharge>
+  <shield.ui.recharge>RECHARGE RATE</shield.ui.recharge>
+  <shield.ui.mode.360>360° BUBBLE</shield.ui.mode.360>
+  <shield.ui.mode.focus>FOCUS 110°</shield.ui.mode.focus>
+  <shield.ui.mode.stealth>PHASE STEALTH</shield.ui.mode.stealth>
+  <shield.ui.mode.steer>STEERABLE</shield.ui.mode.steer>
+  <shield.ui.mode.fixed>FIXED LOCK</shield.ui.mode.fixed>
+  <shield.ui.aim>AIM</shield.ui.aim>
+  <shield.ui.clicktoaim>Click / drag diagram to aim</shield.ui.clicktoaim>
+  <shield.ui.crushready>CRUSH +500m READY</shield.ui.crushready>
+  <shield.ui.crush360only>CRUSH BUFFER: 360° ONLY</shield.ui.crush360only>
+  <shield.ui.silent>SILENT</shield.ui.silent>
+  <shield.ui.discharge>DISCHARGE</shield.ui.discharge>
+  <shield.ui.phasecharge>PHASE CHARGE</shield.ui.phasecharge>
+  <shield.ui.fleet>FLEET</shield.ui.fleet>
+  <shield.ui.nodetectedshields>NO SUBMARINE SHIELDS DETECTED</shield.ui.nodetectedshields>
+  <shield.ui.cell>CELL</shield.ui.cell>
+  <shield.ui.dome>180px DOME</shield.ui.dome>
+  <shield.ui.breaches>OPEN BREACHES</shield.ui.breaches>
+  <shield.ui.empbonus>EMP 0.25x / ABSORB</shield.ui.empbonus>
 
   <!-- LuaCs Synced Settings Labels (XmlConvert.EncodeLocalName("Aegis Energy Shields")) -->
   <Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>Personal Shield HP Scale</Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>

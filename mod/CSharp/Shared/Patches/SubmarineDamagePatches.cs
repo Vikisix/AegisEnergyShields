@@ -785,6 +785,7 @@ namespace AegisEnergyShields.Patches
             float boost = (shield.OverchargeMode && shield.ShieldDef.SupportsOvercharge)
                 ? (1f + ShieldDefinitions.GlobalRules.OverchargeKnockbackBonus)
                 : 1.0f;
+            boost *= ShieldMath.ComputeFocusKnockbackMultiplier(shield.ShieldDef, shield.FocusMode);
 
             collider.ApplyLinearImpulse(outward * (28f * boost), maxVelocity: 14f * boost);
         }

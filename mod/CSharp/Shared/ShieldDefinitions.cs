@@ -134,6 +134,11 @@ namespace AegisEnergyShields
         public bool SupportsFixedMode { get; set; }
         public bool SupportsOvercharge { get; set; }
         public bool SupportsPhaseMode { get; set; }
+        public bool SupportsFocusMode { get; set; }
+        public float FocusArcWidthDeg { get; set; } = 110f;
+        public float FocusDamageMultiplier { get; set; } = 1.0f;
+        public float FocusPowerMultiplier { get; set; } = 1.0f;
+        public float FocusKnockbackBonus { get; set; } = 0f;
         public float ConditionWearPer100Dmg { get; set; } = 0f;
         public float ConditionWearPerSecActive { get; set; } = 0f;
 
@@ -780,6 +785,11 @@ namespace AegisEnergyShields
                 CrushDepthBufferMeters = 500f,
                 CrushDrainPerSecAtMaxDepth = 90f,
                 SupportsOvercharge = true,
+                SupportsFocusMode = true,
+                FocusArcWidthDeg = 110f,
+                FocusDamageMultiplier = 0.55f,
+                FocusPowerMultiplier = 0.80f,
+                FocusKnockbackBonus = 0.30f,
                 ConditionWearPer100Dmg = 0.6f,
                 ShieldColorHex = "#7EF2FF",
                 ShieldColor = new Color(126, 242, 255, 255)
@@ -939,6 +949,11 @@ namespace AegisEnergyShields
                 PhaseStealthNoiseReduction = 0.40f,
                 SupportsOvercharge = true,
                 SupportsPhaseMode = true,
+                SupportsFocusMode = true,
+                FocusArcWidthDeg = 110f,
+                FocusDamageMultiplier = 0.60f,
+                FocusPowerMultiplier = 0.80f,
+                FocusKnockbackBonus = 0.20f,
                 ConditionWearPer100Dmg = 0.5f,
                 ShieldColorHex = "#FFA5FF",
                 ShieldColor = new Color(255, 165, 255, 255)
@@ -1098,6 +1113,11 @@ namespace AegisEnergyShields
                     def.SupportsFixedMode = GetBoolAttr(el, def.SupportsFixedMode, "supportsFixedMode");
                     def.SupportsOvercharge = GetBoolAttr(el, def.SupportsOvercharge, "supportsOvercharge");
                     def.SupportsPhaseMode = GetBoolAttr(el, def.SupportsPhaseMode, "supportsPhaseMode");
+                    def.SupportsFocusMode = GetBoolAttr(el, def.SupportsFocusMode, "supportsFocusMode");
+                    def.FocusArcWidthDeg = GetFloatAttr(el, def.FocusArcWidthDeg, "focusArcWidthDeg", "focusArcWidthDegrees");
+                    def.FocusDamageMultiplier = GetFloatAttr(el, def.FocusDamageMultiplier, "focusDamageMultiplier");
+                    def.FocusPowerMultiplier = GetFloatAttr(el, def.FocusPowerMultiplier, "focusPowerMultiplier");
+                    def.FocusKnockbackBonus = GetFloatAttr(el, def.FocusKnockbackBonus, "focusKnockbackBonus");
                     def.ConditionWearPer100Dmg = GetFloatAttr(el, def.ConditionWearPer100Dmg, "conditionWearPer100Dmg");
                     def.ConditionWearPerSecActive = GetFloatAttr(el, def.ConditionWearPerSecActive, "conditionWearPerSecActive");
 

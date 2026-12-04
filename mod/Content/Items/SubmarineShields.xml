@@ -46,7 +46,7 @@
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="768,0,256,256" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.24,0.28" minsize="320,250" maxsize="420,320" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.34,0.38" minsize="580,360" maxsize="720,440" anchor="Center" style="ItemUI" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -61,17 +61,20 @@
       </Button>
     </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
-      <GuiFrame relativesize="0.22,0.38" minsize="420,400" maxsize="500,480" anchor="Center" style="ConnectionPanel" />
+      <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
       <RequiredSkill identifier="electrical" level="55" />
       <RequiredItem items="screwdriver" type="Equipped" />
       <input name="power_in" displayname="connection.powerin" />
       <input name="toggle" displayname="connection.togglestate" />
       <input name="set_state" displayname="connection.setstate" />
+      <input name="focus_mode_in" displayname="connection.shieldfocusmodein" />
+      <input name="set_angle" displayname="connection.shieldsetangle" />
       <input name="set_recharge_rate" displayname="connection.shieldsetrecharge" />
       <input name="overcharge_in" displayname="connection.shieldoverchargein" />
       <output name="shield_hp_out" displayname="connection.shieldhpout" />
       <output name="capacitor_charge_out" displayname="connection.shieldcapchargeout" />
       <output name="state_out" displayname="connection.shieldstateout" />
+      <output name="focus_mode_out" displayname="connection.shieldfocusmodeout" />
       <output name="hit_detected_out" displayname="connection.shieldhitout" />
       <output name="impact_angle_out" displayname="connection.shieldimpactangleout" />
       <output name="overload_out" displayname="connection.shieldoverloadout" />
@@ -115,7 +118,7 @@
       <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="512,0,128,256" origin="0.5,0.78" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.24,0.34" minsize="320,300" maxsize="420,380" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -188,7 +191,7 @@
       <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="0,688,256,320" origin="0.5,0.78" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.24,0.34" minsize="320,300" maxsize="420,380" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -278,7 +281,7 @@
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="896,512,128,128" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="true" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.24,0.24" minsize="320,220" maxsize="420,280" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.28,0.30" minsize="480,280" maxsize="600,360" anchor="Center" style="ItemUI" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -347,7 +350,7 @@
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="768,256,256,256" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.24,0.34" minsize="320,300" maxsize="420,380" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.34,0.38" minsize="580,360" maxsize="720,440" anchor="Center" style="ItemUI" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -365,18 +368,21 @@
       </Button>
     </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
-      <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
+      <GuiFrame relativesize="0.22,0.42" minsize="420,440" maxsize="500,520" anchor="Center" style="ConnectionPanel" />
       <RequiredSkill identifier="electrical" level="60" />
       <RequiredItem items="screwdriver" type="Equipped" />
       <input name="power_in" displayname="connection.powerin" />
       <input name="toggle" displayname="connection.togglestate" />
       <input name="set_state" displayname="connection.setstate" />
+      <input name="focus_mode_in" displayname="connection.shieldfocusmodein" />
+      <input name="set_angle" displayname="connection.shieldsetangle" />
       <input name="phase_mode_in" displayname="connection.shieldphasemodein" />
       <input name="set_recharge_rate" displayname="connection.shieldsetrecharge" />
       <input name="overcharge_in" displayname="connection.shieldoverchargein" />
       <output name="shield_hp_out" displayname="connection.shieldhpout" />
       <output name="capacitor_charge_out" displayname="connection.shieldcapchargeout" />
       <output name="state_out" displayname="connection.shieldstateout" />
+      <output name="focus_mode_out" displayname="connection.shieldfocusmodeout" />
       <output name="hit_detected_out" displayname="connection.shieldhitout" />
       <output name="impact_angle_out" displayname="connection.shieldimpactangleout" />
       <output name="overload_out" displayname="connection.shieldoverloadout" />
@@ -532,7 +538,7 @@
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="480,688,160,128" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.26,0.36" minsize="340,320" maxsize="440,400" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.40,0.44" minsize="680,420" maxsize="820,520" anchor="Center" style="ItemUI" />
       <TickBox text="shield.console.masterenable" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -550,12 +556,13 @@
       </Button>
     </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
-      <GuiFrame relativesize="0.22,0.36" minsize="420,380" maxsize="500,460" anchor="Center" style="ConnectionPanel" />
+      <GuiFrame relativesize="0.22,0.38" minsize="420,400" maxsize="500,480" anchor="Center" style="ConnectionPanel" />
       <RequiredItem items="screwdriver" type="Equipped" />
       <input name="power_in" displayname="connection.powerin" />
       <input name="shield_hp_in" displayname="connection.shieldhpin" />
       <input name="hit_detected_in" displayname="connection.shieldhitin" />
       <output name="set_state_out" displayname="connection.shieldsetstateout" />
+      <output name="focus_mode_out" displayname="connection.shieldfocusmodeout" />
       <output name="overcharge_out" displayname="connection.shieldoverchargeout" />
       <output name="phase_mode_out" displayname="connection.shieldphasemodeout" />
       <output name="angle_out" displayname="connection.shieldangleout" />

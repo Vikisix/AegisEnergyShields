@@ -146,6 +146,7 @@ namespace AegisEnergyShields
 
             ShieldStateStore.ResetAll();
             ShieldEventHub.ClearAllSubscribers();
+            ShieldControlDispatcher.ClearSubscribers();
             Instance = null;
 
             LogInfo("Stopped and unpatched cleanly.");

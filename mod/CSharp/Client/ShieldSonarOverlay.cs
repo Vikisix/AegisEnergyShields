@@ -170,6 +170,7 @@ namespace AegisEnergyShields.Client
                     alpha = Math.Clamp((0.72f + hitBoost * 0.28f) * alphaMult, 0.25f, 1.0f);
                 }
 
+                bool isFocusedCore = state.FocusMode && state.ShieldDef.SupportsFocusMode;
                 if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
                 {
                     float ringOffset = 6f + (directionalIndex % 3) * 5.5f;
@@ -180,7 +181,7 @@ namespace AegisEnergyShields.Client
                     if (outerR <= innerR + 1f) { continue; }
 
                     float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
-                    float arcDeg = Math.Clamp(state.ShieldDef.ArcWidthDegrees, 15f, 359f);
+                    float arcDeg = Math.Clamp(ShieldMath.ComputeEffectiveArcWidthDeg(state.ShieldDef, state.FocusMode), 15f, 359f);
                     float arcRad = arcDeg * ShieldMath.DegToRad;
                     float rotRad = ShieldWorldRenderer.WorldArcToDonutRotation(facingDeg, arcDeg);
 
@@ -198,6 +199,35 @@ namespace AegisEnergyShields.Client
 
                     // Crisp sector boundary ticks & center facing pointer
                     DrawSonarSectorTicks(sb, subScreenPos, innerR - 1.5f, outerR + 2.5f, facingDeg, arcDeg, baseCol * alpha);
+                }
+                else if (isFocusedCore)
+                {
+                    // Concentrated 110-deg Focus Mode wedge on a 360-capable Containment / Phase-Null Core
+                    float innerR = Math.Max(10f, baseSonarR - 6f);
+                    float outerR = Math.Min(maxDisplayR * 0.88f, baseSonarR + 1.5f);
+                    if (outerR <= innerR + 1f) { continue; }
+
+                    float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
+                    float arcDeg = Math.Clamp(ShieldMath.ComputeEffectiveArcWidthDeg(state.ShieldDef, true), 15f, 359f);
+                    float arcRad = arcDeg * ShieldMath.DegToRad;
+                    float rotRad = ShieldWorldRenderer.WorldArcToDonutRotation(facingDeg, arcDeg);
+
+                    // Faint 360-deg reference ring showing flanks are unshielded while focused
+                    ShapeExtensions.DrawCircle(sb, subScreenPos, baseSonarR, 40, baseCol * (alpha * 0.16f), 1.0f);
+
+                    // Dim backing sector for the focused 110-deg envelope
+                    GUI.DrawDonutSection(sb, subScreenPos, new Barotrauma.Range<float>(innerR, outerR), arcRad, baseCol * (alpha * 0.28f), 0.022f, rotRad);
+
+                    // Concentrated charge fill wedge
+                    if (operational && pct > 0.01f)
+                    {
+                        float fillArcDeg = Math.Max(6f, arcDeg * pct);
+                        float fillArcRad = fillArcDeg * ShieldMath.DegToRad;
+                        float fillRotRad = ShieldWorldRenderer.WorldArcToDonutRotation(facingDeg, fillArcDeg);
+                        GUI.DrawDonutSection(sb, subScreenPos, new Barotrauma.Range<float>(innerR, outerR), fillArcRad, baseCol * (alpha * 0.92f), 0.016f, fillRotRad);
+                    }
+
+                    DrawSonarSectorTicks(sb, subScreenPos, innerR - 2f, outerR + 3f, facingDeg, arcDeg, baseCol * alpha);
                 }
                 else
                 {

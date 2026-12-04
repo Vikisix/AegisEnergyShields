@@ -42,7 +42,7 @@
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.009" sourcerect="256,832,256,96" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.24,0.34" minsize="320,300" maxsize="420,380" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -133,7 +133,7 @@
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.009" sourcerect="840,832,128,112" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.24,0.34" minsize="320,300" maxsize="420,380" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>

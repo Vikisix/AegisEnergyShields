@@ -18,16 +18,22 @@ namespace AegisEnergyShields.Client
     /// </summary>
     public sealed class ShieldClientNet
     {
+        public static ShieldClientNet? Instance { get; private set; }
+
         public const string PacketState = "aegis_state";
+        public const string PacketControl = "aegis_ctrl";
         public const string PacketHit = "aegis_hit";
         public const string PacketBreak = "aegis_break";
         public const string PacketDischarge = "aegis_discharge";
         public const string PacketRequestSync = "aegis_req_sync";
 
+        private const double ContinuousControlIntervalSec = 0.066; // ~15 Hz continuous drag cap
+
         private static bool IsMultiplayerClient => GameMain.NetworkMember != null && GameMain.NetworkMember.IsClient;
 
         private readonly Dictionary<string, Sound?> _soundCache = new Dictionary<string, Sound?>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, double> _lastSoundPlayTime = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<uint, double> _lastContinuousCtrlSend = new Dictionary<uint, double>();
         private readonly Random _rng = new Random();
 
         private bool _initialized;
@@ -41,6 +47,7 @@ namespace AegisEnergyShields.Client
         {
             if (_initialized) { return; }
             _initialized = true;
+            Instance = this;
 
             ShieldEventHub.OnClientTick += HandleClientTick;
             ShieldEventHub.OnShieldHitVfx += HandleLocalHitVfx;
@@ -79,7 +86,13 @@ namespace AegisEnergyShields.Client
             // Do NOT Dispose Sound instances here: Barotrauma's SoundManager owns and shares cached Sounds.
             _soundCache.Clear();
             _lastSoundPlayTime.Clear();
+            _lastContinuousCtrlSend.Clear();
             _requestedInitialSync = false;
+
+            if (ReferenceEquals(Instance, this))
+            {
+                Instance = null;
+            }
         }
 
         private void HandleRoundStarted()
@@ -87,6 +100,7 @@ namespace AegisEnergyShields.Client
             _requestedInitialSync = false;
             _lastClientScanTime = -999.0;
             _lastSoundPlayTime.Clear();
+            _lastContinuousCtrlSend.Clear();
         }
 
         private void HandleRoundEnded()
@@ -94,7 +108,90 @@ namespace AegisEnergyShields.Client
             _requestedInitialSync = false;
             _lastClientScanTime = -999.0;
             _lastSoundPlayTime.Clear();
+            _lastContinuousCtrlSend.Clear();
         }
+
+        /// <summary>
+        /// Dispatches a diegetic machine UI control command.
+        /// In Singleplayer (<see cref="AegisShieldsMod.IsAuthoritative"/>), invokes
+        /// <see cref="ShieldControlDispatcher.ApplyControl"/> directly with zero network round-trip.
+        /// In Multiplayer Client, sends a compact 7-byte <c>"aegis_ctrl"</c> packet (continuous drags throttled to
+        /// 15 Hz via <see cref="DeliveryMethod.Unreliable"/>; discrete toggles &amp; drag releases sent immediately via
+        /// <see cref="DeliveryMethod.Reliable"/>).
+        /// </summary>
+        public static bool SendOrApplyControl(
+            Item? item,
+            ShieldControlOp op,
+            float value,
+            bool isContinuousDrag = false,
+            bool isDragEnd = false)
+        {
+            if (item == null || item.Removed) { return false; }
+
+            float clamped = ShieldControlDispatcher.ClampControlValue(op, value);
+
+            if (AegisShieldsMod.IsAuthoritative)
+            {
+                return ShieldControlDispatcher.ApplyControl(item, op, clamped, Character.Controlled);
+            }
+
+#if CLIENT
+            var inst = Instance;
+            if (inst != null)
+            {
+                return inst.SendControlToServer(item, op, clamped, isContinuousDrag, isDragEnd);
+            }
+#endif
+            return false;
+        }
+
+#if CLIENT
+        private bool SendControlToServer(
+            Item item,
+            ShieldControlOp op,
+            float clampedValue,
+            bool isContinuousDrag,
+            bool isDragEnd)
+        {
+            if (!IsMultiplayerClient) { return false; }
+
+            double now = Timing.TotalTime;
+            uint throttleKey = ((uint)item.ID << 8) | (uint)op;
+            bool throttleContinuous = isContinuousDrag && !isDragEnd;
+
+            if (throttleContinuous &&
+                _lastContinuousCtrlSend.TryGetValue(throttleKey, out double lastSent) &&
+                now - lastSent < ContinuousControlIntervalSec)
+            {
+                return false;
+            }
+
+            try
+            {
+                var net = LuaCsSetup.Instance?.NetworkingService;
+                if (net == null || !net.IsActive) { return false; }
+
+                // Exact 7-byte payload: ushort itemId (2) + byte op (1) + float value (4)
+                IWriteMessage msg = net.Start(PacketControl);
+                msg.WriteUInt16(item.ID);
+                msg.WriteByte((byte)op);
+                msg.WriteSingle(clampedValue);
+
+                DeliveryMethod method = throttleContinuous
+                    ? DeliveryMethod.Unreliable
+                    : DeliveryMethod.Reliable;
+                net.SendToServer(msg, method);
+
+                _lastContinuousCtrlSend[throttleKey] = now;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"ShieldClientNet aegis_ctrl send error: {ex.Message}");
+                return false;
+            }
+        }
+#endif
 
 #if CLIENT
         private void RegisterNetworkReceivers()
@@ -191,14 +288,16 @@ namespace AegisEnergyShields.Client
 
                 for (int i = 0; i < count; i++)
                 {
+                    // Exact 18-byte per-shield record matching ShieldServerNet.SendStateChunks
                     ushort itemId = msg.ReadUInt16();
                     float hp = msg.ReadSingle();
                     float maxHp = msg.ReadSingle();
-                    byte flags = msg.ReadByte();
+                    ushort flags = msg.ReadUInt16();
                     byte angleQuant = msg.ReadByte();
                     byte phaseQuant = msg.ReadByte();
                     ushort powerKwQuant = msg.ReadUInt16();
                     sbyte capPctQuant = unchecked((sbyte)msg.ReadByte());
+                    byte rechargePctQuant = msg.ReadByte();
 
                     var state = ShieldStateStore.FindByItemId(itemId);
                     if (state == null) { continue; }
@@ -211,8 +310,9 @@ namespace AegisEnergyShields.Client
                     float phaseCharge = (phaseQuant / 255f) * Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold);
                     float livePowerKw = ShieldRuntimeState.DequantizePowerKw(powerKwQuant);
                     float linkedCapPct = ShieldRuntimeState.DequantizeCapacitorPct(capPctQuant);
+                    float rechargeRatePct = ShieldRuntimeState.DequantizeRechargePct(rechargePctQuant);
 
-                    state.ApplySyncedState(hp, maxHp, flags, facingDeg, phaseCharge, livePowerKw, linkedCapPct);
+                    state.ApplySyncedState(hp, maxHp, flags, facingDeg, phaseCharge, livePowerKw, linkedCapPct, rechargeRatePct);
                     state.LastSyncTime = now;
 
                     if (state.Item?.ParentInventory?.Owner is Character owner && !owner.Removed)
