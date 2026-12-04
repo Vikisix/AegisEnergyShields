@@ -38,6 +38,8 @@ namespace AegisEnergyShields.Server
             public byte Flags;
             public byte AngleQuant;
             public byte PhaseQuant;
+            public ushort PowerKwQuant;
+            public sbyte CapPctQuant;
         }
 
         private readonly Dictionary<ushort, BroadcastSnapshot> _lastSent = new Dictionary<ushort, BroadcastSnapshot>();
@@ -320,6 +322,8 @@ namespace AegisEnergyShields.Server
                     msg.WriteByte(snap.Flags);
                     msg.WriteByte(snap.AngleQuant);
                     msg.WriteByte(snap.PhaseQuant);
+                    msg.WriteUInt16(snap.PowerKwQuant);
+                    msg.WriteByte(unchecked((byte)snap.CapPctQuant));
                 }
 
                 if (singleTarget != null)
@@ -485,7 +489,9 @@ namespace AegisEnergyShields.Server
                 MaxHp = state.MaxHp,
                 Flags = state.PackStateFlags(),
                 AngleQuant = angleQuant,
-                PhaseQuant = phaseQuant
+                PhaseQuant = phaseQuant,
+                PowerKwQuant = ShieldRuntimeState.QuantizePowerKw(state.LivePowerDemandKw),
+                CapPctQuant = ShieldRuntimeState.QuantizeCapacitorPct(state.LinkedCapacitorChargePct)
             };
         }
 
@@ -495,7 +501,10 @@ namespace AegisEnergyShields.Server
                    Math.Abs(prev.MaxHp - cur.MaxHp) >= 0.5f ||
                    prev.Flags != cur.Flags ||
                    prev.AngleQuant != cur.AngleQuant ||
-                   prev.PhaseQuant != cur.PhaseQuant;
+                   prev.PhaseQuant != cur.PhaseQuant ||
+                   Math.Abs((int)prev.PowerKwQuant - (int)cur.PowerKwQuant) >= 25 ||
+                   Math.Abs((int)prev.CapPctQuant - (int)cur.CapPctQuant) >= 2 ||
+                   (prev.CapPctQuant < 0) != (cur.CapPctQuant < 0);
         }
 
         private static bool HasAnyChange(BroadcastSnapshot prev, BroadcastSnapshot cur)
@@ -504,7 +513,9 @@ namespace AegisEnergyShields.Server
                    Math.Abs(prev.MaxHp - cur.MaxHp) >= 0.05f ||
                    prev.Flags != cur.Flags ||
                    prev.AngleQuant != cur.AngleQuant ||
-                   prev.PhaseQuant != cur.PhaseQuant;
+                   prev.PhaseQuant != cur.PhaseQuant ||
+                   prev.PowerKwQuant != cur.PowerKwQuant ||
+                   prev.CapPctQuant != cur.CapPctQuant;
         }
 
         private static Vector2 ComputeHitAnchor(Item item, bool isSubmarine)

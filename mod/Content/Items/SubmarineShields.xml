@@ -38,19 +38,27 @@
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.799" sourcerect="512,0,256,256" origin="0.5,0.5" maxcondition="0" />
     <Body width="120" height="120" density="35" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-25,0" handle2="25,0"
-              attachable="true" reattachable="true" PickingTime="10.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench">
+              attachable="true" reattachable="true" PickingTime="10.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickupSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
-    <Powered powerconsumption="550" minvoltage="0.5" isactive="true" vulnerabletoemp="true" />
-    <LightComponent range="220" lightcolor="126,242,255,140" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
+    <Powered powerconsumption="2200" minvoltage="0.5" isactive="false" vulnerabletoemp="true" />
+    <LightComponent range="220" lightcolor="126,242,255,140" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="768,0,256,256" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="true" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.22,0.22" minsize="260,180" maxsize="360,240" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" />
-      <TickBox text="shield.overcharge" />
-      <Button text="shield.rechargeminus" />
-      <Button text="shield.rechargeplus" />
+    <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false" msg="ItemMsgInteractSelect">
+      <GuiFrame relativesize="0.24,0.28" minsize="320,250" maxsize="420,320" anchor="Center" style="ItemUI" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <TickBox text="shield.overcharge" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <Button text="shield.rechargeminus">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
+      <Button text="shield.rechargeplus">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
     </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.38" minsize="420,400" maxsize="500,480" anchor="Center" style="ConnectionPanel" />
@@ -102,17 +110,33 @@
     <HideLinkedEntity tag="turretcover" />
     <UpgradePreviewSprite scale="2.2" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="0,128,128,80" origin="0.5,0.5" />
     <StaticBody width="80" radius="80" />
-    <Powered powerconsumption="180" minvoltage="0.4" isactive="true" vulnerabletoemp="true" />
-    <LightComponent range="260" lightcolor="126,242,255,150" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" drawbehindsubs="true" allowingameediting="false">
+    <Powered powerconsumption="450" minvoltage="0.4" isactive="false" vulnerabletoemp="true" />
+    <LightComponent range="260" lightcolor="126,242,255,150" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="512,0,128,256" origin="0.5,0.78" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="true" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.22,0.26" minsize="260,210" maxsize="360,270" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" />
-      <TickBox text="shield.fixedmode" />
-      <TickBox text="shield.overcharge" />
-      <Button text="shield.angleminus15" />
-      <Button text="shield.angleplus15" />
+    <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
+      <GuiFrame relativesize="0.24,0.34" minsize="320,300" maxsize="420,380" anchor="Center" style="ItemUI" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <TickBox text="shield.fixedmode" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <TickBox text="shield.overcharge" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <Button text="shield.angleminus15">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
+      <Button text="shield.angleplus15">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
+      <Button text="shield.rechargeminus">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
+      <Button text="shield.rechargeplus">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
     </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
@@ -159,17 +183,33 @@
     <HideLinkedEntity tag="turretcover" />
     <UpgradePreviewSprite scale="2.8" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="128,128,128,80" origin="0.5,0.5" />
     <StaticBody width="100" radius="100" />
-    <Powered powerconsumption="300" minvoltage="0.4" isactive="true" vulnerabletoemp="true" />
-    <LightComponent range="340" lightcolor="126,242,255,160" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" drawbehindsubs="true" allowingameediting="false">
+    <Powered powerconsumption="750" minvoltage="0.4" isactive="false" vulnerabletoemp="true" />
+    <LightComponent range="340" lightcolor="126,242,255,160" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="0,688,256,320" origin="0.5,0.78" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="true" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.22,0.26" minsize="260,210" maxsize="360,270" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" />
-      <TickBox text="shield.fixedmode" />
-      <TickBox text="shield.overcharge" />
-      <Button text="shield.angleminus15" />
-      <Button text="shield.angleplus15" />
+    <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
+      <GuiFrame relativesize="0.24,0.34" minsize="320,300" maxsize="420,380" anchor="Center" style="ItemUI" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <TickBox text="shield.fixedmode" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <TickBox text="shield.overcharge" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <Button text="shield.angleminus15">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
+      <Button text="shield.angleplus15">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
+      <Button text="shield.rechargeminus">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
+      <Button text="shield.rechargeplus">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
     </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
@@ -230,16 +270,18 @@
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.799" sourcerect="768,512,128,128" origin="0.5,0.5" maxcondition="0" />
     <Body width="64" height="64" density="25" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-15,0" handle2="15,0"
-              attachable="true" reattachable="true" PickingTime="6.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench">
+              attachable="true" reattachable="true" PickingTime="6.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickupSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
-    <Powered powerconsumption="40" minvoltage="0.3" isactive="true" vulnerabletoemp="true" />
+    <Powered powerconsumption="60" minvoltage="0.3" isactive="true" vulnerabletoemp="true" />
     <LightComponent range="180" lightcolor="79,224,176,140" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="896,512,128,128" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="true" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.18,0.12" minsize="220,100" maxsize="300,140" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" />
+    <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="true" msg="ItemMsgInteractSelect">
+      <GuiFrame relativesize="0.24,0.24" minsize="320,220" maxsize="420,280" anchor="Center" style="ItemUI" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
     </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.34" minsize="400,360" maxsize="480,440" anchor="Center" style="ConnectionPanel" />
@@ -297,20 +339,30 @@
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.799" sourcerect="512,256,256,256" origin="0.5,0.5" maxcondition="0" />
     <Body width="120" height="120" density="35" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-25,0" handle2="25,0"
-              attachable="true" reattachable="true" PickingTime="10.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench">
+              attachable="true" reattachable="true" PickingTime="10.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickupSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
-    <Powered powerconsumption="250" minvoltage="0.4" isactive="true" vulnerabletoemp="false" />
-    <LightComponent range="220" lightcolor="255,165,255,140" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
+    <Powered powerconsumption="1100" minvoltage="0.4" isactive="false" vulnerabletoemp="false" />
+    <LightComponent range="220" lightcolor="255,165,255,140" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="768,256,256,256" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="true" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.22,0.26" minsize="260,210" maxsize="360,270" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" />
-      <TickBox text="shield.phasemode" />
-      <TickBox text="shield.overcharge" />
-      <Button text="shield.rechargeminus" />
-      <Button text="shield.rechargeplus" />
+    <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
+      <GuiFrame relativesize="0.24,0.34" minsize="320,300" maxsize="420,380" anchor="Center" style="ItemUI" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <TickBox text="shield.phasemode" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <TickBox text="shield.overcharge" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <Button text="shield.rechargeminus">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
+      <Button text="shield.rechargeplus">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
     </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
@@ -369,14 +421,14 @@
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.799" sourcerect="256,512,128,160" origin="0.5,0.5" maxcondition="0" />
     <Body width="64" height="80" density="30" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-15,0" handle2="15,0"
-              attachable="true" reattachable="true" PickingTime="8.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench">
+              attachable="true" reattachable="true" PickingTime="8.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickupSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
-    <PowerContainer capacity="40.0" charge="40.0" rechargespeed="1500.0" maxrechargespeed="3500.0" maxoutput="20000000.0"
-                    efficiency="0.15" exponentialrechargespeed="true" rechargeadjustspeed="0.1"
+    <PowerContainer capacity="1800.0" charge="450.0" maxoutput="4500.0" maxrechargespeed="1200.0" rechargespeed="600.0"
+                    exponentialrechargespeed="false" efficiency="0.80" rechargeadjustspeed="0.1"
                     rechargewarningindicatorlow="0.5" rechargewarningindicatorhigh="0.75"
                     canbeselected="true" indicatorposition="35,8" indicatorsize="60,8" ishorizontal="true" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.25,0.23" minsize="350,200" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.25,0.23" minsize="350,160" anchor="Center" style="ItemUI" />
     </PowerContainer>
     <LightComponent range="120" lightcolor="126,242,255,120" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="384,512,128,160" origin="0.5,0.5" alpha="1.0" />
@@ -415,11 +467,11 @@
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.78" sourcerect="0,512,128,160" origin="0.5,0.5" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.77" sourcerect="128,512,128,160" origin="0.5,0.5" maxcondition="80" fadein="true" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.77" sourcerect="256,512,128,160" origin="0.5,0.5" maxcondition="0" />
-    <PowerContainer capacity="35.0" charge="35.0" rechargespeed="1200.0" maxrechargespeed="2500.0" maxoutput="20000000.0"
-                    efficiency="0.15" exponentialrechargespeed="true" rechargeadjustspeed="0.1"
+    <PowerContainer capacity="900.0" charge="225.0" maxoutput="2800.0" maxrechargespeed="900.0" rechargespeed="450.0"
+                    exponentialrechargespeed="false" efficiency="0.80" rechargeadjustspeed="0.1"
                     rechargewarningindicatorlow="0.5" rechargewarningindicatorhigh="0.75"
                     canbeselected="true" indicatorposition="35,8" indicatorsize="60,8" ishorizontal="true" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.25,0.23" minsize="350,200" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.25,0.23" minsize="350,160" anchor="Center" style="ItemUI" />
     </PowerContainer>
     <LightComponent range="100" lightcolor="126,242,255,110" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.76" sourcerect="384,512,128,160" origin="0.5,0.5" alpha="1.0" />
@@ -472,20 +524,30 @@
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.799" sourcerect="320,688,160,128" origin="0.5,0.5" maxcondition="0" />
     <Body width="80" height="64" density="20" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-15,0" handle2="15,0"
-              attachable="true" reattachable="true" PickingTime="6.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench">
+              attachable="true" reattachable="true" PickingTime="6.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickupSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="80" minvoltage="0.4" isactive="true" vulnerabletoemp="true" />
     <LightComponent range="140" lightcolor="126,242,255,140" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="480,688,160,128" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="true" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.24,0.26" minsize="280,220" maxsize="380,280" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.console.masterenable" />
-      <TickBox text="shield.console.overchargeall" />
-      <TickBox text="shield.console.phasestealth" />
-      <Button text="shield.angleminus15" />
-      <Button text="shield.angleplus15" />
+    <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
+      <GuiFrame relativesize="0.26,0.36" minsize="340,320" maxsize="440,400" anchor="Center" style="ItemUI" />
+      <TickBox text="shield.console.masterenable" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <TickBox text="shield.console.overchargeall" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <TickBox text="shield.console.phasestealth" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <Button text="shield.angleminus15">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
+      <Button text="shield.angleplus15">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
     </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.36" minsize="420,380" maxsize="500,460" anchor="Center" style="ConnectionPanel" />

@@ -20,6 +20,7 @@ namespace AegisEnergyShields.Client
         public static ShieldClientNet? Net { get; private set; }
         public static ShieldWorldRenderer? Renderer { get; private set; }
         public static ShieldSonarOverlay? SonarOverlay { get; private set; }
+        public static ShieldInterfaceHud? InterfaceHud { get; private set; }
 
         private bool _stopped;
 
@@ -47,6 +48,9 @@ namespace AegisEnergyShields.Client
             SonarOverlay = new ShieldSonarOverlay();
             SonarOverlay.Initialize(HarmonyInstance);
 
+            InterfaceHud = new ShieldInterfaceHud();
+            InterfaceHud.Initialize(HarmonyInstance);
+
             Net = new ShieldClientNet();
             Net.Initialize();
 
@@ -58,6 +62,7 @@ namespace AegisEnergyShields.Client
         {
             Renderer?.OnLoadCompleted();
             SonarOverlay?.OnLoadCompleted();
+            InterfaceHud?.OnLoadCompleted();
             Net?.OnLoadCompleted();
         }
 
@@ -73,6 +78,10 @@ namespace AegisEnergyShields.Client
             try { Net?.Stop(); }
             catch (Exception ex) { AegisShieldsMod.LogError($"ShieldClientNet.Stop() failed: {ex.Message}"); }
             Net = null;
+
+            try { InterfaceHud?.Stop(); }
+            catch (Exception ex) { AegisShieldsMod.LogError($"ShieldInterfaceHud.Stop() failed: {ex.Message}"); }
+            InterfaceHud = null;
 
             try { SonarOverlay?.Stop(); }
             catch (Exception ex) { AegisShieldsMod.LogError($"ShieldSonarOverlay.Stop() failed: {ex.Message}"); }

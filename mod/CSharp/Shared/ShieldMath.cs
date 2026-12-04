@@ -440,5 +440,139 @@ namespace AegisEnergyShields
 
             return new ShieldStepResult(nextHp, 0f, 0f, 0f, restored, justFull);
         }
+
+        /// <summary>
+        /// Computes exact dynamic submarine/outpost shield electrical load in kW.
+        /// Guarantees 0 kW when disabled, models heavy Aegis-360 sustain + combat recharge + Overcharge (+25%),
+        /// Phase-Null stealth idle drop, Breach-Seal standby vs active breach burst, and Shipyard efficiency upgrades.
+        /// </summary>
+        public static float ComputeSubmarinePowerDemandKw(
+            ShieldDefinition def,
+            bool isEnabled,
+            bool isOperational,
+            bool isRecharging,
+            bool isCollapsed,
+            bool isEmpDisrupted,
+            bool overchargeMode,
+            bool phaseMode,
+            float rechargeRatePct,
+            int sealedBreachCount,
+            float globalPowerScale,
+            int efficiencyUpgradeLevel)
+        {
+            if (def == null || !isEnabled || isEmpDisrupted) { return 0f; }
+
+            float upgradeStep = ShieldDefinitions.GlobalRules.UpgradeEfficiencyReductionPerLevel;
+            float effMult = Math.Max(0.4f, 1.0f - upgradeStep * Math.Max(0, efficiencyUpgradeLevel));
+            float scale = Math.Max(0.1f, globalPowerScale) * effMult;
+            float clampedRate = Math.Clamp(rechargeRatePct, 0f, 1f);
+
+            float rawKw;
+            if (def.Category == ShieldCategory.SubmarineBreachSeal)
+            {
+                if (isCollapsed && !isRecharging) { return 0f; }
+
+                if (sealedBreachCount > 0 && isOperational)
+                {
+                    float minBurst = Math.Max(def.IdlePowerConsumptionKw, def.ActiveBurstPowerMinKw);
+                    float maxBurst = Math.Max(minBurst, def.ActiveBurstPowerMaxKw);
+                    float t = Math.Clamp((sealedBreachCount - 1) / 2f, 0f, 1f);
+                    rawKw = minBurst + (maxBurst - minBurst) * t;
+                }
+                else
+                {
+                    rawKw = def.IdlePowerConsumptionKw;
+                }
+
+                if (isRecharging)
+                {
+                    rawKw = Math.Max(rawKw, def.IdlePowerConsumptionKw + def.MaxRechargePowerKw * clampedRate);
+                }
+
+                return rawKw * scale;
+            }
+
+            // Standard 360, Directional Arc, and Phase-Null cores
+            if (isCollapsed && !isRecharging) { return 0f; }
+
+            float sustainKw = (phaseMode && def.SupportsPhaseMode && def.PhaseStealthIdlePowerKw > 0f)
+                ? def.PhaseStealthIdlePowerKw
+                : def.IdlePowerConsumptionKw;
+
+            rawKw = (isOperational || isRecharging) ? sustainKw : sustainKw;
+            if (isRecharging)
+            {
+                rawKw += def.MaxRechargePowerKw * clampedRate;
+            }
+
+            if (overchargeMode && def.SupportsOvercharge)
+            {
+                rawKw *= 1.25f;
+            }
+
+            return rawKw * scale;
+        }
+
+        /// <summary>
+        /// Splits combat recharge power spikes (load exceeding <paramref name="sustainKw"/>) onto a linked
+        /// shield capacitor buffer without ever draining the capacitor below 0 kW-min.
+        /// </summary>
+        public static void ComputeCapacitorPeakAssist(
+            float totalDemandKw,
+            float sustainKw,
+            float availableCapKwMin,
+            float dt,
+            out float gridKw,
+            out float capDrainKwMin)
+        {
+            float total = Math.Max(0f, totalDemandKw);
+            float sustain = Math.Max(0f, sustainKw);
+            float spikeKw = Math.Max(0f, total - sustain);
+
+            if (spikeKw <= Epsilon || availableCapKwMin <= Epsilon || dt <= 0f)
+            {
+                gridKw = total;
+                capDrainKwMin = 0f;
+                return;
+            }
+
+            float neededKwMin = spikeKw * (dt / 60f);
+            float actualDrainKwMin = Math.Min(availableCapKwMin, neededKwMin);
+            float assistedKw = actualDrainKwMin * (60f / dt);
+
+            capDrainKwMin = actualDrainKwMin;
+            gridKw = Math.Max(0f, total - assistedKw);
+        }
+
+        /// <summary>
+        /// Returns how many seconds a capacitor bank of <paramref name="capacityKwMin"/> kW-min can sustain
+        /// a continuous load of <paramref name="drawKw"/> kW: <c>(capacityKwMin * 60) / drawKw</c>.
+        /// </summary>
+        public static float ComputeCapacitorSustainSeconds(float capacityKwMin, float drawKw)
+        {
+            if (capacityKwMin <= 0f || drawKw <= Epsilon) { return 0f; }
+            return (capacityKwMin * 60f) / drawKw;
+        }
+
+        /// <summary>
+        /// Computes condition thermal wear over <paramref name="dt"/> seconds while a shield emitter is actively
+        /// powered and operational. Always returns 0 when disabled or not operational.
+        /// </summary>
+        public static float ComputeActiveThermalWear(
+            float activeWearPerSec,
+            bool isEnabled,
+            bool isOperational,
+            bool overchargeMode,
+            float overchargeWearPerSec,
+            float dt)
+        {
+            if (!isEnabled || !isOperational || dt <= 0f) { return 0f; }
+            float rate = Math.Max(0f, activeWearPerSec);
+            if (overchargeMode)
+            {
+                rate += Math.Max(0f, overchargeWearPerSec);
+            }
+            return rate * dt;
+        }
     }
 }

@@ -31,6 +31,25 @@ REQUIRED_SETTINGS = {
     "ShowSonarOverlay",
 }
 
+REQUIRED_UI_TELEMETRY_KEYS = {
+    "shield.ui.status.off",
+    "shield.ui.status.online",
+    "shield.ui.status.recharging",
+    "shield.ui.status.overcharged",
+    "shield.ui.status.lowvoltage",
+    "shield.ui.status.collapsed",
+    "shield.ui.status.empdisrupted",
+    "shield.ui.status.armed",
+    "shield.ui.status.sealing",
+    "shield.ui.integrity",
+    "shield.ui.grid",
+    "shield.ui.capacitor",
+    "shield.ui.directgrid",
+    "shield.ui.facing",
+    "shield.ui.rate",
+    "shield.ui.console.summary",
+}
+
 BARO_ROOT = Path(
     "/Users/VittorioSelo/Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS"
 )
@@ -279,6 +298,109 @@ def main() -> int:
                 if dkey.startswith("connection.shield"):
                     connection_keys.add(dkey.lower())
 
+        # Regression checks for Bug 1A (CustomInterface visibility), Bug 1D (Holdable MsgWhenDropped),
+        # and Bug 2A/2B (PowerContainer attribute order, linear charging, efficiency, starting charge)
+        for item_el in root.findall("Item"):
+            iid = item_el.attrib.get("identifier", "<unnamed>")
+            for ci in item_el.findall("CustomInterface"):
+                tickboxes = ci.findall("TickBox")
+                buttons = ci.findall("Button")
+                for tb in tickboxes:
+                    tb_text = tb.attrib.get("text", "<unnamed>")
+                    has_se = tb.find("StatusEffect") is not None
+                    has_prop = bool(tb.attrib.get("propertyname") or tb.attrib.get("PropertyName"))
+                    if not has_se and not has_prop:
+                        err(
+                            f"Bug 1A regression in {rel_str} ({iid}): <TickBox text='{tb_text}'> "
+                            "must contain a <StatusEffect> (or propertyname) or Barotrauma hides GuiFrame in-game"
+                        )
+                    csig = tb.attrib.get("ContinuousSignal", tb.attrib.get("continuoussignal"))
+                    if csig is None or csig.lower() != "false":
+                        err(
+                            f"Bug 1A regression in {rel_str} ({iid}): <TickBox text='{tb_text}'> "
+                            "must set ContinuousSignal='false'"
+                        )
+                for btn in buttons:
+                    btn_text = btn.attrib.get("text", "<unnamed>")
+                    has_se = btn.find("StatusEffect") is not None
+                    has_prop = bool(btn.attrib.get("propertyname") or btn.attrib.get("PropertyName"))
+                    if not has_se and not has_prop:
+                        err(
+                            f"Bug 1A regression in {rel_str} ({iid}): <Button text='{btn_text}'> "
+                            "must contain a <StatusEffect> (or propertyname) or Barotrauma hides GuiFrame in-game"
+                        )
+                estates_raw = ci.attrib.get("ElementStates", ci.attrib.get("elementstates"))
+                if tickboxes:
+                    if not estates_raw:
+                        err(
+                            f"Bug 1C regression in {rel_str} ({iid}): <CustomInterface> with "
+                            f"{len(tickboxes)} <TickBox>(es) must define ElementStates"
+                        )
+                    else:
+                        states = [s.strip().lower() for s in estates_raw.split(",") if s.strip()]
+                        if len(states) != len(tickboxes) or any(s not in ("true", "false") for s in states):
+                            err(
+                                f"Bug 1C regression in {rel_str} ({iid}): ElementStates='{estates_raw}' "
+                                f"must have exactly {len(tickboxes)} boolean(s) matching <TickBox> count"
+                            )
+
+            for hold in item_el.findall("Holdable"):
+                attrs_ci = {k.lower(): v for k, v in hold.attrib.items()}
+                if attrs_ci.get("attachable", "").lower() == "true":
+                    if not attrs_ci.get("msgwhendropped"):
+                        err(
+                            f"Bug 1D regression in {rel_str} ({iid}): <Holdable attachable='true'> "
+                            "must set MsgWhenDropped='ItemMsgPickupSelect'"
+                        )
+
+            for pc in item_el.findall("PowerContainer"):
+                attr_keys_lower = [k.lower() for k in pc.attrib.keys()]
+                attrs_ci = {k.lower(): v for k, v in pc.attrib.items()}
+                if "rechargespeed" in attr_keys_lower and "maxrechargespeed" in attr_keys_lower:
+                    if attr_keys_lower.index("rechargespeed") < attr_keys_lower.index("maxrechargespeed"):
+                        err(
+                            f"Bug 2A regression in {rel_str} ({iid}): <PowerContainer> places "
+                            "'rechargespeed' BEFORE 'maxrechargespeed' (Barotrauma clamps RechargeSpeed to 10 kW!)"
+                        )
+                if "charge" in attr_keys_lower and "capacity" in attr_keys_lower:
+                    if attr_keys_lower.index("charge") < attr_keys_lower.index("capacity"):
+                        err(
+                            f"Bug 2A regression in {rel_str} ({iid}): <PowerContainer> places "
+                            "'charge' BEFORE 'capacity'"
+                        )
+                if attrs_ci.get("exponentialrechargespeed", "false").lower() == "true":
+                    err(
+                        f"Bug 2B regression in {rel_str} ({iid}): <PowerContainer> must NOT set "
+                        "exponentialrechargespeed='true'"
+                    )
+                try:
+                    cap = float(attrs_ci["capacity"]) if "capacity" in attrs_ci else None
+                    chg = float(attrs_ci["charge"]) if "charge" in attrs_ci else None
+                    rspd = float(attrs_ci["rechargespeed"]) if "rechargespeed" in attrs_ci else None
+                    mrspd = float(attrs_ci["maxrechargespeed"]) if "maxrechargespeed" in attrs_ci else None
+                    eff = float(attrs_ci["efficiency"]) if "efficiency" in attrs_ci else None
+                except ValueError as exc:
+                    err(f"Invalid numeric PowerContainer attribute in {rel_str} ({iid}): {exc}")
+                    cap = chg = rspd = mrspd = eff = None
+
+                if cap is not None and chg is not None and chg >= cap:
+                    err(
+                        f"Bug 2B regression in {rel_str} ({iid}): <PowerContainer> charge ({chg}) "
+                        f">= capacity ({cap}); must start partially discharged so charging is active"
+                    )
+                if rspd is not None and rspd <= 0:
+                    err(f"Bug 2B regression in {rel_str} ({iid}): <PowerContainer> rechargespeed ({rspd}) <= 0")
+                if rspd is not None and mrspd is not None and rspd > mrspd:
+                    err(
+                        f"Bug 2B regression in {rel_str} ({iid}): <PowerContainer> rechargespeed ({rspd}) "
+                        f"> maxrechargespeed ({mrspd})"
+                    )
+                if eff is None or eff < 0.70:
+                    err(
+                        f"Bug 2B regression in {rel_str} ({iid}): <PowerContainer> efficiency ({eff}) "
+                        "must be >= 0.70"
+                    )
+
     for ipath in item_files:
         if ipath not in parsed:
             err(f"Missing item XML file: {ipath.relative_to(mod_dir)}")
@@ -346,6 +468,10 @@ def main() -> int:
                 sid = sh.attrib.get("identifier", "")
                 if sid not in item_ids:
                     err(f"ShieldDefinitions.xml <{group_tag}> references unknown item '{sid}'")
+                if "defaultEnabled" not in sh.attrib:
+                    err(f"ShieldDefinitions.xml <{group_tag}> '{sid}' missing defaultEnabled attribute")
+                if group_tag == "SubmarineShields" and "activeWearPerSec" not in sh.attrib:
+                    err(f"ShieldDefinitions.xml <SubmarineShields> '{sid}' missing activeWearPerSec attribute")
 
         # Verify sound file paths if Barotrauma installation exists locally
         sounds_grp = sdef_root.find("Sounds")
@@ -457,7 +583,7 @@ def main() -> int:
         if f"technologydescription.{tid}".lower() not in text_keys:
             err(f"English.xml missing <technologydescription.{tid}>")
 
-    for key in sorted(custom_interface_keys | connection_keys):
+    for key in sorted(custom_interface_keys | connection_keys | REQUIRED_UI_TELEMETRY_KEYS):
         if key not in text_keys:
             err(f"English.xml missing UI/connection key <{key}>")
 

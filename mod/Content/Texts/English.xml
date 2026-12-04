@@ -18,7 +18,7 @@
 
   <!-- Submarine & Outpost Energy Shields -->
   <entityname.subshield_core_360>Aegis-360 Hull Containment Core</entityname.subshield_core_360>
-  <entitydescription.subshield_core_360>Interior Descendant containment core projecting a conformal 360° hull shield that intercepts incoming projectiles and impacts ~140 px outside the hull. Provides an Emergency Crush-Depth Buffer (+500 m) at heavy power draw. Wrench-mountable onto interior walls and wireable to submarine power and automation circuits.</entitydescription.subshield_core_360>
+  <entitydescription.subshield_core_360>Interior Descendant containment core projecting a conformal 360° hull shield that intercepts incoming projectiles and impacts ~140 px outside the hull. Starts OFF by default; draws 2,200 kW sustain and up to 4,800 kW during combat recharge, plus gentle active emitter heat wear, making it a high-tension battle shield best paired with charged Shield Capacitor Banks. Provides an Emergency Crush-Depth Buffer (+500 m).</entitydescription.subshield_core_360>
 
   <entityname.subshield_emitter_small>Bastion Directional Arc Emitter</entityname.subshield_emitter_small>
   <entitydescription.subshield_emitter_small>Hardpoint-mounted 110° directional shield emitter swapping into any small turret slot. Delivers 2.5× absorption efficiency per kilowatt compared to 360° cores, supporting both periscope/signal steering and fixed quadrant lock.</entitydescription.subshield_emitter_small>
@@ -39,7 +39,7 @@
   <entitydescription.subshield_phase_emp>Tier-3 alien-tech containment core hardened against EMP and energy weapons (0.25× EMP damage with partial capacitor charge conversion). Toggleable Acoustic Phase Mode reduces kinetic shield strength in exchange for a 40% reduction in submarine noise signature.</entitydescription.subshield_phase_emp>
 
   <entityname.subshield_capacitor>Shield Capacitor Bank</entityname.subshield_capacitor>
-  <entitydescription.subshield_capacitor>High-discharge capacitor bank tuned for Aegis hull containment cores and Bastion directional emitters. Buffers grid power surges and prevents reactor brownouts during peak shield recharge.</entitydescription.subshield_capacitor>
+  <entitydescription.subshield_capacitor>High-capacity shield-buffer bank (1,800 kW·min, 4,500 kW max output, 80% charge efficiency) engineered to sustain Aegis hull cores for ~49 seconds off-grid and absorb peak combat recharge surges without tripping submarine reactors.</entitydescription.subshield_capacitor>
 
   <entityname.subshield_capacitor_loader>Hardpoint Shield Capacitor</entityname.subshield_capacitor_loader>
   <entitydescription.subshield_capacitor_loader>Automatically installed inside the hull when a turret hardpoint is converted to a Bastion Directional Arc Emitter. Supplies buffered burst charge directly to the exterior shield dish.</entitydescription.subshield_capacitor_loader>
@@ -140,6 +140,24 @@
   <shield.hud.phasecharged>PHASE DISCHARGE READY</shield.hud.phasecharged>
   <shield.hud.crushbuffer>CRUSH DEPTH BUFFER ACTIVE</shield.hud.crushbuffer>
   <shield.hud.overcharge>OVERCHARGE ACTIVE</shield.hud.overcharge>
+
+  <!-- Live Management UI Telemetry Labels (ShieldInterfaceHud) -->
+  <shield.ui.status.off>OFF (STANDBY)</shield.ui.status.off>
+  <shield.ui.status.online>ONLINE</shield.ui.status.online>
+  <shield.ui.status.recharging>RECHARGING</shield.ui.status.recharging>
+  <shield.ui.status.overcharged>OVERCHARGED</shield.ui.status.overcharged>
+  <shield.ui.status.lowvoltage>LOW VOLTAGE (BROWNOUT)</shield.ui.status.lowvoltage>
+  <shield.ui.status.collapsed>COLLAPSED</shield.ui.status.collapsed>
+  <shield.ui.status.empdisrupted>EMP DISRUPTED</shield.ui.status.empdisrupted>
+  <shield.ui.status.armed>ARMED STANDBY</shield.ui.status.armed>
+  <shield.ui.status.sealing>SEALING BREACHES</shield.ui.status.sealing>
+  <shield.ui.integrity>INTEGRITY</shield.ui.integrity>
+  <shield.ui.grid>GRID DRAW</shield.ui.grid>
+  <shield.ui.capacitor>CAPACITOR</shield.ui.capacitor>
+  <shield.ui.directgrid>DIRECT GRID</shield.ui.directgrid>
+  <shield.ui.facing>FACING</shield.ui.facing>
+  <shield.ui.rate>RECHARGE</shield.ui.rate>
+  <shield.ui.console.summary>SUBMARINE SHIELD GRID</shield.ui.console.summary>
 
   <!-- LuaCs Synced Settings Labels (XmlConvert.EncodeLocalName("Aegis Energy Shields")) -->
   <Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>Personal Shield HP Scale</Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>

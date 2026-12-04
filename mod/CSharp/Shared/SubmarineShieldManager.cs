@@ -22,17 +22,43 @@ namespace AegisEnergyShields
 
         private sealed class ConsoleRuntimeState
         {
-            public bool MasterEnable = true;
+            public bool MasterEnable = false;
             public bool OverchargeAll;
             public bool PhaseStealth;
             public float TargetAngleDeg;
             public bool UiInitialized;
         }
 
+        private sealed class CapacitorBinding
+        {
+            public PowerContainer? InlineCap;
+            public PowerContainer? LinkedCap;
+
+            public PowerContainer? BestDisplayCap
+            {
+                get
+                {
+                    if (InlineCap != null && InlineCap.Item != null && !InlineCap.Item.Removed)
+                    {
+                        return InlineCap;
+                    }
+                    if (LinkedCap != null && LinkedCap.Item != null && !LinkedCap.Item.Removed)
+                    {
+                        return LinkedCap;
+                    }
+                    return null;
+                }
+            }
+        }
+
         private readonly ConditionalWeakTable<Item, ConsoleRuntimeState> _consoleStates =
             new ConditionalWeakTable<Item, ConsoleRuntimeState>();
 
         private readonly Dictionary<Item, float> _livePowerDemandKw = new Dictionary<Item, float>();
+        private readonly Dictionary<Item, CapacitorBinding> _capacitorCache = new Dictionary<Item, CapacitorBinding>();
+        private readonly Dictionary<Item, float> _lastSyncedTelemetryKw = new Dictionary<Item, float>();
+        private readonly Dictionary<Item, float> _lastSyncedTelemetryCapPct = new Dictionary<Item, float>();
+        private readonly Dictionary<Item, int> _lastSyncedBreachCount = new Dictionary<Item, int>();
         private readonly Dictionary<Item, double> _hitPulseUntil = new Dictionary<Item, double>();
         private readonly Dictionary<Gap, ShieldRuntimeState> _sealedGaps = new Dictionary<Gap, ShieldRuntimeState>();
         private readonly Dictionary<Gap, float> _sealedGapReduction = new Dictionary<Gap, float>();
@@ -75,6 +101,10 @@ namespace AegisEnergyShields
             ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
 
             _livePowerDemandKw.Clear();
+            _capacitorCache.Clear();
+            _lastSyncedTelemetryKw.Clear();
+            _lastSyncedTelemetryCapPct.Clear();
+            _lastSyncedBreachCount.Clear();
             _hitPulseUntil.Clear();
             _sealedGaps.Clear();
             _sealedGapReduction.Clear();
@@ -91,6 +121,10 @@ namespace AegisEnergyShields
         private void HandleRoundStarted()
         {
             _livePowerDemandKw.Clear();
+            _capacitorCache.Clear();
+            _lastSyncedTelemetryKw.Clear();
+            _lastSyncedTelemetryCapPct.Clear();
+            _lastSyncedBreachCount.Clear();
             _hitPulseUntil.Clear();
             _sealedGaps.Clear();
             _sealedGapReduction.Clear();
@@ -105,6 +139,10 @@ namespace AegisEnergyShields
         private void HandleRoundEnded()
         {
             _livePowerDemandKw.Clear();
+            _capacitorCache.Clear();
+            _lastSyncedTelemetryKw.Clear();
+            _lastSyncedTelemetryCapPct.Clear();
+            _lastSyncedBreachCount.Clear();
             _hitPulseUntil.Clear();
             _sealedGaps.Clear();
             _sealedGapReduction.Clear();
@@ -145,7 +183,22 @@ namespace AegisEnergyShields
                     postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(ConnectionPanelReceiveSignalPostfix)));
             }
 
-            // 3. CustomInterface toggles & buttons for submarine shields & console
+            // 3. CustomInterface signal suppression (Bug 1B) + toggles & buttons for submarine shields & console
+            var ciReceiveSignal = AccessTools.Method(
+                typeof(CustomInterface),
+                nameof(CustomInterface.ReceiveSignal),
+                new[] { typeof(Signal), typeof(Connection) });
+            if (ciReceiveSignal != null)
+            {
+                harmony.Patch(
+                    ciReceiveSignal,
+                    prefix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(CustomInterfaceReceiveSignalPrefix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogWarning("SubmarineShieldManager: could not locate CustomInterface.ReceiveSignal(Signal, Connection).");
+            }
+
             var tickBoxMethod = AccessTools.Method(
                 typeof(CustomInterface),
                 nameof(CustomInterface.TickBoxToggled),
@@ -218,6 +271,9 @@ namespace AegisEnergyShields
 
             _phaseStealthSubs.Clear();
 
+            // Pre-scan open breaches so Breach-Seal units have exact ActiveSealedBreachCount during TickSubShield
+            ScanSealedBreachGaps();
+
             var subShields = ShieldStateStore.ActiveSubShields;
             for (int i = 0; i < subShields.Count; i++)
             {
@@ -234,7 +290,7 @@ namespace AegisEnergyShields
                 TickSubShield(st, dt, now, emitSignals);
             }
 
-            TickBreachSeals(dt, now);
+            ApplyBreachSealPressureAndRepulsion(dt);
             TickCrushDepthBuffers(dt, now);
 
             if (emitSignals)
@@ -249,6 +305,8 @@ namespace AegisEnergyShields
             if (items == null) { return; }
 
             _trackedConsoles.Clear();
+            _capacitorCache.Clear();
+
             for (int i = 0; i < items.Count; i++)
             {
                 var item = items[i];
@@ -270,11 +328,12 @@ namespace AegisEnergyShields
                     if (state != null)
                     {
                         EnsureInitialShieldUi(state);
+                        _capacitorCache[item] = ResolveCapacitorBinding(item);
                     }
                 }
             }
 
-            // Prune stale power-demand keys for removed items
+            // Prune stale power-demand & telemetry caches for removed items
             if (_livePowerDemandKw.Count > 0)
             {
                 List<Item>? stale = null;
@@ -290,8 +349,12 @@ namespace AegisEnergyShields
                 {
                     for (int i = 0; i < stale.Count; i++)
                     {
-                        _livePowerDemandKw.Remove(stale[i]);
-                        _hitPulseUntil.Remove(stale[i]);
+                        Item rm = stale[i];
+                        _livePowerDemandKw.Remove(rm);
+                        _lastSyncedTelemetryKw.Remove(rm);
+                        _lastSyncedTelemetryCapPct.Remove(rm);
+                        _lastSyncedBreachCount.Remove(rm);
+                        _hitPulseUntil.Remove(rm);
                     }
                 }
             }
@@ -333,19 +396,43 @@ namespace AegisEnergyShields
 
             state.IsUnderwater = item.CurrentHull == null || item.InWater;
 
-            // Condition & operational checks
+            // Sync primary Powered.IsActive so turned-OFF shields draw 0 kW and show no InsufficientPower warning (Bug 2C)
             bool broken = item.Condition <= 0.1f;
-            float effMult = Math.Max(0.4f, 1f - rules.UpgradeEfficiencyReductionPerLevel * effLevel) * settings.SubShieldPowerScale;
+            var powered = GetPrimaryPowered(item);
+            if (powered != null)
+            {
+                powered.IsActive = state.IsEnabled && mounted && !broken;
+            }
 
-            var powered = item.GetComponent<Powered>();
+            // Read cached direct inline & linked capacitors (Bug 2D — zero per-frame GetConnectedComponents allocs)
+            CapacitorBinding capBinding = GetCachedCapacitorBinding(item);
+            PowerContainer? inlineCap = (capBinding.InlineCap != null && capBinding.InlineCap.Item != null && !capBinding.InlineCap.Item.Removed)
+                ? capBinding.InlineCap
+                : null;
+            PowerContainer? linkedCap = (capBinding.LinkedCap != null && capBinding.LinkedCap.Item != null && !capBinding.LinkedCap.Item.Removed)
+                ? capBinding.LinkedCap
+                : null;
+            PowerContainer? displayCap = inlineCap ?? linkedCap;
+
+            float capPct = -1f;
+            if (displayCap != null && displayCap.Capacity > 0.001f)
+            {
+                capPct = Math.Clamp((displayCap.Charge / displayCap.Capacity) * 100f, 0f, 100f);
+            }
+            state.LinkedCapacitorChargePct = capPct;
+            state.LastVoltage = powered != null ? powered.Voltage : 0f;
+
             bool gridPowered = powered == null || powered.Voltage >= Math.Max(0.1f, powered.MinVoltage) || powered.HasPower;
-            PowerContainer? bufferCap = FindBestLinkedCapacitor(item, minCharge: 0.05f);
-            bool hasPower = mounted && !broken && state.IsEnabled && (gridPowered || bufferCap != null);
+            bool hasLinkedBackup = linkedCap != null && linkedCap.Charge > 0.05f;
+            bool hasPower = mounted && !broken && state.IsEnabled && (gridPowered || hasLinkedBackup);
             state.HasPower = hasPower;
 
             if (!mounted || broken || !state.IsEnabled)
             {
                 _livePowerDemandKw[item] = 0f;
+                state.LivePowerDemandKw = 0f;
+                state.ActiveSealedBreachCount = 0;
+
                 if (state.OverchargeMode)
                 {
                     state.OverchargeMode = false;
@@ -355,41 +442,13 @@ namespace AegisEnergyShields
                 // Slowly decay timers even while offline so reboot doesn't freeze forever
                 if (state.LockoutTimer > 0f) { state.LockoutTimer = Math.Max(0f, state.LockoutTimer - dt * 0.5f); }
                 if (state.EmpLockoutTimer > 0f) { state.EmpLockoutTimer = Math.Max(0f, state.EmpLockoutTimer - dt * 0.5f); }
-                if (emitSignals) { EmitShieldOutputs(state, now, bufferCap); }
+
+                CheckTelemetryDirtyAndNotify(state, hpOrTimerChanged: false);
+                if (emitSignals) { EmitShieldOutputs(state, now, displayCap); }
                 return;
             }
 
-            // Compute desired base power demand (kW)
-            float idleKw = (def.Category == ShieldCategory.SubmarinePhaseEmp && state.PhaseMode && def.PhaseStealthIdlePowerKw > 0f)
-                ? def.PhaseStealthIdlePowerKw
-                : def.IdlePowerConsumptionKw;
-
-            float demandKw = idleKw;
-            if (state.OverchargeMode && def.SupportsOvercharge && state.IsOperational)
-            {
-                demandKw *= 1.25f;
-                // Overcharge thermal wear (-2.5%/s of MaxCondition)
-                float wear = item.MaxCondition * (rules.OverchargeConditionDecayPerSec * 0.01f) * dt;
-                item.Condition = Math.Max(0f, item.Condition - wear);
-            }
-
-            // If grid is brownout, sustain from linked/wired capacitor bank
-            if (!gridPowered && bufferCap != null)
-            {
-                // PowerContainer capacity is in kW-minutes (Barotrauma: 1 unit ~= 60 kW-s, Supercapacitor capacity=20-40)
-                float capDrain = Math.Max(0.05f, (demandKw / 3600f) * dt * 8f);
-                if (bufferCap.Charge >= capDrain)
-                {
-                    bufferCap.Charge = Math.Max(0f, bufferCap.Charge - capDrain);
-                }
-                else
-                {
-                    state.HasPower = false;
-                    hasPower = false;
-                }
-            }
-
-            // Step timers & recharge
+            // Compute recharge readiness & unified ShieldMath power demand (single source of truth)
             float rechargeSlider = Math.Clamp(state.RechargeRatePct, 0.10f, 1.0f);
             float rechargeRate = def.RechargeRate * (1f + rules.UpgradeRechargeBonusPerLevel * rechargeLevel) * rechargeSlider;
 
@@ -399,23 +458,101 @@ namespace AegisEnergyShields
                 state.LockoutTimer <= dt &&
                 state.EmpLockoutTimer <= dt;
 
+            float sustainKw = ShieldMath.ComputeSubmarinePowerDemandKw(
+                def,
+                isEnabled: state.IsEnabled,
+                isOperational: state.IsOperational,
+                isRecharging: false,
+                isCollapsed: state.IsCollapsed,
+                isEmpDisrupted: state.IsEmpDisrupted,
+                overchargeMode: state.OverchargeMode,
+                phaseMode: state.PhaseMode,
+                rechargeRatePct: rechargeSlider,
+                sealedBreachCount: state.ActiveSealedBreachCount,
+                globalPowerScale: settings.SubShieldPowerScale,
+                efficiencyUpgradeLevel: effLevel);
+
+            float totalDemandKw = ShieldMath.ComputeSubmarinePowerDemandKw(
+                def,
+                isEnabled: state.IsEnabled,
+                isOperational: state.IsOperational,
+                isRecharging: wantsRecharge,
+                isCollapsed: state.IsCollapsed,
+                isEmpDisrupted: state.IsEmpDisrupted,
+                overchargeMode: state.OverchargeMode,
+                phaseMode: state.PhaseMode,
+                rechargeRatePct: rechargeSlider,
+                sealedBreachCount: state.ActiveSealedBreachCount,
+                globalPowerScale: settings.SubShieldPowerScale,
+                efficiencyUpgradeLevel: effLevel);
+
+            float gridKw = totalDemandKw;
             float availableEnergyHp = 0f;
-            if (wantsRecharge)
+
+            if (gridPowered)
             {
-                float rechargeKw = def.MaxRechargePowerKw * rechargeSlider;
-                if (gridPowered)
+                // If a directly linked (non-inline) capacitor has charge, offload combat recharge spikes above sustainKw (Bug 2D)
+                if (linkedCap != null && linkedCap.Charge > 0.01f && totalDemandKw > sustainKw + 0.1f)
                 {
-                    demandKw += rechargeKw;
-                    float voltageScale = powered != null ? Math.Clamp(powered.Voltage / Math.Max(0.1f, powered.MinVoltage), 0.25f, 1.25f) : 1f;
+                    ShieldMath.ComputeCapacitorPeakAssist(
+                        totalDemandKw,
+                        sustainKw,
+                        linkedCap.Charge,
+                        dt,
+                        out gridKw,
+                        out float capDrainKwMin);
+                    if (capDrainKwMin > 0f)
+                    {
+                        linkedCap.Charge = Math.Max(0f, linkedCap.Charge - capDrainKwMin);
+                    }
+                }
+
+                if (wantsRecharge)
+                {
+                    float voltageScale = powered != null
+                        ? Math.Clamp(powered.Voltage / Math.Max(0.1f, powered.MinVoltage), 0.25f, 1.25f)
+                        : 1f;
                     availableEnergyHp = rechargeRate * dt * voltageScale;
                 }
-                else if (bufferCap != null && bufferCap.Charge > 0.05f)
+            }
+            else if (linkedCap != null && linkedCap.Charge > 0.01f)
+            {
+                // Total grid brownout fallback: sustain shield & recharge from directly linked capacitor
+                float neededKwMin = totalDemandKw * (dt / 60f);
+                if (linkedCap.Charge >= neededKwMin)
                 {
-                    float maxHpFromCap = bufferCap.Charge * 45f;
-                    availableEnergyHp = Math.Min(rechargeRate * dt, maxHpFromCap);
-                    float capUsed = availableEnergyHp / 45f;
-                    bufferCap.Charge = Math.Max(0f, bufferCap.Charge - capUsed);
+                    linkedCap.Charge = Math.Max(0f, linkedCap.Charge - neededKwMin);
+                    if (wantsRecharge)
+                    {
+                        availableEnergyHp = rechargeRate * dt;
+                    }
                 }
+                else
+                {
+                    linkedCap.Charge = 0f;
+                    state.HasPower = false;
+                    hasPower = false;
+                    availableEnergyHp = 0f;
+                }
+            }
+
+            // Re-sample display capacitor percentage after any linked capacitor discharge this tick
+            if (displayCap != null && displayCap.Capacity > 0.001f)
+            {
+                state.LinkedCapacitorChargePct = Math.Clamp((displayCap.Charge / displayCap.Capacity) * 100f, 0f, 100f);
+            }
+
+            // Apply active thermal wear (Aegis-360 0.18%/s while ON + Overcharge 2.5%/s; 0 while OFF)
+            float thermalWearPct = ShieldMath.ComputeActiveThermalWear(
+                def.ActiveWearPerSec,
+                state.IsEnabled,
+                state.IsOperational,
+                state.OverchargeMode && def.SupportsOvercharge,
+                rules.OverchargeConditionDecayPerSec,
+                dt);
+            if (thermalWearPct > 0f)
+            {
+                item.Condition = Math.Max(0f, item.Condition - item.MaxCondition * (thermalWearPct * 0.01f));
             }
 
             var step = ShieldMath.StepRechargeState(
@@ -428,9 +565,9 @@ namespace AegisEnergyShields
                 availableEnergyHp,
                 dt);
 
-            bool changed = Math.Abs(step.NewHp - state.CurrentHp) > 0.25f ||
-                           (state.LockoutTimer > 0f && step.NewLockoutTimer <= 0f) ||
-                           (state.EmpLockoutTimer > 0f && step.NewEmpLockoutTimer <= 0f);
+            bool hpOrTimerChanged = Math.Abs(step.NewHp - state.CurrentHp) > 0.25f ||
+                                    (state.LockoutTimer > 0f && step.NewLockoutTimer <= 0f) ||
+                                    (state.EmpLockoutTimer > 0f && step.NewEmpLockoutTimer <= 0f);
 
             state.CurrentHp = step.NewHp;
             state.RechargeDelayTimer = step.NewDelayTimer;
@@ -443,18 +580,17 @@ namespace AegisEnergyShields
                 _phaseStealthSubs.Add(item.Submarine);
             }
 
-            // Store dynamic grid demand for Powered.GetCurrentPowerConsumption
-            _livePowerDemandKw[item] = Math.Max(0f, demandKw * effMult);
+            // Store dynamic grid demand for primary Powered.GetCurrentPowerConsumption and UI telemetry
+            // For inline capacitors (JB -> Cap -> Shield), gridKw == totalDemandKw so native PowerGrid drains the capacitor!
+            float clampedGridKw = Math.Max(0f, gridKw);
+            _livePowerDemandKw[item] = clampedGridKw;
+            state.LivePowerDemandKw = Math.Max(0f, totalDemandKw);
 
-            if (changed)
-            {
-                state.MarkDirty();
-                ShieldEventHub.RaiseShieldStateChanged(state);
-            }
+            CheckTelemetryDirtyAndNotify(state, hpOrTimerChanged);
 
             if (emitSignals)
             {
-                EmitShieldOutputs(state, now, bufferCap);
+                EmitShieldOutputs(state, now, displayCap);
             }
         }
 
@@ -508,7 +644,9 @@ namespace AegisEnergyShields
                 bufferCore.RechargeDelayTimer = Math.Max(bufferCore.RechargeDelayTimer, 1.5f);
                 if (_livePowerDemandKw.TryGetValue(bufferCore.Item, out float curKw))
                 {
-                    _livePowerDemandKw[bufferCore.Item] = curKw + bufferCore.ShieldDef.MaxRechargePowerKw * (0.4f + 0.6f * fraction);
+                    float spikedKw = curKw + bufferCore.ShieldDef.MaxRechargePowerKw * (0.4f + 0.6f * fraction);
+                    _livePowerDemandKw[bufferCore.Item] = spikedKw;
+                    bufferCore.LivePowerDemandKw = Math.Max(bufferCore.LivePowerDemandKw, spikedKw);
                 }
 
                 // Mild wear on shield core under crush-depth strain
@@ -541,22 +679,26 @@ namespace AegisEnergyShields
 
         // ---- Hardlight Breach-Seal Projector ----
 
-        private void TickBreachSeals(float dt, double now)
+        private void ScanSealedBreachGaps()
         {
             _sealedGaps.Clear();
             _sealedGapReduction.Clear();
 
             var seals = ShieldStateStore.ActiveBreachSeals;
+            for (int i = 0; i < seals.Count; i++)
+            {
+                if (seals[i] != null)
+                {
+                    seals[i].ActiveSealedBreachCount = 0;
+                }
+            }
+
             if (seals.Count == 0) { return; }
 
             var gaps = Gap.GapList;
             if (gaps == null || gaps.Count == 0) { return; }
 
             var rules = ShieldDefinitions.GlobalRules;
-            var settings = ShieldDefinitions.Settings;
-
-            // Count active gaps per breach-seal unit
-            Dictionary<ShieldRuntimeState, int>? activeCountBySeal = null;
 
             for (int g = 0; g < gaps.Count; g++)
             {
@@ -591,32 +733,25 @@ namespace AegisEnergyShields
                         : rules.BreachSealFloodReduction;
                     _sealedGaps[gap] = bestSeal;
                     _sealedGapReduction[gap] = Math.Clamp(reduction, 0f, 0.95f);
-
-                    activeCountBySeal ??= new Dictionary<ShieldRuntimeState, int>();
-                    activeCountBySeal.TryGetValue(bestSeal, out int count);
-                    activeCountBySeal[bestSeal] = count + 1;
+                    bestSeal.ActiveSealedBreachCount++;
                 }
             }
+        }
 
-            if (activeCountBySeal == null) { return; }
-
-            // Apply burst power draw, pressure wear, and hostile crawler blocking on active breach-sealers
-            foreach (var kvp in activeCountBySeal)
+        private void ApplyBreachSealPressureAndRepulsion(float dt)
+        {
+            var seals = ShieldStateStore.ActiveBreachSeals;
+            for (int i = 0; i < seals.Count; i++)
             {
-                var seal = kvp.Key;
-                int gapCount = kvp.Value;
+                var seal = seals[i];
+                if (seal?.Item == null || seal.Item.Removed || seal.ActiveSealedBreachCount <= 0 || !seal.IsOperational)
+                {
+                    continue;
+                }
+
                 var def = seal.ShieldDef;
                 var item = seal.Item;
-
-                int effLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeEfficiency);
-                float effMult = Math.Max(0.4f, 1f - rules.UpgradeEfficiencyReductionPerLevel * effLevel) * settings.SubShieldPowerScale;
-
-                float loadFactor = Math.Clamp(gapCount / 3f, 0f, 1f);
-                float burstKw = MathHelper.Lerp(
-                    def.ActiveBurstPowerMinKw > 0f ? def.ActiveBurstPowerMinKw : 900f,
-                    def.ActiveBurstPowerMaxKw > 0f ? def.ActiveBurstPowerMaxKw : 2200f,
-                    loadFactor);
-                _livePowerDemandKw[item] = burstKw * effMult;
+                int gapCount = seal.ActiveSealedBreachCount;
 
                 // Depth pressure accelerates wear & gentle shield pool drain while sealing active breaches
                 float depthFactor = 1.0f;
@@ -657,7 +792,6 @@ namespace AegisEnergyShields
                 foreach (var kvp in _sealedGaps)
                 {
                     var gap = kvp.Key;
-                    var seal = kvp.Value;
                     if (gap.Submarine == null) { continue; }
                     CharacterTeamType subTeam = gap.Submarine.TeamID;
                     Vector2 gapPos = gap.WorldPosition;
@@ -962,7 +1096,7 @@ namespace AegisEnergyShields
                 {
                     state.CurrentHp = Math.Min(state.MaxHp, state.CurrentHp + gainedHp);
                 }
-                var cap = FindBestLinkedCapacitor(state.Item, minCharge: 0f);
+                var cap = GetCachedCapacitorBinding(state.Item).BestDisplayCap;
                 if (cap != null)
                 {
                     cap.Charge = Math.Min(cap.Capacity, cap.Charge + (rawDamage * def.EmpChargeConversionRatio) / 40f);
@@ -1040,20 +1174,26 @@ namespace AegisEnergyShields
 
             try
             {
-                // Apply mild back-EMF surge wear (-5% condition) to directly connected junction boxes
-                var transfers = item.GetConnectedComponents<PowerTransfer>(true);
-                if (transfers != null)
+                // Apply mild back-EMF surge wear (-5% condition) ONLY to directly wired upstream junction boxes
+                var powered = GetPrimaryPowered(item);
+                var recipients = powered?.powerIn?.Recipients;
+                if (recipients != null)
                 {
-                    foreach (var pt in transfers)
+                    for (int i = 0; i < recipients.Count; i++)
                     {
-                        if (pt?.Item == null || pt.Item.Removed) { continue; }
-                        pt.Item.Condition = Math.Max(10f, pt.Item.Condition - pt.Item.MaxCondition * 0.05f);
+                        var conn = recipients[i];
+                        if (conn?.Item == null || conn.Item.Removed || ReferenceEquals(conn.Item, item)) { continue; }
+                        var pt = conn.Item.GetComponent<PowerTransfer>();
+                        if (pt != null)
+                        {
+                            conn.Item.Condition = Math.Max(10f, conn.Item.Condition - conn.Item.MaxCondition * 0.05f);
+                        }
                     }
                 }
 
-                // Slightly dip linked buffer capacitor charge on collapse
-                var cap = FindBestLinkedCapacitor(item, minCharge: 0.1f);
-                if (cap != null)
+                // Slightly dip connected shield capacitor charge on collapse
+                var cap = GetCachedCapacitorBinding(item).BestDisplayCap;
+                if (cap != null && cap.Charge > 0.1f)
                 {
                     cap.Charge = Math.Max(0f, cap.Charge - cap.Capacity * 0.10f);
                 }
@@ -1100,7 +1240,7 @@ namespace AegisEnergyShields
                 if (console == null || console.Removed) { continue; }
                 var cs = _consoleStates.GetOrCreateValue(console);
 
-                var powered = console.GetComponent<Powered>();
+                var powered = GetPrimaryPowered(console);
                 bool hasPower = console.Condition > 0.1f && (powered == null || powered.Voltage >= powered.MinVoltage || powered.HasPower);
                 if (!hasPower) { continue; }
 
@@ -1481,52 +1621,132 @@ namespace AegisEnergyShields
             }
         }
 
-        private static PowerContainer? FindBestLinkedCapacitor(Item item, float minCharge)
+        public static bool TryGetConsoleState(
+            Item? console,
+            out bool masterEnable,
+            out bool overchargeAll,
+            out bool phaseStealth,
+            out float targetAngleDeg)
         {
-            PowerContainer? best = null;
-            float bestCharge = minCharge;
+            masterEnable = false;
+            overchargeAll = false;
+            phaseStealth = false;
+            targetAngleDeg = 0f;
 
-            // 1. Explicitly linked capacitors/loaders (e.g., subshield_capacitor_loader or subshield_capacitor)
+            var mgr = Instance;
+            if (mgr == null || console == null || console.Removed) { return false; }
+
+            var cs = mgr._consoleStates.GetOrCreateValue(console);
+            masterEnable = cs.MasterEnable;
+            overchargeAll = cs.OverchargeAll;
+            phaseStealth = cs.PhaseStealth;
+            targetAngleDeg = cs.TargetAngleDeg;
+            return true;
+        }
+
+        private void CheckTelemetryDirtyAndNotify(ShieldRuntimeState state, bool hpOrTimerChanged)
+        {
+            var item = state.Item;
+            if (item == null) { return; }
+
+            bool kwChanged = !_lastSyncedTelemetryKw.TryGetValue(item, out float prevKw) ||
+                             Math.Abs(state.LivePowerDemandKw - prevKw) >= 25f ||
+                             ((prevKw <= 0.1f) != (state.LivePowerDemandKw <= 0.1f));
+
+            bool capChanged = !_lastSyncedTelemetryCapPct.TryGetValue(item, out float prevCap) ||
+                              Math.Abs(state.LinkedCapacitorChargePct - prevCap) >= 2f ||
+                              ((prevCap < 0f) != (state.LinkedCapacitorChargePct < 0f));
+
+            bool breachChanged = !_lastSyncedBreachCount.TryGetValue(item, out int prevBreach) ||
+                                 prevBreach != state.ActiveSealedBreachCount;
+
+            if (hpOrTimerChanged || kwChanged || capChanged || breachChanged)
+            {
+                _lastSyncedTelemetryKw[item] = state.LivePowerDemandKw;
+                _lastSyncedTelemetryCapPct[item] = state.LinkedCapacitorChargePct;
+                _lastSyncedBreachCount[item] = state.ActiveSealedBreachCount;
+                state.MarkDirty();
+                ShieldEventHub.RaiseShieldStateChanged(state);
+            }
+        }
+
+        public static Powered? GetPrimaryPowered(Item? item)
+        {
+            if (item == null || item.Removed) { return null; }
+            foreach (var p in item.GetComponents<Powered>())
+            {
+                if (p != null && ShieldDefinitions.IsPrimaryPoweredComponent(p.GetType()))
+                {
+                    return p;
+                }
+            }
+            return null;
+        }
+
+        private CapacitorBinding GetCachedCapacitorBinding(Item item)
+        {
+            if (!_capacitorCache.TryGetValue(item, out var binding))
+            {
+                binding = ResolveCapacitorBinding(item);
+                _capacitorCache[item] = binding;
+            }
+            return binding;
+        }
+
+        /// <summary>
+        /// Direct-only capacitor lookup (Bug 2D fix): inspects ONLY direct wire recipients on <c>power_in</c>
+        /// (inline upstream capacitor) and explicit <c>item.linkedTo</c> entries (linked loader/capacitor bank).
+        /// Never traverses recursively through Junction Boxes to unrelated ship batteries.
+        /// </summary>
+        private static CapacitorBinding ResolveCapacitorBinding(Item item)
+        {
+            var binding = new CapacitorBinding();
+            if (item == null || item.Removed) { return binding; }
+
+            // 1. Inline upstream capacitor wired directly from capacitor power_out -> shield power_in
+            var primaryPowered = GetPrimaryPowered(item);
+            var recipients = primaryPowered?.powerIn?.Recipients;
+            if (recipients != null)
+            {
+                float bestInlineScore = -1f;
+                for (int i = 0; i < recipients.Count; i++)
+                {
+                    var conn = recipients[i];
+                    if (conn?.Item == null || conn.Item.Removed || ReferenceEquals(conn.Item, item)) { continue; }
+                    var pc = conn.Item.GetComponent<PowerContainer>();
+                    if (pc == null) { continue; }
+
+                    // Prefer power_out pins and higher charge
+                    bool isPowerOut = conn.Name != null && conn.Name.Equals("power_out", StringComparison.OrdinalIgnoreCase);
+                    float score = (isPowerOut ? 100000f : 0f) + pc.Charge;
+                    if (score > bestInlineScore)
+                    {
+                        bestInlineScore = score;
+                        binding.InlineCap = pc;
+                    }
+                }
+            }
+
+            // 2. Explicitly linked capacitors/loaders (e.g., subshield_capacitor_loader or linked subshield_capacitor)
             if (item.linkedTo != null)
             {
+                float bestLinkedCharge = -1f;
                 for (int i = 0; i < item.linkedTo.Count; i++)
                 {
                     if (item.linkedTo[i] is Item linked && !linked.Removed)
                     {
                         var pc = linked.GetComponent<PowerContainer>();
-                        if (pc != null && pc.Charge >= bestCharge)
+                        if (pc == null || ReferenceEquals(pc, binding.InlineCap)) { continue; }
+                        if (pc.Charge > bestLinkedCharge)
                         {
-                            bestCharge = pc.Charge;
-                            best = pc;
+                            bestLinkedCharge = pc.Charge;
+                            binding.LinkedCap = pc;
                         }
                     }
                 }
             }
 
-            if (best != null) { return best; }
-
-            // 2. Directly wired PowerContainers on power_in
-            try
-            {
-                var connected = item.GetConnectedComponents<PowerContainer>(true);
-                if (connected != null)
-                {
-                    foreach (var pc in connected)
-                    {
-                        if (pc != null && pc.Item != null && !pc.Item.Removed && pc.Charge >= bestCharge)
-                        {
-                            bestCharge = pc.Charge;
-                            best = pc;
-                        }
-                    }
-                }
-            }
-            catch
-            {
-                // Ignore wiring graph lookup exceptions
-            }
-
-            return best;
+            return binding;
         }
 
         private static bool IsTruthySignal(string val)
@@ -1549,11 +1769,28 @@ namespace AegisEnergyShields
         {
             var mgr = Instance;
             if (mgr == null || __instance?.Item == null) { return; }
-            if (connection != null && !connection.IsPower) { return; }
+
+            // Bug 2C guard: strictly apply live shield load ONLY on the primary Powered component's power_in,
+            // never on LightComponent or PowerContainer subclasses!
+            if (!ShieldDefinitions.IsPrimaryPoweredComponent(__instance.GetType()) ||
+                !ReferenceEquals(connection, __instance.powerIn))
+            {
+                return;
+            }
+
             if (mgr._livePowerDemandKw.TryGetValue(__instance.Item, out float dynamicKw))
             {
                 __result = dynamicKw;
             }
+        }
+
+        private static bool CustomInterfaceReceiveSignalPrefix(CustomInterface __instance)
+        {
+            if (__instance?.Item == null) { return true; }
+
+            // Bug 1B guard: prevent CustomInterface.ReceiveSignal from setting IsEnabled=false and locking out
+            // the management UI when wired toggle/set_state signals arrive on submarine shields or console.
+            return !ShieldDefinitions.ShouldSuppressCustomInterfaceSignal(__instance.Item.Prefab?.Identifier.Value);
         }
 
         private static void ConnectionPanelReceiveSignalPostfix(ConnectionPanel __instance, Signal signal, Connection connection)

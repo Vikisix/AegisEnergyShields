@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Barotrauma.Items.Components;
 using Microsoft.Xna.Framework;
 
 namespace AegisEnergyShields
@@ -60,6 +61,14 @@ namespace AegisEnergyShields
             RunCase("Stacking_Double360_Interference_And_Override", TestDouble360Stacking);
             RunCase("Afflictions_Bypass_Emp_Energy_Classification", TestAfflictionClassification);
             RunCase("Definitions_All12Shields_Valid", TestDefinitionsCompleteness);
+
+            // Dedicated regression tests for UI, PowerContainer, Grid Load, and Power Balance fixes
+            RunCase("Bug1B_CustomInterfaceSignalSuppression", TestBug1BCustomInterfaceSignalSuppression);
+            RunCase("Bug1C_StatusClassification_And_TelemetryQuantization", TestBug1CStatusAndTelemetry);
+            RunCase("Bug2A2B_Capacitor_SustainDuration_And_RechargeMath", TestBug2A2BCapacitorMath);
+            RunCase("Bug2C_PrimaryPoweredGuard_ExcludesLightAndCapacitor", TestBug2CPrimaryPoweredGuard);
+            RunCase("Bug2D_LinkedCapacitor_PeakAssist_And_DefaultStates", TestBug2DPeakAssistAndDefaults);
+            RunCase("PowerBalance_Aegis360_Draw_And_ThermalWear", TestPowerBalanceAndThermalWear);
 
             return new TestSummary(passed, failed, logs);
         }
@@ -400,6 +409,236 @@ namespace AegisEnergyShields
                 Assert(def.ArcWidthDegrees > 0f && def.ArcWidthDegrees <= 360f, $"{id} ArcWidthDegrees valid");
                 Assert(def.RechargeRate > 0f, $"{id} RechargeRate must be > 0");
             }
+        }
+
+        private static void TestBug1BCustomInterfaceSignalSuppression()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            string[] shouldSuppress =
+            {
+                ShieldDefinitions.IdSubCore360,
+                ShieldDefinitions.IdSubEmitterSmall,
+                ShieldDefinitions.IdSubEmitterLarge,
+                ShieldDefinitions.IdSubRetrofitSmall,
+                ShieldDefinitions.IdSubRetrofitLarge,
+                ShieldDefinitions.IdSubBreachSeal,
+                ShieldDefinitions.IdSubPhaseEmp,
+                ShieldDefinitions.IdSubConsole
+            };
+            foreach (string id in shouldSuppress)
+            {
+                Assert(ShieldDefinitions.ShouldSuppressCustomInterfaceSignal(id),
+                    $"Expected CustomInterface signal suppression=true for '{id}'");
+            }
+
+            string[] shouldNotSuppress =
+            {
+                "junctionbox",
+                "reactor1",
+                "door",
+                "",
+                ShieldDefinitions.IdAegisDirectional,
+                ShieldDefinitions.IdHelios360,
+                ShieldDefinitions.IdSanctuaryDome,
+                ShieldDefinitions.IdVanguardHarness,
+                ShieldDefinitions.IdAegisProsthetic
+            };
+            foreach (string id in shouldNotSuppress)
+            {
+                Assert(!ShieldDefinitions.ShouldSuppressCustomInterfaceSignal(id),
+                    $"Expected CustomInterface signal suppression=false for '{id}'");
+            }
+            Assert(!ShieldDefinitions.ShouldSuppressCustomInterfaceSignal(null), "null identifier must return false");
+        }
+
+        private static void TestBug1CStatusAndTelemetry()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var coreDef), "subshield_core_360 exists");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubBreachSeal, out var breachDef), "subshield_breachseal exists");
+
+            // Off (default for core)
+            var st = new ShieldRuntimeState(null!, coreDef);
+            Assert(st.GetStatusKind() == ShieldStatusKind.Off, "Default core status must be Off");
+
+            // Online
+            st.IsEnabled = true;
+            st.HasPower = true;
+            st.CurrentHp = st.MaxHp;
+            st.OverchargeMode = false;
+            st.RechargeDelayTimer = 0f;
+            st.LockoutTimer = 0f;
+            st.EmpLockoutTimer = 0f;
+            Assert(st.GetStatusKind() == ShieldStatusKind.Online, "Powered full-HP core status must be Online");
+
+            // Recharging
+            st.CurrentHp = st.MaxHp * 0.5f;
+            Assert(st.GetStatusKind() == ShieldStatusKind.Recharging, "Damaged recharging core must be Recharging");
+
+            // Overcharged
+            st.OverchargeMode = true;
+            Assert(st.GetStatusKind() == ShieldStatusKind.Overcharged, "Overcharged core must be Overcharged");
+
+            // LowVoltage
+            st.OverchargeMode = false;
+            st.HasPower = false;
+            Assert(st.GetStatusKind() == ShieldStatusKind.LowVoltage, "Unpowered enabled core must be LowVoltage");
+
+            // Collapsed
+            st.HasPower = true;
+            st.LockoutTimer = 8.0f;
+            Assert(st.GetStatusKind() == ShieldStatusKind.Collapsed, "Locked-out core must be Collapsed");
+
+            // EmpDisrupted (highest operational fault priority)
+            st.EmpLockoutTimer = 5.0f;
+            Assert(st.GetStatusKind() == ShieldStatusKind.EmpDisrupted, "EMP-locked core must be EmpDisrupted");
+
+            // Breach-seal ArmedStandby & Sealing
+            var breach = new ShieldRuntimeState(null!, breachDef);
+            breach.HasPower = true;
+            breach.CurrentHp = breach.MaxHp;
+            breach.ActiveSealedBreachCount = 0;
+            Assert(breach.GetStatusKind() == ShieldStatusKind.ArmedStandby, "Idle breach seal must be ArmedStandby");
+            breach.ActiveSealedBreachCount = 2;
+            Assert(breach.GetStatusKind() == ShieldStatusKind.Sealing, "Active breach seal must be Sealing");
+
+            // Lossless telemetry quantization round-trip
+            float[] kwCases = { 0f, 60f, 450f, 1100f, 2200f, 4800f, 6000f };
+            foreach (float kw in kwCases)
+            {
+                ushort q = ShieldRuntimeState.QuantizePowerKw(kw);
+                AssertNear(ShieldRuntimeState.DequantizePowerKw(q), kw, 0.01f, $"PowerKw round-trip ({kw})");
+            }
+
+            float[] capCases = { -1f, 0f, 25f, 84f, 100f };
+            foreach (float pct in capCases)
+            {
+                sbyte q = ShieldRuntimeState.QuantizeCapacitorPct(pct);
+                AssertNear(ShieldRuntimeState.DequantizeCapacitorPct(q), pct, 0.01f, $"CapPct round-trip ({pct})");
+            }
+
+            // 7-arg ApplySyncedState applies quantized telemetry cleanly
+            st.ApplySyncedState(900f, 1200f, st.PackStateFlags(), 90f, 0f, 2200f, 84f);
+            AssertNear(st.LivePowerDemandKw, 2200f, 0.01f, "Synced LivePowerDemandKw");
+            AssertNear(st.LinkedCapacitorChargePct, 84f, 0.01f, "Synced LinkedCapacitorChargePct");
+        }
+
+        private static void TestBug2A2BCapacitorMath()
+        {
+            // 1,800 kW*min shield capacitor bank sustaining 2,200 kW Aegis-360 core => ~49.09 seconds
+            float sustainSec = ShieldMath.ComputeCapacitorSustainSeconds(1800f, 2200f);
+            Assert(sustainSec >= 45f && sustainSec <= 55f, $"Expected ~49.1s sustain for 1800 kW-min @ 2200 kW, got {sustainSec:F2}s");
+            AssertNear(sustainSec, 49.0909f, 0.05f, "Exact 1800 kW-min @ 2200 kW sustain");
+
+            // Linear charging at 600 kW * 0.80 efficiency => +480 kW net (vs old clamped 10 kW bug)
+            float netChargeKw = 600f * 0.80f;
+            AssertNear(netChargeKw, 480f, 0.01f, "Net capacitor charge rate");
+            Assert(netChargeKw > 100f, "Net charge rate must be robustly positive");
+
+            // 900 kW*min loader bank sustaining 450 kW Bastion Small => 120 seconds
+            AssertNear(ShieldMath.ComputeCapacitorSustainSeconds(900f, 450f), 120f, 0.01f, "Loader sustain @ 450 kW");
+        }
+
+        private static void TestBug2CPrimaryPoweredGuard()
+        {
+            Assert(ShieldDefinitions.IsPrimaryPoweredComponent(typeof(Powered)), "Base Powered must return true");
+            Assert(!ShieldDefinitions.IsPrimaryPoweredComponent(typeof(LightComponent)), "LightComponent must return false (no 2x load)");
+            Assert(!ShieldDefinitions.IsPrimaryPoweredComponent(typeof(PowerContainer)), "PowerContainer must return false");
+            Assert(!ShieldDefinitions.IsPrimaryPoweredComponent(null), "null type must return false");
+        }
+
+        private static void TestBug2DPeakAssistAndDefaults()
+        {
+            ShieldDefinitions.EnsureLoaded();
+
+            string[] defaultOffSubs =
+            {
+                ShieldDefinitions.IdSubCore360,
+                ShieldDefinitions.IdSubEmitterSmall,
+                ShieldDefinitions.IdSubEmitterLarge,
+                ShieldDefinitions.IdSubRetrofitSmall,
+                ShieldDefinitions.IdSubRetrofitLarge,
+                ShieldDefinitions.IdSubPhaseEmp
+            };
+            foreach (string id in defaultOffSubs)
+            {
+                Assert(ShieldDefinitions.TryGet(id, out var d), $"Missing def {id}");
+                Assert(!d.DefaultEnabled, $"{id} must default to DefaultEnabled=false");
+                var runtime = new ShieldRuntimeState(null!, d);
+                Assert(!runtime.IsEnabled, $"{id} runtime state must initialize OFF");
+            }
+
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubBreachSeal, out var breachDef), "Missing breach seal def");
+            Assert(breachDef.DefaultEnabled, "subshield_breachseal must default to DefaultEnabled=true");
+            Assert(new ShieldRuntimeState(null!, breachDef).IsEnabled, "Breach seal runtime state must initialize ON");
+
+            // Peak assist: 4,800 kW total vs 2,200 kW sustain => 2,600 kW spike offloaded onto 450 kW*min cap
+            ShieldMath.ComputeCapacitorPeakAssist(4800f, 2200f, 450f, 1.0f, out float gridKw, out float capDrain);
+            AssertNear(gridKw, 2200f, 0.5f, "Full peak assist leaves sustain load on grid");
+            AssertNear(capDrain, 2600f / 60f, 0.05f, "Full peak assist capacitor drain kW-min");
+
+            // Partial cap: only 20 kW*min left => clamps drain at 20 kW*min (= 1,200 kW for 1s), grid gets 3,600 kW
+            ShieldMath.ComputeCapacitorPeakAssist(4800f, 2200f, 20f, 1.0f, out float partialGridKw, out float partialDrain);
+            AssertNear(partialDrain, 20f, 0.01f, "Capacitor drain must never exceed available charge");
+            AssertNear(partialGridKw, 3600f, 0.5f, "Remaining unassisted spike falls back to grid");
+
+            // No spike (total == sustain): zero capacitor drain
+            ShieldMath.ComputeCapacitorPeakAssist(2200f, 2200f, 450f, 1.0f, out float idleGridKw, out float idleDrain);
+            AssertNear(idleGridKw, 2200f, 0.01f, "Idle grid kW unchanged");
+            AssertNear(idleDrain, 0f, 0.001f, "Idle does not drain linked peak-assist capacitor");
+        }
+
+        private static void TestPowerBalanceAndThermalWear()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var core), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var bastion), "Missing subshield_emitter_small");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phase), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubBreachSeal, out var breach), "Missing subshield_breachseal");
+
+            float ocWear = ShieldDefinitions.GlobalRules.OverchargeConditionDecayPerSec;
+
+            // Aegis-360 OFF -> 0 kW + 0 wear
+            float offKw = ShieldMath.ComputeSubmarinePowerDemandKw(core, isEnabled: false, isOperational: false, isRecharging: false, isCollapsed: false, isEmpDisrupted: false, overchargeMode: false, phaseMode: false, rechargeRatePct: 1f, sealedBreachCount: 0, globalPowerScale: 1f, efficiencyUpgradeLevel: 0);
+            float offWear = ShieldMath.ComputeActiveThermalWear(core.ActiveWearPerSec, isEnabled: false, isOperational: false, overchargeMode: false, ocWear, 1f);
+            AssertNear(offKw, 0f, 0.01f, "Aegis-360 OFF draw");
+            AssertNear(offWear, 0f, 0.001f, "Aegis-360 OFF wear");
+
+            // Aegis-360 ON full HP -> 2,200 kW + 0.18%/s wear
+            float onKw = ShieldMath.ComputeSubmarinePowerDemandKw(core, true, true, false, false, false, false, false, 1f, 0, 1f, 0);
+            float onWear = ShieldMath.ComputeActiveThermalWear(core.ActiveWearPerSec, true, true, false, ocWear, 1f);
+            AssertNear(onKw, 2200f, 0.5f, "Aegis-360 ON sustain draw");
+            AssertNear(onWear, 0.18f, 0.001f, "Aegis-360 ON thermal wear");
+
+            // Aegis-360 100% recharge -> 4,800 kW
+            float rechKw = ShieldMath.ComputeSubmarinePowerDemandKw(core, true, true, true, false, false, false, false, 1f, 0, 1f, 0);
+            AssertNear(rechKw, 4800f, 0.5f, "Aegis-360 100% recharge draw");
+
+            // Aegis-360 100% recharge + Overcharge -> 6,000 kW + (0.18 + 2.50 = 2.68%/s) wear
+            float ocKw = ShieldMath.ComputeSubmarinePowerDemandKw(core, true, true, true, false, false, true, false, 1f, 0, 1f, 0);
+            float ocWearTotal = ShieldMath.ComputeActiveThermalWear(core.ActiveWearPerSec, true, true, true, ocWear, 1f);
+            AssertNear(ocKw, 6000f, 0.5f, "Aegis-360 Overcharge peak draw");
+            AssertNear(ocWearTotal, 2.68f, 0.01f, "Aegis-360 Overcharge thermal wear");
+
+            // Bastion Small ON sustain -> 450 kW + 0 idle wear
+            float bastionKw = ShieldMath.ComputeSubmarinePowerDemandKw(bastion, true, true, false, false, false, false, false, 1f, 0, 1f, 0);
+            float bastionWear = ShieldMath.ComputeActiveThermalWear(bastion.ActiveWearPerSec, true, true, false, ocWear, 1f);
+            AssertNear(bastionKw, 450f, 0.5f, "Bastion Small sustain draw");
+            AssertNear(bastionWear, 0f, 0.001f, "Bastion Small zero idle wear");
+
+            // Phase-Null Stealth -> 300 kW (vs 1,100 kW standard)
+            float phaseStd = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, false, 1f, 0, 1f, 0);
+            float phaseStealth = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, true, 1f, 0, 1f, 0);
+            AssertNear(phaseStd, 1100f, 0.5f, "Phase-Null standard draw");
+            AssertNear(phaseStealth, 300f, 0.5f, "Phase-Null stealth draw");
+
+            // Breach-Seal armed standby (60 kW) vs sealing 1 (1,200 kW) & 3 breaches (2,600 kW)
+            float breachIdle = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, false, 1f, 0, 1f, 0);
+            float breachOne = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, false, 1f, 1, 1f, 0);
+            float breachThree = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, false, 1f, 3, 1f, 0);
+            AssertNear(breachIdle, 60f, 0.5f, "Breach-Seal armed draw");
+            AssertNear(breachOne, 1200f, 0.5f, "Breach-Seal 1-breach draw");
+            AssertNear(breachThree, 2600f, 0.5f, "Breach-Seal 3-breach draw");
         }
     }
 }

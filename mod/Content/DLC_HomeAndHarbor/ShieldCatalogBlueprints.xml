@@ -13,7 +13,7 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="1,2" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
-    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" MsgWhenDropped="ItemMsgPickupSelect" />
     <ItemCatalogBlueprint ItemToPlaceIdentifier="subshield_core_360" InheritCatalogPropertiesFrom="devicecatalog" />
   </Item>
 
@@ -27,7 +27,7 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="2,2" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
-    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" MsgWhenDropped="ItemMsgPickupSelect" />
     <ItemCatalogBlueprint ItemToPlaceIdentifier="subshield_breachseal" InheritCatalogPropertiesFrom="devicecatalog" />
   </Item>
 
@@ -45,7 +45,7 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="3,2" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
-    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" MsgWhenDropped="ItemMsgPickupSelect" />
     <ItemCatalogBlueprint ItemToPlaceIdentifier="subshield_phase_emp" InheritCatalogPropertiesFrom="devicecatalog" />
   </Item>
 
@@ -59,7 +59,7 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="4,2" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
-    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" MsgWhenDropped="ItemMsgPickupSelect" />
     <ItemCatalogBlueprint ItemToPlaceIdentifier="subshield_capacitor" InheritCatalogPropertiesFrom="devicecatalog" />
   </Item>
 
@@ -73,7 +73,7 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="5,2" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
-    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" MsgWhenDropped="ItemMsgPickupSelect" />
     <ItemCatalogBlueprint ItemToPlaceIdentifier="subshield_console" InheritCatalogPropertiesFrom="devicecatalog" />
   </Item>
 
@@ -87,7 +87,7 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="6,2" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
-    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" />
+    <Holdable slots="Any,RightHand+LeftHand" handle1="-10,0" aimable="true" aimpos="85,-10" attachable="true" AttachedByDefault="false" msg="ItemMsgPickUpSelect" MsgWhenDropped="ItemMsgPickupSelect" />
     <ItemCatalogBlueprint ItemToPlaceIdentifier="sanctuary_dome_projector" InheritCatalogPropertiesFrom="devicecatalog" />
   </Item>
 

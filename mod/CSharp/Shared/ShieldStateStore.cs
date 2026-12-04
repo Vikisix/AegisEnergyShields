@@ -9,6 +9,22 @@ using Microsoft.Xna.Framework;
 namespace AegisEnergyShields
 {
     /// <summary>
+    /// Unified status classification for submarine, outpost, and personal shield management UIs.
+    /// </summary>
+    public enum ShieldStatusKind
+    {
+        Off,
+        Online,
+        Recharging,
+        Overcharged,
+        LowVoltage,
+        Collapsed,
+        EmpDisrupted,
+        ArmedStandby,
+        Sealing
+    }
+
+    /// <summary>
     /// Per-item runtime shield state attached via <see cref="ConditionalWeakTable{TKey, TValue}"/>
     /// (zero custom XML ItemComponent required under LuaCs runtime C#, GC-safe on item removal).
     /// </summary>
@@ -38,7 +54,7 @@ namespace AegisEnergyShields
         public bool IsInterferenceDisabled { get; set; }
         public bool DirtyFlag { get; set; } = true;
 
-        // Auxiliary runtime fields (not persisted)
+        // Auxiliary runtime & telemetry fields (not persisted)
         public bool HasPower { get; set; } = true;
         public bool HasFulguriumCell { get; set; }
         public bool IsUnderwater { get; set; }
@@ -49,12 +65,26 @@ namespace AegisEnergyShields
         public float LastSyncedHp { get; set; } = -1f;
         public byte LastSyncedFlags { get; set; }
 
+        /// <summary>Authoritative live electrical load in kW (0 when OFF).</summary>
+        public float LivePowerDemandKw;
+
+        /// <summary>Connected/inline shield capacitor charge percentage (0..100), or -1 when no capacitor is connected.</summary>
+        public float LinkedCapacitorChargePct = -1f;
+
+        /// <summary>Last sampled grid voltage ratio on the primary Powered component.</summary>
+        public float LastVoltage;
+
+        /// <summary>Active hull breaches currently sealed by a Hardlight Breach-Seal projector.</summary>
+        public int ActiveSealedBreachCount;
+
         public ShieldRuntimeState(Item item, ShieldDefinition def)
         {
             Item = item;
             ShieldDef = def;
+            IsEnabled = def.DefaultEnabled;
             MaxHp = ShieldDefinitions.GetEffectiveMaxHp(def);
             CurrentHp = MaxHp;
+            LivePowerDemandKw = 0f;
         }
 
         public float NormalizedCharge => MaxHp > 0.001f ? Math.Clamp(CurrentHp / MaxHp, 0f, 1f) : 0f;
@@ -68,6 +98,54 @@ namespace AegisEnergyShields
             HasPower &&
             EmpLockoutTimer <= 0f &&
             CurrentHp > 0.001f;
+
+        /// <summary>Returns the canonical UI status kind for this shield.</summary>
+        public ShieldStatusKind GetStatusKind()
+        {
+            if (!IsEnabled || IsInterferenceDisabled) { return ShieldStatusKind.Off; }
+            if (EmpLockoutTimer > 0f) { return ShieldStatusKind.EmpDisrupted; }
+            if (LockoutTimer > 0f) { return ShieldStatusKind.Collapsed; }
+            if (!HasPower) { return ShieldStatusKind.LowVoltage; }
+
+            if (ShieldDef != null && ShieldDef.Category == ShieldCategory.SubmarineBreachSeal)
+            {
+                if (ActiveSealedBreachCount > 0) { return ShieldStatusKind.Sealing; }
+                if (CurrentHp < MaxHp - 0.5f && RechargeDelayTimer <= 0f) { return ShieldStatusKind.Recharging; }
+                return ShieldStatusKind.ArmedStandby;
+            }
+
+            if (OverchargeMode && CurrentHp > 0.001f) { return ShieldStatusKind.Overcharged; }
+            if (CurrentHp < MaxHp - 0.5f && RechargeDelayTimer <= 0f) { return ShieldStatusKind.Recharging; }
+            return ShieldStatusKind.Online;
+        }
+
+        /// <summary>Quantizes live power demand kW into a compact ushort (1 kW steps, 0..65535 kW).</summary>
+        public static ushort QuantizePowerKw(float kw)
+        {
+            if (float.IsNaN(kw) || float.IsInfinity(kw) || kw <= 0f) { return 0; }
+            int rounded = (int)Math.Round(kw);
+            return (ushort)Math.Clamp(rounded, 0, ushort.MaxValue);
+        }
+
+        /// <summary>Dequantizes a network-synced power demand ushort back to kW.</summary>
+        public static float DequantizePowerKw(ushort quantized)
+        {
+            return quantized;
+        }
+
+        /// <summary>Quantizes linked capacitor charge % into a signed byte (-1 = none, 0..100 = percent).</summary>
+        public static sbyte QuantizeCapacitorPct(float pct)
+        {
+            if (float.IsNaN(pct) || float.IsInfinity(pct) || pct < 0f) { return -1; }
+            int rounded = (int)Math.Round(pct);
+            return (sbyte)Math.Clamp(rounded, 0, 100);
+        }
+
+        /// <summary>Dequantizes a network-synced capacitor percentage sbyte (-1f = none, 0..100f = percent).</summary>
+        public static float DequantizeCapacitorPct(sbyte quantized)
+        {
+            return quantized < 0 ? -1f : quantized;
+        }
 
         /// <summary>Packs boolean mode &amp; status flags into a single byte for compact network sync.</summary>
         public byte PackStateFlags()
@@ -84,8 +162,21 @@ namespace AegisEnergyShields
             return f;
         }
 
-        /// <summary>Applies packed client-received state flags from authoritative server sync.</summary>
+        /// <summary>Applies packed client-received state flags from authoritative server sync (legacy 5-arg overload).</summary>
         public void ApplySyncedState(float currentHp, float maxHp, byte flags, float facingAngleDeg, float phaseCharge)
+        {
+            ApplySyncedState(currentHp, maxHp, flags, facingAngleDeg, phaseCharge, LivePowerDemandKw, LinkedCapacitorChargePct);
+        }
+
+        /// <summary>Applies packed client-received state flags and live power/capacitor telemetry from server sync.</summary>
+        public void ApplySyncedState(
+            float currentHp,
+            float maxHp,
+            byte flags,
+            float facingAngleDeg,
+            float phaseCharge,
+            float livePowerKw,
+            float linkedCapPct)
         {
             MaxHp = Math.Max(1f, maxHp);
             CurrentHp = Math.Clamp(currentHp, 0f, MaxHp);
@@ -107,7 +198,9 @@ namespace AegisEnergyShields
             if (collapsed && LockoutTimer <= 0f) { LockoutTimer = 1f; }
             else if (!collapsed) { LockoutTimer = 0f; }
 
-            HasPower = IsEnabled && (CurrentHp > 0f || collapsed || empActive);
+            LivePowerDemandKw = IsEnabled ? Math.Max(0f, livePowerKw) : 0f;
+            LinkedCapacitorChargePct = linkedCapPct < 0f ? -1f : Math.Clamp(linkedCapPct, 0f, 100f);
+            HasPower = IsEnabled && (LivePowerDemandKw > 0f || CurrentHp > 0f || collapsed || empActive);
         }
 
         public void MarkDirty()

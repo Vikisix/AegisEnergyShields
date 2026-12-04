@@ -197,6 +197,8 @@ namespace AegisEnergyShields.Client
                     byte flags = msg.ReadByte();
                     byte angleQuant = msg.ReadByte();
                     byte phaseQuant = msg.ReadByte();
+                    ushort powerKwQuant = msg.ReadUInt16();
+                    sbyte capPctQuant = unchecked((sbyte)msg.ReadByte());
 
                     var state = ShieldStateStore.FindByItemId(itemId);
                     if (state == null) { continue; }
@@ -207,8 +209,10 @@ namespace AegisEnergyShields.Client
 
                     float facingDeg = (angleQuant / 255f) * 360f;
                     float phaseCharge = (phaseQuant / 255f) * Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold);
+                    float livePowerKw = ShieldRuntimeState.DequantizePowerKw(powerKwQuant);
+                    float linkedCapPct = ShieldRuntimeState.DequantizeCapacitorPct(capPctQuant);
 
-                    state.ApplySyncedState(hp, maxHp, flags, facingDeg, phaseCharge);
+                    state.ApplySyncedState(hp, maxHp, flags, facingDeg, phaseCharge, livePowerKw, linkedCapPct);
                     state.LastSyncTime = now;
 
                     if (state.Item?.ParentInventory?.Owner is Character owner && !owner.Removed)

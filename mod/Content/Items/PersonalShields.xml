@@ -48,9 +48,11 @@
       <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
       <Containable items="mobilebattery" />
     </ItemContainer>
-    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true">
+    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
       <GuiFrame relativesize="0.14,0.08" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" />
-      <TickBox text="shield.toggleactive" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
     </CustomInterface>
     <LightComponent range="130" lightcolor="126,242,255,120" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="128,0,64,296" origin="0.5,0.5" alpha="1.0" />
@@ -96,10 +98,14 @@
       <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
       <Containable items="mobilebattery" />
     </ItemContainer>
-    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true">
+    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true,false">
       <GuiFrame relativesize="0.15,0.12" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" />
-      <TickBox text="shield.toggleactive" />
-      <TickBox text="shield.silentmode" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <TickBox text="shield.silentmode" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
     </CustomInterface>
     <LightComponent range="140" lightcolor="126,242,255,110" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="192,64,112,56" origin="0.5,0.5" alpha="1.0" />
@@ -141,7 +147,7 @@
     <BrokenSprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="192,384,128,128" origin="0.5,0.5" depth="0.599" maxcondition="30" fadein="true" />
     <Body width="64" height="64" density="25" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-15,0" handle2="15,0"
-              attachable="true" reattachable="true" PickingTime="5.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench">
+              attachable="true" reattachable="true" PickingTime="5.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickupSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="180" minvoltage="0.3" isactive="false" vulnerabletoemp="true" />
@@ -160,9 +166,11 @@
       <output name="shield_hp_out" displayname="connection.shieldhpout" />
       <output name="state_out" displayname="connection.shieldstateout" />
     </ConnectionPanel>
-    <CustomInterface canbeselected="true" drawhudwhenequipped="false" allowuioverlap="true">
-      <GuiFrame relativesize="0.16,0.12" anchor="Center" relativeoffset="0.0,-0.22" style="ItemUI" />
-      <TickBox text="shield.toggleactive" />
+    <CustomInterface canbeselected="true" drawhudwhenequipped="false" allowuioverlap="true" ElementStates="true">
+      <GuiFrame relativesize="0.18,0.12" minsize="220,90" maxsize="300,140" anchor="Center" relativeoffset="0.0,-0.22" style="ItemUI" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
     </CustomInterface>
     <TriggerComponent triggeredby="Creature,Human" width="360" height="360" radius="180" IsActive="false" ForceFluctuation="false" />
     <LightComponent range="240" lightcolor="79,224,176,140" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
@@ -214,10 +222,14 @@
       <SlotIcon slotindex="1" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
       <Containable items="mobilebattery" />
     </ItemContainer>
-    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true">
+    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
       <GuiFrame relativesize="0.16,0.13" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" />
-      <TickBox text="shield.toggleactive" />
-      <Button text="shield.phasedischarge" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+      <Button text="shield.phasedischarge">
+        <StatusEffect type="OnUse" target="This" />
+      </Button>
     </CustomInterface>
     <LightComponent range="160" lightcolor="255,165,255,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="320,256,128,180" origin="0.5,0.5" alpha="1.0" />
@@ -263,9 +275,11 @@
       <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
       <Containable items="mobilebattery" />
     </ItemContainer>
-    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true">
+    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
       <GuiFrame relativesize="0.14,0.08" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" />
-      <TickBox text="shield.toggleactive" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
     </CustomInterface>
     <LightComponent range="110" lightcolor="126,242,255,110" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="92,304,24,56" origin="0.5,0.5" alpha="1.0" />

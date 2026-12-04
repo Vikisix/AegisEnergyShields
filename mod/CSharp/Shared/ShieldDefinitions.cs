@@ -128,6 +128,8 @@ namespace AegisEnergyShields
         public int InterferencePriority { get; set; }
 
         // Submarine capabilities & deterioration
+        public bool DefaultEnabled { get; set; } = true;
+        public float ActiveWearPerSec { get; set; } = 0f;
         public bool SupportsSteering { get; set; }
         public bool SupportsFixedMode { get; set; }
         public bool SupportsOvercharge { get; set; }
@@ -490,6 +492,29 @@ namespace AegisEnergyShields
             return false;
         }
 
+        /// <summary>
+        /// Bug 2C guard: returns true strictly for base <see cref="Barotrauma.Items.Components.Powered"/>
+        /// and false for subclasses such as <c>LightComponent</c> or <c>PowerContainer</c> so Harmony
+        /// power-consumption hooks never double-charge the electrical grid.
+        /// </summary>
+        public static bool IsPrimaryPoweredComponent(Type? componentType)
+        {
+            return componentType == typeof(Barotrauma.Items.Components.Powered);
+        }
+
+        /// <summary>
+        /// Bug 1B guard: returns true for all submarine/outpost shield generators, emitters, and
+        /// the bridge shield console so vanilla <c>CustomInterface.ReceiveSignal</c> does not lock out
+        /// their management UI when <c>set_state</c>/<c>toggle</c> signals are wired.
+        /// Returns false for unrelated items and personal shields.
+        /// </summary>
+        public static bool ShouldSuppressCustomInterfaceSignal(string? itemIdentifier)
+        {
+            if (string.IsNullOrWhiteSpace(itemIdentifier)) { return false; }
+            if (itemIdentifier.Equals(IdSubConsole, StringComparison.OrdinalIgnoreCase)) { return true; }
+            return TryGet(itemIdentifier, out var def) && def.IsSubmarine;
+        }
+
         public static float GetEffectiveMaxHp(ShieldDefinition def, bool hasFulguriumCell = false, int capacityUpgradeLevel = 0)
         {
             float baseScale = def.IsPersonal ? Settings.PersonalShieldHpScale : Settings.SubShieldHpScale;
@@ -738,14 +763,16 @@ namespace AegisEnergyShields
                 Identifier = IdSubCore360,
                 Category = ShieldCategory.Submarine360,
                 Mount = "Interior",
+                DefaultEnabled = false,
+                ActiveWearPerSec = 0.18f,
                 MaxHp = 1200f,
                 ArcWidthDegrees = 360f,
                 RechargeDelay = 5.0f,
                 CollapseLockout = 12.0f,
                 EmpLockoutDuration = 10.0f,
                 RechargeRate = 95f,
-                IdlePowerConsumptionKw = 550f,
-                MaxRechargePowerKw = 3000f,
+                IdlePowerConsumptionKw = 2200f,
+                MaxRechargePowerKw = 2600f,
                 EfficiencyMultiplier = 1.0f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
@@ -763,13 +790,15 @@ namespace AegisEnergyShields
                 Identifier = IdSubEmitterSmall,
                 Category = ShieldCategory.SubmarineDirectional,
                 Mount = "HardpointSmall",
+                DefaultEnabled = false,
+                ActiveWearPerSec = 0.0f,
                 MaxHp = 1000f,
                 ArcWidthDegrees = 110f,
                 RechargeDelay = 3.5f,
                 CollapseLockout = 8.0f,
                 EmpLockoutDuration = 7.0f,
                 RechargeRate = 110f,
-                IdlePowerConsumptionKw = 180f,
+                IdlePowerConsumptionKw = 450f,
                 MaxRechargePowerKw = 1100f,
                 EfficiencyMultiplier = 2.5f,
                 EmpMultiplier = 3.5f,
@@ -787,13 +816,15 @@ namespace AegisEnergyShields
                 Identifier = IdSubEmitterLarge,
                 Category = ShieldCategory.SubmarineDirectional,
                 Mount = "HardpointLarge",
+                DefaultEnabled = false,
+                ActiveWearPerSec = 0.0f,
                 MaxHp = 2000f,
                 ArcWidthDegrees = 120f,
                 RechargeDelay = 4.0f,
                 CollapseLockout = 9.0f,
                 EmpLockoutDuration = 8.0f,
                 RechargeRate = 180f,
-                IdlePowerConsumptionKw = 300f,
+                IdlePowerConsumptionKw = 750f,
                 MaxRechargePowerKw = 1800f,
                 EfficiencyMultiplier = 2.5f,
                 EmpMultiplier = 3.5f,
@@ -811,14 +842,16 @@ namespace AegisEnergyShields
                 Identifier = IdSubRetrofitSmall,
                 Category = ShieldCategory.SubmarineDirectional,
                 Mount = "ExteriorRetrofit",
+                DefaultEnabled = false,
+                ActiveWearPerSec = 0.0f,
                 MaxHp = 850f,
                 ArcWidthDegrees = 100f,
                 RechargeDelay = 4.0f,
                 CollapseLockout = 8.5f,
                 EmpLockoutDuration = 7.5f,
                 RechargeRate = 95f,
-                IdlePowerConsumptionKw = 200f,
-                MaxRechargePowerKw = 1150f,
+                IdlePowerConsumptionKw = 500f,
+                MaxRechargePowerKw = 1200f,
                 EfficiencyMultiplier = 2.2f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
@@ -835,14 +868,16 @@ namespace AegisEnergyShields
                 Identifier = IdSubRetrofitLarge,
                 Category = ShieldCategory.SubmarineDirectional,
                 Mount = "ExteriorRetrofit",
+                DefaultEnabled = false,
+                ActiveWearPerSec = 0.0f,
                 MaxHp = 1700f,
                 ArcWidthDegrees = 115f,
                 RechargeDelay = 4.5f,
                 CollapseLockout = 9.5f,
                 EmpLockoutDuration = 8.5f,
                 RechargeRate = 155f,
-                IdlePowerConsumptionKw = 330f,
-                MaxRechargePowerKw = 1900f,
+                IdlePowerConsumptionKw = 850f,
+                MaxRechargePowerKw = 1950f,
                 EfficiencyMultiplier = 2.2f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
@@ -859,6 +894,8 @@ namespace AegisEnergyShields
                 Identifier = IdSubBreachSeal,
                 Category = ShieldCategory.SubmarineBreachSeal,
                 Mount = "Interior",
+                DefaultEnabled = true,
+                ActiveWearPerSec = 0.0f,
                 MaxHp = 600f,
                 ArcWidthDegrees = 360f,
                 RadiusPx = 400f,
@@ -867,10 +904,10 @@ namespace AegisEnergyShields
                 CollapseLockout = 8.0f,
                 EmpLockoutDuration = 7.0f,
                 RechargeRate = 75f,
-                IdlePowerConsumptionKw = 40f,
-                ActiveBurstPowerMinKw = 900f,
-                ActiveBurstPowerMaxKw = 2200f,
-                MaxRechargePowerKw = 2200f,
+                IdlePowerConsumptionKw = 60f,
+                ActiveBurstPowerMinKw = 1200f,
+                ActiveBurstPowerMaxKw = 2600f,
+                MaxRechargePowerKw = 2600f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
                 ConditionWearPerSecActive = 1.6f,
@@ -883,6 +920,8 @@ namespace AegisEnergyShields
                 Identifier = IdSubPhaseEmp,
                 Category = ShieldCategory.SubmarinePhaseEmp,
                 Mount = "Interior",
+                DefaultEnabled = false,
+                ActiveWearPerSec = 0.0f,
                 MaxHp = 900f,
                 EnergyEffectiveHp = 3000f,
                 ArcWidthDegrees = 360f,
@@ -890,9 +929,9 @@ namespace AegisEnergyShields
                 CollapseLockout = 10.0f,
                 EmpLockoutDuration = 3.0f,
                 RechargeRate = 110f,
-                IdlePowerConsumptionKw = 250f,
-                PhaseStealthIdlePowerKw = 150f,
-                MaxRechargePowerKw = 1600f,
+                IdlePowerConsumptionKw = 1100f,
+                PhaseStealthIdlePowerKw = 300f,
+                MaxRechargePowerKw = 1800f,
                 EmpMultiplier = 0.25f,
                 EmpChargeConversionRatio = 0.35f,
                 EnergyMultiplier = 0.30f,
@@ -1053,6 +1092,8 @@ namespace AegisEnergyShields
                     def.SupportsSilentMode = GetBoolAttr(el, def.SupportsSilentMode, "supportsSilentMode");
                     def.InterferencePriority = (int)Math.Round(GetFloatAttr(el, def.InterferencePriority, "interferencePriority"));
 
+                    def.DefaultEnabled = GetBoolAttr(el, def.DefaultEnabled, "defaultEnabled");
+                    def.ActiveWearPerSec = GetFloatAttr(el, def.ActiveWearPerSec, "activeWearPerSec");
                     def.SupportsSteering = GetBoolAttr(el, def.SupportsSteering, "supportsSteering");
                     def.SupportsFixedMode = GetBoolAttr(el, def.SupportsFixedMode, "supportsFixedMode");
                     def.SupportsOvercharge = GetBoolAttr(el, def.SupportsOvercharge, "supportsOvercharge");

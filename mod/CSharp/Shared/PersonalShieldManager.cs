@@ -365,16 +365,23 @@ namespace AegisEnergyShields
             var holdable = item.GetComponent<Holdable>();
             bool isDeployed = item.ParentInventory == null && (holdable == null || holdable.Attached || state.IsEnabled);
 
+            var powered = item.GetComponent<Powered>();
             if (!isDeployed || !state.IsEnabled)
             {
                 state.HasPower = false;
+                state.LivePowerDemandKw = 0f;
+                state.LastVoltage = 0f;
+                if (powered != null)
+                {
+                    powered.IsActive = false;
+                    powered.PowerConsumption = 0f;
+                }
                 UpdateShieldLight(state, false);
                 SetDomeTriggerActive(item, false);
                 return;
             }
 
             // Power priority: 1) Wired submarine/outpost grid, 2) 2x mobilebattery container
-            var powered = item.GetComponent<Powered>();
             bool gridPowered = powered != null && powered.Voltage >= Math.Max(0.1f, powered.MinVoltage);
             bool hasFulgurium = false;
             Item? battery = gridPowered ? null : FindBestBattery(item, out hasFulgurium);
@@ -400,9 +407,17 @@ namespace AegisEnergyShields
 
             if (powered != null)
             {
+                powered.IsActive = gridPowered;
                 powered.PowerConsumption = gridPowered
                     ? (needsRecharge ? def.MaxRechargePowerKw : def.IdlePowerConsumptionKw)
                     : 0f;
+                state.LivePowerDemandKw = powered.PowerConsumption;
+                state.LastVoltage = powered.Voltage;
+            }
+            else
+            {
+                state.LivePowerDemandKw = 0f;
+                state.LastVoltage = 0f;
             }
 
             if (!gridPowered && battery != null && state.IsOperational)
