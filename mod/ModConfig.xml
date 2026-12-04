@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ModConfig>
   <Config File="%ModDir%/Config/SettingsShared.xml" />
-  <Assembly Name="AegisShieldsShared" FriendlyName="AegisEnergyShields" Folder="%ModDir%/CSharp/Shared" IsScript="true" UseInternalAccessName="true" />
-  <Assembly Name="AegisShieldsClient" FriendlyName="AegisEnergyShields" Folder="%ModDir%/CSharp/Client" Target="Client" IsScript="true" UseInternalAccessName="true" />
-  <Assembly Name="AegisShieldsServer" FriendlyName="AegisEnergyShields" Folder="%ModDir%/CSharp/Server" Target="Server" IsScript="true" UseInternalAccessName="true" />
+  <Assembly Name="AegisShieldsShared" FriendlyName="AegisEnergyShields" Folder="%ModDir%/CSharp/Shared" IsScript="true" UseInternalAccessName="false" />
+  <Assembly Name="AegisShieldsClient" FriendlyName="AegisEnergyShields" Folder="%ModDir%/CSharp/Client" Target="Client" IsScript="true" UseInternalAccessName="false" />
+  <Assembly Name="AegisShieldsServer" FriendlyName="AegisEnergyShields" Folder="%ModDir%/CSharp/Server" Target="Server" IsScript="true" UseInternalAccessName="false" />
 </ModConfig>

@@ -188,6 +188,11 @@ def main() -> int:
                 a = assemblies[expected_name]
                 if a.get("IsScript", "").lower() != "true":
                     err(f"ModConfig.xml assembly {expected_name} must have IsScript='true'")
+                if a.get("UseInternalAccessName", "false").lower() == "true":
+                    err(
+                        f"ModConfig.xml assembly {expected_name} must NOT set UseInternalAccessName='true' "
+                        "(disables publicized refs & IgnoreAccessibility in LuaCs v1.0.121)"
+                    )
                 if a.get("FriendlyName") != "AegisEnergyShields":
                     err(f"ModConfig.xml assembly {expected_name} must have FriendlyName='AegisEnergyShields'")
                 if expected_target and a.get("Target") != expected_target:
