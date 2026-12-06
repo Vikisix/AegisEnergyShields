@@ -34,14 +34,14 @@
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.01" sourcerect="0,832,256,96" origin="0.5,0.5" />
     <Body width="110" height="44" density="30" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-20,0" handle2="20,0"
-              attachable="true" reattachable="true" PickingTime="5.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickupSelect">
+              attachable="true" reattachable="true" PickingTime="5.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="500" minvoltage="0.4" isactive="false" vulnerabletoemp="true" />
     <LightComponent range="220" lightcolor="126,242,255,150" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.009" sourcerect="256,832,256,96" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
+    <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
       <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
@@ -125,14 +125,14 @@
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.01" sourcerect="512,832,320,112" origin="0.5,0.5" />
     <Body width="140" height="52" density="35" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-25,0" handle2="25,0"
-              attachable="true" reattachable="true" PickingTime="5.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickupSelect">
+              attachable="true" reattachable="true" PickingTime="5.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="850" minvoltage="0.4" isactive="false" vulnerabletoemp="true" />
     <LightComponent range="280" lightcolor="126,242,255,160" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.009" sourcerect="840,832,128,112" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="true" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
+    <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
       <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />

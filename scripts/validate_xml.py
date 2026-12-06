@@ -32,6 +32,7 @@ REQUIRED_SETTINGS = {
 }
 
 REQUIRED_UI_TELEMETRY_KEYS = {
+    "shield.ui.status",
     "shield.ui.status.off",
     "shield.ui.status.online",
     "shield.ui.status.recharging",
@@ -41,10 +42,17 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.status.empdisrupted",
     "shield.ui.status.armed",
     "shield.ui.status.sealing",
+    "shield.ui.status.interference",
+    "shield.ui.status.nobattery",
+    "shield.ui.nobattery",
     "shield.ui.integrity",
+    "shield.ui.powerload",
     "shield.ui.grid",
+    "shield.ui.powersource",
+    "shield.ui.voltage",
     "shield.ui.capacitor",
     "shield.ui.directgrid",
+    "shield.ui.bearing",
     "shield.ui.facing",
     "shield.ui.rate",
     "shield.ui.console.summary",
@@ -52,11 +60,16 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.overcharge",
     "shield.ui.recharge",
     "shield.ui.mode.360",
+    "shield.ui.focusmode",
     "shield.ui.mode.focus",
+    "shield.ui.phasestealth",
     "shield.ui.mode.stealth",
+    "shield.ui.steerable",
     "shield.ui.mode.steer",
+    "shield.ui.fixedlock",
     "shield.ui.mode.fixed",
     "shield.ui.aim",
+    "shield.ui.clickdragaim",
     "shield.ui.clicktoaim",
     "shield.ui.crushready",
     "shield.ui.crush360only",
@@ -64,19 +77,36 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.discharge",
     "shield.ui.phasecharge",
     "shield.ui.fleet",
+    "shield.ui.nosubshields",
     "shield.ui.nodetectedshields",
     "shield.ui.cell",
     "shield.ui.dome",
+    "shield.ui.domecoverage",
+    "shield.ui.domeradius",
+    "shield.ui.domepower",
     "shield.ui.breaches",
+    "shield.ui.empresist",
     "shield.ui.empbonus",
-    "shield.ui.status.interference",
-    "shield.ui.status.nobattery",
     "shield.ui.radius",
     "shield.ui.powerscale",
+    "shield.ui.holdrmb",
     "shield.ui.aimhold",
     "shield.tooltip.silentmode",
     "shield.tooltip.phasestealth",
     "shield.tooltip.domeradius",
+}
+
+REQUIRED_TUTORIAL_KEYS = {
+    "aegis.tutorial.header.1",
+    "aegis.tutorial.header.2",
+    "aegis.tutorial.header.3",
+    "aegis.tutorial.header.4",
+    "aegis.tutorial.header.autotrack",
+    "aegis.tutorial.header.evapad",
+    "aegis.tutorial.station1",
+    "aegis.tutorial.station2",
+    "aegis.tutorial.station3",
+    "aegis.tutorial.station4",
 }
 
 BARO_ROOT = Path(
@@ -202,6 +232,11 @@ def main() -> int:
             err("filelist.xml missing standalone <FileGroup> with <Conditional dependencies='neq homeandharbor' />")
         if not saw_eq_hh:
             err("filelist.xml missing DLC <FileGroup> with <Conditional dependencies='homeandharbor' />")
+        sub_entries = [
+            s.attrib.get("file", "") for s in fl_root.findall("Submarine")
+        ]
+        if "%ModDir%/Content/Submarines/AegisProvingGround.sub" not in sub_entries:
+            err("filelist.xml missing <Submarine file='%ModDir%/Content/Submarines/AegisProvingGround.sub' /> under Base Content")
         expected_dlc_types = {"Technology", "TechnologyRecipeUnlock", "OutpostSwappableInfo", "Item"}
         if set(dlc_content_types) != expected_dlc_types or len(dlc_content_types) != 4:
             err(
@@ -278,11 +313,14 @@ def main() -> int:
     # 5. Collect English.xml text keys
     english_path = mod_dir / "Content/Texts/English.xml"
     text_keys: set[str] = set()
+    text_values: dict[str, str] = {}
     if english_path not in parsed:
         err("Missing or invalid mod/Content/Texts/English.xml")
     else:
         for child in parsed[english_path]:
-            text_keys.add(child.tag.lower())
+            key_lower = child.tag.lower()
+            text_keys.add(key_lower)
+            text_values[key_lower] = (child.text or "").strip()
 
     # 6. Scan all Content XMLs for forbidden custom ItemComponents & collect entity IDs
     item_ids: set[str] = set()
@@ -379,7 +417,7 @@ def main() -> int:
                     if not attrs_ci.get("msgwhendropped"):
                         err(
                             f"Bug 1D regression in {rel_str} ({iid}): <Holdable attachable='true'> "
-                            "must set MsgWhenDropped='ItemMsgPickupSelect'"
+                            "must set MsgWhenDropped='ItemMsgPickUpSelect'"
                         )
 
             for pc in item_el.findall("PowerContainer"):
@@ -512,6 +550,11 @@ def main() -> int:
                     err(f"Bug #4 regression in {ipath.name} ({iid}): <CustomInterface> must set allowuioverlap='false'")
                 if ic is None or ic.attrib.get("allowuioverlap", "").lower() != "false":
                     err(f"Bug #4 regression in {ipath.name} ({iid}): <ItemContainer> must set allowuioverlap='false'")
+                if ic is None or ic.attrib.get("uilabel", "") != "entityname.sanctuary_dome_projector":
+                    err(
+                        f"UI polish regression in {ipath.name} ({iid}): <ItemContainer> must set "
+                        "uilabel='entityname.sanctuary_dome_projector'"
+                    )
                 if trig is None:
                     err(f"Bug #4 regression in {ipath.name} ({iid}): missing <TriggerComponent>")
                 else:
@@ -524,6 +567,40 @@ def main() -> int:
                     if "radius" not in tkeys:
                         err(f"Bug #4 regression in {ipath.name} ({iid}): <TriggerComponent> missing circular radius")
             # Check ItemCatalogBlueprint targets later
+
+    # Standard UI & XML Prompt Regression Checks (Content/**/*.xml + ShieldInterfaceHud.cs)
+    content_dir = mod_dir / "Content"
+    if content_dir.is_dir():
+        for content_xml in sorted(content_dir.rglob("*.xml")):
+            raw_text = content_xml.read_text(encoding="utf-8")
+            typo_count = raw_text.count("ItemMsgPickupSelect")
+            if typo_count > 0:
+                err(
+                    f"Prompt casing regression in {content_xml.relative_to(mod_dir)}: found {typo_count} "
+                    "occurrence(s) of 'ItemMsgPickupSelect' (must be 'ItemMsgPickUpSelect')"
+                )
+
+    for sub_xml_name in ("SubmarineShields.xml", "ShieldRetrofitKits.xml"):
+        sub_xml_path = mod_dir / "Content/Items" / sub_xml_name
+        if sub_xml_path in parsed:
+            for item_el in parsed[sub_xml_path].findall("Item"):
+                iid = item_el.attrib.get("identifier", "<unnamed>")
+                for ci in item_el.findall("CustomInterface"):
+                    if ci.attrib.get("allowuioverlap", "").lower() != "false":
+                        err(
+                            f"UI overlap regression in Content/Items/{sub_xml_name} ({iid}): "
+                            "<CustomInterface> must set allowuioverlap='false'"
+                        )
+
+    hud_cs_path = mod_dir / "CSharp/Client/ShieldInterfaceHud.cs"
+    if hud_cs_path.is_file():
+        hud_cs_text = hud_cs_path.read_text(encoding="utf-8")
+        digital_font_count = hud_cs_text.count("GUIStyle.DigitalFont")
+        if digital_font_count > 0:
+            err(
+                f"UI typography regression in CSharp/Client/ShieldInterfaceHud.cs: found {digital_font_count} "
+                "occurrence(s) of 'GUIStyle.DigitalFont' (must be 0; use SubHeadingFont/Font/SmallFont)"
+            )
 
     # Check Afflictions
     aff_path = mod_dir / "Content/Afflictions/ShieldAfflictions.xml"
@@ -727,6 +804,10 @@ def main() -> int:
     for key in sorted(custom_interface_keys | connection_keys | REQUIRED_UI_TELEMETRY_KEYS):
         if key not in text_keys:
             err(f"English.xml missing UI/connection key <{key}>")
+
+    for tkey in sorted(REQUIRED_TUTORIAL_KEYS):
+        if tkey not in text_keys or not text_values.get(tkey):
+            err(f"English.xml missing or empty tutorial key <{tkey}>")
 
     for setting_name in sorted(REQUIRED_SETTINGS):
         dn = f"aegis_x0020_energy_x0020_shields.{setting_name}.displayname".lower()

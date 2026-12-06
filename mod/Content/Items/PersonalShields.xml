@@ -151,7 +151,7 @@
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="180" minvoltage="0.3" isactive="false" vulnerabletoemp="true" />
-    <ItemContainer capacity="2" maxstacksize="1" hideitems="true" canbeselected="true" drawinventory="true" allowuioverlap="false" showcontainedstateindicator="true" containedstateindicatorstyle="battery" msg="ItemMsgInteractSelect">
+    <ItemContainer capacity="2" maxstacksize="1" hideitems="true" canbeselected="true" drawinventory="true" allowuioverlap="false" uilabel="entityname.sanctuary_dome_projector" showcontainedstateindicator="true" containedstateindicatorstyle="battery" msg="ItemMsgInteractSelect">
       <GuiFrame relativesize="0.18,0.18" anchor="Center" minsize="160,140" maxsize="260,220" style="ItemUI" />
       <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
       <SlotIcon slotindex="1" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />

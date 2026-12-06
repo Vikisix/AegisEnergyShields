@@ -1,0 +1,549 @@
+#!/usr/bin/env python3
+"""
+Aegis Energy Shields — Tutorial Submarine (.sub) Comprehensive Validator (Python 3 stdlib).
+
+Validates gzip-compressed Barotrauma ``.sub`` files against Vanilla Barotrauma prefabs,
+Aegis mod prefabs, localization keys, wiring pin integrity, containment, watertight hull
+sealing, buoyancy/ballast math, waypoint symmetry, and 640x368 PNG preview decoding.
+
+Usage:
+    python3 scripts/validate_sub.py [sub_path] [mod_dir]
+"""
+
+from __future__ import annotations
+
+import base64
+import glob
+import gzip
+import struct
+import sys
+import xml.etree.ElementTree as ET
+import zlib
+from pathlib import Path
+from typing import Dict, List, Set, Tuple
+
+BARO_ROOT = Path(
+    "/Users/VittorioSelo/Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS"
+)
+DLC_ROOT = Path(
+    "/Users/VittorioSelo/Library/Application Support/Steam/steamapps/common/Barotrauma/DLC/Home & Harbor"
+)
+
+ALL_15_BASE_AEGIS_ITEMS = {
+    "aegis_directional_shield",
+    "helios_personal_shield",
+    "sanctuary_dome_projector",
+    "vanguard_phase_harness",
+    "aegis_prosthetic_arm",
+    "subshield_core_360",
+    "subshield_phase_emp",
+    "subshield_emitter_small",
+    "subshield_emitter_large",
+    "subshield_breachseal",
+    "subshield_capacitor",
+    "subshield_capacitor_loader",
+    "subshield_console",
+    "subshield_retrofit_small",
+    "subshield_retrofit_large",
+}
+
+
+def load_known_prefabs(mod_dir: Path) -> Tuple[Set[str], Dict[str, Set[str]], Set[str], Set[str]]:
+    """
+    Returns:
+        structure_ids: valid Vanilla Structure identifiers
+        item_pins: dict[item_identifier -> set[pin_name]] across Vanilla + Aegis base Items
+        dlc_ids: Home & Harbor item/structure identifiers (forbidden in DLC-free tutorial sub)
+        text_keys: valid localization keys from English.xml + EnglishVanilla.xml
+    """
+    structure_ids: Set[str] = set()
+    item_pins: Dict[str, Set[str]] = {}
+    dlc_ids: Set[str] = set()
+    text_keys: Set[str] = set()
+
+    # 1. Vanilla Structures
+    struct_xml = BARO_ROOT / "Content" / "Map" / "StructurePrefabs.xml"
+    if struct_xml.is_file():
+        root = ET.parse(struct_xml).getroot()
+        for el in root:
+            ident = el.attrib.get("identifier")
+            if ident:
+                structure_ids.add(ident)
+
+    # 2. Vanilla Items (exclude Assemblies)
+    items_root = BARO_ROOT / "Content" / "Items"
+    if items_root.is_dir():
+        for xf in glob.glob(str(items_root / "**" / "*.xml"), recursive=True):
+            if "/Assemblies/" in xf:
+                continue
+            try:
+                r = ET.parse(xf).getroot()
+            except Exception:
+                continue
+            for it in r.iter():
+                if it.tag.lower() == "item" and "identifier" in it.attrib:
+                    ident = it.attrib["identifier"]
+                    pins = item_pins.setdefault(ident, set())
+                    cp = it.find("ConnectionPanel")
+                    if cp is not None:
+                        for c in cp:
+                            if c.tag in ("input", "output") and "name" in c.attrib:
+                                pins.add(c.attrib["name"])
+
+    # 3. Mod Base Items (exclude DLC_HomeAndHarbor)
+    for xf in sorted((mod_dir / "Content" / "Items").glob("*.xml")):
+        r = ET.parse(xf).getroot()
+        for it in r.findall("Item"):
+            ident = it.attrib.get("identifier")
+            if not ident:
+                continue
+            pins = item_pins.setdefault(ident, set())
+            cp = it.find("ConnectionPanel")
+            if cp is not None:
+                for c in cp:
+                    if c.tag in ("input", "output") and "name" in c.attrib:
+                        pins.add(c.attrib["name"])
+
+    # 4. Mod DLC Blueprints & Home & Harbor DLC IDs (must NOT appear in tutorial sub)
+    dlc_mod_dir = mod_dir / "Content" / "DLC_HomeAndHarbor"
+    if dlc_mod_dir.is_dir():
+        for xf in dlc_mod_dir.glob("*.xml"):
+            try:
+                r = ET.parse(xf).getroot()
+                for it in r.findall(".//Item"):
+                    if "identifier" in it.attrib:
+                        dlc_ids.add(it.attrib["identifier"])
+            except Exception:
+                pass
+
+    if DLC_ROOT.is_dir():
+        for xf in glob.glob(str(DLC_ROOT / "Content" / "**" / "*.xml"), recursive=True):
+            try:
+                r = ET.parse(xf).getroot()
+                for it in r.iter():
+                    if it.tag.lower() in ("item", "structure") and "identifier" in it.attrib:
+                        ident = it.attrib["identifier"]
+                        if ident not in item_pins and ident not in structure_ids:
+                            dlc_ids.add(ident)
+            except Exception:
+                pass
+
+    # 5. Localization keys (Mod English.xml + Vanilla EnglishVanilla.xml)
+    for txt_path in [
+        mod_dir / "Content" / "Texts" / "English.xml",
+        BARO_ROOT / "Content" / "Texts" / "English" / "EnglishVanilla.xml",
+    ]:
+        if txt_path.is_file():
+            try:
+                r = ET.parse(txt_path).getroot()
+                for el in r:
+                    text_keys.add(el.tag.lower())
+            except Exception:
+                pass
+
+    return structure_ids, item_pins, dlc_ids, text_keys
+
+
+def parse_rect(raw: str) -> Tuple[int, int, int, int]:
+    parts = [int(round(float(x.strip()))) for x in raw.split(",")]
+    if len(parts) != 4:
+        raise ValueError(f"Expected 4 rect values, got {raw!r}")
+    return parts[0], parts[1], parts[2], parts[3]
+
+
+def validate_png_base64(b64: str, errors: List[str]) -> Tuple[int, int]:
+    if not b64:
+        errors.append("Missing previewimage base64 PNG attribute on <Submarine>")
+        return 0, 0
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except Exception as exc:
+        errors.append(f"Invalid base64 in previewimage: {exc}")
+        return 0, 0
+    if len(raw) < 33 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+        errors.append("previewimage is not a valid PNG header")
+        return 0, 0
+    if raw[12:16] != b"IHDR":
+        errors.append("previewimage missing IHDR chunk")
+        return 0, 0
+    w, h, bit_depth, color_type = struct.unpack(">IIBB", raw[16:26])
+    if (w, h) != (640, 368):
+        errors.append(f"previewimage dimensions should be 640x368, got {w}x{h}")
+    if bit_depth != 8 or color_type not in (2, 6):
+        errors.append(f"previewimage must be 8-bit RGB/RGBA, got depth={bit_depth} type={color_type}")
+    # Verify IDAT zlib stream decompresses cleanly
+    idat_chunks = []
+    pos = 8
+    while pos + 8 <= len(raw):
+        clen = struct.unpack(">I", raw[pos : pos + 4])[0]
+        ctype = raw[pos + 4 : pos + 8]
+        cdata = raw[pos + 8 : pos + 8 + clen]
+        pos += 12 + clen
+        if ctype == b"IDAT":
+            idat_chunks.append(cdata)
+        elif ctype == b"IEND":
+            break
+    try:
+        decompressed = zlib.decompress(b"".join(idat_chunks))
+        bpp = 4 if color_type == 6 else 3
+        expected = h * (1 + w * bpp)
+        if len(decompressed) != expected:
+            errors.append(f"previewimage IDAT length {len(decompressed)} != expected {expected}")
+    except Exception as exc:
+        errors.append(f"previewimage IDAT decompression failed: {exc}")
+    return w, h
+
+
+def main() -> int:
+    repo_root = Path(__file__).resolve().parent.parent
+    sub_path = Path(sys.argv[1]) if len(sys.argv) > 1 else (repo_root / "mod" / "Content" / "Submarines" / "AegisProvingGround.sub")
+    mod_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else (repo_root / "mod")
+
+    errors: List[str] = []
+    warnings: List[str] = []
+
+    if not sub_path.is_file():
+        print(f"ERROR: Submarine file not found: {sub_path}", file=sys.stderr)
+        return 1
+
+    try:
+        xml_bytes = gzip.open(sub_path, "rb").read()
+    except Exception as exc:
+        print(f"ERROR: Failed to gzip-decompress {sub_path}: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        print(f"ERROR: XML parse failed in {sub_path}: {exc}", file=sys.stderr)
+        return 1
+
+    if root.tag != "Submarine":
+        errors.append(f"Root tag must be <Submarine>, got <{root.tag}>")
+
+    # 1. Root Metadata & Preview PNG
+    for req_attr in ("name", "type", "class", "tier", "price", "gameversion", "dimensions"):
+        if not root.attrib.get(req_attr):
+            errors.append(f"<Submarine> missing required attribute '{req_attr}'")
+    if root.attrib.get("type") != "Player":
+        errors.append(f"<Submarine> type must be 'Player', got {root.attrib.get('type')!r}")
+    if root.attrib.get("requiredcontentpackages", "") != "":
+        errors.append(f"<Submarine> requiredcontentpackages should be empty for DLC-free loading, got {root.attrib.get('requiredcontentpackages')!r}")
+    prev_w, prev_h = validate_png_base64(root.attrib.get("previewimage", ""), errors)
+
+    # Load known prefabs
+    struct_ids, item_pins, dlc_ids, text_keys = load_known_prefabs(mod_dir)
+
+    # 2. Entity ID uniqueness & prefab existence
+    all_ids: Dict[int, str] = {}
+    hulls: Dict[int, Tuple[int, int, int, int, str]] = {}
+    gaps: Dict[int, Tuple[int, int, int, int, bool]] = {}
+    waypoints: Dict[int, ET.Element] = {}
+    items: Dict[int, ET.Element] = {}
+    structures: List[Tuple[int, str, int, int, int, int]] = []
+    used_item_idents: Set[str] = set()
+
+    for child in root:
+        raw_id = child.attrib.get("ID")
+        if not raw_id or not raw_id.isdigit():
+            errors.append(f"<{child.tag}> missing numeric ID: {child.attrib}")
+            continue
+        eid = int(raw_id)
+        if eid <= 0 or eid >= 65535:
+            errors.append(f"<{child.tag}> ID out of ushort range (1..65534): {eid}")
+        if eid in all_ids:
+            errors.append(f"Duplicate MapEntity ID {eid} ({all_ids[eid]} vs {child.tag})")
+        all_ids[eid] = child.tag
+
+        if child.tag == "Structure":
+            ident = child.attrib.get("identifier", "")
+            if struct_ids and ident not in struct_ids:
+                errors.append(f"Unknown Structure identifier '{ident}' (ID={eid})")
+            if ident in dlc_ids:
+                errors.append(f"Forbidden DLC Structure identifier '{ident}' (ID={eid})")
+            x, y, w, h = parse_rect(child.attrib["rect"])
+            structures.append((eid, ident, x, y, w, h))
+
+        elif child.tag == "Hull":
+            x, y, w, h = parse_rect(child.attrib["rect"])
+            rn = child.attrib.get("RoomName", "")
+            hulls[eid] = (x, y, w, h, rn)
+            if text_keys and rn and rn.lower() not in text_keys:
+                errors.append(f"Unknown Hull RoomName key '{rn}' (ID={eid})")
+            o2 = float(child.attrib.get("Oxygen", "0"))
+            if abs(o2 - (w * h)) > 10:
+                warnings.append(f"Hull ID={eid} Oxygen={o2} != w*h={w*h}")
+
+        elif child.tag == "Gap":
+            x, y, w, h = parse_rect(child.attrib["rect"])
+            horiz = child.attrib.get("horizontal", "").lower() == "true"
+            gaps[eid] = (x, y, w, h, horiz)
+
+        elif child.tag == "WayPoint":
+            waypoints[eid] = child
+
+        elif child.tag == "Item":
+            ident = child.attrib.get("identifier", "")
+            used_item_idents.add(ident)
+            items[eid] = child
+            if item_pins and ident not in item_pins:
+                errors.append(f"Unknown Item identifier '{ident}' (ID={eid})")
+            if ident in dlc_ids:
+                errors.append(f"Forbidden DLC Item identifier '{ident}' (ID={eid})")
+
+    # 3. Verify ALL 15/15 Base Aegis Items are present
+    missing_aegis = sorted(ALL_15_BASE_AEGIS_ITEMS - used_item_idents)
+    if missing_aegis:
+        errors.append(f"Missing required Aegis items in tutorial sub ({len(missing_aegis)}): {missing_aegis}")
+
+    # 4. Hull Non-Overlap, Exterior Shell Perimeter Seal & Exact Ballast Math
+    hull_list = list(hulls.items())
+    total_vol = 0
+    ballast_vol = 0
+    for i, (id1, (x1, y1, w1, h1, rn1)) in enumerate(hull_list):
+        total_vol += w1 * h1
+        if "ballast" in rn1.lower():
+            ballast_vol += w1 * h1
+        for id2, (x2, y2, w2, h2, _) in hull_list[i + 1 :]:
+            # Rects: [x, x+w] x [y-h, y]
+            ox = min(x1 + w1, x2 + w2) - max(x1, x2)
+            oy = min(y1, y2) - max(y1 - h1, y2 - h2)
+            if ox > 0 and oy > 0:
+                errors.append(f"Overlapping Hulls ID={id1} and ID={id2} (overlap={ox}x{oy})")
+
+    if total_vol <= 0 or ballast_vol <= 0:
+        errors.append(f"Invalid hull/ballast volumes: total={total_vol}, ballast={ballast_vol}")
+    else:
+        ratio = ballast_vol / total_vol
+        expected_neutral = 0.07 / ratio
+        nav_el = next((it for it in items.values() if it.attrib.get("identifier") == "navterminal"), None)
+        if nav_el is None:
+            errors.append("Missing navterminal item")
+        else:
+            st = nav_el.find("Steering")
+            if st is None or "NeutralBallastLevel" not in st.attrib:
+                errors.append("navterminal missing <Steering NeutralBallastLevel='...' />")
+            else:
+                nbl = float(st.attrib["NeutralBallastLevel"])
+                if abs(nbl - expected_neutral) > 0.02:
+                    errors.append(f"NeutralBallastLevel={nbl:.4f} differs from exact 0.07/ratio={expected_neutral:.4f}")
+
+    # Check watertight exterior hull coverage: sample points every 16 px along exterior boundary of union of hulls
+    solid_shell_rects = [
+        (x, y, w, h)
+        for (_, ident, x, y, w, h) in structures
+        if ident in ("shella0deg", "shella90deg", "verticalwindow", "horizontalwindow")
+    ]
+    door_gap_rects = [(x, y, w, h) for (x, y, w, h, _) in gaps.values()]
+
+    def point_in_rect(px: float, py: float, rx: int, ry: int, rw: int, rh: int, pad: float = 0.0) -> bool:
+        return (rx - pad) <= px <= (rx + rw + pad) and (ry - rh - pad) <= py <= (ry + pad)
+
+    def point_in_any_hull(px: float, py: float) -> bool:
+        return any(point_in_rect(px, py, hx, hy, hw, hh) for (hx, hy, hw, hh, _) in hulls.values())
+
+    unsealed_samples = 0
+    for hid, (hx, hy, hw, hh, _) in hulls.items():
+        # Top edge (y = hy) & bottom edge (y = hy - hh)
+        for edge_y, out_dy in ((hy, 2), (hy - hh, -2)):
+            for sx in range(hx + 8, hx + hw, 16):
+                if not point_in_any_hull(sx, edge_y + out_dy):
+                    sealed = any(point_in_rect(sx, edge_y, *r, pad=2) for r in solid_shell_rects) or any(
+                        point_in_rect(sx, edge_y, *r, pad=4) for r in door_gap_rects
+                    )
+                    if not sealed:
+                        unsealed_samples += 1
+        # Left edge (x = hx) & right edge (x = hx + hw)
+        for edge_x, out_dx in ((hx, -2), (hx + hw, 2)):
+            for sy in range(hy - hh + 8, hy, 16):
+                if not point_in_any_hull(edge_x + out_dx, sy):
+                    sealed = any(point_in_rect(edge_x, sy, *r, pad=2) for r in solid_shell_rects) or any(
+                        point_in_rect(edge_x, sy, *r, pad=4) for r in door_gap_rects
+                    )
+                    if not sealed:
+                        unsealed_samples += 1
+    if unsealed_samples > 0:
+        errors.append(f"Detected {unsealed_samples} unsealed exterior hull edge samples (potential leak!)")
+
+    # 5. Wire, Pin, Link, Containment & Localization Validation
+    wire_endpoints: Dict[int, List[Tuple[int, str, str]]] = {}
+    wire_item_ids: Set[int] = set()
+    contained_children: Set[int] = set()
+    signal_wires = 0
+
+    for iid, it in items.items():
+        ident = it.attrib["identifier"]
+        if it.find("Wire") is not None:
+            wire_item_ids.add(iid)
+            nodes = it.find("Wire").attrib.get("nodes", "")
+            parts = [p for p in nodes.split(";") if p]
+            if len(parts) < 4 or len(parts) % 2 != 0:
+                errors.append(f"Wire item ID={iid} has invalid nodes='{nodes}'")
+
+        # Check linked references
+        linked_raw = it.attrib.get("linked", "")
+        for tok in [t.strip() for t in linked_raw.split(",") if t.strip()]:
+            if not tok.isdigit() or int(tok) not in all_ids:
+                errors.append(f"Item {ident} (ID={iid}) has dangling linked='{tok}'")
+
+        # Check contained references
+        ic = it.find("ItemContainer")
+        if ic is not None and "contained" in ic.attrib:
+            for tok in [t.strip() for t in ic.attrib["contained"].split(",") if t.strip()]:
+                if not tok.isdigit() or int(tok) not in items:
+                    errors.append(f"Item {ident} (ID={iid}) has dangling contained='{tok}'")
+                else:
+                    cid = int(tok)
+                    if cid in contained_children:
+                        errors.append(f"Item ID={cid} is contained in more than one container!")
+                    contained_children.add(cid)
+
+        # Check ConnectionPanel pins & wire links
+        cp = it.find("ConnectionPanel")
+        if cp is not None:
+            valid_pins = item_pins.get(ident, set())
+            for pin in cp:
+                if pin.tag not in ("input", "output"):
+                    continue
+                pname = pin.attrib.get("name", "")
+                if valid_pins and pname not in valid_pins:
+                    errors.append(f"Item {ident} (ID={iid}) uses invalid ConnectionPanel pin '{pname}' (valid: {sorted(valid_pins)})")
+                pin_links = pin.findall("link")
+                if len(pin_links) > 5:
+                    errors.append(f"Item {ident} (ID={iid}) pin '{pname}' exceeds Barotrauma MaxWires=5 ({len(pin_links)} wires!)")
+                for lk in pin_links:
+                    w_raw = lk.attrib.get("w", "")
+                    idx_raw = lk.attrib.get("i", "")
+                    if not w_raw.isdigit() or int(w_raw) not in items:
+                        errors.append(f"Item {ident} (ID={iid}) pin '{pname}' has dangling wire w='{w_raw}'")
+                    else:
+                        wire_endpoints.setdefault(int(w_raw), []).append((iid, pname, idx_raw))
+
+        # Check Terminal WelcomeMessage & ItemLabel Text keys
+        term = it.find("Terminal")
+        if term is not None:
+            wm = term.attrib.get("WelcomeMessage", "")
+            if wm and text_keys and wm.lower() not in text_keys:
+                errors.append(f"Terminal ID={iid} WelcomeMessage key '{wm}' not found in English.xml/EnglishVanilla.xml")
+        lbl = it.find("ItemLabel")
+        if lbl is not None and lbl.attrib.get("IgnoreLocalization", "False").lower() != "true":
+            txt = lbl.attrib.get("Text", "")
+            if txt and text_keys and txt.lower() not in text_keys:
+                errors.append(f"ItemLabel ID={iid} Text key '{txt}' not found in English.xml/EnglishVanilla.xml")
+
+    # Every wire placed in sub must have exactly 2 endpoints with i='0' and i='1' (unless stored loose inside a locker!)
+    for wid in wire_item_ids:
+        if wid in contained_children:
+            continue
+        ends = wire_endpoints.get(wid, [])
+        if len(ends) != 2:
+            errors.append(f"Wired item ID={wid} has {len(ends)} endpoints (expected 2): {ends}")
+        else:
+            indices = {e[2] for e in ends}
+            if indices != {"0", "1"}:
+                errors.append(f"Wired item ID={wid} endpoints must use i='0' and i='1', got {indices}")
+            signal_wires += 1
+
+    # 5b. Check major interactive floor/wall machines do not overlap each other
+    major_machines = {
+        "navterminal", "sonarmonitor", "subshield_console", "reactor1", "oxygenerator",
+        "subshield_core_360", "subshield_phase_emp", "subshield_capacitor",
+        "subshield_capacitor_loader", "subshield_breachseal", "sanctuary_dome_projector",
+        "fabricator", "deconstructor", "medcabinet", "mediumsteelcabinet", "steelcabinet",
+        "coilgunloader", "supercapacitor", "engine", "pump", "smallpump", "divingsuitlocker",
+        "terminal", "periscope",
+    }
+    placed_boxes: List[Tuple[int, str, int, int, int, int]] = []
+    for iid, it in items.items():
+        if iid in contained_children:
+            continue
+        ident = it.attrib["identifier"]
+        if ident in major_machines:
+            x, y, w, h = parse_rect(it.attrib["rect"])
+            placed_boxes.append((iid, ident, x, y, w, h))
+    for i, (id1, n1, x1, y1, w1, h1) in enumerate(placed_boxes):
+        for id2, n2, x2, y2, w2, h2 in placed_boxes[i + 1 :]:
+            ox = min(x1 + w1, x2 + w2) - max(x1, x2)
+            oy = min(y1, y2) - max(y1 - h1, y2 - h2)
+            if ox > 6 and oy > 6:
+                errors.append(f"Overlapping machines {n1}(ID={id1}) and {n2}(ID={id2}) overlap={ox}x{oy}")
+
+    # 6. Auto-Track Demo lever & wired relay check (must be OFF by default and route impact_angle_out -> set_angle!)
+    lever = next((it for it in items.values() if it.attrib.get("identifier") == "lever"), None)
+    autotrack_relay = None
+    if lever is not None:
+        cp = lever.find("ConnectionPanel")
+        if cp is not None:
+            for pin in cp:
+                if pin.attrib.get("name") == "signal_out":
+                    for lk in pin.findall("link"):
+                        w_id = int(lk.attrib["w"])
+                        for end_id, end_pin, _ in wire_endpoints.get(w_id, []):
+                            if end_id != int(lever.attrib["ID"]) and items[end_id].attrib.get("identifier") == "relaycomponent":
+                                autotrack_relay = items[end_id]
+    if autotrack_relay is None or lever is None:
+        errors.append("Missing Station 2 Auto-Track Demo lever wired to a relaycomponent")
+    else:
+        rc = autotrack_relay.find("RelayComponent")
+        lc = lever.find("Controller")
+        if rc is None or rc.attrib.get("IsOn", "").lower() != "false":
+            errors.append("Auto-Track Demo relaycomponent must start OFF (IsOn='False')")
+        if lc is None or lc.attrib.get("State", "").lower() != "false":
+            errors.append("Auto-Track Demo lever must start OFF (State='False')")
+
+    # 7. WayPoint graph integrity (symmetry, valid gap/ladder refs, Human & Cargo spawns)
+    human_spawns = 0
+    cargo_spawns = 0
+    wp_edges: Dict[int, Set[int]] = {}
+    for wid, wp in waypoints.items():
+        sp = wp.attrib.get("spawn", "")
+        if sp == "Human":
+            human_spawns += 1
+        elif sp == "Cargo":
+            cargo_spawns += 1
+        if "gap" in wp.attrib and int(wp.attrib["gap"]) not in gaps:
+            errors.append(f"WayPoint ID={wid} references missing gap={wp.attrib['gap']}")
+        if "ladders" in wp.attrib and int(wp.attrib["ladders"]) not in items:
+            errors.append(f"WayPoint ID={wid} references missing ladders={wp.attrib['ladders']}")
+        edges: Set[int] = set()
+        for k, v in wp.attrib.items():
+            if k.startswith("linkedto"):
+                if not v.isdigit() or int(v) not in waypoints:
+                    errors.append(f"WayPoint ID={wid} has dangling {k}={v}")
+                else:
+                    edges.add(int(v))
+        wp_edges[wid] = edges
+
+    for wid, nbrs in wp_edges.items():
+        for n in nbrs:
+            if wid not in wp_edges.get(n, set()):
+                errors.append(f"Asymmetric WayPoint link: {wid} -> {n} missing reverse edge")
+
+    if human_spawns < 4:
+        errors.append(f"Expected >= 4 Human spawn waypoints, found {human_spawns}")
+    if cargo_spawns < 1:
+        errors.append("Expected >= 1 Cargo spawn waypoint")
+
+    # 8. Report
+    if warnings:
+        print(f"WARNINGS ({len(warnings)}):")
+        for w in warnings:
+            print(f"  [WARN] {w}")
+
+    if errors:
+        print(f"FAILED ({len(errors)} errors):", file=sys.stderr)
+        for e in errors:
+            print(f"  [ERR] {e}", file=sys.stderr)
+        return 1
+
+    print(
+        f"PASS: {sub_path.name} — {len(structures)} Structures, {len(hulls)} Hulls, {len(gaps)} Gaps, "
+        f"{len(waypoints)} WayPoints ({human_spawns} Human, {cargo_spawns} Cargo), "
+        f"{len(items)} Items ({signal_wires} active wires, 15/15 Aegis base items, 0 DLC items), "
+        f"Ballast {ballast_vol/total_vol*100:.2f}%, Preview {prev_w}x{prev_h} PNG, 0 errors, {len(warnings)} warnings."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -10,7 +10,7 @@ Designed around the Descendants' "NASA-punk" electromagnetic containment aesthet
 
 | Guide | Who It's For | What It Covers |
 |---|---|---|
-| **[Submarine & Outpost Integration Guide](docs/SUBMARINE_INTEGRATION.md)** | Sub builders, captains, engineers | Pre-wired `ItemAssembly`, 5 ASCII wiring diagrams, full `ConnectionPanel` pin tables, diegetic hull-diagram UI guide, EVA hull retrofits, Shipyard upgrades, and outpost defense |
+| **[Submarine & Outpost Integration Guide](docs/SUBMARINE_INTEGRATION.md)** | Sub builders, captains, engineers | **`AEV-01 Aegis Proving Ground`** tutorial sub, pre-wired `ItemAssembly`, 5 ASCII wiring diagrams, full `ConnectionPanel` pin tables, Barotrauma-native UI guide, EVA retrofits, Shipyard upgrades, and outpost defense |
 | **[Shield Catalog & Balance Reference](docs/SHIELD_CATALOG_AND_BALANCE.md)** | Players & campaign hosts | Complete stat tables for all 5 personal and 7 submarine/outpost shields, **360° Bubble vs. 110° Focus Mode**, crafting recipes, Standalone vs. Home & Harbor progression, EMP/underwater/stacking rules |
 | **[Architecture & Contributing Guide](docs/ARCHITECTURE_AND_CONTRIBUTING.md)** | Developers & modders | Repo layout, `LuaCsForBarotrauma` v1.0.121 C# rules, Shared/Client/Server module design, binary network wire formats, tuning `ShieldDefinitions.xml`, sprite packer pipeline, and testing |
 
@@ -31,7 +31,22 @@ Designed around the Descendants' "NASA-punk" electromagnetic containment aesthet
 - **Bastion Exterior Hull Retrofit Kits** (`subshield_retrofit_small` / `subshield_retrofit_large`) — EVA hull-mountable directional shield kits that clamp onto exterior submarine or outpost hulls and wire through the hull in-campaign.
 - **Hardlight Breach-Seal Projector** (`subshield_breachseal`) — Interior bulkhead projector that seals nearby hull breaches (~400 px radius) with localized emerald hardlight patches, cutting flooding by 85% while mechanics weld.
 - **Phase-Null Stealth / EMP Barrier** (`subshield_phase_emp`) — Tier-3 EMP-hardened core (`0.25×` EMP damage, converts 35% of EMP energy into shield charge) with toggleable **Acoustic Phase Stealth** (`300 kW`, -40% noise) or **110° Focused Anti-Energy Wall** (`~5,000` eff. HP vs. lasers/EMP).
-- **Diegetic Barotrauma-Native Machine UI** — Authentic round `PowerButton`s, toggle switches, smooth `RECHARGE` levers, glowing LEDs, and a **live interactive Submarine Hull Diagram** (`MiniMap`) on `subshield_console` and shield cores where you click or drag to aim shields in real time.
+- **Standard Barotrauma-Native Machine UI** — Built with vanilla `PowerButton`s, `SwitchHorizontal` toggles, smooth `Recharge Rate` / `Dome Radius` levers, `SubHeadingFont`/`Font` Title Case typography, glowing LEDs, and a **live interactive Submarine Hull Diagram** (`MiniMap`) on `subshield_console` and shield cores where you click or drag to aim shields in real time.
+
+### Tutorial & Testing Submarine: `AEV-01 Aegis Proving Ground`
+- Shipped directly in Base Content (`mod/Content/Submarines/AegisProvingGround.sub`) as a **Tier 1 / `1,000 mk` Scout Tutorial & Testing Vessel** built with **100% Vanilla structures + all 15 base Aegis items** (works with or without **Home & Harbor Expansion**!).
+- **Launch immediately in any mode:**
+  - **Sub Editor → Open `AEV-01 Aegis Proving Ground` → Test Mode** (instant offline sandbox + wiring inspection)
+  - **Singleplayer Sandbox / Mission / Multiplayer** (select `AEV-01 Aegis Proving Ground` to test combat, monsters, and crush depth)
+  - **Campaign** (starter-affordable at `1,000 mk` for immediate Shipyard hardpoint swap & upgrade testing)
+
+| Tutorial Station | Included Aegis Items & Features | What You Can Test |
+|---|---|---|
+| **Station 1 — Bridge & Shield Console** | `subshield_console`, wired `navterminal` (`signal_out1`–`3`), `sonarmonitor`, 3× `periscope`s (dorsal & ventral Bastion emitters + `coilgun`), live `textdisplay`, guided `terminal` | Master shields, **360° Bubble vs. conformal 110° Focus Mode**, click/drag hull-diagram aiming, Sonar shield arc overlay, periscope Bastion steering, one-way outward `coilgun` fire |
+| **Station 2 — Reactor & Shield Cores** | `subshield_core_360`, `subshield_phase_emp`, 2× inline `subshield_capacitor`, 2× `subshield_capacitor_loader`, **OFF-by-default `"Auto-Track Demo"` lever** (`relaycomponent` wiring `impact_angle_out → set_angle`), `reactor1` (pre-loaded fuel), guided `terminal` | Inline capacitor buffering (`25% → 100%`), `2,200 kW` 360° vs. `1,760 kW` Focus draw, `+500 m` Crush-Depth Buffer (360° only), Phase-Null `300 kW` Stealth vs. `880 kW` Focus vs. `0.25×` EMP-to-charge, 1-click reactive auto-tracking circuit |
+| **Station 3 — Personal Shields Armory** | All 5 personal shields (`aegis_directional_shield` ×2 [1 loaded, 1 empty], `helios_personal_shield` ×2, `vanguard_phase_harness` ×2, `aegis_prosthetic_arm` ×2, portable `sanctuary_dome_projector`), `batterycell`s, `fulguriumbatterycell`s, 1H/2H weapons, `empgrenade`s, `fabricator`, guided `terminal` | `No Battery` → instant online on cell insert, `Bag`-slot Helios belt & Silent Mode, Vanguard Phase Discharge & Double-360° Interference warning, **Right-Click mouse-aimed** Aegis-IV & Prosthetic Arm, Fulgurium `+20% HP` & EMP `3.5×` counterplay |
+| **Station 4 — Breach-Seal, Dome & EVA Airlock** | Armed `subshield_breachseal` beside outer hull, pre-wired `sanctuary_dome_projector` (OFF by default), spare `subshield_retrofit_small` & `subshield_retrofit_large` kits + EVA tools & diving suits, lit exterior **EVA Retrofit Test Pad**, guided `terminal` | Cutting outer hull to watch `subshield_breachseal` cut flooding by 85%, Sanctuary Dome **`100–280 px` radius lever** & `(r/180)^1.5` grid/battery scaling, swimming outside to clamp & through-hull wire `subshield_retrofit_large` on the marked exterior test pad |
+| **Exterior Hull** | Pre-mounted dorsal `subshield_emitter_small` (`90°`), ventral `subshield_emitter_large` (`270°`), stern-dorsal `subshield_retrofit_small` (`180°`), bow-dorsal `coilgun`, lit **EVA Retrofit Test Pad** | ~140 px outer-envelope interception, periscope vs. fixed sectors, pre-installed vs. DIY exterior hull retrofit comparison |
 
 ### Dual-Mode Vanilla & Home & Harbor DLC Integration
 - **Works With or Without Home & Harbor:** Uses Barotrauma v1.15 optional `<Dependency>` and conditional `<FileGroup>` loading (`neq homeandharbor` vs. `homeandharbor`).
@@ -86,4 +101,5 @@ All balance sliders live in [`mod/Config/SettingsShared.xml`](mod/Config/Setting
 python3 scripts/validate_xml.py mod/
 find mod/ -name "*.xml" -exec xmllint --noout {} +
 python3 scripts/validate_sprites.py mod/
+python3 scripts/validate_sub.py
 ```

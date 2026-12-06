@@ -11,6 +11,7 @@
   <Item file="%ModDir%/Content/Items/ShieldRetrofitKits.xml" />
   <UpgradeModules file="%ModDir%/Content/Upgrades/ShieldUpgradeModules.xml" />
   <ItemAssembly file="%ModDir%/Content/ItemAssemblies/AegisShieldAssemblies.xml" />
+  <Submarine file="%ModDir%/Content/Submarines/AegisProvingGround.sub" />
 
   <!-- Standalone Mode (Without Home & Harbor Expansion) -->
   <FileGroup>

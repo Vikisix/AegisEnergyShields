@@ -6,6 +6,23 @@ This handbook covers everything submarine builders, captains, and campaign engin
 
 ---
 
+## 0. Interactive Tutorial & Testing Submarine (`AEV-01 Aegis Proving Ground`)
+
+Before wiring your own submarine, load the included guided tutorial & testing vessel **`AEV-01 Aegis Proving Ground`** (`mod/Content/Submarines/AegisProvingGround.sub` — **Tier 1 / `1,000 mk` Scout**, 100% Vanilla structures + all **15 base Aegis items**, zero DLC requirement):
+
+- **Quick Launch:** Open in **Sub Editor → Test Mode** to inspect live wires and run risk-free tests, or launch directly in **Singleplayer Sandbox / Mission**, **Multiplayer**, or **Campaign** (`1,000 mk` starter-friendly price) to test monsters, crush depth, and Shipyard swaps/upgrades.
+- Every compartment has a wall sign (`label`) and a read-only **Tutorial Terminal** (`terminal`) with step-by-step checklists:
+
+| Station | Key Hardware Installed | Hands-On Tests |
+|---|---|---|
+| **Station 1 — Bridge & Shield Console** | `subshield_console`, `navterminal` (`signal_out1`–`3` pre-wired), `sonarmonitor`, 3× `periscope`s (dorsal & ventral Bastion emitters + `coilgun`), live `textdisplay` | Click/drag hull-diagram aiming, **360° Bubble ↔ 110° Focus Mode**, Sonar arc overlay, periscope directional aiming, outward friendly-fire `coilgun` pass-through |
+| **Station 2 — Reactor & Shield Cores** | `reactor1` (pre-loaded fuel), 2× inline `subshield_capacitor` (`JB → Cap → Core`), `subshield_core_360`, `subshield_phase_emp`, 2× `subshield_capacitor_loader`, **OFF-by-default `"Auto-Track Demo"` lever** (`lever` → `relaycomponent` bridging `impact_angle_out → set_angle`) | Inline capacitor buffering, `2,200 kW` vs. `1,760 kW` Focus draw, `+500 m` Crush-Depth Buffer (360° only), Phase-Null `300 kW` Stealth vs. `880 kW` Focus, flipping the **Auto-Track Demo** lever ON to see automatic hit-bearing focus tracking |
+| **Station 3 — Personal Shields Armory** | All 5 personal shields (`aegis_directional_shield` ×2 [1 loaded, 1 empty], `helios_personal_shield` ×2, `vanguard_phase_harness` ×2, `aegis_prosthetic_arm` ×2, portable `sanctuary_dome_projector`), standard & Fulgurium cells, 1H/2H weapons, `empgrenade`s, `fabricator`, `deconstructor` | `No Battery` state vs. cell insertion, `Bag`-slot Helios belt + Silent Mode, Vanguard Phase Discharge + Double-360° Interference check, **Right-Click mouse-aimed** Aegis-IV & Prosthetic Arm, EMP `3.5×` counterplay |
+| **Station 4 — Breach-Seal, Dome & EVA Airlock** | Armed `subshield_breachseal` beside outer shell, pre-wired `sanctuary_dome_projector` (starts OFF), spare `subshield_retrofit_small` & `subshield_retrofit_large` kits + wrench/screwdriver/cutter/welder/wires, 3× stocked `divingsuitlocker`s, stern airlock + lit exterior **EVA Retrofit Test Pad** | Cutting outer hull to observe `subshield_breachseal` 85% flood reduction, adjusting Sanctuary Dome **`100–280 px` Dome Radius** & observing `(r/180)^1.5` power scale, swimming outside to clamp & through-hull wire `subshield_retrofit_large` on the exterior test pad |
+| **Exterior Hull** | Dorsal `subshield_emitter_small` (`90°`), ventral `subshield_emitter_large` (`270°`), stern-dorsal `subshield_retrofit_small` (`180°`), bow-dorsal `coilgun`, lit **EVA Retrofit Test Pad** | ~140 px outer-envelope interception, fixed vs. steered arcs, pre-mounted vs. EVA-mounted exterior retrofit testing |
+
+---
+
 ## 1. Fastest Sub Editor Setup (2 Wires — Pre-Wired Item Assembly)
 
 The mod ships a ready-to-use Sub Editor `ItemAssembly` named **`Aegis-360 Shield Bay`** (`mod/Content/ItemAssemblies/AegisShieldAssemblies.xml`).
@@ -116,8 +133,8 @@ Give the Captain a one-click emergency shield button directly on the `navtermina
 
 ```text
   [Navigation Terminal]
-   ├── signal_out_1 ("RAISE SHIELDS") ──► subshield_core_360 [toggle]
-   │                                      (or subshield_console / emitter [toggle])
+   ├── signal_out1 ("RAISE SHIELDS") ──► subshield_core_360 [toggle]
+   │                                     (or subshield_console / emitter [toggle])
    │
   [subshield_core_360]
    ├── state_out    ──► [Cyan Indicator Light]   (lit when shields are online)
@@ -237,17 +254,17 @@ All pin names below match `mod/Content/Items/SubmarineShields.xml`, `mod/Content
 
 ## 4. Diegetic Machine UI & Controls Guide
 
-Every Aegis device uses **Barotrauma-native machine controls** (no generic tickbox lists):
+Every Aegis device uses **standard Barotrauma-native machine controls and typography** (`SubHeadingFont` / `Font`, warm cream `GUIStyle` palette, `PowerButton`, `SwitchHorizontal`, `DeviceProgressBar`, and `DeviceSliderSeeThrough` — no generic tickbox lists):
 
 - **Bridge Shield Tactical Terminal (`subshield_console`, `680×420`):**
   - **Left Viewport — Live Interactive Submarine Hull Diagram:** Renders the submarine's live rooms and active hull breaches (`MiniMap`), overlaid with all online shield bubbles, **conformal `110°` outer-ellipse Focus wedges**, Bastion sector arcs, Breach-Seal `400 px` emerald rings, and a fading crimson tick showing the last impact bearing.
   - **Click or drag anywhere on the hull diagram** to rotate the Focus Mode / directional aim vector immediately (`0°` = bow/right, `90°` = dorsal/up, `180°` = stern/left, `270°` = ventral/down).
-  - **Right Control Deck:** Fleet status readout (`ONLINE`, live kW draw, capacitor %), round **`PowerButton`** (Master Shields), **`360° BUBBLE | FOCUS 110°`** switch, **`OVERCHARGE`** switch, **`PHASE STEALTH`** toggle (drops Phase-Null idle draw to `300 kW` and lowers submarine sonar/AI noise by 40% at `-60%` kinetic HP; automatically exits Focus Mode), draggable **`RECHARGE`** lever (`10%–100%`), and compact per-shield HP bars.
-- **Core Panels (`subshield_core_360` / `subshield_phase_emp`, `580×360`):** Mini hull diagram with click-to-aim conformal outer-ellipse Focus Mode, round `PowerButton`, `360° / FOCUS 110°` switch, `OVERCHARGE` (and `PHASE STEALTH` on Phase-Null), `RECHARGE` lever, and live crush-depth buffer status badge (`+500m READY` in 360° vs. `360° ONLY` in Focus).
-- **Directional Emitter & Retrofit Panels (`540×340`):** Live emitter-centered conformal sector diagram with click-to-aim, `PowerButton`, **`STEER | FIXED`** switch, `OVERCHARGE` switch, and `RECHARGE` lever.
-- **Breach-Seal Panel (`480×280`):** Live `400 px` emerald coverage circle over the hull diagram showing active breach count + `PowerButton`.
-- **Sanctuary Dome Machine Panel (`sanctuary_dome_projector`, `500×300`):** Full Barotrauma-native deployable panel docking cleanly beside its 2-battery container (`allowuioverlap="false"`), featuring a round **`PowerButton`**, **`RADIUS` lever (`100–280 px`)** with live **`PWR SCALE`** readout (`(r/180)^1.5`), `DeviceProgressBar`, and live circular dome coverage preview. Starts **OFF** by default so deployed domes never waste batteries until switched on.
-- **Personal Shield HUD Strips:** Non-overlapping vertically stacked `CenterLeft` equipment strips (`OuterClothes` top, `Bag` middle, `LeftHand`/`Prosthetic` bottom) with `PowerButton` + LED + shield HP / battery % bar (shows **`NO BATTERY`** when unpowered and **`INTERFERENCE`** if two 360° shields conflict), **`SILENT`** switch on Helios-360 (hides glow & hum near monsters while still blocking damage), **`HOLD RMB TO AIM`** hint on mouse-aimed directional shields (`aegis_directional_shield` & `aegis_prosthetic_arm`), and **`DISCHARGE`** button + violet `PhaseCharge` bar on Vanguard.
+  - **Right Control Deck:** `Status` readout (`Online`, `Power Load`, `Capacitor`), round **`Power`** button, **`Focus Mode (110°)`** switch, **`Overcharge`** switch, **`Phase Stealth`** toggle (drops Phase-Null idle draw to `300 kW` and lowers submarine sonar/AI noise by 40% at `-60%` kinetic HP; automatically exits Focus Mode), draggable **`Recharge Rate`** lever (`10%–100%`), and clean `Integrity` & `Capacitor` bars.
+- **Core Panels (`subshield_core_360` / `subshield_phase_emp`, `580×360`):** Mini hull diagram with click-to-aim conformal outer-ellipse Focus Mode, round `Power` button, `Focus Mode (110°)` switch, `Overcharge` (and `Phase Stealth` on Phase-Null), `Recharge Rate` lever, and live crush-depth status (`Crush Buffer (+500 m)` in 360° vs. `Crush Buffer (360° only)` in Focus).
+- **Directional Emitter & Retrofit Panels (`540×340`):** Live emitter-centered conformal sector diagram with click-to-aim, `Power` button, **`Fixed Lock` / `Steerable`** switch, `Overcharge` switch, and `Recharge Rate` lever.
+- **Breach-Seal Panel (`480×280`):** Live `400 px` emerald coverage circle over the hull diagram showing `Open Breaches` count + `Power` button.
+- **Sanctuary Dome Machine Panel (`sanctuary_dome_projector`, `500×300`):** Full Barotrauma-native deployable panel docking cleanly beside its 2-battery container (`allowuioverlap="false"`), featuring a round **`Power`** button, **`Dome Radius` lever (`100–280 px`)** with live **`Power Draw`** readout (`(r/180)^1.5`), `Integrity` bar, and live circular dome coverage preview. Starts **OFF** by default so deployed domes never waste batteries until switched on.
+- **Personal Shield HUD Strips:** Non-overlapping vertically stacked `CenterLeft` equipment strips (`OuterClothes` top, `Bag` middle, `LeftHand`/`Prosthetic` bottom) with `Power` button + LED + shield integrity / battery % bar (shows **`No Battery`** when unpowered and **`Interference`** if two 360° shields conflict), **`Silent`** switch on Helios-360 (hides glow & hum near monsters while still blocking damage), **`Hold RMB to aim`** hint on mouse-aimed directional shields (`aegis_directional_shield` & `aegis_prosthetic_arm`), and **`Discharge`** button + violet `Phase Charge` bar on Vanguard.
 
 ---
 

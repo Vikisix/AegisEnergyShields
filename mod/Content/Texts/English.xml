@@ -144,51 +144,81 @@
   <shield.hud.overcharge>OVERCHARGE ACTIVE</shield.hud.overcharge>
 
   <!-- Live Management UI Telemetry Labels (ShieldInterfaceHud) -->
-  <shield.ui.status.off>OFF (STANDBY)</shield.ui.status.off>
-  <shield.ui.status.online>ONLINE</shield.ui.status.online>
-  <shield.ui.status.recharging>RECHARGING</shield.ui.status.recharging>
-  <shield.ui.status.overcharged>OVERCHARGED</shield.ui.status.overcharged>
-  <shield.ui.status.lowvoltage>LOW VOLTAGE (BROWNOUT)</shield.ui.status.lowvoltage>
-  <shield.ui.status.collapsed>COLLAPSED</shield.ui.status.collapsed>
-  <shield.ui.status.empdisrupted>EMP DISRUPTED</shield.ui.status.empdisrupted>
-  <shield.ui.status.armed>ARMED STANDBY</shield.ui.status.armed>
-  <shield.ui.status.sealing>SEALING BREACHES</shield.ui.status.sealing>
-  <shield.ui.status.interference>INTERFERENCE</shield.ui.status.interference>
-  <shield.ui.status.nobattery>NO BATTERY</shield.ui.status.nobattery>
-  <shield.ui.integrity>INTEGRITY</shield.ui.integrity>
-  <shield.ui.grid>GRID DRAW</shield.ui.grid>
-  <shield.ui.capacitor>CAPACITOR</shield.ui.capacitor>
-  <shield.ui.directgrid>DIRECT GRID</shield.ui.directgrid>
-  <shield.ui.facing>FACING</shield.ui.facing>
-  <shield.ui.rate>RECHARGE</shield.ui.rate>
-  <shield.ui.console.summary>SUBMARINE SHIELD GRID</shield.ui.console.summary>
-  <shield.ui.power>POWER</shield.ui.power>
-  <shield.ui.overcharge>OVERCHARGE</shield.ui.overcharge>
-  <shield.ui.recharge>RECHARGE RATE</shield.ui.recharge>
-  <shield.ui.mode.360>360° BUBBLE</shield.ui.mode.360>
-  <shield.ui.mode.focus>FOCUS 110°</shield.ui.mode.focus>
-  <shield.ui.mode.stealth>PHASE STEALTH</shield.ui.mode.stealth>
-  <shield.ui.mode.steer>STEERABLE</shield.ui.mode.steer>
-  <shield.ui.mode.fixed>FIXED LOCK</shield.ui.mode.fixed>
-  <shield.ui.aim>AIM</shield.ui.aim>
-  <shield.ui.clicktoaim>Click / drag diagram to aim</shield.ui.clicktoaim>
-  <shield.ui.crushready>CRUSH +500m READY</shield.ui.crushready>
-  <shield.ui.crush360only>CRUSH BUFFER: 360° ONLY</shield.ui.crush360only>
-  <shield.ui.silent>SILENT</shield.ui.silent>
-  <shield.ui.discharge>DISCHARGE</shield.ui.discharge>
-  <shield.ui.phasecharge>PHASE CHARGE</shield.ui.phasecharge>
-  <shield.ui.fleet>FLEET</shield.ui.fleet>
-  <shield.ui.nodetectedshields>NO SUBMARINE SHIELDS DETECTED</shield.ui.nodetectedshields>
-  <shield.ui.cell>CELL</shield.ui.cell>
-  <shield.ui.dome>180px DOME</shield.ui.dome>
-  <shield.ui.breaches>OPEN BREACHES</shield.ui.breaches>
-  <shield.ui.empbonus>EMP 0.25x / ABSORB</shield.ui.empbonus>
-  <shield.ui.radius>RADIUS</shield.ui.radius>
-  <shield.ui.powerscale>PWR SCALE</shield.ui.powerscale>
-  <shield.ui.aimhold>HOLD RMB TO AIM</shield.ui.aimhold>
+  <shield.ui.status>Status</shield.ui.status>
+  <shield.ui.status.off>Off</shield.ui.status.off>
+  <shield.ui.status.online>Online</shield.ui.status.online>
+  <shield.ui.status.recharging>Recharging</shield.ui.status.recharging>
+  <shield.ui.status.overcharged>Overcharged</shield.ui.status.overcharged>
+  <shield.ui.status.lowvoltage>Low Voltage</shield.ui.status.lowvoltage>
+  <shield.ui.status.collapsed>Collapsed</shield.ui.status.collapsed>
+  <shield.ui.status.empdisrupted>EMP Disrupted</shield.ui.status.empdisrupted>
+  <shield.ui.status.armed>Standby</shield.ui.status.armed>
+  <shield.ui.status.sealing>Sealing</shield.ui.status.sealing>
+  <shield.ui.status.interference>Interference</shield.ui.status.interference>
+  <shield.ui.status.nobattery>No Battery</shield.ui.status.nobattery>
+  <shield.ui.nobattery>No Battery</shield.ui.nobattery>
+  <shield.ui.integrity>Integrity</shield.ui.integrity>
+  <shield.ui.powerload>Power Load</shield.ui.powerload>
+  <shield.ui.grid>Power Load</shield.ui.grid>
+  <shield.ui.powersource>Power Source</shield.ui.powersource>
+  <shield.ui.voltage>Voltage: [pct]%</shield.ui.voltage>
+  <shield.ui.capacitor>Capacitor</shield.ui.capacitor>
+  <shield.ui.directgrid>Direct Grid</shield.ui.directgrid>
+  <shield.ui.bearing>Bearing</shield.ui.bearing>
+  <shield.ui.facing>Bearing</shield.ui.facing>
+  <shield.ui.rate>Recharge Rate</shield.ui.rate>
+  <shield.ui.console.summary>Submarine Shield Grid</shield.ui.console.summary>
+  <shield.ui.power>Power</shield.ui.power>
+  <shield.ui.overcharge>Overcharge</shield.ui.overcharge>
+  <shield.ui.recharge>Recharge Rate</shield.ui.recharge>
+  <shield.ui.mode.360>360° Shield</shield.ui.mode.360>
+  <shield.ui.focusmode>Focus Mode (110°)</shield.ui.focusmode>
+  <shield.ui.mode.focus>Focus Mode (110°)</shield.ui.mode.focus>
+  <shield.ui.phasestealth>Phase Stealth</shield.ui.phasestealth>
+  <shield.ui.mode.stealth>Phase Stealth</shield.ui.mode.stealth>
+  <shield.ui.steerable>Steerable</shield.ui.steerable>
+  <shield.ui.mode.steer>Steerable</shield.ui.mode.steer>
+  <shield.ui.fixedlock>Fixed Lock</shield.ui.fixedlock>
+  <shield.ui.mode.fixed>Fixed Lock</shield.ui.mode.fixed>
+  <shield.ui.aim>Bearing</shield.ui.aim>
+  <shield.ui.clickdragaim>Click or drag diagram to aim</shield.ui.clickdragaim>
+  <shield.ui.clicktoaim>Click or drag diagram to aim</shield.ui.clicktoaim>
+  <shield.ui.crushready>Crush Buffer (+500 m)</shield.ui.crushready>
+  <shield.ui.crush360only>Crush Buffer (360° only)</shield.ui.crush360only>
+  <shield.ui.silent>Silent</shield.ui.silent>
+  <shield.ui.discharge>Discharge</shield.ui.discharge>
+  <shield.ui.phasecharge>Phase Charge</shield.ui.phasecharge>
+  <shield.ui.fleet>Connected Shields</shield.ui.fleet>
+  <shield.ui.nosubshields>No shields connected</shield.ui.nosubshields>
+  <shield.ui.nodetectedshields>No shields connected</shield.ui.nodetectedshields>
+  <shield.ui.cell>Battery</shield.ui.cell>
+  <shield.ui.dome>Sanctuary Dome</shield.ui.dome>
+  <shield.ui.domecoverage>Coverage: [radius] px ([scale]× power)</shield.ui.domecoverage>
+  <shield.ui.domeradius>Dome Radius</shield.ui.domeradius>
+  <shield.ui.domepower>Power Draw</shield.ui.domepower>
+  <shield.ui.breaches>Open Breaches: [count]</shield.ui.breaches>
+  <shield.ui.empresist>EMP Resistance: [pct]%</shield.ui.empresist>
+  <shield.ui.empbonus>EMP Resistance: 75%</shield.ui.empbonus>
+  <shield.ui.radius>Dome Radius</shield.ui.radius>
+  <shield.ui.powerscale>Power Draw</shield.ui.powerscale>
+  <shield.ui.holdrmb>Hold RMB to aim</shield.ui.holdrmb>
+  <shield.ui.aimhold>Hold RMB to aim</shield.ui.aimhold>
   <shield.tooltip.silentmode>Hides shield glow and hum so divers stay quiet near monsters. Shield still blocks damage.</shield.tooltip.silentmode>
   <shield.tooltip.phasestealth>Drops idle draw to 300 kW and lowers submarine sonar/AI noise by 40%, at -60% kinetic HP (turns off Focus Mode).</shield.tooltip.phasestealth>
   <shield.tooltip.domeradius>Adjusts dome radius (100-280 px). Larger domes draw more battery or grid power.</shield.tooltip.domeradius>
+
+  <!-- Tutorial Submarine Signage & Station Checklists (AEV-01 Aegis Proving Ground) -->
+  <aegis.tutorial.header.1>STATION 1: BRIDGE &amp; SHIELD CONSOLE</aegis.tutorial.header.1>
+  <aegis.tutorial.header.2>STATION 2: REACTOR &amp; SHIELD CORES</aegis.tutorial.header.2>
+  <aegis.tutorial.header.3>STATION 3: PERSONAL SHIELDS ARMORY</aegis.tutorial.header.3>
+  <aegis.tutorial.header.4>STATION 4: BREACH-SEAL, DOME &amp; EVA</aegis.tutorial.header.4>
+  <aegis.tutorial.header.autotrack>AUTO-TRACK DEMO</aegis.tutorial.header.autotrack>
+  <aegis.tutorial.header.evapad>EVA RETROFIT TEST PAD</aegis.tutorial.header.evapad>
+
+  <aegis.tutorial.station1>=== STATION 1: BRIDGE &amp; SHIELD CONSOLE ===\n\nWelcome aboard AEV-01 Aegis Proving Ground! Work through Stations 1-4 to test all 15 Aegis Energy Shields devices.\n\n1. Aegis Shield Control Console (Press E)\n- Flip Power ON to bring the shield grid online and view the live hull diagram.\n- Toggle Focus Mode (110°) vs 360° Shield, then click or drag on the diagram to steer.\n- Try Overcharge (+35% absorption) and Phase Stealth switches.\n\n2. Navigation Terminal &amp; Sonar Monitor\n- Test the Nav Terminal buttons (Toggle Aegis-360, Toggle Phase-Null, Reactor Shutdown).\n- Watch active 360° and directional shield arcs update live on Sonar.\n\n3. Periscopes (Dorsal / Ventral / Bow Coilgun)\n- Steer the Dorsal Bastion Small (110°) and Ventral Bastion Heavy (120°) emitters.\n- Fire the Bow Coilgun outward through an active shield to verify one-way friendly fire.\n\nNext: Head down and aft to Station 2 (Reactor &amp; Shield Cores).</aegis.tutorial.station1>
+  <aegis.tutorial.station2>=== STATION 2: REACTOR &amp; SHIELD CORES ===\n\n1. Inline Shield Capacitor Banks\n- Both capacitors start at 25% charge (Junction Box -&gt; Capacitor -&gt; Core). Watch them charge up and buffer combat surges.\n\n2. Aegis-360 Hull Containment Core\n- Starts OFF by default. Draws 2,200 kW in 360° Shield mode (granting +500 m Crush Buffer) or 1,760 kW in 110° Focus Mode (half incoming damage inside the arc).\n- Inspect the Hardpoint Shield Capacitors linked to the exterior Bastions.\n\n3. Phase-Null Stealth / EMP Core\n- Hardened against EMP (75% EMP resistance with capacitor absorption).\n- Compare Phase Stealth (300 kW, -40% sub noise) against 110° Focus Mode (880 kW).\n\n4. Auto-Track Demo Circuit (OFF by default)\n- Flip the AUTO-TRACK DEMO lever ON to close its relay (impact_angle_out -&gt; set_angle) so 110° Focus Mode swings automatically toward incoming hits.\n- Inspect the wiring with a screwdriver to copy this pattern onto any sub.\n\nNext: Climb up to Station 3 (Personal Shields Armory).</aegis.tutorial.station2>
+  <aegis.tutorial.station3>=== STATION 3: PERSONAL SHIELDS ARMORY ===\n\nLocker A holds all 5 personal shields; Locker B holds battery cells, Fulgurium cells, weapons, and EMP grenades.\n\n1. Aegis-IV Hardlight Buckler (Left Hand)\n- Equip the empty buckler first to observe the No Battery indicator, then insert a battery cell to bring it online.\n- Hold RMB to raise the 140° arc (keeping your right hand free for a sidearm); press LMB for Kinetic Repulse Bash.\n\n2. Helios-360 Containment Belt (Bag Slot)\n- Equip in your Bag slot (works with diving suits for EVA) and toggle Silent mode to hide glow and hum.\n\n3. Vanguard Phase-Capacitor Harness (OuterClothes)\n- Equip for heavy armor + 360° phase shield + Phase Discharge.\n- Wear alongside Helios-360 to test the double-360 Interference warning.\n\n4. Aegis-Link Cybernetic Shield Arm (LeftHandProsthetic)\n- Equip and hold RMB to auto-raise a 110° arc while firing two-handed weapons.\n\n5. Fulgurium &amp; EMP Tests\n- Swap in Fulgurium cells for +20% shield HP, or test an EMP grenade (3.5x disruption on standard fields).\n\nNext: Head aft to Station 4 (Breach-Seal, Dome &amp; EVA).</aegis.tutorial.station3>
+  <aegis.tutorial.station4>=== STATION 4: BREACH-SEAL, DOME &amp; EVA ===\n\n1. Hardlight Breach-Seal Projector (Armed)\n- Use a plasma cutter on the nearby outer wall to create a breach.\n- Watch the emerald hardlight lattice seal the gap (-85% flooding) while you weld the hull shut.\n\n2. Wired Sanctuary Dome Projector (OFF by default)\n- Press E to toggle Power ON and drag the Dome Radius slider (100-280 px).\n- Compare Grid vs Battery power source and watch power draw scale with radius.\n- A portable Sanctuary Dome is also stocked in Station 3 Locker A.\n\n3. EVA Retrofit Test Pad (Exterior Stern)\n- Grab a diving suit, wrench, screwdriver, wires, and the spare Bastion Hull Retrofit Emitter (Heavy) from the EVA rack.\n- Exit through the stern airlock to the lit EVA RETROFIT TEST PAD.\n- Clamp the retrofit emitter onto the outer hull with a wrench, then wire it through the wall to interior power and signals.\n- Compare it with the pre-mounted stern-dorsal Small Retrofit Emitter.</aegis.tutorial.station4>
 
   <!-- LuaCs Synced Settings Labels (XmlConvert.EncodeLocalName("Aegis Energy Shields")) -->
   <Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>Personal Shield HP Scale</Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>

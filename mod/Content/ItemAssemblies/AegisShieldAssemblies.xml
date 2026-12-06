@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ItemAssembly name="Aegis-360 Shield Bay" description="A pre-wired Aegis-360 Hull Containment Core paired with a Shield Capacitor Bank and Aegis Control Console." hideinmenus="false">
   <Item name="" identifier="subshield_core_360" ID="101" markedfordeconstruction="false" rect="0,128,128,128" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="255,255,255,255" InventoryIconColor="255,255,255,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="shieldgenerator,aegis_sub_shield,aegis_full360" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100">
-    <Holdable Attached="True" PickingTime="10" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickupSelect" />
+    <Holdable Attached="True" PickingTime="10" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect" />
     <Powered PowerConsumption="2200" MinVoltage="0.5" IsActive="False" VulnerableToEMP="True" />
     <ConnectionPanel Locked="False" AllowInGameEditing="True" Msg="ItemMsgRewireScrewdriver">
       <input name="power_in">
@@ -35,7 +35,7 @@
   </Item>
 
   <Item name="" identifier="subshield_capacitor" ID="102" markedfordeconstruction="false" rect="-112,96,64,80" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="255,255,255,255" InventoryIconColor="255,255,255,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="supercapacitor,shieldcapacitor,aegis_shield_capacitor" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100">
-    <Holdable Attached="True" PickingTime="8" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickupSelect" />
+    <Holdable Attached="True" PickingTime="8" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect" />
     <PowerContainer Capacity="1800" Charge="450" MaxOutput="4500" MaxRechargeSpeed="1200" RechargeSpeed="600" ExponentialRechargeSpeed="False" Efficiency="0.8" />
     <ConnectionPanel Locked="False" AllowInGameEditing="True" Msg="ItemMsgRewireScrewdriver">
       <output name="power_out">
@@ -54,7 +54,7 @@
   </Item>
 
   <Item name="" identifier="subshield_console" ID="103" markedfordeconstruction="false" rect="160,96,80,64" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="255,255,255,255" InventoryIconColor="255,255,255,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="command,statusmonitor,aegis_shield_console" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100">
-    <Holdable Attached="True" PickingTime="6" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickupSelect" />
+    <Holdable Attached="True" PickingTime="6" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect" />
     <Powered PowerConsumption="80" MinVoltage="0.4" IsActive="True" VulnerableToEMP="True" />
     <ConnectionPanel Locked="False" AllowInGameEditing="True" Msg="ItemMsgRewireScrewdriver">
       <input name="power_in" />
