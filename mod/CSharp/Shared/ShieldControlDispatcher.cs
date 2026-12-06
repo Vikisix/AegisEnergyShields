@@ -27,11 +27,29 @@ namespace AegisEnergyShields
     /// </summary>
     public static class ShieldControlDispatcher
     {
+        private static readonly object EventLock = new object();
+
+        private static Func<Item, ShieldControlOp, float, Character?, bool>? _onSubmarineControlRequested;
+        private static Func<Item, ShieldControlOp, float, Character?, bool>[] _subControlCache =
+            Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
+
+        private static Func<Item, ShieldControlOp, float, Character?, bool>? _onPersonalControlRequested;
+        private static Func<Item, ShieldControlOp, float, Character?, bool>[] _personalControlCache =
+            Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
+
         /// <summary>Subscribed by <c>SubmarineShieldManager</c> for submarine/outpost shields and <c>subshield_console</c>.</summary>
-        public static event Func<Item, ShieldControlOp, float, Character?, bool>? OnSubmarineControlRequested;
+        public static event Func<Item, ShieldControlOp, float, Character?, bool>? OnSubmarineControlRequested
+        {
+            add { Subscribe(ref _onSubmarineControlRequested, ref _subControlCache, value); }
+            remove { Unsubscribe(ref _onSubmarineControlRequested, ref _subControlCache, value); }
+        }
 
         /// <summary>Subscribed by <see cref="PersonalShieldManager"/> for all 5 personal shields and deployed Sanctuary Dome.</summary>
-        public static event Func<Item, ShieldControlOp, float, Character?, bool>? OnPersonalControlRequested;
+        public static event Func<Item, ShieldControlOp, float, Character?, bool>? OnPersonalControlRequested
+        {
+            add { Subscribe(ref _onPersonalControlRequested, ref _personalControlCache, value); }
+            remove { Unsubscribe(ref _onPersonalControlRequested, ref _personalControlCache, value); }
+        }
 
         /// <summary>
         /// Sanitizes and clamps a raw control payload value according to <paramref name="op"/>.
@@ -173,11 +191,11 @@ namespace AegisEnergyShields
             if (id.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase) ||
                 (ShieldDefinitions.TryGet(id, out var subDef) && subDef.IsSubmarine))
             {
-                handled = InvokeHandlers(OnSubmarineControlRequested, item, op, clamped, actor);
+                handled = InvokeHandlers(_subControlCache, item, op, clamped, actor);
             }
             else if (ShieldDefinitions.TryGet(id, out var persDef) && persDef.IsPersonal)
             {
-                handled = InvokeHandlers(OnPersonalControlRequested, item, op, clamped, actor);
+                handled = InvokeHandlers(_personalControlCache, item, op, clamped, actor);
             }
 
             if (handled && ShieldStateStore.TryGet(item, out var state))
@@ -191,24 +209,68 @@ namespace AegisEnergyShields
 
         public static void ClearSubscribers()
         {
-            OnSubmarineControlRequested = null;
-            OnPersonalControlRequested = null;
+            lock (EventLock)
+            {
+                _onSubmarineControlRequested = null;
+                _subControlCache = Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
+                _onPersonalControlRequested = null;
+                _personalControlCache = Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
+            }
+        }
+
+        private static void Subscribe(
+            ref Func<Item, ShieldControlOp, float, Character?, bool>? multicast,
+            ref Func<Item, ShieldControlOp, float, Character?, bool>[] cache,
+            Func<Item, ShieldControlOp, float, Character?, bool>? handler)
+        {
+            if (handler == null) { return; }
+            lock (EventLock)
+            {
+                multicast = (Func<Item, ShieldControlOp, float, Character?, bool>?)Delegate.Combine(multicast, handler);
+                cache = BuildSnapshot(multicast);
+            }
+        }
+
+        private static void Unsubscribe(
+            ref Func<Item, ShieldControlOp, float, Character?, bool>? multicast,
+            ref Func<Item, ShieldControlOp, float, Character?, bool>[] cache,
+            Func<Item, ShieldControlOp, float, Character?, bool>? handler)
+        {
+            if (handler == null) { return; }
+            lock (EventLock)
+            {
+                multicast = (Func<Item, ShieldControlOp, float, Character?, bool>?)Delegate.Remove(multicast, handler);
+                cache = BuildSnapshot(multicast);
+            }
+        }
+
+        private static Func<Item, ShieldControlOp, float, Character?, bool>[] BuildSnapshot(
+            Func<Item, ShieldControlOp, float, Character?, bool>? multicast)
+        {
+            if (multicast == null) { return Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>(); }
+            Delegate[] raw = multicast.GetInvocationList();
+            var arr = new Func<Item, ShieldControlOp, float, Character?, bool>[raw.Length];
+            for (int i = 0; i < raw.Length; i++)
+            {
+                arr[i] = (Func<Item, ShieldControlOp, float, Character?, bool>)raw[i];
+            }
+            return arr;
         }
 
         private static bool InvokeHandlers(
-            Func<Item, ShieldControlOp, float, Character?, bool>? handlers,
+            Func<Item, ShieldControlOp, float, Character?, bool>[] handlers,
             Item item,
             ShieldControlOp op,
             float value,
             Character? actor)
         {
-            if (handlers == null) { return false; }
+            if (handlers.Length == 0) { return false; }
             bool anyHandled = false;
-            foreach (Delegate d in handlers.GetInvocationList())
+            for (int i = 0; i < handlers.Length; i++)
             {
                 try
                 {
-                    if (((Func<Item, ShieldControlOp, float, Character?, bool>)d)(item, op, value, actor))
+                    if (handlers[i](item, op, value, actor))
                     {
                         anyHandled = true;
                     }

@@ -53,128 +53,221 @@ namespace AegisEnergyShields
     /// </summary>
     public static class ShieldEventHub
     {
+        private static readonly object EventLock = new object();
+
+        private static Action<float>? _onServerTick;
+        private static Action<float>[] _onServerTickCache = Array.Empty<Action<float>>();
+
+        private static Action<float>? _onClientTick;
+        private static Action<float>[] _onClientTickCache = Array.Empty<Action<float>>();
+
+        private static Action<ShieldHitEventArgs>? _onShieldHitVfx;
+        private static Action<ShieldHitEventArgs>[] _onShieldHitVfxCache = Array.Empty<Action<ShieldHitEventArgs>>();
+
+        private static Action<ShieldBreakEventArgs>? _onShieldBreakVfx;
+        private static Action<ShieldBreakEventArgs>[] _onShieldBreakVfxCache = Array.Empty<Action<ShieldBreakEventArgs>>();
+
+        private static Action<ShieldDischargeEventArgs>? _onShieldDischargeVfx;
+        private static Action<ShieldDischargeEventArgs>[] _onShieldDischargeVfxCache = Array.Empty<Action<ShieldDischargeEventArgs>>();
+
+        private static Action<ShieldRuntimeState>? _onShieldStateChanged;
+        private static Action<ShieldRuntimeState>[] _onShieldStateChangedCache = Array.Empty<Action<ShieldRuntimeState>>();
+
+        private static Action? _onRoundStarted;
+        private static Action[] _onRoundStartedCache = Array.Empty<Action>();
+
+        private static Action? _onRoundEnded;
+        private static Action[] _onRoundEndedCache = Array.Empty<Action>();
+
         /// <summary>Fired each GameSession tick when running authoritatively (Singleplayer or Server).</summary>
-        public static event Action<float>? OnServerTick;
+        public static event Action<float>? OnServerTick
+        {
+            add { Subscribe(ref _onServerTick, ref _onServerTickCache, value); }
+            remove { Unsubscribe(ref _onServerTick, ref _onServerTickCache, value); }
+        }
 
         /// <summary>Fired each GameSession tick on clients (including Singleplayer) for local decay/animation timers.</summary>
-        public static event Action<float>? OnClientTick;
+        public static event Action<float>? OnClientTick
+        {
+            add { Subscribe(ref _onClientTick, ref _onClientTickCache, value); }
+            remove { Unsubscribe(ref _onClientTick, ref _onClientTickCache, value); }
+        }
 
         /// <summary>Fired when a shield absorbs damage (authoritative side; client also raises when receiving net VFX).</summary>
-        public static event Action<ShieldHitEventArgs>? OnShieldHitVfx;
+        public static event Action<ShieldHitEventArgs>? OnShieldHitVfx
+        {
+            add { Subscribe(ref _onShieldHitVfx, ref _onShieldHitVfxCache, value); }
+            remove { Unsubscribe(ref _onShieldHitVfx, ref _onShieldHitVfxCache, value); }
+        }
 
         /// <summary>Fired when a shield collapses or is EMP-shattered.</summary>
-        public static event Action<ShieldBreakEventArgs>? OnShieldBreakVfx;
+        public static event Action<ShieldBreakEventArgs>? OnShieldBreakVfx
+        {
+            add { Subscribe(ref _onShieldBreakVfx, ref _onShieldBreakVfxCache, value); }
+            remove { Unsubscribe(ref _onShieldBreakVfx, ref _onShieldBreakVfxCache, value); }
+        }
 
         /// <summary>Fired on Vanguard Phase Discharge or directional Kinetic Bash bursts.</summary>
-        public static event Action<ShieldDischargeEventArgs>? OnShieldDischargeVfx;
+        public static event Action<ShieldDischargeEventArgs>? OnShieldDischargeVfx
+        {
+            add { Subscribe(ref _onShieldDischargeVfx, ref _onShieldDischargeVfxCache, value); }
+            remove { Unsubscribe(ref _onShieldDischargeVfx, ref _onShieldDischargeVfxCache, value); }
+        }
 
         /// <summary>Fired when a tracked shield's networked runtime state changes materially.</summary>
-        public static event Action<ShieldRuntimeState>? OnShieldStateChanged;
+        public static event Action<ShieldRuntimeState>? OnShieldStateChanged
+        {
+            add { Subscribe(ref _onShieldStateChanged, ref _onShieldStateChangedCache, value); }
+            remove { Unsubscribe(ref _onShieldStateChanged, ref _onShieldStateChangedCache, value); }
+        }
 
         /// <summary>Fired after a round starts.</summary>
-        public static event Action? OnRoundStarted;
+        public static event Action? OnRoundStarted
+        {
+            add { Subscribe(ref _onRoundStarted, ref _onRoundStartedCache, value); }
+            remove { Unsubscribe(ref _onRoundStarted, ref _onRoundStartedCache, value); }
+        }
 
         /// <summary>Fired when a round ends.</summary>
-        public static event Action? OnRoundEnded;
+        public static event Action? OnRoundEnded
+        {
+            add { Subscribe(ref _onRoundEnded, ref _onRoundEndedCache, value); }
+            remove { Unsubscribe(ref _onRoundEnded, ref _onRoundEndedCache, value); }
+        }
+
+        private static void Subscribe<T>(ref T? multicast, ref T[] cache, T? handler) where T : Delegate
+        {
+            if (handler == null) { return; }
+            lock (EventLock)
+            {
+                multicast = (T?)Delegate.Combine(multicast, handler);
+                cache = BuildSnapshot(multicast);
+            }
+        }
+
+        private static void Unsubscribe<T>(ref T? multicast, ref T[] cache, T? handler) where T : Delegate
+        {
+            if (handler == null) { return; }
+            lock (EventLock)
+            {
+                multicast = (T?)Delegate.Remove(multicast, handler);
+                cache = BuildSnapshot(multicast);
+            }
+        }
+
+        private static T[] BuildSnapshot<T>(T? multicast) where T : Delegate
+        {
+            if (multicast == null) { return Array.Empty<T>(); }
+            Delegate[] raw = multicast.GetInvocationList();
+            var arr = new T[raw.Length];
+            for (int i = 0; i < raw.Length; i++)
+            {
+                arr[i] = (T)raw[i];
+            }
+            return arr;
+        }
 
         public static void RaiseServerTick(float deltaTime)
         {
-            var handlers = OnServerTick;
-            if (handlers == null) { return; }
-            foreach (Delegate d in handlers.GetInvocationList())
+            var handlers = _onServerTickCache;
+            for (int i = 0; i < handlers.Length; i++)
             {
-                try { ((Action<float>)d)(deltaTime); }
+                try { handlers[i](deltaTime); }
                 catch (Exception ex) { AegisShieldsMod.LogError($"OnServerTick handler error: {ex.Message}"); }
             }
         }
 
         public static void RaiseClientTick(float deltaTime)
         {
-            var handlers = OnClientTick;
-            if (handlers == null) { return; }
-            foreach (Delegate d in handlers.GetInvocationList())
+            var handlers = _onClientTickCache;
+            for (int i = 0; i < handlers.Length; i++)
             {
-                try { ((Action<float>)d)(deltaTime); }
+                try { handlers[i](deltaTime); }
                 catch (Exception ex) { AegisShieldsMod.LogError($"OnClientTick handler error: {ex.Message}"); }
             }
         }
 
         public static void RaiseShieldHitVfx(ShieldHitEventArgs args)
         {
-            var handlers = OnShieldHitVfx;
-            if (handlers == null) { return; }
-            foreach (Delegate d in handlers.GetInvocationList())
+            var handlers = _onShieldHitVfxCache;
+            for (int i = 0; i < handlers.Length; i++)
             {
-                try { ((Action<ShieldHitEventArgs>)d)(args); }
+                try { handlers[i](args); }
                 catch (Exception ex) { AegisShieldsMod.LogError($"OnShieldHitVfx handler error: {ex.Message}"); }
             }
         }
 
         public static void RaiseShieldBreakVfx(ShieldBreakEventArgs args)
         {
-            var handlers = OnShieldBreakVfx;
-            if (handlers == null) { return; }
-            foreach (Delegate d in handlers.GetInvocationList())
+            var handlers = _onShieldBreakVfxCache;
+            for (int i = 0; i < handlers.Length; i++)
             {
-                try { ((Action<ShieldBreakEventArgs>)d)(args); }
+                try { handlers[i](args); }
                 catch (Exception ex) { AegisShieldsMod.LogError($"OnShieldBreakVfx handler error: {ex.Message}"); }
             }
         }
 
         public static void RaiseShieldDischargeVfx(ShieldDischargeEventArgs args)
         {
-            var handlers = OnShieldDischargeVfx;
-            if (handlers == null) { return; }
-            foreach (Delegate d in handlers.GetInvocationList())
+            var handlers = _onShieldDischargeVfxCache;
+            for (int i = 0; i < handlers.Length; i++)
             {
-                try { ((Action<ShieldDischargeEventArgs>)d)(args); }
+                try { handlers[i](args); }
                 catch (Exception ex) { AegisShieldsMod.LogError($"OnShieldDischargeVfx handler error: {ex.Message}"); }
             }
         }
 
         public static void RaiseShieldStateChanged(ShieldRuntimeState state)
         {
-            var handlers = OnShieldStateChanged;
-            if (handlers == null) { return; }
-            foreach (Delegate d in handlers.GetInvocationList())
+            var handlers = _onShieldStateChangedCache;
+            for (int i = 0; i < handlers.Length; i++)
             {
-                try { ((Action<ShieldRuntimeState>)d)(state); }
+                try { handlers[i](state); }
                 catch (Exception ex) { AegisShieldsMod.LogError($"OnShieldStateChanged handler error: {ex.Message}"); }
             }
         }
 
         public static void RaiseRoundStarted()
         {
-            var handlers = OnRoundStarted;
-            if (handlers == null) { return; }
-            foreach (Delegate d in handlers.GetInvocationList())
+            var handlers = _onRoundStartedCache;
+            for (int i = 0; i < handlers.Length; i++)
             {
-                try { ((Action)d)(); }
+                try { handlers[i](); }
                 catch (Exception ex) { AegisShieldsMod.LogError($"OnRoundStarted handler error: {ex.Message}"); }
             }
         }
 
         public static void RaiseRoundEnded()
         {
-            var handlers = OnRoundEnded;
-            if (handlers == null) { return; }
-            foreach (Delegate d in handlers.GetInvocationList())
+            var handlers = _onRoundEndedCache;
+            for (int i = 0; i < handlers.Length; i++)
             {
-                try { ((Action)d)(); }
+                try { handlers[i](); }
                 catch (Exception ex) { AegisShieldsMod.LogError($"OnRoundEnded handler error: {ex.Message}"); }
             }
         }
 
         public static void ClearAllSubscribers()
         {
-            OnServerTick = null;
-            OnClientTick = null;
-            OnShieldHitVfx = null;
-            OnShieldBreakVfx = null;
-            OnShieldDischargeVfx = null;
-            OnShieldStateChanged = null;
-            OnRoundStarted = null;
-            OnRoundEnded = null;
+            lock (EventLock)
+            {
+                _onServerTick = null;
+                _onServerTickCache = Array.Empty<Action<float>>();
+                _onClientTick = null;
+                _onClientTickCache = Array.Empty<Action<float>>();
+                _onShieldHitVfx = null;
+                _onShieldHitVfxCache = Array.Empty<Action<ShieldHitEventArgs>>();
+                _onShieldBreakVfx = null;
+                _onShieldBreakVfxCache = Array.Empty<Action<ShieldBreakEventArgs>>();
+                _onShieldDischargeVfx = null;
+                _onShieldDischargeVfxCache = Array.Empty<Action<ShieldDischargeEventArgs>>();
+                _onShieldStateChanged = null;
+                _onShieldStateChangedCache = Array.Empty<Action<ShieldRuntimeState>>();
+                _onRoundStarted = null;
+                _onRoundStartedCache = Array.Empty<Action>();
+                _onRoundEnded = null;
+                _onRoundEndedCache = Array.Empty<Action>();
+            }
         }
     }
 }

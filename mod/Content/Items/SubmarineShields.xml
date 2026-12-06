@@ -81,7 +81,7 @@
       <output name="condition_out" displayname="connection.conditionout" />
     </ConnectionPanel>
     <Repairable selectkey="Action" header="electricalrepairsheader" deteriorationspeed="0.15" mindeteriorationdelay="120" maxdeteriorationdelay="300" mindeteriorationcondition="0" RepairThreshold="80" fixDurationHighSkill="6" fixDurationLowSkill="25" msg="ItemMsgRepairScrewdriver" hudpriority="10">
-      <StatusEffect type="InWater" target="This" condition="-0.4" />
+      <StatusEffect type="InWater" target="This" condition="-0.4" interval="1" disabledeltatime="true" />
       <GuiFrame relativesize="0.2,0.16" minsize="400,180" maxsize="480,280" anchor="Center" relativeoffset="0.0,0.28" style="ItemUI" />
       <RequiredSkill identifier="electrical" level="55" />
       <RequiredItem items="screwdriver" type="Equipped" />
@@ -389,7 +389,7 @@
       <output name="condition_out" displayname="connection.conditionout" />
     </ConnectionPanel>
     <Repairable selectkey="Action" header="electricalrepairsheader" deteriorationspeed="0.12" mindeteriorationdelay="120" maxdeteriorationdelay="300" mindeteriorationcondition="0" RepairThreshold="80" fixDurationHighSkill="6" fixDurationLowSkill="25" msg="ItemMsgRepairScrewdriver" hudpriority="10">
-      <StatusEffect type="InWater" target="This" condition="-0.3" />
+      <StatusEffect type="InWater" target="This" condition="-0.3" interval="1" disabledeltatime="true" />
       <GuiFrame relativesize="0.2,0.16" minsize="400,180" maxsize="480,280" anchor="Center" relativeoffset="0.0,0.28" style="ItemUI" />
       <RequiredSkill identifier="electrical" level="65" />
       <RequiredItem items="screwdriver" type="Equipped" />
@@ -431,7 +431,7 @@
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <PowerContainer capacity="1800.0" charge="450.0" maxoutput="4500.0" maxrechargespeed="1200.0" rechargespeed="600.0"
-                    exponentialrechargespeed="false" efficiency="0.80" rechargeadjustspeed="0.1"
+                    exponentialrechargespeed="false" efficiency="0.80"
                     rechargewarningindicatorlow="0.5" rechargewarningindicatorhigh="0.75"
                     canbeselected="true" indicatorposition="35,8" indicatorsize="60,8" ishorizontal="true" msg="ItemMsgInteractSelect">
       <GuiFrame relativesize="0.25,0.23" minsize="350,160" anchor="Center" style="ItemUI" />
@@ -455,7 +455,7 @@
       <input name="disable_output" displayname="connection.disableoutput" />
     </ConnectionPanel>
     <Repairable selectkey="Action" header="electricalrepairsheader" deteriorationspeed="0.125" mindeteriorationdelay="120" maxdeteriorationdelay="300" mindeteriorationcondition="0" RepairThreshold="80" fixDurationHighSkill="5" fixDurationLowSkill="25" msg="ItemMsgRepairScrewdriver" hudpriority="10">
-      <StatusEffect type="InWater" target="This" condition="-0.5" />
+      <StatusEffect type="InWater" target="This" condition="-0.5" interval="1" disabledeltatime="true" />
       <GuiFrame relativesize="0.2,0.16" minsize="400,180" maxsize="480,280" anchor="Center" relativeoffset="0.1,0.27" style="ItemUI" />
       <RequiredSkill identifier="electrical" level="50" />
       <RequiredItem items="screwdriver" type="Equipped" />
@@ -474,7 +474,7 @@
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.77" sourcerect="128,512,128,160" origin="0.5,0.5" maxcondition="80" fadein="true" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.77" sourcerect="256,512,128,160" origin="0.5,0.5" maxcondition="0" />
     <PowerContainer capacity="900.0" charge="225.0" maxoutput="2800.0" maxrechargespeed="900.0" rechargespeed="450.0"
-                    exponentialrechargespeed="false" efficiency="0.80" rechargeadjustspeed="0.1"
+                    exponentialrechargespeed="false" efficiency="0.80"
                     rechargewarningindicatorlow="0.5" rechargewarningindicatorhigh="0.75"
                     canbeselected="true" indicatorposition="35,8" indicatorsize="60,8" ishorizontal="true" msg="ItemMsgInteractSelect">
       <GuiFrame relativesize="0.25,0.23" minsize="350,160" anchor="Center" style="ItemUI" />
@@ -492,7 +492,7 @@
       <output name="condition_out" displayname="connection.conditionout" />
     </ConnectionPanel>
     <Repairable selectkey="Action" header="electricalrepairsheader" deteriorationspeed="0.15" mindeteriorationdelay="120" maxdeteriorationdelay="300" mindeteriorationcondition="0" RepairThreshold="75" fixDurationHighSkill="5" fixDurationLowSkill="25" msg="ItemMsgRepairScrewdriver" hudpriority="10">
-      <StatusEffect type="InWater" target="This" condition="-0.4" />
+      <StatusEffect type="InWater" target="This" condition="-0.4" interval="1" disabledeltatime="true" />
       <GuiFrame relativesize="0.2,0.16" minsize="400,180" maxsize="480,280" anchor="Center" relativeoffset="-0.1,0.27" style="ItemUI" />
       <RequiredSkill identifier="electrical" level="50" />
       <RequiredItem items="screwdriver" type="Equipped" />

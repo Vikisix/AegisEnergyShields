@@ -1727,9 +1727,10 @@ let hexGrid = generateHexGrid()
 hexGrid.savePNG(to: (outDir as NSString).appendingPathComponent("hex_grid.png"))
 record("hex_grid.png", "hex_grid_tile", 0, 0, 256, 256)
 
-// Write manifest JSON for automated verification
+// Write manifest JSON for automated verification (stored in art_raw/, never inside mod/)
 if let jsonData = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys]) {
-    let manifestPath = (outDir as NSString).appendingPathComponent("sprite_manifest.json")
+    try? FileManager.default.createDirectory(atPath: artRawDir, withIntermediateDirectories: true)
+    let manifestPath = (artRawDir as NSString).appendingPathComponent("sprite_manifest.json")
     try? jsonData.write(to: URL(fileURLWithPath: manifestPath))
 }
 

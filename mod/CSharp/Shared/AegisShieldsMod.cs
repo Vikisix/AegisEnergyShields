@@ -63,6 +63,7 @@ namespace AegisEnergyShields
 
         public void PreInitPatching()
         {
+            _stopped = false;
             Instance = this;
             ResolveOwnPackage();
             HarmonyInstance = new Harmony(HarmonyId);
@@ -144,9 +145,13 @@ namespace AegisEnergyShields
             }
             HarmonyInstance = null;
 
+            Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
+            SubmarineShieldManager.ClearRuntimeCaches();
             ShieldStateStore.ResetAll();
+            ShieldDefinitions.Reset();
             ShieldEventHub.ClearAllSubscribers();
             ShieldControlDispatcher.ClearSubscribers();
+            OwnPackage = null;
             Instance = null;
 
             LogInfo("Stopped and unpatched cleanly.");
@@ -264,6 +269,8 @@ namespace AegisEnergyShields
         private static void GameSessionEndRoundPostfix()
         {
             ShieldEventHub.RaiseRoundEnded();
+            Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
+            SubmarineShieldManager.ClearRuntimeCaches();
             ShieldStateStore.ResetAll();
         }
 

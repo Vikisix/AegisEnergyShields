@@ -1,6 +1,8 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using Barotrauma.LuaCs;
 using Barotrauma.Networking;
 using Barotrauma.Sounds;
@@ -28,6 +30,11 @@ namespace AegisEnergyShields.Client
         public const string PacketRequestSync = "aegis_req_sync";
 
         private const double ContinuousControlIntervalSec = 0.066; // ~15 Hz continuous drag cap
+        private const int MaxShieldsPerStatePacket = 64;
+        private const int StateRecordBits = 18 * 8;
+        private const int HitPayloadBits = 8 * 8;
+        private const int BreakPayloadBits = 14 * 8;
+        private const int DischargePayloadBits = 18 * 8;
 
         private static bool IsMultiplayerClient => GameMain.NetworkMember != null && GameMain.NetworkMember.IsClient;
 
@@ -74,6 +81,10 @@ namespace AegisEnergyShields.Client
         {
             if (!_initialized) { return; }
             _initialized = false;
+
+#if CLIENT
+            UnregisterNetworkReceivers();
+#endif
             _receiversRegistered = false;
 
             ShieldEventHub.OnClientTick -= HandleClientTick;
@@ -214,6 +225,44 @@ namespace AegisEnergyShields.Client
                 AegisShieldsMod.LogWarning($"ShieldClientNet failed to register receivers: {ex.Message}");
             }
         }
+
+        private void UnregisterNetworkReceivers()
+        {
+            if (!_receiversRegistered) { return; }
+            try
+            {
+                object? net = LuaCsSetup.Instance?.NetworkingService;
+                if (net == null) { return; }
+
+                Type netType = net.GetType();
+                FieldInfo? field = netType.GetField("netReceives", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                Type? netIdType = netType.GetNestedType("NetId", BindingFlags.Public | BindingFlags.NonPublic);
+                if (field?.GetValue(net) is not IDictionary receives || netIdType == null)
+                {
+                    return;
+                }
+
+                RemoveOwnReceiver(receives, netIdType, PacketState);
+                RemoveOwnReceiver(receives, netIdType, PacketHit);
+                RemoveOwnReceiver(receives, netIdType, PacketBreak);
+                RemoveOwnReceiver(receives, netIdType, PacketDischarge);
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"ShieldClientNet failed to unregister receivers: {ex.Message}");
+            }
+        }
+
+        private void RemoveOwnReceiver(IDictionary receives, Type netIdType, string packetId)
+        {
+            object? key = Activator.CreateInstance(netIdType, packetId);
+            if (key == null || !receives.Contains(key)) { return; }
+            if (receives[key] is Delegate existing && !ReferenceEquals(existing.Target, this))
+            {
+                return;
+            }
+            receives.Remove(key);
+        }
 #endif
 
         private void HandleClientTick(float deltaTime)
@@ -279,15 +328,19 @@ namespace AegisEnergyShields.Client
 #if CLIENT
         private void OnReceiveStatePacket(IReadMessage msg)
         {
-            if (!IsMultiplayerClient || msg == null) { return; }
+            if (!_initialized || !IsMultiplayerClient || msg == null) { return; }
 
             try
             {
+                if (msg.BitPosition + 8 > msg.LengthBits) { return; }
                 byte count = msg.ReadByte();
+                int safeCount = Math.Min((int)count, MaxShieldsPerStatePacket);
                 double now = Timing.TotalTime;
 
-                for (int i = 0; i < count; i++)
+                for (int i = 0; i < safeCount; i++)
                 {
+                    if (msg.BitPosition + StateRecordBits > msg.LengthBits) { break; }
+
                     // Exact 18-byte per-shield record matching ShieldServerNet.SendStateChunks
                     ushort itemId = msg.ReadUInt16();
                     float hp = msg.ReadSingle();
@@ -298,6 +351,8 @@ namespace AegisEnergyShields.Client
                     ushort powerKwQuant = msg.ReadUInt16();
                     sbyte capPctQuant = unchecked((sbyte)msg.ReadByte());
                     byte rechargePctQuant = msg.ReadByte();
+
+                    if (!float.IsFinite(hp) || !float.IsFinite(maxHp) || maxHp <= 0f) { continue; }
 
                     var state = ShieldStateStore.FindByItemId(itemId);
                     if (state == null) { continue; }
@@ -350,10 +405,12 @@ namespace AegisEnergyShields.Client
 
         private void OnReceiveHitPacket(IReadMessage msg)
         {
-            if (!IsMultiplayerClient || msg == null) { return; }
+            if (!_initialized || !IsMultiplayerClient || msg == null) { return; }
 
             try
             {
+                if (msg.BitPosition + HitPayloadBits > msg.LengthBits) { return; }
+
                 // Exact 8-byte hit-flash payload: ushort(2) + short(2) + short(2) + byte(1) + byte(1)
                 ushort itemId = msg.ReadUInt16();
                 short relX = msg.ReadInt16();
@@ -410,15 +467,19 @@ namespace AegisEnergyShields.Client
 
         private void OnReceiveBreakPacket(IReadMessage msg)
         {
-            if (!IsMultiplayerClient || msg == null) { return; }
+            if (!_initialized || !IsMultiplayerClient || msg == null) { return; }
 
             try
             {
+                if (msg.BitPosition + BreakPayloadBits > msg.LengthBits) { return; }
+
                 ushort itemId = msg.ReadUInt16();
                 float wx = msg.ReadSingle();
                 float wy = msg.ReadSingle();
                 byte flags = msg.ReadByte();
                 Color color = msg.ReadColorR8G8B8();
+
+                if (!float.IsFinite(wx) || !float.IsFinite(wy)) { return; }
 
                 bool isEmp = (flags & (1 << 0)) != 0;
                 bool isSubmarine = (flags & (1 << 1)) != 0;
@@ -442,16 +503,20 @@ namespace AegisEnergyShields.Client
 
         private void OnReceiveDischargePacket(IReadMessage msg)
         {
-            if (!IsMultiplayerClient || msg == null) { return; }
+            if (!_initialized || !IsMultiplayerClient || msg == null) { return; }
 
             try
             {
+                if (msg.BitPosition + DischargePayloadBits > msg.LengthBits) { return; }
+
                 ushort itemId = msg.ReadUInt16();
                 float wx = msg.ReadSingle();
                 float wy = msg.ReadSingle();
                 float radiusPx = msg.ReadSingle();
                 byte intensityQuant = msg.ReadByte();
                 Color color = msg.ReadColorR8G8B8();
+
+                if (!float.IsFinite(wx) || !float.IsFinite(wy) || !float.IsFinite(radiusPx)) { return; }
 
                 DispatchDischargeVfx(new ShieldDischargeEventArgs
                 {

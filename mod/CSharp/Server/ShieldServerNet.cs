@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using Barotrauma.LuaCs;
 using Barotrauma.Networking;
 using HarmonyLib;
@@ -33,6 +35,8 @@ namespace AegisEnergyShields.Server
         private const int MaxShieldsPerPacket = 64;
         private const int MaxHitsPerSecPerBucket = 15;
         private const int MaxControlPacketsPerSecPerClient = 30;
+        private const double SyncRequestCooldownSec = 2.0;
+        private const int ControlPayloadBits = 7 * 8;
 
         private struct BroadcastSnapshot
         {
@@ -49,8 +53,11 @@ namespace AegisEnergyShields.Server
         private readonly Dictionary<ushort, BroadcastSnapshot> _lastSent = new Dictionary<ushort, BroadcastSnapshot>();
         private readonly HashSet<ushort> _dirtyItemIds = new HashSet<ushort>();
         private readonly List<ShieldRuntimeState> _scratchDirtyList = new List<ShieldRuntimeState>(32);
+        private readonly List<ShieldRuntimeState> _scratchReliableList = new List<ShieldRuntimeState>(16);
+        private readonly List<ShieldRuntimeState> _scratchUnreliableList = new List<ShieldRuntimeState>(32);
         private readonly Dictionary<int, Queue<double>> _hitTimestampsByBucket = new Dictionary<int, Queue<double>>();
         private readonly Dictionary<byte, Queue<double>> _ctrlTimestampsByClient = new Dictionary<byte, Queue<double>>();
+        private readonly Dictionary<byte, double> _lastSyncRequestByClient = new Dictionary<byte, double>();
         private readonly Dictionary<byte, double> _pendingClientFullSync = new Dictionary<byte, double>();
         private readonly HashSet<byte> _syncedClientSessions = new HashSet<byte>();
         private readonly HashSet<byte> _activeSessionScratch = new HashSet<byte>();
@@ -89,6 +96,10 @@ namespace AegisEnergyShields.Server
         {
             if (!_initialized) { return; }
             _initialized = false;
+
+#if SERVER
+            UnregisterNetworkReceivers();
+#endif
             _receiversRegistered = false;
 
             ShieldEventHub.OnServerTick -= HandleServerTick;
@@ -122,9 +133,54 @@ namespace AegisEnergyShields.Server
             }
         }
 
+        private void UnregisterNetworkReceivers()
+        {
+            if (!_receiversRegistered) { return; }
+            try
+            {
+                object? net = LuaCsSetup.Instance?.NetworkingService;
+                if (net == null) { return; }
+
+                Type netType = net.GetType();
+                FieldInfo? field = netType.GetField("netReceives", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                Type? netIdType = netType.GetNestedType("NetId", BindingFlags.Public | BindingFlags.NonPublic);
+                if (field?.GetValue(net) is not IDictionary receives || netIdType == null)
+                {
+                    return;
+                }
+
+                RemoveOwnReceiver(receives, netIdType, PacketRequestSync);
+                RemoveOwnReceiver(receives, netIdType, PacketControl);
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"ShieldServerNet failed to unregister receivers: {ex.Message}");
+            }
+        }
+
+        private void RemoveOwnReceiver(IDictionary receives, Type netIdType, string packetId)
+        {
+            object? key = Activator.CreateInstance(netIdType, packetId);
+            if (key == null || !receives.Contains(key)) { return; }
+            if (receives[key] is Delegate existing && !ReferenceEquals(existing.Target, this))
+            {
+                return;
+            }
+            receives.Remove(key);
+        }
+
         private void HandleClientRequestSync(IReadMessage message, NetClient sender)
         {
-            if (sender?.Connection == null) { return; }
+            if (!_initialized || sender?.Connection == null) { return; }
+
+            double now = Timing.TotalTime;
+            if (_lastSyncRequestByClient.TryGetValue(sender.SessionId, out double lastReq) &&
+                now - lastReq < SyncRequestCooldownSec)
+            {
+                return;
+            }
+            _lastSyncRequestByClient[sender.SessionId] = now;
+
             SendFullSnapshotToClient(sender);
             _syncedClientSessions.Add(sender.SessionId);
             _pendingClientFullSync.Remove(sender.SessionId);
@@ -132,13 +188,15 @@ namespace AegisEnergyShields.Server
 
         private void HandleClientControl(IReadMessage message, NetClient sender)
         {
-            if (message == null || sender?.Connection == null || !sender.InGame) { return; }
+            if (!_initialized || message == null || sender?.Connection == null || !sender.InGame) { return; }
 
             Character? actor = sender.Character;
             if (actor == null || actor.Removed || actor.IsDead) { return; }
 
             try
             {
+                if (message.BitPosition + ControlPayloadBits > message.LengthBits) { return; }
+
                 // Exact 7-byte control payload: ushort itemId (2) + byte op (1) + float value (4)
                 ushort itemId = message.ReadUInt16();
                 byte rawOp = message.ReadByte();
@@ -248,8 +306,11 @@ namespace AegisEnergyShields.Server
             _lastSent.Clear();
             _dirtyItemIds.Clear();
             _scratchDirtyList.Clear();
+            _scratchReliableList.Clear();
+            _scratchUnreliableList.Clear();
             _hitTimestampsByBucket.Clear();
             _ctrlTimestampsByClient.Clear();
+            _lastSyncRequestByClient.Clear();
             _pendingClientFullSync.Clear();
             _syncedClientSessions.Clear();
             _activeSessionScratch.Clear();
@@ -300,12 +361,23 @@ namespace AegisEnergyShields.Server
                 }
             }
 
-            // Prune disconnected clients from tracking sets
-            if (_syncedClientSessions.Count > _activeSessionScratch.Count)
+            // Prune disconnected clients from tracking sets (handles 1-out/1-in session swaps too)
+            if (_syncedClientSessions.Count > 0)
             {
-                _syncedClientSessions.RemoveWhere(sid => !_activeSessionScratch.Contains(sid));
+                _expiredPendingScratch.Clear();
+                foreach (byte sid in _syncedClientSessions)
+                {
+                    if (!_activeSessionScratch.Contains(sid))
+                    {
+                        _expiredPendingScratch.Add(sid);
+                    }
+                }
+                for (int i = 0; i < _expiredPendingScratch.Count; i++)
+                {
+                    _syncedClientSessions.Remove(_expiredPendingScratch[i]);
+                }
             }
-            if (_ctrlTimestampsByClient.Count > _activeSessionScratch.Count)
+            if (_ctrlTimestampsByClient.Count > 0)
             {
                 _expiredPendingScratch.Clear();
                 foreach (byte sid in _ctrlTimestampsByClient.Keys)
@@ -318,6 +390,21 @@ namespace AegisEnergyShields.Server
                 for (int i = 0; i < _expiredPendingScratch.Count; i++)
                 {
                     _ctrlTimestampsByClient.Remove(_expiredPendingScratch[i]);
+                }
+            }
+            if (_lastSyncRequestByClient.Count > 0)
+            {
+                _expiredPendingScratch.Clear();
+                foreach (byte sid in _lastSyncRequestByClient.Keys)
+                {
+                    if (!_activeSessionScratch.Contains(sid))
+                    {
+                        _expiredPendingScratch.Add(sid);
+                    }
+                }
+                for (int i = 0; i < _expiredPendingScratch.Count; i++)
+                {
+                    _lastSyncRequestByClient.Remove(_expiredPendingScratch[i]);
                 }
             }
 
@@ -362,7 +449,8 @@ namespace AegisEnergyShields.Server
             var all = ShieldStateStore.AllTrackedStates;
             if (all.Count == 0) { return; }
 
-            _scratchDirtyList.Clear();
+            _scratchReliableList.Clear();
+            _scratchUnreliableList.Clear();
 
             for (int i = 0; i < all.Count; i++)
             {
@@ -373,11 +461,30 @@ namespace AegisEnergyShields.Server
                 var snap = BuildSnapshot(st);
                 bool markedDirty = st.DirtyFlag || _dirtyItemIds.Contains(id);
 
-                if (!_lastSent.TryGetValue(id, out var prev) ||
-                    HasMaterialChange(prev, snap) ||
-                    (markedDirty && HasAnyChange(prev, snap)))
+                if (!_lastSent.TryGetValue(id, out var prev))
                 {
-                    _scratchDirtyList.Add(st);
+                    _scratchReliableList.Add(st);
+                    _lastSent[id] = snap;
+                }
+                else if (HasMaterialChange(prev, snap) ||
+                         (markedDirty && HasAnyChange(prev, snap)))
+                {
+                    bool needsReliable = ShieldStateStore.RequiresReliableStateSync(
+                        prev.Flags,
+                        snap.Flags,
+                        prev.RechargePctQuant,
+                        snap.RechargePctQuant,
+                        prev.AngleQuant,
+                        snap.AngleQuant,
+                        st.ShieldDef.Category);
+                    if (needsReliable)
+                    {
+                        _scratchReliableList.Add(st);
+                    }
+                    else
+                    {
+                        _scratchUnreliableList.Add(st);
+                    }
                     _lastSent[id] = snap;
                 }
 
@@ -386,9 +493,14 @@ namespace AegisEnergyShields.Server
 
             _dirtyItemIds.Clear();
 
-            if (_scratchDirtyList.Count == 0) { return; }
-
-            SendStateChunks(net, clients, null, _scratchDirtyList, DeliveryMethod.Unreliable);
+            if (_scratchReliableList.Count > 0)
+            {
+                SendStateChunks(net, clients, null, _scratchReliableList, DeliveryMethod.Reliable);
+            }
+            if (_scratchUnreliableList.Count > 0)
+            {
+                SendStateChunks(net, clients, null, _scratchUnreliableList, DeliveryMethod.Unreliable);
+            }
         }
 
         private void SendFullSnapshotToClient(NetClient client)

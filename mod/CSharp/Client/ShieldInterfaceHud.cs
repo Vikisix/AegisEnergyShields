@@ -147,6 +147,7 @@ namespace AegisEnergyShields.Client
             new ConditionalWeakTable<CustomInterface, DiegeticPanel>();
 
         private readonly List<WeakReference<GUIFrame>> _trackedRoots = new List<WeakReference<GUIFrame>>(32);
+        private readonly List<WeakReference<CustomInterface>> _trackedHosts = new List<WeakReference<CustomInterface>>(32);
         private bool _initialized;
 
         public void Initialize(Harmony harmony)
@@ -156,6 +157,7 @@ namespace AegisEnergyShields.Client
             Instance = this;
 
             RegisterPatches(harmony);
+            ShieldEventHub.OnRoundEnded += HandleRoundEnded;
         }
 
         public void OnLoadCompleted()
@@ -167,6 +169,8 @@ namespace AegisEnergyShields.Client
             if (!_initialized) { return; }
             _initialized = false;
 
+            ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
+
             for (int i = 0; i < _trackedRoots.Count; i++)
             {
                 if (_trackedRoots[i].TryGetTarget(out var root) && root.RectTransform != null)
@@ -176,10 +180,33 @@ namespace AegisEnergyShields.Client
             }
             _trackedRoots.Clear();
 
+            for (int i = 0; i < _trackedHosts.Count; i++)
+            {
+                if (_trackedHosts[i].TryGetTarget(out var ci) && ci != null)
+                {
+                    try
+                    {
+                        if (ci.uiElementContainer != null)
+                        {
+                            ci.uiElementContainer.Visible = true;
+                            ci.uiElementContainer.IgnoreLayoutGroups = false;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            _trackedHosts.Clear();
+            _panels.Clear();
+
             if (ReferenceEquals(Instance, this))
             {
                 Instance = null;
             }
+        }
+
+        private void HandleRoundEnded()
+        {
+            PruneDeadTrackedRefs();
         }
 
         // ---- Harmony Patch Registration ----
@@ -339,6 +366,7 @@ namespace AegisEnergyShields.Client
 
             _panels.Add(ci, panel);
             PruneAndTrackRoot(rootFrame);
+            PruneAndTrackHost(ci);
 
             // Populate initial telemetry immediately (MiniMap itself remains lazy until first UpdateHUD)
             RefreshPanelState(panel, allowMiniMapBuild: false);
@@ -3658,6 +3686,44 @@ namespace AegisEnergyShields.Client
                 }
             }
             _trackedRoots.Add(new WeakReference<GUIFrame>(rootFrame));
+        }
+
+        private void PruneAndTrackHost(CustomInterface host)
+        {
+            bool alreadyTracked = false;
+            for (int i = _trackedHosts.Count - 1; i >= 0; i--)
+            {
+                if (!_trackedHosts[i].TryGetTarget(out var existing))
+                {
+                    _trackedHosts.RemoveAt(i);
+                }
+                else if (ReferenceEquals(existing, host))
+                {
+                    alreadyTracked = true;
+                }
+            }
+            if (!alreadyTracked)
+            {
+                _trackedHosts.Add(new WeakReference<CustomInterface>(host));
+            }
+        }
+
+        private void PruneDeadTrackedRefs()
+        {
+            for (int i = _trackedRoots.Count - 1; i >= 0; i--)
+            {
+                if (!_trackedRoots[i].TryGetTarget(out _))
+                {
+                    _trackedRoots.RemoveAt(i);
+                }
+            }
+            for (int i = _trackedHosts.Count - 1; i >= 0; i--)
+            {
+                if (!_trackedHosts[i].TryGetTarget(out _))
+                {
+                    _trackedHosts.RemoveAt(i);
+                }
+            }
         }
 
         private static string GetLoc(string tag, string fallback)

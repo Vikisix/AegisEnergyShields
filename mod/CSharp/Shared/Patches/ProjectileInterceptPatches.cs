@@ -22,6 +22,10 @@ namespace AegisEnergyShields.Patches
             public Vector2 PrevWorldPos;
             public bool HasPrev;
             public bool Intercepted;
+            public bool DamageScaled;
+            public bool HasOriginalAttackMultiplier;
+            public float OriginalAttackMultiplier;
+            public List<(Attack Attack, float OriginalMultiplier)>? OriginalExplosionMultipliers;
         }
 
         private sealed class HitscanScaleState
@@ -32,6 +36,11 @@ namespace AegisEnergyShields.Patches
 
         private static readonly ConditionalWeakTable<Projectile, ProjectileTrack> TrackTable =
             new ConditionalWeakTable<Projectile, ProjectileTrack>();
+
+        internal static void ClearRuntimeCaches()
+        {
+            TrackTable.Clear();
+        }
 
         public static void Register(Harmony harmony)
         {
@@ -91,7 +100,23 @@ namespace AegisEnergyShields.Patches
         {
             if (__instance?.Item == null || __instance.Item.Removed) { return; }
 
-            var track = TrackTable.GetOrCreateValue(__instance);
+            // Restore any partial-penetration DamageMultiplier scaling before re-firing recoverable projectiles (harpoons/spears)
+            if (TrackTable.TryGetValue(__instance, out var existingTrack))
+            {
+                RestoreOriginalDamageMultipliers(__instance, existingTrack);
+            }
+
+            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0)
+            {
+                if (existingTrack != null)
+                {
+                    existingTrack.HasPrev = false;
+                    existingTrack.Intercepted = false;
+                }
+                return;
+            }
+
+            var track = existingTrack ?? TrackTable.GetOrCreateValue(__instance);
             Vector2 worldPos = __instance.Item.WorldPosition;
             track.LaunchWorldPos = worldPos;
             track.PrevWorldPos = worldPos;
@@ -109,11 +134,18 @@ namespace AegisEnergyShields.Patches
             var item = __instance.Item;
             if (item == null || item.Removed) { return true; }
 
-            var track = TrackTable.GetOrCreateValue(__instance);
-            if (track.Intercepted)
+            if (TrackTable.TryGetValue(__instance, out var existingTrack) && existingTrack.Intercepted)
             {
                 return false;
             }
+
+            // Fast early-out BEFORE allocating TrackTable entries or GetStatusEffectsOfType iterators
+            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0)
+            {
+                return true;
+            }
+
+            var track = existingTrack ?? TrackTable.GetOrCreateValue(__instance);
 
             Vector2 currWorldPos = item.WorldPosition;
             if (!track.HasPrev)
@@ -182,7 +214,7 @@ namespace AegisEnergyShields.Patches
 
                     if (overflow < 0.999f)
                     {
-                        ScaleProjectileRemainingDamage(__instance, overflow);
+                        ScaleProjectileRemainingDamage(__instance, track, overflow);
                         // Continue checking in case a dome sits behind the collapsed sub shield
                         rawDamage *= overflow;
                     }
@@ -213,7 +245,7 @@ namespace AegisEnergyShields.Patches
 
                 if (domeOverflow < 0.999f)
                 {
-                    ScaleProjectileRemainingDamage(__instance, domeOverflow);
+                    ScaleProjectileRemainingDamage(__instance, track, domeOverflow);
                 }
             }
 
@@ -231,6 +263,7 @@ namespace AegisEnergyShields.Patches
             if (!AegisShieldsMod.IsAuthoritative) { return true; }
             if (__instance?.Item == null || __instance.Item.Removed) { return true; }
             if (dir.LengthSquared() < 1e-6f) { return true; }
+            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0) { return true; }
 
             ExtractProjectileThreat(__instance, out float rawDamage, out bool isEmp, out bool isEnergy);
             if (rawDamage <= 0.01f) { return true; }
@@ -583,22 +616,91 @@ namespace AegisEnergyShields.Patches
             }
         }
 
-        private static void ScaleProjectileRemainingDamage(Projectile proj, float overflowRatio)
+        private static void CaptureOriginalDamageMultipliers(Projectile proj, ProjectileTrack track)
         {
+            if (track.DamageScaled) { return; }
+            track.DamageScaled = true;
+
             if (proj.Attack != null)
             {
-                proj.Attack.DamageMultiplier *= overflowRatio;
+                track.HasOriginalAttackMultiplier = true;
+                track.OriginalAttackMultiplier = proj.Attack.DamageMultiplier;
+            }
+            else
+            {
+                track.HasOriginalAttackMultiplier = false;
             }
 
+            track.OriginalExplosionMultipliers?.Clear();
             foreach (var se in proj.GetStatusEffectsOfType(ActionType.OnImpact))
             {
                 if (se?.explosions == null) { continue; }
                 for (int e = 0; e < se.explosions.Count; e++)
                 {
-                    var exp = se.explosions[e];
-                    if (exp?.Attack != null)
+                    var expAtk = se.explosions[e]?.Attack;
+                    if (expAtk == null) { continue; }
+
+                    track.OriginalExplosionMultipliers ??= new List<(Attack Attack, float OriginalMultiplier)>(2);
+                    bool alreadyTracked = false;
+                    for (int k = 0; k < track.OriginalExplosionMultipliers.Count; k++)
                     {
-                        exp.Attack.DamageMultiplier *= overflowRatio;
+                        if (ReferenceEquals(track.OriginalExplosionMultipliers[k].Attack, expAtk))
+                        {
+                            alreadyTracked = true;
+                            break;
+                        }
+                    }
+                    if (!alreadyTracked)
+                    {
+                        track.OriginalExplosionMultipliers.Add((expAtk, expAtk.DamageMultiplier));
+                    }
+                }
+            }
+        }
+
+        private static void RestoreOriginalDamageMultipliers(Projectile proj, ProjectileTrack track)
+        {
+            if (!track.DamageScaled) { return; }
+
+            if (track.HasOriginalAttackMultiplier && proj.Attack != null)
+            {
+                proj.Attack.DamageMultiplier = track.OriginalAttackMultiplier;
+            }
+
+            if (track.OriginalExplosionMultipliers != null)
+            {
+                for (int i = 0; i < track.OriginalExplosionMultipliers.Count; i++)
+                {
+                    var (atk, origMult) = track.OriginalExplosionMultipliers[i];
+                    if (atk != null)
+                    {
+                        atk.DamageMultiplier = origMult;
+                    }
+                }
+                track.OriginalExplosionMultipliers.Clear();
+            }
+
+            track.DamageScaled = false;
+            track.HasOriginalAttackMultiplier = false;
+        }
+
+        private static void ScaleProjectileRemainingDamage(Projectile proj, ProjectileTrack track, float overflowRatio)
+        {
+            CaptureOriginalDamageMultipliers(proj, track);
+
+            if (proj.Attack != null)
+            {
+                proj.Attack.DamageMultiplier *= overflowRatio;
+            }
+
+            if (track.OriginalExplosionMultipliers != null)
+            {
+                for (int i = 0; i < track.OriginalExplosionMultipliers.Count; i++)
+                {
+                    var atk = track.OriginalExplosionMultipliers[i].Attack;
+                    if (atk != null)
+                    {
+                        atk.DamageMultiplier *= overflowRatio;
                     }
                 }
             }

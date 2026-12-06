@@ -132,7 +132,8 @@ def parse_rect(rect_str: str):
 
 
 def main() -> int:
-    mod_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "mod"
+    repo_root = Path(__file__).resolve().parent.parent
+    mod_dir = (Path(sys.argv[1]) if len(sys.argv) > 1 else repo_root / "mod").resolve()
     tex_dir = mod_dir / "Content" / "Textures"
     errors: list[str] = []
     warnings: list[str] = []
@@ -140,6 +141,13 @@ def main() -> int:
     print(f"=== Aegis Energy Shields Sprite Validator ===")
     print(f"Mod root: {mod_dir}")
     print(f"Textures: {tex_dir}")
+
+    # 0. Guard against stray build manifests inside mod/ (must live under art_raw/)
+    for stray_manifest in sorted(mod_dir.rglob("sprite_manifest.json")):
+        errors.append(
+            f"Stray build manifest inside mod directory: {stray_manifest.relative_to(mod_dir)} "
+            "(must be stored at art_raw/sprite_manifest.json, never inside mod/)"
+        )
 
     loaded_pngs: dict[str, tuple[dict, bytearray]] = {}
 
@@ -175,10 +183,18 @@ def main() -> int:
         if mag > 10 or grn > 10:
             warnings.append(f"{fname}: detected potential chroma-key pixels (magenta={mag}, green={grn})")
 
-    # 2. Validate sprite_manifest.json cells if present
-    manifest_path = tex_dir / "sprite_manifest.json"
-    if manifest_path.is_file():
-        print(f"\nChecking sprite_manifest.json cells...")
+    # 2. Validate art_raw/sprite_manifest.json cells (checked relative to mod parent or repo root)
+    manifest_candidates = [
+        mod_dir.parent / "art_raw" / "sprite_manifest.json",
+        repo_root / "art_raw" / "sprite_manifest.json",
+    ]
+    manifest_path = next((p for p in manifest_candidates if p.is_file()), None)
+    if manifest_path is not None:
+        try:
+            display_manifest = str(manifest_path.relative_to(repo_root))
+        except ValueError:
+            display_manifest = str(manifest_path)
+        print(f"\nChecking {display_manifest} cells...")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         cell_count = 0
         for atlas_name, cells in manifest.items():
@@ -199,6 +215,10 @@ def main() -> int:
                 if mag > 5 or grn > 5:
                     warnings.append(f"Manifest {atlas_name}:{cell_name} has chroma leak (M={mag}, G={grn})")
         print(f"  Checked {cell_count} manifest sprite cells.")
+    else:
+        errors.append(
+            "Missing art_raw/sprite_manifest.json (expected relative to mod parent or repo root)"
+        )
 
     # 3. Validate any XML files present in mod/Content/
     xml_files = sorted(mod_dir.glob("Content/**/*.xml"))

@@ -68,8 +68,34 @@ namespace AegisEnergyShields
             }
         }
 
-        private readonly ConditionalWeakTable<Item, ConsoleRuntimeState> _consoleStates =
+        private sealed class CachedPoweredEntry
+        {
+            public readonly Powered? Primary;
+
+            public CachedPoweredEntry(Powered? primary)
+            {
+                Primary = primary;
+            }
+        }
+
+        private static readonly ConditionalWeakTable<Item, ConsoleRuntimeState> _consoleStates =
             new ConditionalWeakTable<Item, ConsoleRuntimeState>();
+        private static readonly ConditionalWeakTable<Item, CachedPoweredEntry> _primaryPoweredCache =
+            new ConditionalWeakTable<Item, CachedPoweredEntry>();
+
+        // Reusable hot-path scratch buffers (with re-entrancy guards) to avoid per-hit / per-tick List allocations
+        private static readonly List<ShieldRuntimeState> _activeShieldScratch = new List<ShieldRuntimeState>(8);
+        private static readonly List<(ShieldRuntimeState State, float Angle, int Priority)> _candidateScratch =
+            new List<(ShieldRuntimeState, float, int)>(8);
+        private static bool _interceptScratchInUse;
+        private static readonly Comparison<(ShieldRuntimeState State, float Angle, int Priority)> CandidatePriorityComparison =
+            (a, b) => a.Priority.CompareTo(b.Priority);
+
+        private static readonly List<ShieldRuntimeState> _syncConsoleTargetsScratch = new List<ShieldRuntimeState>(8);
+        private static bool _syncConsoleScratchInUse;
+        private static readonly List<ShieldRuntimeState> _handleConsoleTargetsScratch = new List<ShieldRuntimeState>(8);
+        private static bool _handleConsoleScratchInUse;
+        private static readonly List<Item> _staleItemScratch = new List<Item>(8);
 
         private readonly Dictionary<Item, float> _livePowerDemandKw = new Dictionary<Item, float>();
         private readonly Dictionary<Item, CapacitorBinding> _capacitorCache = new Dictionary<Item, CapacitorBinding>();
@@ -119,17 +145,8 @@ namespace AegisEnergyShields
             ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
             ShieldControlDispatcher.OnSubmarineControlRequested -= HandleSubmarineControlRequest;
 
-            _livePowerDemandKw.Clear();
-            _capacitorCache.Clear();
-            _lastSyncedTelemetryKw.Clear();
-            _lastSyncedTelemetryCapPct.Clear();
-            _lastSyncedBreachCount.Clear();
-            _hitPulseUntil.Clear();
-            _sealedGaps.Clear();
-            _sealedGapReduction.Clear();
-            _crushBufferedSubs.Clear();
-            _phaseStealthSubs.Clear();
-            _trackedConsoles.Clear();
+            ClearInstanceCaches();
+            ClearStaticCaches();
 
             if (ReferenceEquals(Instance, this))
             {
@@ -137,7 +154,36 @@ namespace AegisEnergyShields
             }
         }
 
-        private void HandleRoundStarted()
+        internal static void ClearRuntimeCaches()
+        {
+            Instance?.ClearInstanceCaches();
+            ClearStaticCaches();
+        }
+
+        internal static bool TryGetConsoleFacingAngle(Item consoleItem, out float angleDeg)
+        {
+            angleDeg = 0f;
+            if (consoleItem == null || consoleItem.Removed) { return false; }
+
+            if (_consoleStates.TryGetValue(consoleItem, out var cs) && cs != null && float.IsFinite(cs.FacingAngleDeg))
+            {
+                angleDeg = ShieldMath.NormalizeAngleDeg(cs.FacingAngleDeg);
+                return true;
+            }
+            return false;
+        }
+
+        internal static void RestoreConsoleFacingAngle(Item consoleItem, float angleDeg)
+        {
+            if (consoleItem == null || consoleItem.Removed || !float.IsFinite(angleDeg)) { return; }
+
+            var cs = _consoleStates.GetOrCreateValue(consoleItem);
+            float norm = ShieldMath.NormalizeAngleDeg(angleDeg);
+            cs.FacingAngleDeg = norm;
+            cs.LastEmittedAngleDeg = (int)Math.Round(norm);
+        }
+
+        private void ClearInstanceCaches()
         {
             _livePowerDemandKw.Clear();
             _capacitorCache.Clear();
@@ -150,6 +196,26 @@ namespace AegisEnergyShields
             _crushBufferedSubs.Clear();
             _phaseStealthSubs.Clear();
             _trackedConsoles.Clear();
+        }
+
+        private static void ClearStaticCaches()
+        {
+            _consoleStates.Clear();
+            _primaryPoweredCache.Clear();
+            _activeShieldScratch.Clear();
+            _candidateScratch.Clear();
+            _interceptScratchInUse = false;
+            _syncConsoleTargetsScratch.Clear();
+            _syncConsoleScratchInUse = false;
+            _handleConsoleTargetsScratch.Clear();
+            _handleConsoleScratchInUse = false;
+            _staleItemScratch.Clear();
+        }
+
+        private void HandleRoundStarted()
+        {
+            // Preserve _consoleStates restored during Item.Load before RoundStarted; clear only transient caches
+            ClearInstanceCaches();
             _lastScanTime = -10.0;
             _lastSignalEmitTime = -10.0;
             ScanSubmarineItems();
@@ -157,17 +223,8 @@ namespace AegisEnergyShields
 
         private void HandleRoundEnded()
         {
-            _livePowerDemandKw.Clear();
-            _capacitorCache.Clear();
-            _lastSyncedTelemetryKw.Clear();
-            _lastSyncedTelemetryCapPct.Clear();
-            _lastSyncedBreachCount.Clear();
-            _hitPulseUntil.Clear();
-            _sealedGaps.Clear();
-            _sealedGapReduction.Clear();
-            _crushBufferedSubs.Clear();
-            _phaseStealthSubs.Clear();
-            _trackedConsoles.Clear();
+            ClearInstanceCaches();
+            ClearStaticCaches();
         }
 
         // ---- Harmony Registration for Wiring, Power, Breach-Seal & Phase Stealth ----
@@ -355,27 +412,24 @@ namespace AegisEnergyShields
             // Prune stale power-demand & telemetry caches for removed items
             if (_livePowerDemandKw.Count > 0)
             {
-                List<Item>? stale = null;
+                _staleItemScratch.Clear();
                 foreach (var kvp in _livePowerDemandKw)
                 {
                     if (kvp.Key == null || kvp.Key.Removed)
                     {
-                        stale ??= new List<Item>();
-                        stale.Add(kvp.Key!);
+                        _staleItemScratch.Add(kvp.Key!);
                     }
                 }
-                if (stale != null)
+                for (int i = 0; i < _staleItemScratch.Count; i++)
                 {
-                    for (int i = 0; i < stale.Count; i++)
-                    {
-                        Item rm = stale[i];
-                        _livePowerDemandKw.Remove(rm);
-                        _lastSyncedTelemetryKw.Remove(rm);
-                        _lastSyncedTelemetryCapPct.Remove(rm);
-                        _lastSyncedBreachCount.Remove(rm);
-                        _hitPulseUntil.Remove(rm);
-                    }
+                    Item rm = _staleItemScratch[i];
+                    _livePowerDemandKw.Remove(rm);
+                    _lastSyncedTelemetryKw.Remove(rm);
+                    _lastSyncedTelemetryCapPct.Remove(rm);
+                    _lastSyncedBreachCount.Remove(rm);
+                    _hitPulseUntil.Remove(rm);
                 }
+                _staleItemScratch.Clear();
             }
         }
 
@@ -983,76 +1037,106 @@ namespace AegisEnergyShields
                 return false;
             }
 
-            var active = new List<ShieldRuntimeState>();
-            GetActiveSubmarineShields(sub, active);
-            if (active.Count == 0)
+            bool useScratch = !_interceptScratchInUse;
+            List<ShieldRuntimeState> active;
+            List<(ShieldRuntimeState State, float Angle, int Priority)> candidates;
+            if (useScratch)
             {
-                return false;
+                _interceptScratchInUse = true;
+                active = _activeShieldScratch;
+                candidates = _candidateScratch;
+                active.Clear();
+                candidates.Clear();
+            }
+            else
+            {
+                active = new List<ShieldRuntimeState>(4);
+                candidates = new List<(ShieldRuntimeState State, float Angle, int Priority)>(4);
             }
 
-            // Build prioritized candidates that cover this impact angle (and crush-depth capability if applicable)
-            var candidates = new List<(ShieldRuntimeState State, float Angle, int Priority)>();
-            for (int i = 0; i < active.Count; i++)
+            try
             {
-                var st = active[i];
-                if (isCrushDepth && !ShieldMath.CanBufferCrushDepth(st.ShieldDef, st.IsEnabled, st.IsOperational, st.FocusMode))
+                GetActiveSubmarineShields(sub, active);
+                if (active.Count == 0)
                 {
-                    continue;
+                    return false;
                 }
 
-                if (!DoesShieldCoverPoint(st, sub, hitWorldPos, out float angle))
+                // Build prioritized candidates that cover this impact angle (and crush-depth capability if applicable)
+                for (int i = 0; i < active.Count; i++)
                 {
-                    continue;
+                    var st = active[i];
+                    if (isCrushDepth && !ShieldMath.CanBufferCrushDepth(st.ShieldDef, st.IsEnabled, st.IsOperational, st.FocusMode))
+                    {
+                        continue;
+                    }
+
+                    if (!DoesShieldCoverPoint(st, sub, hitWorldPos, out float angle))
+                    {
+                        continue;
+                    }
+
+                    int priority;
+                    if ((isEmp || isEnergy) && st.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp)
+                    {
+                        // Phase-Null intercepts EMP/energy threats first to protect conventional emitters
+                        priority = 0;
+                    }
+                    else if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
+                    {
+                        priority = 1;
+                    }
+                    else if (st.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp)
+                    {
+                        priority = 2;
+                    }
+                    else
+                    {
+                        priority = 3; // Submarine360 hull bubble catches everything else
+                    }
+
+                    candidates.Add((st, angle, priority));
                 }
 
-                int priority;
-                if ((isEmp || isEnergy) && st.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp)
+                if (candidates.Count == 0)
                 {
-                    // Phase-Null intercepts EMP/energy threats first to protect conventional emitters
-                    priority = 0;
-                }
-                else if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
-                {
-                    priority = 1;
-                }
-                else if (st.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp)
-                {
-                    priority = 2;
-                }
-                else
-                {
-                    priority = 3; // Submarine360 hull bubble catches everything else
+                    return false;
                 }
 
-                candidates.Add((st, angle, priority));
+                if (candidates.Count > 1)
+                {
+                    candidates.Sort(CandidatePriorityComparison);
+                }
+
+                float remainingRatio = 1.0f;
+                bool anyAbsorbed = false;
+
+                for (int i = 0; i < candidates.Count && remainingRatio > 0.0001f; i++)
+                {
+                    var (st, angle, _) = candidates[i];
+                    float sliceDamage = rawDamage * remainingRatio;
+
+                    var res = ApplySubmarineShieldDamage(st, sliceDamage, isEmp, isEnergy, hitWorldPos, angle);
+                    if (res.Absorbed > 0f || res.Broke)
+                    {
+                        anyAbsorbed = true;
+                        primaryShield ??= st;
+                        remainingRatio *= res.OverflowRatio;
+                    }
+                }
+
+                overflowRatio = anyAbsorbed ? Math.Clamp(remainingRatio, 0f, 1f) : 1.0f;
+                return anyAbsorbed;
             }
-
-            if (candidates.Count == 0)
+            finally
             {
-                return false;
-            }
-
-            candidates.Sort((a, b) => a.Priority.CompareTo(b.Priority));
-
-            float remainingRatio = 1.0f;
-            bool anyAbsorbed = false;
-
-            for (int i = 0; i < candidates.Count && remainingRatio > 0.0001f; i++)
-            {
-                var (st, angle, _) = candidates[i];
-                float sliceDamage = rawDamage * remainingRatio;
-
-                var res = ApplySubmarineShieldDamage(st, sliceDamage, isEmp, isEnergy, hitWorldPos, angle);
-                if (res.Absorbed > 0f || res.Broke)
+                if (useScratch)
                 {
-                    anyAbsorbed = true;
-                    primaryShield ??= st;
-                    remainingRatio *= res.OverflowRatio;
+                    active.Clear();
+                    candidates.Clear();
+                    _interceptScratchInUse = false;
                 }
             }
-
-            overflowRatio = anyAbsorbed ? Math.Clamp(remainingRatio, 0f, 1f) : 1.0f;
-            return anyAbsorbed;
         }
 
         /// <summary>Convenience alias for damage absorption callers.</summary>
@@ -1607,181 +1691,204 @@ namespace AegisEnergyShields
                 SyncConsoleStateFromTargets(console, cs);
                 InitializeConsoleSignalTracking(cs);
             }
-            var targets = GetConsoleTargetShields(console);
-
-            switch (op)
+            bool useScratch = !_handleConsoleScratchInUse;
+            List<ShieldRuntimeState> targets;
+            if (useScratch)
             {
-                case ShieldControlOp.SetEnabled:
-                {
-                    bool enabled = value >= 0.5f;
-                    bool prevOvercharge = cs.OverchargeAll;
-                    cs.MasterEnable = enabled;
-                    cs.LastEmittedMasterEnable = enabled;
-                    if (!enabled)
-                    {
-                        cs.OverchargeAll = false;
-                        cs.LastEmittedOverchargeAll = false;
-                    }
+                _handleConsoleScratchInUse = true;
+                targets = _handleConsoleTargetsScratch;
+            }
+            else
+            {
+                targets = new List<ShieldRuntimeState>(4);
+            }
 
-                    for (int i = 0; i < targets.Count; i++)
+            try
+            {
+                GetConsoleTargetShields(console, targets);
+
+                switch (op)
+                {
+                    case ShieldControlOp.SetEnabled:
                     {
-                        var t = targets[i];
-                        t.IsEnabled = enabled;
+                        bool enabled = value >= 0.5f;
+                        bool prevOvercharge = cs.OverchargeAll;
+                        cs.MasterEnable = enabled;
+                        cs.LastEmittedMasterEnable = enabled;
                         if (!enabled)
                         {
-                            if (t.OverchargeMode) { t.OverchargeMode = false; }
-                            if (t.ShieldDef.BufferCrushDepth) { RefreshCrushBufferStatus(t.Item?.Submarine); }
+                            cs.OverchargeAll = false;
+                            cs.LastEmittedOverchargeAll = false;
                         }
-                        SyncShieldCustomInterfaceStates(t);
-                        t.MarkDirty();
-                        ShieldEventHub.RaiseShieldStateChanged(t);
-                    }
 
-                    console.SendSignal(enabled ? "1" : "0", "set_state_out");
-                    if (!enabled && prevOvercharge)
-                    {
-                        console.SendSignal("0", "overcharge_out");
-                    }
-                    SyncConsoleCustomInterfaceStates(console, cs);
-                    return true;
-                }
-
-                case ShieldControlOp.SetFocusMode:
-                {
-                    bool focus = value >= 0.5f;
-                    bool clearedPhase = false;
-                    cs.FocusMode = focus;
-                    cs.LastEmittedFocusMode = focus;
-                    cs.SignalsInitialized = true;
-
-                    for (int i = 0; i < targets.Count; i++)
-                    {
-                        var t = targets[i];
-                        if (!t.ShieldDef.SupportsFocusMode) { continue; }
-                        bool prevPhase = t.PhaseMode;
-                        ShieldControlDispatcher.ApplyPhaseFocusExclusivity(t, settingFocus: true, enabledValue: focus);
-                        if (prevPhase && !t.PhaseMode) { clearedPhase = true; }
-                        if (t.FocusMode && t.ShieldDef.BufferCrushDepth) { RefreshCrushBufferStatus(t.Item?.Submarine); }
-                        t.Item?.SendSignal(t.FocusMode ? "1" : "0", "focus_mode_out");
-                        SyncShieldCustomInterfaceStates(t);
-                        t.MarkDirty();
-                        ShieldEventHub.RaiseShieldStateChanged(t);
-                    }
-
-                    if (focus && (clearedPhase || cs.PhaseStealth))
-                    {
-                        cs.PhaseStealth = false;
-                        cs.LastEmittedPhaseStealth = false;
-                        console.SendSignal("0", "phase_mode_out");
-                    }
-
-                    console.SendSignal(cs.FocusMode ? "1" : "0", "focus_mode_out");
-                    SyncConsoleCustomInterfaceStates(console, cs);
-                    return true;
-                }
-
-                case ShieldControlOp.SetOvercharge:
-                {
-                    bool overcharge = value >= 0.5f;
-                    cs.OverchargeAll = overcharge;
-                    cs.LastEmittedOverchargeAll = overcharge;
-                    cs.SignalsInitialized = true;
-
-                    for (int i = 0; i < targets.Count; i++)
-                    {
-                        var t = targets[i];
-                        if (!t.ShieldDef.SupportsOvercharge) { continue; }
-                        t.OverchargeMode = overcharge;
-                        SyncShieldCustomInterfaceStates(t);
-                        t.MarkDirty();
-                        ShieldEventHub.RaiseShieldStateChanged(t);
-                    }
-
-                    console.SendSignal(overcharge ? "1" : "0", "overcharge_out");
-                    SyncConsoleCustomInterfaceStates(console, cs);
-                    return true;
-                }
-
-                case ShieldControlOp.SetPhaseMode:
-                {
-                    bool phase = value >= 0.5f;
-                    bool anyStillFocused = false;
-                    cs.PhaseStealth = phase;
-                    cs.LastEmittedPhaseStealth = phase;
-                    cs.SignalsInitialized = true;
-
-                    for (int i = 0; i < targets.Count; i++)
-                    {
-                        var t = targets[i];
-                        if (t.ShieldDef.SupportsPhaseMode)
+                        for (int i = 0; i < targets.Count; i++)
                         {
-                            bool prevFocus = t.FocusMode;
-                            ShieldControlDispatcher.ApplyPhaseFocusExclusivity(t, settingFocus: false, enabledValue: phase);
-                            if (t.ShieldDef.SupportsFocusMode && t.FocusMode != prevFocus)
+                            var t = targets[i];
+                            t.IsEnabled = enabled;
+                            if (!enabled)
                             {
-                                t.Item?.SendSignal(t.FocusMode ? "1" : "0", "focus_mode_out");
+                                if (t.OverchargeMode) { t.OverchargeMode = false; }
+                                if (t.ShieldDef.BufferCrushDepth) { RefreshCrushBufferStatus(t.Item?.Submarine); }
                             }
                             SyncShieldCustomInterfaceStates(t);
                             t.MarkDirty();
                             ShieldEventHub.RaiseShieldStateChanged(t);
                         }
-                        if (t.ShieldDef.SupportsFocusMode && t.FocusMode)
+
+                        console.SendSignal(enabled ? "1" : "0", "set_state_out");
+                        if (!enabled && prevOvercharge)
                         {
-                            anyStillFocused = true;
+                            console.SendSignal("0", "overcharge_out");
                         }
+                        SyncConsoleCustomInterfaceStates(console, cs);
+                        return true;
                     }
 
-                    if (phase && !anyStillFocused && cs.FocusMode)
+                    case ShieldControlOp.SetFocusMode:
                     {
-                        cs.FocusMode = false;
-                        cs.LastEmittedFocusMode = false;
-                        console.SendSignal("0", "focus_mode_out");
+                        bool focus = value >= 0.5f;
+                        bool clearedPhase = false;
+                        cs.FocusMode = focus;
+                        cs.LastEmittedFocusMode = focus;
+                        cs.SignalsInitialized = true;
+
+                        for (int i = 0; i < targets.Count; i++)
+                        {
+                            var t = targets[i];
+                            if (!t.ShieldDef.SupportsFocusMode) { continue; }
+                            bool prevPhase = t.PhaseMode;
+                            ShieldControlDispatcher.ApplyPhaseFocusExclusivity(t, settingFocus: true, enabledValue: focus);
+                            if (prevPhase && !t.PhaseMode) { clearedPhase = true; }
+                            if (t.FocusMode && t.ShieldDef.BufferCrushDepth) { RefreshCrushBufferStatus(t.Item?.Submarine); }
+                            t.Item?.SendSignal(t.FocusMode ? "1" : "0", "focus_mode_out");
+                            SyncShieldCustomInterfaceStates(t);
+                            t.MarkDirty();
+                            ShieldEventHub.RaiseShieldStateChanged(t);
+                        }
+
+                        if (focus && (clearedPhase || cs.PhaseStealth))
+                        {
+                            cs.PhaseStealth = false;
+                            cs.LastEmittedPhaseStealth = false;
+                            console.SendSignal("0", "phase_mode_out");
+                        }
+
+                        console.SendSignal(cs.FocusMode ? "1" : "0", "focus_mode_out");
+                        SyncConsoleCustomInterfaceStates(console, cs);
+                        return true;
                     }
 
-                    console.SendSignal(cs.PhaseStealth ? "1" : "0", "phase_mode_out");
-                    SyncConsoleCustomInterfaceStates(console, cs);
-                    return true;
-                }
+                    case ShieldControlOp.SetOvercharge:
+                    {
+                        bool overcharge = value >= 0.5f;
+                        cs.OverchargeAll = overcharge;
+                        cs.LastEmittedOverchargeAll = overcharge;
+                        cs.SignalsInitialized = true;
 
-                case ShieldControlOp.SetFacingAngle:
+                        for (int i = 0; i < targets.Count; i++)
+                        {
+                            var t = targets[i];
+                            if (!t.ShieldDef.SupportsOvercharge) { continue; }
+                            t.OverchargeMode = overcharge;
+                            SyncShieldCustomInterfaceStates(t);
+                            t.MarkDirty();
+                            ShieldEventHub.RaiseShieldStateChanged(t);
+                        }
+
+                        console.SendSignal(overcharge ? "1" : "0", "overcharge_out");
+                        SyncConsoleCustomInterfaceStates(console, cs);
+                        return true;
+                    }
+
+                    case ShieldControlOp.SetPhaseMode:
+                    {
+                        bool phase = value >= 0.5f;
+                        bool anyStillFocused = false;
+                        cs.PhaseStealth = phase;
+                        cs.LastEmittedPhaseStealth = phase;
+                        cs.SignalsInitialized = true;
+
+                        for (int i = 0; i < targets.Count; i++)
+                        {
+                            var t = targets[i];
+                            if (t.ShieldDef.SupportsPhaseMode)
+                            {
+                                bool prevFocus = t.FocusMode;
+                                ShieldControlDispatcher.ApplyPhaseFocusExclusivity(t, settingFocus: false, enabledValue: phase);
+                                if (t.ShieldDef.SupportsFocusMode && t.FocusMode != prevFocus)
+                                {
+                                    t.Item?.SendSignal(t.FocusMode ? "1" : "0", "focus_mode_out");
+                                }
+                                SyncShieldCustomInterfaceStates(t);
+                                t.MarkDirty();
+                                ShieldEventHub.RaiseShieldStateChanged(t);
+                            }
+                            if (t.ShieldDef.SupportsFocusMode && t.FocusMode)
+                            {
+                                anyStillFocused = true;
+                            }
+                        }
+
+                        if (phase && !anyStillFocused && cs.FocusMode)
+                        {
+                            cs.FocusMode = false;
+                            cs.LastEmittedFocusMode = false;
+                            console.SendSignal("0", "focus_mode_out");
+                        }
+
+                        console.SendSignal(cs.PhaseStealth ? "1" : "0", "phase_mode_out");
+                        SyncConsoleCustomInterfaceStates(console, cs);
+                        return true;
+                    }
+
+                    case ShieldControlOp.SetFacingAngle:
+                    {
+                        float angle = ShieldMath.NormalizeAngleDeg(value);
+                        int rounded = (int)Math.Round(angle);
+                        cs.FacingAngleDeg = angle;
+                        cs.LastEmittedAngleDeg = rounded;
+                        cs.SignalsInitialized = true;
+
+                        for (int i = 0; i < targets.Count; i++)
+                        {
+                            var t = targets[i];
+                            if (!t.ShieldDef.SupportsSteering && !t.ShieldDef.SupportsFocusMode) { continue; }
+                            t.FacingAngleDeg = angle;
+                            t.MarkDirty();
+                            ShieldEventHub.RaiseShieldStateChanged(t);
+                        }
+
+                        console.SendSignal(rounded.ToString(CultureInfo.InvariantCulture), "angle_out");
+                        return true;
+                    }
+
+                    case ShieldControlOp.SetRechargeRate:
+                    {
+                        float rate = Math.Clamp(value, 0.10f, 1.0f);
+                        cs.RechargeRatePct = rate;
+
+                        for (int i = 0; i < targets.Count; i++)
+                        {
+                            var t = targets[i];
+                            t.RechargeRatePct = rate;
+                            t.MarkDirty();
+                            ShieldEventHub.RaiseShieldStateChanged(t);
+                        }
+
+                        return true;
+                    }
+
+                    default:
+                        return false;
+                }
+            }
+            finally
+            {
+                if (useScratch)
                 {
-                    float angle = ShieldMath.NormalizeAngleDeg(value);
-                    int rounded = (int)Math.Round(angle);
-                    cs.FacingAngleDeg = angle;
-                    cs.LastEmittedAngleDeg = rounded;
-                    cs.SignalsInitialized = true;
-
-                    for (int i = 0; i < targets.Count; i++)
-                    {
-                        var t = targets[i];
-                        if (!t.ShieldDef.SupportsSteering && !t.ShieldDef.SupportsFocusMode) { continue; }
-                        t.FacingAngleDeg = angle;
-                        t.MarkDirty();
-                        ShieldEventHub.RaiseShieldStateChanged(t);
-                    }
-
-                    console.SendSignal(rounded.ToString(CultureInfo.InvariantCulture), "angle_out");
-                    return true;
+                    targets.Clear();
+                    _handleConsoleScratchInUse = false;
                 }
-
-                case ShieldControlOp.SetRechargeRate:
-                {
-                    float rate = Math.Clamp(value, 0.10f, 1.0f);
-                    cs.RechargeRatePct = rate;
-
-                    for (int i = 0; i < targets.Count; i++)
-                    {
-                        var t = targets[i];
-                        t.RechargeRatePct = rate;
-                        t.MarkDirty();
-                        ShieldEventHub.RaiseShieldStateChanged(t);
-                    }
-
-                    return true;
-                }
-
-                default:
-                    return false;
             }
         }
 
@@ -1917,10 +2024,10 @@ namespace AegisEnergyShields
             HandleConsoleControl(console, ShieldControlOp.SetFacingAngle, nextAngle);
         }
 
-        public static List<ShieldRuntimeState> GetConsoleTargetShields(Item console)
+        public static void GetConsoleTargetShields(Item console, List<ShieldRuntimeState> results)
         {
-            var result = new List<ShieldRuntimeState>();
-            if (console == null || console.Removed) { return result; }
+            results.Clear();
+            if (console == null || console.Removed) { return; }
 
             // Prefer explicitly linked shield generators/emitters
             if (console.linkedTo != null)
@@ -1931,12 +2038,12 @@ namespace AegisEnergyShields
                         ShieldDefinitions.TryGet(linkedItem, out var def) && def.IsSubmarine)
                     {
                         var st = ShieldStateStore.GetOrCreate(linkedItem);
-                        if (st != null) { result.Add(st); }
+                        if (st != null) { results.Add(st); }
                     }
                 }
             }
 
-            if (result.Count > 0 || console.Submarine == null) { return result; }
+            if (results.Count > 0 || console.Submarine == null) { return; }
 
             // Fallback: control all submarine shields on the same submarine/outpost
             var sub = console.Submarine;
@@ -1946,73 +2053,102 @@ namespace AegisEnergyShields
                 var st = all[i];
                 if (st?.Item != null && !st.Item.Removed && st.ShieldDef.IsSubmarine && ReferenceEquals(st.Item.Submarine, sub))
                 {
-                    result.Add(st);
+                    results.Add(st);
                 }
             }
+        }
+
+        public static List<ShieldRuntimeState> GetConsoleTargetShields(Item console)
+        {
+            var result = new List<ShieldRuntimeState>();
+            GetConsoleTargetShields(console, result);
             return result;
         }
 
         private static void SyncConsoleStateFromTargets(Item console, ConsoleRuntimeState cs)
         {
-            var targets = GetConsoleTargetShields(console);
-            if (targets.Count == 0) { return; }
-
-            bool anyCombat = false;
-            bool anyCombatEnabled = false;
-            bool anyAnyEnabled = false;
-            bool anyFocusCapable = false;
-            bool anyFocus = false;
-            bool anyOverchargeCapable = false;
-            bool anyOvercharge = false;
-            bool anyPhaseCapable = false;
-            bool anyPhase = false;
-            int aimableCount = 0;
-            float singleAimAngle = cs.FacingAngleDeg;
-            float sumRecharge = 0f;
-            int rechargeCount = 0;
-
-            for (int i = 0; i < targets.Count; i++)
+            bool useScratch = !_syncConsoleScratchInUse;
+            List<ShieldRuntimeState> targets;
+            if (useScratch)
             {
-                var t = targets[i];
-                if (t == null || t.ShieldDef == null) { continue; }
-                anyAnyEnabled |= t.IsEnabled;
-
-                if (t.ShieldDef.Category != ShieldCategory.SubmarineBreachSeal)
-                {
-                    anyCombat = true;
-                    anyCombatEnabled |= t.IsEnabled;
-                    sumRecharge += t.RechargeRatePct;
-                    rechargeCount++;
-                }
-
-                if (t.ShieldDef.SupportsFocusMode)
-                {
-                    anyFocusCapable = true;
-                    anyFocus |= t.FocusMode;
-                }
-                if (t.ShieldDef.SupportsOvercharge)
-                {
-                    anyOverchargeCapable = true;
-                    anyOvercharge |= t.OverchargeMode;
-                }
-                if (t.ShieldDef.SupportsPhaseMode)
-                {
-                    anyPhaseCapable = true;
-                    anyPhase |= t.PhaseMode;
-                }
-                if (t.ShieldDef.SupportsSteering || t.ShieldDef.SupportsFocusMode)
-                {
-                    aimableCount++;
-                    singleAimAngle = t.FacingAngleDeg;
-                }
+                _syncConsoleScratchInUse = true;
+                targets = _syncConsoleTargetsScratch;
+            }
+            else
+            {
+                targets = new List<ShieldRuntimeState>(4);
             }
 
-            cs.MasterEnable = anyCombat ? anyCombatEnabled : anyAnyEnabled;
-            if (anyFocusCapable) { cs.FocusMode = anyFocus; }
-            if (anyOverchargeCapable) { cs.OverchargeAll = anyOvercharge; }
-            if (anyPhaseCapable) { cs.PhaseStealth = anyPhase; }
-            if (aimableCount == 1) { cs.FacingAngleDeg = singleAimAngle; }
-            if (rechargeCount > 0) { cs.RechargeRatePct = Math.Clamp(sumRecharge / rechargeCount, 0.10f, 1.0f); }
+            try
+            {
+                GetConsoleTargetShields(console, targets);
+                if (targets.Count == 0) { return; }
+
+                bool anyCombat = false;
+                bool anyCombatEnabled = false;
+                bool anyAnyEnabled = false;
+                bool anyFocusCapable = false;
+                bool anyFocus = false;
+                bool anyOverchargeCapable = false;
+                bool anyOvercharge = false;
+                bool anyPhaseCapable = false;
+                bool anyPhase = false;
+                int aimableCount = 0;
+                float singleAimAngle = cs.FacingAngleDeg;
+                float sumRecharge = 0f;
+                int rechargeCount = 0;
+
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    var t = targets[i];
+                    if (t == null || t.ShieldDef == null) { continue; }
+                    anyAnyEnabled |= t.IsEnabled;
+
+                    if (t.ShieldDef.Category != ShieldCategory.SubmarineBreachSeal)
+                    {
+                        anyCombat = true;
+                        anyCombatEnabled |= t.IsEnabled;
+                        sumRecharge += t.RechargeRatePct;
+                        rechargeCount++;
+                    }
+
+                    if (t.ShieldDef.SupportsFocusMode)
+                    {
+                        anyFocusCapable = true;
+                        anyFocus |= t.FocusMode;
+                    }
+                    if (t.ShieldDef.SupportsOvercharge)
+                    {
+                        anyOverchargeCapable = true;
+                        anyOvercharge |= t.OverchargeMode;
+                    }
+                    if (t.ShieldDef.SupportsPhaseMode)
+                    {
+                        anyPhaseCapable = true;
+                        anyPhase |= t.PhaseMode;
+                    }
+                    if (t.ShieldDef.SupportsSteering || t.ShieldDef.SupportsFocusMode)
+                    {
+                        aimableCount++;
+                        singleAimAngle = t.FacingAngleDeg;
+                    }
+                }
+
+                cs.MasterEnable = anyCombat ? anyCombatEnabled : anyAnyEnabled;
+                if (anyFocusCapable) { cs.FocusMode = anyFocus; }
+                if (anyOverchargeCapable) { cs.OverchargeAll = anyOvercharge; }
+                if (anyPhaseCapable) { cs.PhaseStealth = anyPhase; }
+                if (aimableCount == 1) { cs.FacingAngleDeg = singleAimAngle; }
+                if (rechargeCount > 0) { cs.RechargeRatePct = Math.Clamp(sumRecharge / rechargeCount, 0.10f, 1.0f); }
+            }
+            finally
+            {
+                if (useScratch)
+                {
+                    targets.Clear();
+                    _syncConsoleScratchInUse = false;
+                }
+            }
         }
 
         private void SyncConsolesOnSubmarine(Submarine? sub)
@@ -2108,10 +2244,9 @@ namespace AegisEnergyShields
         public static bool TryGetConsoleState(Item? console, out ConsoleRuntimeState? state)
         {
             state = null;
-            var mgr = Instance;
-            if (mgr == null || console == null || console.Removed) { return false; }
+            if (Instance == null || console == null || console.Removed) { return false; }
 
-            var cs = mgr._consoleStates.GetOrCreateValue(console);
+            var cs = _consoleStates.GetOrCreateValue(console);
             if (!AegisShieldsMod.IsAuthoritative)
             {
                 // On Multiplayer clients, derive live console toggles/bearing/recharge directly from synced fleet shields
@@ -2195,14 +2330,24 @@ namespace AegisEnergyShields
         public static Powered? GetPrimaryPowered(Item? item)
         {
             if (item == null || item.Removed) { return null; }
+
+            if (_primaryPoweredCache.TryGetValue(item, out var cached))
+            {
+                return cached.Primary;
+            }
+
+            Powered? found = null;
             foreach (var p in item.GetComponents<Powered>())
             {
                 if (p != null && ShieldDefinitions.IsPrimaryPoweredComponent(p.GetType()))
                 {
-                    return p;
+                    found = p;
+                    break;
                 }
             }
-            return null;
+
+            _primaryPoweredCache.AddOrUpdate(item, new CachedPoweredEntry(found));
+            return found;
         }
 
         private CapacitorBinding GetCachedCapacitorBinding(Item item)
@@ -2332,6 +2477,7 @@ namespace AegisEnergyShields
         {
             if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || connection == null) { return; }
             Instance?.HandleSubShieldSignal(__instance.Item, signal, connection);
+            Patches.PersonalDamagePatches.HandleConnectionSignal(__instance, signal, connection);
         }
 
         private static void CustomInterfaceTickBoxPostfix(
@@ -2342,6 +2488,7 @@ namespace AegisEnergyShields
             if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || tickBoxElement == null) { return; }
             int idx = __instance.customInterfaceElementList?.IndexOf(tickBoxElement) ?? -1;
             Instance?.HandleCustomInterfaceToggle(__instance.Item, tickBoxElement, state, idx);
+            Patches.PersonalDamagePatches.HandleCustomInterfaceTickBox(__instance, tickBoxElement, state);
         }
 
         private static void CustomInterfaceButtonPostfix(
@@ -2352,6 +2499,7 @@ namespace AegisEnergyShields
             if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || btnElement == null) { return; }
             int idx = __instance.customInterfaceElementList?.IndexOf(btnElement) ?? -1;
             Instance?.HandleCustomInterfaceButton(__instance.Item, btnElement, user, idx);
+            Patches.PersonalDamagePatches.HandleCustomInterfaceButton(__instance, btnElement, user);
         }
 
         private static void GapGetWaterFlowPostfix(Gap __instance, ref float __result)

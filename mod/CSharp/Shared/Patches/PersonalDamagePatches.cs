@@ -17,7 +17,7 @@ namespace AegisEnergyShields.Patches
         [ThreadStatic]
         private static int _applyAttackDepth;
 
-        private sealed class AttackScaleState
+        private struct AttackScaleState
         {
             public bool Entered;
             public bool Scaled;
@@ -86,32 +86,9 @@ namespace AegisEnergyShields.Patches
                 AegisShieldsMod.LogError("Could not locate Character.DamageLimb overload for PersonalDamagePatches!");
             }
 
-            // 3. CustomInterface.TickBoxToggled & ButtonClicked
-            var tickBoxMethod = AccessTools.Method(
-                typeof(CustomInterface),
-                nameof(CustomInterface.TickBoxToggled),
-                new[] { typeof(CustomInterface.CustomInterfaceElement), typeof(bool) });
-
-            if (tickBoxMethod != null)
-            {
-                harmony.Patch(
-                    tickBoxMethod,
-                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(CustomInterfaceTickBoxPostfix)));
-            }
-
-            var buttonMethod = AccessTools.Method(
-                typeof(CustomInterface),
-                nameof(CustomInterface.ButtonClicked),
-                new[] { typeof(CustomInterface.CustomInterfaceElement), typeof(Character) });
-
-            if (buttonMethod != null)
-            {
-                harmony.Patch(
-                    buttonMethod,
-                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(CustomInterfaceButtonPostfix)));
-            }
-
-            // 4. MeleeWeapon.HandleImpact (Aegis-IV Kinetic Repulse Bash charge spend)
+            // 3. MeleeWeapon.HandleImpact (Aegis-IV Kinetic Repulse Bash charge spend)
+            // Note: CustomInterface.TickBoxToggled, CustomInterface.ButtonClicked, and ConnectionPanel.ReceiveSignal
+            // are patched once in SubmarineShieldManager and forwarded to HandleCustomInterfaceTickBox/Button/HandleConnectionSignal.
             var meleeImpactMethod = AccessTools.Method(
                 typeof(MeleeWeapon),
                 "HandleImpact",
@@ -122,19 +99,6 @@ namespace AegisEnergyShields.Patches
                 harmony.Patch(
                     meleeImpactMethod,
                     postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(MeleeWeaponHandleImpactPostfix)));
-            }
-
-            // 5. ConnectionPanel.ReceiveSignal (Sanctuary Dome toggle / set_state pins)
-            var receiveSignalMethod = AccessTools.Method(
-                typeof(ConnectionPanel),
-                nameof(ConnectionPanel.ReceiveSignal),
-                new[] { typeof(Signal), typeof(Connection) });
-
-            if (receiveSignalMethod != null)
-            {
-                harmony.Patch(
-                    receiveSignalMethod,
-                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(ConnectionPanelReceiveSignalPostfix)));
             }
         }
 
@@ -147,16 +111,16 @@ namespace AegisEnergyShields.Patches
             Vector2 impulseDirection,
             Limb targetLimb,
             ref AttackResult __result,
-            out AttackScaleState? __state)
+            out AttackScaleState __state)
         {
-            __state = null;
+            __state = default;
             if (!AegisShieldsMod.IsAuthoritative) { return true; }
 
             var mgr = PersonalShieldManager.Instance;
             if (mgr == null || __instance == null || attack == null) { return true; }
 
             _applyAttackDepth++;
-            __state = new AttackScaleState { Entered = true };
+            __state.Entered = true;
             try
             {
                 bool fullyAbsorbed = mgr.TryInterceptCharacterAttack(
@@ -192,14 +156,14 @@ namespace AegisEnergyShields.Patches
             }
         }
 
-        private static Exception? ApplyAttackFinalizer(Attack attack, AttackScaleState? __state, Exception? __exception)
+        private static Exception? ApplyAttackFinalizer(Attack attack, AttackScaleState __state, Exception? __exception)
         {
-            if (__state != null && __state.Entered && _applyAttackDepth > 0)
+            if (__state.Entered && _applyAttackDepth > 0)
             {
                 _applyAttackDepth--;
             }
 
-            if (__state != null && __state.Scaled && attack != null)
+            if (__state.Scaled && attack != null)
             {
                 attack.DamageMultiplier = __state.OriginalMultiplier;
             }
@@ -251,24 +215,24 @@ namespace AegisEnergyShields.Patches
             return true;
         }
 
-        private static void CustomInterfaceTickBoxPostfix(
-            CustomInterface __instance,
+        internal static void HandleCustomInterfaceTickBox(
+            CustomInterface ci,
             CustomInterface.CustomInterfaceElement tickBoxElement,
             bool state)
         {
-            if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || tickBoxElement == null) { return; }
-            int idx = __instance.customInterfaceElementList?.IndexOf(tickBoxElement) ?? -1;
-            PersonalShieldManager.Instance?.HandleCustomInterfaceToggle(__instance.Item, tickBoxElement, state, idx);
+            if (!AegisShieldsMod.IsAuthoritative || ci?.Item == null || tickBoxElement == null) { return; }
+            int idx = ci.customInterfaceElementList?.IndexOf(tickBoxElement) ?? -1;
+            PersonalShieldManager.Instance?.HandleCustomInterfaceToggle(ci.Item, tickBoxElement, state, idx);
         }
 
-        private static void CustomInterfaceButtonPostfix(
-            CustomInterface __instance,
+        internal static void HandleCustomInterfaceButton(
+            CustomInterface ci,
             CustomInterface.CustomInterfaceElement btnElement,
-            Character user)
+            Character? user)
         {
-            if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || btnElement == null) { return; }
-            int idx = __instance.customInterfaceElementList?.IndexOf(btnElement) ?? -1;
-            PersonalShieldManager.Instance?.HandleCustomInterfaceButton(__instance.Item, btnElement, user, idx);
+            if (!AegisShieldsMod.IsAuthoritative || ci?.Item == null || btnElement == null) { return; }
+            int idx = ci.customInterfaceElementList?.IndexOf(btnElement) ?? -1;
+            PersonalShieldManager.Instance?.HandleCustomInterfaceButton(ci.Item, btnElement, user, idx);
         }
 
         private static void MeleeWeaponHandleImpactPostfix(MeleeWeapon __instance, Fixture targetFixture)
@@ -292,15 +256,16 @@ namespace AegisEnergyShields.Patches
             }
         }
 
-        private static void ConnectionPanelReceiveSignalPostfix(
-            ConnectionPanel __instance,
+        internal static void HandleConnectionSignal(
+            ConnectionPanel panel,
             Signal signal,
             Connection connection)
         {
-            if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || connection == null) { return; }
-            if (__instance.Item.Prefab.Identifier.Value.Equals(ShieldDefinitions.IdSanctuaryDome, StringComparison.OrdinalIgnoreCase))
+            if (!AegisShieldsMod.IsAuthoritative || panel?.Item == null || connection == null) { return; }
+            if (panel.Item.Prefab != null &&
+                panel.Item.Prefab.Identifier.Value.Equals(ShieldDefinitions.IdSanctuaryDome, StringComparison.OrdinalIgnoreCase))
             {
-                PersonalShieldManager.Instance?.HandleDomeSignal(__instance.Item, signal, connection);
+                PersonalShieldManager.Instance?.HandleDomeSignal(panel.Item, signal, connection);
             }
         }
     }

@@ -47,6 +47,10 @@
   <entityname.subshield_console>Aegis Shield Control Console</entityname.subshield_console>
   <entitydescription.subshield_console>Tactical containment control station providing master shield power, overcharge, phase stealth, and sector-angle controls alongside full circuit signal I/O.</entitydescription.subshield_console>
 
+  <!-- Item Assemblies -->
+  <entityname.aegis_360_shield_bay>Aegis-360 Shield Bay</entityname.aegis_360_shield_bay>
+  <entitydescription.aegis_360_shield_bay>A pre-wired Aegis-360 Hull Containment Core paired with a Shield Capacitor Bank and Aegis Control Console.</entitydescription.aegis_360_shield_bay>
+
   <!-- Home & Harbor Blueprints & Data Storage -->
   <entityname.blueprint_subshield_core_360>Aegis-360 Core (Blueprint)</entityname.blueprint_subshield_core_360>
   <entitydescription.blueprint_subshield_core_360>Outpost and submarine construction blueprint for installing an Aegis-360 Hull Containment Core.</entitydescription.blueprint_subshield_core_360>
@@ -214,6 +218,8 @@
   <aegis.tutorial.header.4>STATION 4: BREACH-SEAL, DOME &amp; EVA</aegis.tutorial.header.4>
   <aegis.tutorial.header.autotrack>AUTO-TRACK DEMO</aegis.tutorial.header.autotrack>
   <aegis.tutorial.header.evapad>EVA RETROFIT TEST PAD</aegis.tutorial.header.evapad>
+  <aegis.nav.toggle360>Toggle Aegis-360</aegis.nav.toggle360>
+  <aegis.nav.togglephase>Toggle Phase-Null</aegis.nav.togglephase>
 
   <aegis.tutorial.station1>=== STATION 1: BRIDGE &amp; SHIELD CONSOLE ===\n\nWelcome aboard AEV-01 Aegis Proving Ground! Work through Stations 1-4 to test all 15 Aegis Energy Shields devices.\n\n1. Aegis Shield Control Console (Press E)\n- Flip Power ON to bring the shield grid online and view the live hull diagram.\n- Toggle Focus Mode (110°) vs 360° Shield, then click or drag on the diagram to steer.\n- Try Overcharge (+35% absorption) and Phase Stealth switches.\n\n2. Navigation Terminal &amp; Sonar Monitor\n- Test the Nav Terminal buttons (Toggle Aegis-360, Toggle Phase-Null, Reactor Shutdown).\n- Watch active 360° and directional shield arcs update live on Sonar.\n\n3. Periscopes (Dorsal / Ventral / Bow Coilgun)\n- Steer the Dorsal Bastion Small (110°) and Ventral Bastion Heavy (120°) emitters.\n- Fire the Bow Coilgun outward through an active shield to verify one-way friendly fire.\n\nNext: Head down and aft to Station 2 (Reactor &amp; Shield Cores).</aegis.tutorial.station1>
   <aegis.tutorial.station2>=== STATION 2: REACTOR &amp; SHIELD CORES ===\n\n1. Inline Shield Capacitor Banks\n- Both capacitors start at 25% charge (Junction Box -&gt; Capacitor -&gt; Core). Watch them charge up and buffer combat surges.\n\n2. Aegis-360 Hull Containment Core\n- Starts OFF by default. Draws 2,200 kW in 360° Shield mode (granting +500 m Crush Buffer) or 1,760 kW in 110° Focus Mode (half incoming damage inside the arc).\n- Inspect the Hardpoint Shield Capacitors linked to the exterior Bastions.\n\n3. Phase-Null Stealth / EMP Core\n- Hardened against EMP (75% EMP resistance with capacitor absorption).\n- Compare Phase Stealth (300 kW, -40% sub noise) against 110° Focus Mode (880 kW).\n\n4. Auto-Track Demo Circuit (OFF by default)\n- Flip the AUTO-TRACK DEMO lever ON to close its relay (impact_angle_out -&gt; set_angle) so 110° Focus Mode swings automatically toward incoming hits.\n- Inspect the wiring with a screwdriver to copy this pattern onto any sub.\n\nNext: Climb up to Station 3 (Personal Shields Armory).</aegis.tutorial.station2>

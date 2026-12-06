@@ -107,6 +107,8 @@ REQUIRED_TUTORIAL_KEYS = {
     "aegis.tutorial.station2",
     "aegis.tutorial.station3",
     "aegis.tutorial.station4",
+    "aegis.nav.toggle360",
+    "aegis.nav.togglephase",
 }
 
 BARO_ROOT = Path(
@@ -153,7 +155,13 @@ def main() -> int:
     def warn(msg: str) -> None:
         warnings.append(msg)
 
-    # 1. Parse all XML files
+    # 1. Check publishing hygiene (no stray sprite_manifest.json inside mod/) & parse all XML files
+    for stray_manifest in sorted(mod_dir.rglob("sprite_manifest.json")):
+        err(
+            f"Publishing hygiene regression: stray build manifest inside mod/: "
+            f"{stray_manifest.relative_to(mod_dir)} (must live outside mod/, e.g. art_raw/sprite_manifest.json)"
+        )
+
     xml_files = sorted(mod_dir.rglob("*.xml"))
     if not xml_files:
         err(f"No XML files found under {mod_dir}")
@@ -175,6 +183,12 @@ def main() -> int:
         fl_root = parsed[filelist_path]
         if fl_root.tag.lower() != "contentpackage":
             err(f"filelist.xml root tag must be <contentpackage>, got <{fl_root.tag}>")
+        fl_attrs_ci = {k.lower(): v for k, v in fl_root.attrib.items()}
+        if "accentcolor" in fl_attrs_ci and "steamappid" not in fl_attrs_ci:
+            err(
+                "Dead attribute regression in filelist.xml: non-DLC <contentpackage> must not set "
+                "ignored 'accentcolor' attribute"
+            )
 
         deps = {d.attrib.get("identifier"): d.attrib for d in fl_root.findall("Dependency")}
         if "luacs" not in deps:
@@ -365,6 +379,21 @@ def main() -> int:
                 if dkey.startswith("connection.shield"):
                     connection_keys.add(dkey.lower())
 
+            # Performance check: type="InWater" StatusEffect must specify explicit interval > 0
+            if elem.tag == "StatusEffect":
+                se_attrs_ci = {k.lower(): v for k, v in elem.attrib.items()}
+                if se_attrs_ci.get("type", "").lower() == "inwater":
+                    raw_interval = se_attrs_ci.get("interval", "")
+                    try:
+                        interval_val = float(raw_interval)
+                    except ValueError:
+                        interval_val = 0.0
+                    if interval_val <= 0.0:
+                        err(
+                            f"Performance regression in {rel_str}: <StatusEffect type='InWater'> must set "
+                            "explicit interval > 0 (e.g. interval='1' disabledeltatime='true')"
+                        )
+
         # Regression checks for Bug 1A (CustomInterface visibility), Bug 1D (Holdable MsgWhenDropped),
         # and Bug 2A/2B (PowerContainer attribute order, linear charging, efficiency, starting charge)
         for item_el in root.findall("Item"):
@@ -439,6 +468,11 @@ def main() -> int:
                     err(
                         f"Bug 2B regression in {rel_str} ({iid}): <PowerContainer> must NOT set "
                         "exponentialrechargespeed='true'"
+                    )
+                if "rechargeadjustspeed" in attrs_ci:
+                    err(
+                        f"Dead attribute regression in {rel_str} ({iid}): <PowerContainer> attribute "
+                        "'rechargeadjustspeed' does not exist in Barotrauma v1.15"
                     )
                 try:
                     cap = float(attrs_ci["capacity"]) if "capacity" in attrs_ci else None
@@ -617,6 +651,8 @@ def main() -> int:
             cid = cat.attrib.get("identifier", "")
             if cid:
                 upgrade_cat_ids.add(cid)
+        non_target_tags = {"price", "maxlevel", "sprite", "decorativesprite", "resourcecost"}
+        cat_target_owners: dict[tuple[str, str, str], list[tuple[str, bool]]] = {}
         for mod in parsed[upg_path].findall("UpgradeModule"):
             mid = mod.attrib.get("identifier", "")
             if mid:
@@ -625,6 +661,21 @@ def main() -> int:
             for c in cats:
                 if c not in upgrade_cat_ids:
                     err(f"UpgradeModule '{mid}' references unknown category '{c}'")
+            suppress = mod.attrib.get("suppresswarnings", "").lower() == "true"
+            for child in mod:
+                ctag = child.tag.lower()
+                if ctag in non_target_tags:
+                    continue
+                for attr_k in child.attrib:
+                    for c in cats:
+                        cat_target_owners.setdefault((c.lower(), ctag, attr_k.lower()), []).append((mid, suppress))
+        for (cat_name, ctag, attr_k), owners in sorted(cat_target_owners.items()):
+            if len(owners) > 1 and not all(sup for _, sup in owners):
+                mod_names = ", ".join(m for m, _ in owners)
+                err(
+                    f"UpgradePrefab warning regression in ShieldUpgradeModules.xml: category '{cat_name}' has "
+                    f"multiple <UpgradeModule>s ({mod_names}) targeting <{ctag} {attr_k}=...> without suppresswarnings='true'"
+                )
 
     # Check Technologies
     tech_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldTechnologies.xml"
@@ -633,6 +684,11 @@ def main() -> int:
             tid = t.attrib.get("identifier", "")
             if tid:
                 tech_ids.add(tid)
+            if any(k.lower() == "row" for k in t.attrib):
+                err(
+                    f"Dead attribute regression in ShieldTechnologies.xml ({tid}): "
+                    "<Technology> attribute 'row' is ignored by HomeAndHarbor.TechnologyPrefab"
+                )
 
     # 7. Cross-reference ShieldDefinitions.xml
     sdef_path = mod_dir / "Content/ShieldDefinitions.xml"
@@ -759,6 +815,18 @@ def main() -> int:
         err(f"Items with requiresrecipe='true' missing DLC TechnologyRecipeUnlock: {sorted(missing_dlc_unlocks)}")
 
     # 10. Cross-reference ItemAssembly
+    item_assembly_ids: set[str] = set()
+    for xf, root in parsed.items():
+        if root.tag == "ItemAssembly":
+            asm_id = root.attrib.get("identifier", "").strip()
+            if not asm_id:
+                err(
+                    f"ItemAssembly schema regression in {xf.relative_to(mod_dir)}: "
+                    "<ItemAssembly> missing required 'identifier' attribute"
+                )
+            else:
+                item_assembly_ids.add(asm_id)
+
     asm_path = mod_dir / "Content/ItemAssemblies/AegisShieldAssemblies.xml"
     if asm_path in parsed:
         asm_root = parsed[asm_path]
@@ -773,6 +841,11 @@ def main() -> int:
                     err(f"ItemAssembly wire link references missing item ID '{wid}'")
 
     # 11. Cross-reference English.xml localization keys
+    for asmid in sorted(item_assembly_ids):
+        if f"entityname.{asmid}".lower() not in text_keys or not text_values.get(f"entityname.{asmid}".lower()):
+            err(f"English.xml missing or empty <entityname.{asmid}> for ItemAssembly '{asmid}'")
+        if f"entitydescription.{asmid}".lower() not in text_keys or not text_values.get(f"entitydescription.{asmid}".lower()):
+            err(f"English.xml missing or empty <entitydescription.{asmid}> for ItemAssembly '{asmid}'")
     for iid in sorted(item_ids):
         if f"entityname.{iid}".lower() not in text_keys:
             err(f"English.xml missing <entityname.{iid}>")

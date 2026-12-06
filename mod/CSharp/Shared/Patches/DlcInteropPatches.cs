@@ -161,6 +161,13 @@ namespace AegisEnergyShields.Patches
         private bool _catalogPatched;
         private bool _techTreeInjected;
 
+        // Rollback snapshot for clean Home & Harbor TechnologyTree restoration in Stop()
+        private object? _injectedTreePrefab;
+        private FieldInfo? _injectedTiersField;
+        private object? _originalTiersValue;
+        private readonly List<(object TierObj, PropertyInfo RowsProp, object? OriginalRows)> _mutatedTierRows =
+            new List<(object TierObj, PropertyInfo RowsProp, object? OriginalRows)>();
+
         public void Initialize(Harmony harmony)
         {
             if (!ShieldDefinitions.IsHomeAndHarborActive())
@@ -191,8 +198,38 @@ namespace AegisEnergyShields.Patches
 
         public void Stop()
         {
+            RestoreTechnologyTreeNodes();
             _catalogPatched = false;
             _techTreeInjected = false;
+        }
+
+        private void RestoreTechnologyTreeNodes()
+        {
+            try
+            {
+                for (int i = _mutatedTierRows.Count - 1; i >= 0; i--)
+                {
+                    var (tierObj, rowsProp, origRows) = _mutatedTierRows[i];
+                    rowsProp.SetValue(tierObj, origRows);
+                }
+
+                if (_injectedTreePrefab != null && _injectedTiersField != null && _originalTiersValue != null)
+                {
+                    _injectedTiersField.SetValue(_injectedTreePrefab, _originalTiersValue);
+                    AegisShieldsMod.LogInfo("DlcInteropPatches: restored original Home & Harbor TechnologyTree on unload.");
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"DlcInteropPatches.RestoreTechnologyTreeNodes failed: {ex.Message}");
+            }
+            finally
+            {
+                _mutatedTierRows.Clear();
+                _injectedTreePrefab = null;
+                _injectedTiersField = null;
+                _originalTiersValue = null;
+            }
         }
 
         // ---- 1. HomeAndHarbor.TechnologyTreePrefab Reflection Injection ----
@@ -272,6 +309,7 @@ namespace AegisEnergyShields.Patches
                     return;
                 }
 
+                _mutatedTierRows.Clear();
                 var updatedTiers = CreateTypedList(tierType);
                 int injectedCount = 0;
 
@@ -349,6 +387,7 @@ namespace AegisEnergyShields.Patches
                         }
                         else
                         {
+                            _mutatedTierRows.Add((tierObj, tierRowsProp, rowsVal));
                             tierRowsProp.SetValue(tierObj, newRowsImmutable);
                             updatedTiers.Add(tierObj);
                         }
@@ -361,6 +400,10 @@ namespace AegisEnergyShields.Patches
 
                 if (injectedCount > 0)
                 {
+                    _injectedTreePrefab = treePrefab;
+                    _injectedTiersField = tiersField;
+                    _originalTiersValue = tiersVal;
+
                     object newTiersImmutable = CreateImmutableArray(tierType, updatedTiers);
                     tiersField.SetValue(treePrefab, newTiersImmutable);
                     AegisShieldsMod.LogInfo($"DlcInteropPatches: injected {injectedCount} Aegis research node(s) into Home & Harbor TechnologyTree.");

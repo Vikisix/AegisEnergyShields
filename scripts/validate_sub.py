@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import glob
 import gzip
+import math
 import struct
 import sys
 import xml.etree.ElementTree as ET
@@ -523,6 +524,115 @@ def main() -> int:
         errors.append(f"Expected >= 4 Human spawn waypoints, found {human_spawns}")
     if cargo_spawns < 1:
         errors.append("Expected >= 1 Cargo spawn waypoint")
+
+    # 7b. WayPoint edge length limits (<= 280 px interior, <= 320 px exterior)
+    max_interior_edge = 0.0
+    max_exterior_edge = 0.0
+    for wid, nbrs in wp_edges.items():
+        wp1 = waypoints[wid]
+        x1, y1 = float(wp1.attrib["x"]), float(wp1.attrib["y"])
+        in1 = point_in_any_hull(x1, y1)
+        for nid in nbrs:
+            if nid <= wid:
+                continue
+            wp2 = waypoints[nid]
+            x2, y2 = float(wp2.attrib["x"]), float(wp2.attrib["y"])
+            in2 = point_in_any_hull(x2, y2)
+            dist = math.hypot(x2 - x1, y2 - y1)
+            if in1 and in2:
+                max_interior_edge = max(max_interior_edge, dist)
+                if dist > 280.0:
+                    errors.append(
+                        f"Interior WayPoint edge {wid}({x1:.0f},{y1:.0f})->{nid}({x2:.0f},{y2:.0f}) "
+                        f"is {dist:.1f} px (max 280 px)"
+                    )
+            else:
+                max_exterior_edge = max(max_exterior_edge, dist)
+                if dist > 320.0:
+                    errors.append(
+                        f"Exterior WayPoint edge {wid}({x1:.0f},{y1:.0f})->{nid}({x2:.0f},{y2:.0f}) "
+                        f"is {dist:.1f} px (max 320 px)"
+                    )
+
+    # 7c. Engine PropellerPos must place propeller strictly aft of stern outer shell and outside all hulls
+    stern_shell_min_x = min((rx for (rx, _, _, _) in solid_shell_rects), default=None)
+    engines = [it for it in items.values() if it.attrib.get("identifier") == "engine"]
+    if not engines:
+        errors.append("Missing engine item")
+    for eng in engines:
+        eng_id = eng.attrib.get("ID", "?")
+        eng_comp = eng.find("Engine")
+        if eng_comp is None or "PropellerPos" not in eng_comp.attrib:
+            errors.append(f"Engine ID={eng_id} missing <Engine PropellerPos='...' />")
+            continue
+        ex, ey, ew, eh = parse_rect(eng.attrib["rect"])
+        scale = float(eng.attrib.get("Scale", "1"))
+        ppx, ppy = [float(v.strip()) for v in eng_comp.attrib["PropellerPos"].split(",")]
+        prop_wx = (ex + ew * 0.5) + ppx * scale
+        prop_wy = (ey - eh * 0.5) + ppy * scale
+        if stern_shell_min_x is not None and prop_wx >= stern_shell_min_x:
+            errors.append(
+                f"Engine ID={eng_id} propeller world X={prop_wx:.1f} is not strictly aft of stern shell X={stern_shell_min_x}"
+            )
+        if point_in_any_hull(prop_wx, prop_wy):
+            errors.append(
+                f"Engine ID={eng_id} propeller world pos ({prop_wx:.1f},{prop_wy:.1f}) is inside a Hull!"
+            )
+
+    # 7d. Declared <Submarine dimensions="W,H"> must match actual non-wire/non-contained entity bbox within ±4 px
+    min_x = float("inf")
+    max_x = float("-inf")
+    min_y = float("inf")
+    max_y = float("-inf")
+    for (_, _, sx, sy, sw, sh) in structures:
+        min_x, max_x = min(min_x, sx), max(max_x, sx + sw)
+        min_y, max_y = min(min_y, sy - sh), max(max_y, sy)
+    for (hx, hy, hw, hh, _) in hulls.values():
+        min_x, max_x = min(min_x, hx), max(max_x, hx + hw)
+        min_y, max_y = min(min_y, hy - hh), max(max_y, hy)
+    for (gx, gy, gw, gh, _) in gaps.values():
+        min_x, max_x = min(min_x, gx), max(max_x, gx + gw)
+        min_y, max_y = min(min_y, gy - gh), max(max_y, gy)
+    for iid, it in items.items():
+        if iid in wire_item_ids or iid in contained_children:
+            continue
+        ix, iy, iw, ih = parse_rect(it.attrib["rect"])
+        min_x, max_x = min(min_x, ix), max(max_x, ix + iw)
+        min_y, max_y = min(min_y, iy - ih), max(max_y, iy)
+
+    actual_w = int(round(max_x - min_x))
+    actual_h = int(round(max_y - min_y))
+    dims_raw = root.attrib.get("dimensions", "")
+    try:
+        decl_w, decl_h = [int(round(float(v.strip()))) for v in dims_raw.split(",")]
+        if abs(decl_w - actual_w) > 4 or abs(decl_h - actual_h) > 4:
+            errors.append(
+                f"<Submarine dimensions='{decl_w},{decl_h}'> drifts >4 px from actual entity bbox '{actual_w},{actual_h}'"
+            )
+    except Exception:
+        errors.append(f"Invalid <Submarine dimensions='{dims_raw}'> format")
+
+    # 7e. BaroModDoc lighting performance & navterminal localized CustomInterface labels
+    for iid, it in items.items():
+        if iid in contained_children:
+            continue
+        ident = it.attrib.get("identifier", "")
+        if ident in ("lamp", "lightfluorescentl01"):
+            lc = it.find("LightComponent")
+            if lc is None or lc.attrib.get("CastShadows", "").lower() != "false":
+                errors.append(f"Light {ident} (ID={iid}) must explicitly set CastShadows='False'")
+            ix, iy, iw, ih = parse_rect(it.attrib["rect"])
+            if not point_in_any_hull(ix + iw * 0.5, iy - ih * 0.5):
+                if lc is None or lc.attrib.get("DrawBehindSubs", "").lower() != "true":
+                    errors.append(f"Exterior light {ident} (ID={iid}) should set DrawBehindSubs='True'")
+        elif ident == "navterminal":
+            ci = it.find("CustomInterface")
+            if ci is not None and "Labels" in ci.attrib:
+                for lbl_tok in [t.strip() for t in ci.attrib["Labels"].split(",") if t.strip()]:
+                    if " " in lbl_tok:
+                        errors.append(
+                            f"navterminal (ID={iid}) CustomInterface label '{lbl_tok}' looks hardcoded English instead of a localization key"
+                        )
 
     # 8. Report
     if warnings:

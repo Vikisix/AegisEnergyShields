@@ -452,6 +452,16 @@ namespace AegisEnergyShields
             _cachedDlcActive = null;
         }
 
+        internal static void Reset()
+        {
+            Definitions.Clear();
+            SoundDefs.Clear();
+            GlobalRules = new ShieldGlobalRules();
+            Settings = new ShieldModSettings();
+            _cachedDlcActive = null;
+            _loaded = false;
+        }
+
         public static bool IsBypassedAffliction(string? identifier, string? afflictionType = null, bool isBuff = false)
         {
             if (isBuff) { return true; }

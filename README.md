@@ -74,7 +74,7 @@ Designed around the Descendants' "NASA-punk" electromagnetic containment aesthet
    ```text
    aegis_selftest
    ```
-   All **28 built-in unit tests** should pass (covering ~140 px outer-envelope swept/hitscan interception, conformal outer-ellipse 110° Focus arcs on elongated hulls, Sanctuary Dome `100–280 px` radius & `(r/180)^1.5` power scaling, right-click mouse-aim directional shields & `IsAimProjecting` bit 9, 0°/360° wrapping, outward friendly-fire filtering, 360° vs. 110° Focus Mode rules, Phase-Null Stealth mutual exclusion, EMP/underwater/overflow math, `NoBattery`/`Interference` status handling, 16-bit flag + recharge quantization, and diagram bearing conversion).
+   All **33 built-in unit tests** should pass (covering ~140 px outer-envelope swept/hitscan interception, conformal outer-ellipse 110° Focus arcs on elongated hulls, Sanctuary Dome `100–280 px` radius & `(r/180)^1.5` power scaling, right-click mouse-aim directional shields & `IsAimProjecting` bit 9, 0°/360° wrapping, outward friendly-fire filtering, 360° vs. 110° Focus Mode rules, Phase-Null Stealth mutual exclusion, EMP/underwater/overflow math, `NoBattery`/`Interference` status handling, 16-bit flag + recharge quantization, diagram bearing conversion, finite-float & clamped save/load persistence, unload/reset cleanup, cached event dispatch, and reliable state-sync classification).
 
 ---
 
@@ -92,6 +92,22 @@ All balance sliders live in [`mod/Config/SettingsShared.xml`](mod/Config/Setting
 | `CrushDepthBufferMeters` | `rangeInt` | `500` | `0 – 1500` | Extra emergency depth tolerance granted by an active 360° hull core |
 | `AllowDouble360Stacking` | `bool` | `false` | `false / true` | When `false`, wearing two 360° personal shields triggers Field Interference |
 | `ShowSonarOverlay` | `bool` | `true` | `false / true` | Draws active submarine shield bubbles & directional arcs on Sonar screens |
+
+---
+
+## Troubleshooting & Steam Workshop Publishing
+
+### Local Development & Load-Order Notes
+- **Full Game Restart After Adding or Renaming Files in `LocalMods/`:** Barotrauma scans `LocalMods/` and caches file manifests on startup. Whenever `./scripts/deploy_local.sh` adds, moves, or renames files (XMLs, textures, submarines, or C# sources), **fully quit and relaunch Barotrauma**—re-enabling the mod from the in-game Mods menu alone will not pick up newly added or renamed file paths.
+- **Standalone Talent Load Order (Without Home & Harbor):** When **Home & Harbor Expansion** is not active, [`mod/Content/Standalone/ShieldTalents_Standalone.xml`](mod/Content/Standalone/ShieldTalents_Standalone.xml) uses `<Override><Talent>` entries on 5 vanilla Security, Engineer, and Mechanic talents (`weaponsmith`, `pacificationkit`, `submarineofthings`, `lightningwizard`, `retrofit`) to unlock Aegis recipes while preserving all vanilla effects. If you run another vanilla-talent overhaul mod in Standalone mode, place the mod whose talent definitions should take precedence **above** the other in Barotrauma's Mods list (overrides apply bottom-to-top; with **Home & Harbor** enabled, `ShieldTalents_Standalone.xml` is skipped automatically in favor of the Research Tree).
+- **C# Mods Initialize In-Game, Not on the Main Menu:** `LuaCsForBarotrauma` compiles and starts C# assemblies only after entering **Sub Editor**, **Singleplayer**, **Test Screen**, or a **Multiplayer** lobby. Confirm **Settings → Mods → LuaCsForBarotrauma → Are C# Mods Allowed (`CsRunPolicy`)** is **Enabled**, then verify with `aegis_selftest` in the `F3` console.
+
+### Steam Workshop Publishing Checklist
+Before uploading from Barotrauma's **Workshop → Publish** tab:
+1. **Clean Package & Validators:** Run `./scripts/deploy_local.sh` and confirm all 4 commands in [Local Validation Commands](#local-validation-commands) pass with zero errors (verifying no stray build files such as `sprite_manifest.json` exist inside `mod/`).
+2. **Preview Thumbnail & Tags:** Attach a preview thumbnail (16:9 PNG/JPG under 2 MB) in the **Publish** tab and select appropriate Steam Workshop tags (e.g., *Items*, *Equipment*, *Submarine*, *C#* / *LuaCs*).
+3. **Dependencies & Optional DLC Note:** Add **[LuaCsForBarotrauma](https://steamcommunity.com/sharedfiles/filedetails/?id=2559634234)** (`2559634234`) as a **Required Item** on the Workshop page, and note in the description that *Barotrauma: Home & Harbor Expansion* (`3714450`) is **optional** (auto-detected via conditional `<FileGroup>`).
+4. **Multiplayer Client Requirements:** Remind subscribers on the Workshop page that all clients must subscribe to **both** *Aegis Energy Shields* and *LuaCsForBarotrauma*, load *Aegis Energy Shields* above *LuaCsForBarotrauma* (and *Home & Harbor* if owned), and set `CsRunPolicy = Enabled` so client visuals, machine UI panels, and Sonar overlays run cleanly.
 
 ---
 

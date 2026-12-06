@@ -16,7 +16,7 @@
     <MaxLevel tier="1" level="1" />
     <MaxLevel tier="2" level="2" />
     <MaxLevel class="scout" level="+1" />
-    <Item healthmultiplier="+0.05" />
+    <Repairable fixdurationlowskill="-10%" />
     <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 

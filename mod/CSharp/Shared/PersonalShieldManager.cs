@@ -1525,8 +1525,10 @@ namespace AegisEnergyShields
             var ownInv = containerItem?.OwnInventory;
             if (ownInv == null) { return; }
 
-            foreach (var contained in ownInv.AllItems)
+            int capacity = ownInv.Capacity;
+            for (int i = 0; i < capacity; i++)
             {
+                var contained = ownInv.GetItemAt(i);
                 if (!IsBatteryCell(contained) || contained!.Condition <= 0.01f) { continue; }
                 totalCondition += contained.Condition;
                 if (contained.Prefab != null && contained.Prefab.Identifier == IdFulguriumBattery)
@@ -1543,9 +1545,11 @@ namespace AegisEnergyShields
             if (ownInv == null) { return; }
 
             float remaining = amount;
-            foreach (var contained in ownInv.AllItems)
+            int capacity = ownInv.Capacity;
+            for (int i = 0; i < capacity; i++)
             {
                 if (remaining <= 0f) { break; }
+                var contained = ownInv.GetItemAt(i);
                 if (!IsBatteryCell(contained) || contained!.Condition <= 0.01f) { continue; }
 
                 float take = Math.Min(contained.Condition, remaining);

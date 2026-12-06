@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Barotrauma.Items.Components;
 using Microsoft.Xna.Framework;
 
@@ -77,12 +78,19 @@ namespace AegisEnergyShields
             RunCase("ControlProtocol_Flags16_And_RechargeQuantization", TestControlProtocolFlagsAndQuantization);
             RunCase("DiagramCoordinate_BearingConversion", TestDiagramBearingConversion);
 
-            // Playtest polish regression tests (Bugs #1, #2, #4, #7, #8) — total 28 tests
+            // Playtest polish regression tests (Bugs #1, #2, #4, #7, #8)
             RunCase("Bug1_NoFalseRecharging_WithoutBattery", TestBug1NoFalseRechargingWithoutBattery);
             RunCase("Bug2_HeliosBelt_StatusInterference_And_NoBattery", TestBug2HeliosBeltInterferenceAndNoBattery);
             RunCase("Bug4_DomeRadius_PowerScale_Clamping_And_Quantization", TestBug4DomeRadiusPowerScaleClampingAndQuantization);
             RunCase("Bug7_DirectionalAim_FlagsBit9_And_IdleDrainZero", TestBug7DirectionalAimFlagsBit9AndIdleDrainZero);
             RunCase("Bug8_ConformalEllipseArc_AlwaysOutsideSubmarine", TestBug8ConformalEllipseArcAlwaysOutsideSubmarine);
+
+            // BaroModDoc compliance regression tests (persistence, unload hygiene, cached events, reliable net sync) — total 33 tests
+            RunCase("Persistence_FiniteFloat_And_RechargeClamp", TestPersistenceFiniteFloatAndRechargeClamp);
+            RunCase("Persistence_PhaseStealth_And_UpgradedMaxHp_RoundTrip", TestPersistencePhaseStealthAndUpgradedMaxHp);
+            RunCase("StateStore_ResetAll_ClearsConditionalWeakTables_And_ReRegisters", TestStateStoreResetAllClearsWeakTables);
+            RunCase("EventHub_CachedInvocationDispatch_And_UnsubscribeSafety", TestEventHubCachedDispatchAndUnsubscribeSafety);
+            RunCase("NetSync_RequiresReliableStateSync_DiscreteVsContinuous", TestRequiresReliableStateSync);
 
             return new TestSummary(passed, failed, logs);
         }
@@ -1020,6 +1028,207 @@ namespace AegisEnergyShields
             float bowEdgeRadius = ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 55f);
             Assert(bowEdgeRadius < 700f && bowEdgeRadius > 550f,
                 $"Bow Focus arc edge at 55 deg must conform near ~599 px, got {bowEdgeRadius:F1}");
+        }
+
+        private static void TestPersistenceFiniteFloatAndRechargeClamp()
+        {
+            // Valid finite floats parse cleanly
+            Assert(ShieldStateStore.TryReadFiniteFloat("0", out float z) && Math.Abs(z) < 1e-5f, "Parse '0'");
+            Assert(ShieldStateStore.TryReadFiniteFloat("123.5", out float pos), "Parse '123.5'");
+            AssertNear(pos, 123.5f, 1e-4f, "Parsed positive float");
+            Assert(ShieldStateStore.TryReadFiniteFloat("-42.25", out float neg), "Parse '-42.25'");
+            AssertNear(neg, -42.25f, 1e-4f, "Parsed negative float");
+
+            // Non-finite and invalid values MUST be rejected
+            Assert(!ShieldStateStore.TryReadFiniteFloat("NaN", out _), "Reject 'NaN'");
+            Assert(!ShieldStateStore.TryReadFiniteFloat("Infinity", out _), "Reject 'Infinity'");
+            Assert(!ShieldStateStore.TryReadFiniteFloat("-Infinity", out _), "Reject '-Infinity'");
+            Assert(!ShieldStateStore.TryReadFiniteFloat("", out _), "Reject empty string");
+            Assert(!ShieldStateStore.TryReadFiniteFloat("   ", out _), "Reject whitespace");
+            Assert(!ShieldStateStore.TryReadFiniteFloat(null, out _), "Reject null");
+            Assert(!ShieldStateStore.TryReadFiniteFloat("abc", out _), "Reject non-numeric");
+
+            // Persisted recharge rate clamps cleanly to [0.1, 1.0]
+            AssertNear(ShieldStateStore.ClampPersistedRechargeRate(0f), 0.1f, 1e-4f, "Clamp 0 -> 0.1");
+            AssertNear(ShieldStateStore.ClampPersistedRechargeRate(-2.5f), 0.1f, 1e-4f, "Clamp -2.5 -> 0.1");
+            AssertNear(ShieldStateStore.ClampPersistedRechargeRate(0.05f), 0.1f, 1e-4f, "Clamp 0.05 -> 0.1");
+            AssertNear(ShieldStateStore.ClampPersistedRechargeRate(0.65f), 0.65f, 1e-4f, "Preserve 0.65");
+            AssertNear(ShieldStateStore.ClampPersistedRechargeRate(1.0f), 1.0f, 1e-4f, "Preserve 1.0");
+            AssertNear(ShieldStateStore.ClampPersistedRechargeRate(4.2f), 1.0f, 1e-4f, "Clamp 4.2 -> 1.0");
+            float nanClamp = ShieldStateStore.ClampPersistedRechargeRate(float.NaN);
+            Assert(float.IsFinite(nanClamp) && nanClamp >= 0.1f && nanClamp <= 1.0f, "NaN recharge clamps into [0.1, 1.0]");
+            float infClamp = ShieldStateStore.ClampPersistedRechargeRate(float.PositiveInfinity);
+            Assert(float.IsFinite(infClamp) && infClamp >= 0.1f && infClamp <= 1.0f, "Inf recharge clamps into [0.1, 1.0]");
+        }
+
+        private static void TestPersistencePhaseStealthAndUpgradedMaxHp()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phaseDef), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var coreDef), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
+
+            // 1. Phase-Null in Acoustic Stealth saved at 360/360 (100%) must restore 360/360 (not 360/900 -> 144 HP!)
+            var phaseState = new ShieldRuntimeState(null!, phaseDef) { IsEnabled = true, PhaseMode = true };
+            ShieldStateStore.ApplyPersistedHpAndMaxHp(phaseState, savedHp: 360f, hasSavedMaxHp: true, savedMaxHp: 360f);
+            AssertNear(phaseState.MaxHp, 360f, 0.01f, "Phase-Stealth restored MaxHp");
+            AssertNear(phaseState.CurrentHp, 360f, 0.01f, "Phase-Stealth restored CurrentHp");
+            AssertNear(phaseState.NormalizedCharge, 1.0f, 0.001f, "Phase-Stealth stays at 100% charge");
+
+            // 2. Legacy Phase-Null save without aegis_maxhp still adjusts MaxHp to 360 when PhaseMode=true
+            var legacyPhase = new ShieldRuntimeState(null!, phaseDef) { IsEnabled = true, PhaseMode = true };
+            ShieldStateStore.ApplyPersistedHpAndMaxHp(legacyPhase, savedHp: 360f, hasSavedMaxHp: false, savedMaxHp: 0f);
+            AssertNear(legacyPhase.MaxHp, 360f, 0.01f, "Legacy Phase-Stealth MaxHp adjusted to 360");
+            AssertNear(legacyPhase.CurrentHp, 360f, 0.01f, "Legacy Phase-Stealth CurrentHp stays 360");
+
+            // 3. Capacity-upgraded Aegis-360 saved at 1300/1740 (74.7%) must NOT clamp to 1200/1200 (no free heal!)
+            var upgradedCore = new ShieldRuntimeState(null!, coreDef) { IsEnabled = true };
+            ShieldStateStore.ApplyPersistedHpAndMaxHp(upgradedCore, savedHp: 1300f, hasSavedMaxHp: true, savedMaxHp: 1740f);
+            AssertNear(upgradedCore.MaxHp, 1740f, 0.01f, "Upgraded core restored MaxHp");
+            AssertNear(upgradedCore.CurrentHp, 1300f, 0.01f, "Upgraded core restored CurrentHp");
+            AssertNear(upgradedCore.NormalizedCharge, 1300f / 1740f, 0.002f, "Upgraded core preserves exact charge ratio");
+
+            // 4. Fulgurium-boosted Helios-360 saved at 165/180 preserves 165/180
+            var fulgHelios = new ShieldRuntimeState(null!, heliosDef) { IsEnabled = true };
+            ShieldStateStore.ApplyPersistedHpAndMaxHp(fulgHelios, savedHp: 165f, hasSavedMaxHp: true, savedMaxHp: 180f);
+            AssertNear(fulgHelios.MaxHp, 180f, 0.01f, "Fulgurium Helios restored MaxHp");
+            AssertNear(fulgHelios.CurrentHp, 165f, 0.01f, "Fulgurium Helios restored CurrentHp");
+
+            // 5. Corrupted NaN savedMaxHp / negative savedHp cannot poison state
+            var safeCore = new ShieldRuntimeState(null!, coreDef);
+            ShieldStateStore.ApplyPersistedHpAndMaxHp(safeCore, savedHp: -50f, hasSavedMaxHp: true, savedMaxHp: float.NaN);
+            Assert(float.IsFinite(safeCore.MaxHp) && safeCore.MaxHp >= 10f, "NaN MaxHp rejected safely");
+            AssertNear(safeCore.CurrentHp, 0f, 0.01f, "Negative savedHp clamps to 0");
+        }
+
+        private static void TestStateStoreResetAllClearsWeakTables()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
+
+            var liveSnapshot = ShieldStateStore.SnapshotTrackedForTesting();
+            try
+            {
+                var dummyItem = (Item)RuntimeHelpers.GetUninitializedObject(typeof(Item));
+                var dummyChar = (Character)RuntimeHelpers.GetUninitializedObject(typeof(Character));
+
+                var firstState = new ShieldRuntimeState(dummyItem, heliosDef);
+                ShieldStateStore.RegisterStateForTesting(dummyItem, firstState);
+                ShieldStateStore.SetCharacterOverflow(dummyChar, 0.35f, false);
+
+                Assert(ShieldStateStore.TryGet(dummyItem, out var foundBefore) && ReferenceEquals(foundBefore, firstState),
+                    "Registered item must be retrievable before ResetAll");
+                Assert(ShieldStateStore.TryPeekCharacterOverflow(dummyChar, out var ovBefore) && Math.Abs(ovBefore.Ratio - 0.35f) < 1e-4f,
+                    "Character overflow must be retrievable before ResetAll");
+
+                // ResetAll MUST clear ConditionalWeakTables as well as tracked lists
+                ShieldStateStore.ResetAll();
+
+                Assert(!ShieldStateStore.TryGet(dummyItem, out _), "ResetAll must clear StateTable ConditionalWeakTable");
+                Assert(!ShieldStateStore.TryPeekCharacterOverflow(dummyChar, out _), "ResetAll must clear CharacterOverflowTable");
+                Assert(ShieldStateStore.AllTrackedStates.Count == 0, "ResetAll must clear AllTrackedStates");
+                Assert(ShieldStateStore.ActivePersonalShields.Count == 0, "ResetAll must clear ActivePersonalShields");
+                Assert(ShieldStateStore.ActiveDomes.Count == 0, "ResetAll must clear ActiveDomes");
+                Assert(ShieldStateStore.ActiveSubShields.Count == 0, "ResetAll must clear ActiveSubShields");
+                Assert(ShieldStateStore.ActiveBreachSeals.Count == 0, "ResetAll must clear ActiveBreachSeals");
+
+                // Re-registering the SAME Item instance must succeed cleanly (no duplicate-key exception or zombie orphan)
+                var secondState = new ShieldRuntimeState(dummyItem, heliosDef);
+                ShieldStateStore.RegisterStateForTesting(dummyItem, secondState);
+                Assert(ShieldStateStore.TryGet(dummyItem, out var foundAfter) && ReferenceEquals(foundAfter, secondState),
+                    "Re-registered item must bind cleanly to fresh state after ResetAll");
+                Assert(ShieldStateStore.AllTrackedStates.Count == 1, "Re-registered item must appear in AllTrackedStates");
+            }
+            finally
+            {
+                ShieldStateStore.RestoreSnapshotForTesting(liveSnapshot);
+            }
+        }
+
+        private static void TestEventHubCachedDispatchAndUnsubscribeSafety()
+        {
+            int countA = 0;
+            int countB = 0;
+            Action<float>? handlerA = null;
+            Action<float>? handlerB = null;
+
+            handlerA = dt =>
+            {
+                countA++;
+                // Unsubscribe mid-dispatch to prove immutable snapshot iteration never throws or skips siblings
+                ShieldEventHub.OnServerTick -= handlerA;
+            };
+            handlerB = dt => { countB++; };
+
+            try
+            {
+                ShieldEventHub.OnServerTick += handlerA;
+                ShieldEventHub.OnServerTick += handlerB;
+
+                ShieldEventHub.RaiseServerTick(0f);
+                Assert(countA == 1 && countB == 1, $"First raise expected (1,1), got ({countA},{countB})");
+
+                ShieldEventHub.RaiseServerTick(0f);
+                Assert(countA == 1 && countB == 2, $"Second raise expected (1,2) after self-unsubscribe, got ({countA},{countB})");
+            }
+            finally
+            {
+                ShieldEventHub.OnServerTick -= handlerA;
+                ShieldEventHub.OnServerTick -= handlerB;
+            }
+
+            ShieldEventHub.RaiseServerTick(0f);
+            Assert(countA == 1 && countB == 2, $"After full unsubscribe expected (1,2), got ({countA},{countB})");
+        }
+
+        private static void TestRequiresReliableStateSync()
+        {
+            // Identical discrete state (only continuous HP / power / cap changed) -> Unreliable (false)
+            Assert(!ShieldStateStore.RequiresReliableStateSync(
+                prevFlags: 0x0001, curFlags: 0x0001,
+                prevRechargeQuant: 100, curRechargeQuant: 100,
+                prevAngleQuant: 64, curAngleQuant: 64,
+                ShieldCategory.Submarine360), "Continuous HP/power delta must stay Unreliable");
+
+            // Any flag bit flip (Enable, Focus, Phase, Overcharge, Silent, Collapse, EMP, Aim, NoPower) -> Reliable (true)
+            Assert(ShieldStateStore.RequiresReliableStateSync(
+                prevFlags: 0x0001, curFlags: 0x0101,
+                prevRechargeQuant: 100, curRechargeQuant: 100,
+                prevAngleQuant: 64, curAngleQuant: 64,
+                ShieldCategory.Submarine360), "FocusMode flag delta must be Reliable");
+
+            Assert(ShieldStateStore.RequiresReliableStateSync(
+                prevFlags: 0x0001, curFlags: 0x0201,
+                prevRechargeQuant: 100, curRechargeQuant: 100,
+                prevAngleQuant: 64, curAngleQuant: 64,
+                ShieldCategory.PersonalDirectional), "IsAimProjecting bit 9 delta must be Reliable");
+
+            // Recharge rate slider delta -> Reliable (true)
+            Assert(ShieldStateStore.RequiresReliableStateSync(
+                prevFlags: 0x0001, curFlags: 0x0001,
+                prevRechargeQuant: 100, curRechargeQuant: 60,
+                prevAngleQuant: 64, curAngleQuant: 64,
+                ShieldCategory.Submarine360), "Recharge rate change must be Reliable");
+
+            // DeployableDome AngleQuant carries adjustable DomeRadiusPx -> Reliable (true)
+            Assert(ShieldStateStore.RequiresReliableStateSync(
+                prevFlags: 0x0001, curFlags: 0x0001,
+                prevRechargeQuant: 100, curRechargeQuant: 100,
+                prevAngleQuant: 113, curAngleQuant: 180,
+                ShieldCategory.DeployableDome), "Sanctuary Dome radius change must be Reliable");
+
+            // Continuous steering/aiming AngleQuant on directional/360 shields -> Unreliable (false)
+            Assert(!ShieldStateStore.RequiresReliableStateSync(
+                prevFlags: 0x0001, curFlags: 0x0001,
+                prevRechargeQuant: 100, curRechargeQuant: 100,
+                prevAngleQuant: 10, curAngleQuant: 45,
+                ShieldCategory.SubmarineDirectional), "Directional steering angle stays Unreliable");
+
+            Assert(!ShieldStateStore.RequiresReliableStateSync(
+                prevFlags: 0x0001, curFlags: 0x0001,
+                prevRechargeQuant: 100, curRechargeQuant: 100,
+                prevAngleQuant: 10, curAngleQuant: 45,
+                ShieldCategory.PersonalDirectional), "Personal cursor aim angle stays Unreliable");
         }
     }
 }

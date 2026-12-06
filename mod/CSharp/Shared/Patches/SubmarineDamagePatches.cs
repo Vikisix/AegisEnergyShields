@@ -146,6 +146,7 @@ namespace AegisEnergyShields.Patches
         {
             if (!AegisShieldsMod.IsAuthoritative) { return true; }
             if (__instance == null || __instance.Submarine == null || damage <= 0f) { return true; } // Never block welding repairs (damage <= 0)
+            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.CurrentExplosionScope == null) { return true; }
 
             var mgr = SubmarineShieldManager.Instance;
             if (mgr == null) { return true; }
@@ -232,6 +233,7 @@ namespace AegisEnergyShields.Patches
             __state = null;
             if (!AegisShieldsMod.IsAuthoritative) { return true; }
             if (__instance == null || __instance.Submarine == null || attack == null) { return true; }
+            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.CurrentExplosionScope == null) { return true; }
 
             float structDmg = attack.StructureDamage * attack.DamageMultiplier;
             if (structDmg <= 0f) { return true; } // Never block repair tools
@@ -315,6 +317,7 @@ namespace AegisEnergyShields.Patches
             __state = null;
             if (!AegisShieldsMod.IsAuthoritative) { return true; }
             if (__instance == null || __instance.Submarine == null || attack == null) { return true; }
+            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.CurrentExplosionScope == null) { return true; }
 
             // Only shield exterior hull-mounted devices (CurrentHull == null)
             if (__instance.CurrentHull != null) { return true; }
@@ -403,6 +406,12 @@ namespace AegisEnergyShields.Patches
         {
             __state = null;
             if (!AegisShieldsMod.IsAuthoritative || __instance == null) { return; }
+
+            // Fast early-out BEFORE allocating ExplosionContextScope / ExplosionScopeState
+            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0)
+            {
+                return;
+            }
 
             float range = __instance.Attack != null ? Math.Max(__instance.Attack.DamageRange, __instance.Attack.Range) : 250f;
             if (range <= 1f) { range = 250f; }

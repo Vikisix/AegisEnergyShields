@@ -129,6 +129,9 @@ namespace AegisEnergyShields.Client
             _ripples.Clear();
             _dischargeRings.Clear();
             _screenBreakFlashTimer = 0f;
+            _screenBreakFlashStrength = 0f;
+            _screenBreakFlashIsEmp = false;
+            _lightSyncAccum = 0f;
 
             DisposeTextures();
 
@@ -143,6 +146,8 @@ namespace AegisEnergyShields.Client
             _ripples.Clear();
             _dischargeRings.Clear();
             _screenBreakFlashTimer = 0f;
+            _screenBreakFlashStrength = 0f;
+            _screenBreakFlashIsEmp = false;
             _lightSyncAccum = 0f;
         }
 

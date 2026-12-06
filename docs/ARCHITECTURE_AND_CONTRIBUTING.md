@@ -15,13 +15,15 @@ AegisEnergyShields/
 │   ├── SUBMARINE_INTEGRATION.md
 │   ├── SHIELD_CATALOG_AND_BALANCE.md
 │   └── ARCHITECTURE_AND_CONTRIBUTING.md
-├── art_raw/                               # 19 raw chroma-keyed hardware source images (.jpg; 17 base/frontal + 2 RIGHT-facing side wearables)
+├── art_raw/                               # 19 raw chroma-keyed hardware source images (.jpg; 17 base/frontal + 2 RIGHT-facing side wearables) + sprite_manifest.json
 ├── scripts/
-│   ├── sprite_packer.swift                # macOS CoreGraphics+ImageIO chroma cutout & atlas packer
-│   ├── validate_sprites.py                # Python 3.13 stdlib PNG RGBA8 / sourcerect validator
-│   ├── validate_xml.py                    # Full Barotrauma XML / pin / dependency / ID validator
+│   ├── sprite_packer.swift                # macOS CoreGraphics+ImageIO chroma cutout & atlas packer (writes art_raw/sprite_manifest.json)
+│   ├── validate_sprites.py                # Python 3.13 stdlib PNG RGBA8 / sourcerect / stray-manifest validator
+│   ├── validate_xml.py                    # Full Barotrauma XML / pin / dependency / ID / upgrade validator
+│   ├── build_tutorial_sub.py              # Procedural builder for AEV-01 Aegis Proving Ground tutorial sub
+│   ├── validate_sub.py                    # Tutorial sub hull, propeller, dimensions & waypoint validator
 │   └── deploy_local.sh                    # Clean rsync deployment into Barotrauma LocalMods/
-└── mod/                                   # Distributable Barotrauma content package
+└── mod/                                   # Distributable Barotrauma content package (zero stray build manifests)
     ├── filelist.xml                       # Dependencies, base XMLs & conditional <FileGroup>s
     ├── ModConfig.xml                      # LuaCs v1.0.121 3-assembly + synced config manifest
     ├── Config/SettingsShared.xml          # Server-authoritative LuaCs balance sliders
@@ -32,6 +34,7 @@ AegisEnergyShields/
     │   ├── Items/                         # PersonalShields, SubmarineShields, ShieldRetrofitKits
     │   ├── Upgrades/ShieldUpgradeModules.xml
     │   ├── ItemAssemblies/AegisShieldAssemblies.xml
+    │   ├── Submarines/AegisProvingGround.sub
     │   ├── Standalone/ShieldTalents_Standalone.xml
     │   ├── DLC_HomeAndHarbor/             # 4 separate ContentFile XMLs (Technology, Unlocks, Swappables, Blueprints)
     │   └── Textures/                      # 7 power-of-two RGBA8 PNG atlases
@@ -46,7 +49,7 @@ AegisEnergyShields/
         │   ├── ShieldControlDispatcher.cs # Authoritative control routing, InputType.Aim & reach checks
         │   ├── PersonalShieldManager.cs   # Personal shield & Sanctuary Dome runtime state machine
         │   ├── SubmarineShieldManager.cs  # Submarine/outpost shield, Focus Mode, wiring & crush depth
-        │   ├── SelfTests.cs               # 28 built-in unit tests (F3: aegis_selftest)
+        │   ├── SelfTests.cs               # 33 built-in unit tests (F3: aegis_selftest)
         │   └── Patches/                   # PersonalDamage, SubmarineDamage, ProjectileIntercept, ExteriorMount, DlcInterop
         ├── Client/                        # Target="Client" only
         │   ├── AegisClientMod.cs          # Client entry point
@@ -72,10 +75,10 @@ Important engineering constraints verified against local Barotrauma `v1.15.34.1`
 2. **Lifecycle & Compilation Timing:**
    - LuaCs v1.0.121 compiles C# script assemblies **only after leaving the Main Menu** (entering Sub Editor, Singleplayer, Test Screen, or Dedicated Server) and requires `CsRunPolicy = Enabled`.
    - Entry points implement `IAssemblyPlugin` (`PreInitPatching()` → `Initialize()` → `OnLoadCompleted()` → `Stop()` / `Dispose()`).
-   - Every Harmony instance (`"aegis.energy.shields"`, client/server IDs) **must** call `UnpatchSelf()` in `Stop()` and dispose any loaded `Texture2D` assets so hot-reloading never leaks patches or VRAM.
+   - Every Harmony instance (`"aegis.energy.shields"`, client/server IDs) **must** call `UnpatchSelf()` in `Stop()`, remove its `NetworkingService.netReceives` handlers (preventing ALC root leaks), restore modified `CustomInterface.uiElementContainer` visibility and DLC Technology Tree rows, clear `ConditionalWeakTable`s and runtime caches (`ShieldStateStore.ResetAll()`, `ShieldDefinitions.Reset()`, `SubmarineShieldManager.ClearRuntimeCaches()`, `ProjectileInterceptPatches.ClearRuntimeCaches()`), and dispose any loaded `Texture2D` assets so hot-reloading never leaks patches, references, or VRAM.
 3. **No Custom XML `<ItemComponent>` Registration:**
    - Because Barotrauma parses item XML prefabs before LuaCs compiles runtime C# mods, items **must** use only standard Vanilla XML components (`Powered`, `PowerContainer`, `ConnectionPanel`, `CustomInterface`, `ItemContainer`, `Holdable`, `Wearable`, `Turret`, `LightComponent`, `TriggerComponent`).
-   - All custom shield state binds at runtime via `ConditionalWeakTable<Item, ShieldRuntimeState>` in `ShieldStateStore.cs` and persists via Harmony Postfixes on `Item.Save(XElement)` / `Item.Load(...)` (`aegis_angle`, `aegis_fixed`, `aegis_recharge`, `aegis_enabled`, `aegis_silent`, `aegis_phase`, `aegis_focus`, `aegis_domeradius`).
+   - All custom shield state binds at runtime via `ConditionalWeakTable<Item, ShieldRuntimeState>` in `ShieldStateStore.cs` and persists via Harmony Postfixes on `Item.Save(XElement)` / `Item.Load(...)` (`aegis_angle`, `aegis_fixed`, `aegis_recharge`, `aegis_enabled`, `aegis_silent`, `aegis_phase`, `aegis_focus`, `aegis_hp`, `aegis_maxhp`, `aegis_phasecharge`, `aegis_domeradius`, and `aegis_console_angle` on `subshield_console`), with `TryReadFiniteFloat` (`NaN`/`Infinity` rejection), `[0.1, 1.0]` recharge-rate clamping, `ApplyPersistedHpAndMaxHp` (preserving Phase-Stealth & upgraded/Fulgurium HP bounds), and immediate `TriggerComponent.Radius` sync on load for `DeployableDome`.
 4. **Barotrauma XML & Input Pitfalls (`<CustomInterface>`, `<PowerContainer>`, `InputType.Aim`):**
    - Vanilla `CustomInterface.UpdateHUDComponentSpecific` hides `GuiFrame` if `uiElements` is empty. Keep existing `<TickBox>` / `<Button>` children with `<StatusEffect type="OnUse" target="This" />` inside `<CustomInterface>`, then let `ShieldInterfaceHud.cs` hide `ci.uiElementContainer` (`Visible = false`, `IgnoreLayoutGroups = true`) and mount Barotrauma-native controls (`PowerButton`, `SwitchHorizontal`, `DeviceSliderSeeThrough`, `DeviceProgressBar`, `IndicatorLight*`, `MiniMap.CreateMiniMap(...)`) as sibling children of `ci.GuiFrame.RectTransform`. For machines that also expose an `<ItemContainer>` (e.g., `sanctuary_dome_projector`), set `allowuioverlap="false"` on BOTH components so `Item.SetHUDLayout()` docks them side-by-side cleanly.
    - Never check `HumanoidAnimController.aiming` for hold-to-aim logic—`UpdateAnim()` resets `aiming = false` before `OnServerTick` and `Character.Draw` run! Use server-authoritative `Character.IsKeyDown(InputType.Aim)` via `ShieldControlDispatcher.IsCharacterAiming(...)`.
@@ -122,12 +125,12 @@ All packets use `LuaCsSetup.Instance.NetworkingService` (1-arg `Receive(IReadMes
 
 | Packet | Direction | Delivery & Rate | Binary Wire Layout |
 |---|---|---|---|
-| `aegis_state` | Server → Client | `Unreliable` 8 Hz delta; `Reliable` full snapshot on join/sync | `byte count` + `count × 18 bytes`: `ushort itemId` (2B), `float hp` (4B), `float maxHp` (4B), `ushort flags` (2B — bits `0..7` state/modes, **bit 8 = `FocusMode`**, **bit 9 = `IsAimProjecting`**, **bit 10 = `!HasPower`**), `byte angleQuant` (1B — stores quantized `DomeRadiusPx` `100..280` for `DeployableDome`), `byte phaseQuant` (1B), `ushort powerKwQuant` (2B), `sbyte capPctQuant` (1B), `byte rechargePctQuant` (`10..100`, 1B) |
+| `aegis_state` | Server → Client | `Unreliable` 8 Hz continuous telemetry delta; `Reliable` for discrete state deltas (`RequiresReliableStateSync`: flag/mode/power changes, recharge rate, or `DeployableDome` radius) & full snapshots on join/sync (client caps `count <= 64`, verifies bit length & `float.IsFinite`) | `byte count` + `count × 18 bytes`: `ushort itemId` (2B), `float hp` (4B), `float maxHp` (4B), `ushort flags` (2B — bits `0..7` state/modes, **bit 8 = `FocusMode`**, **bit 9 = `IsAimProjecting`**, **bit 10 = `!HasPower`**), `byte angleQuant` (1B — stores quantized `DomeRadiusPx` `100..280` for `DeployableDome`), `byte phaseQuant` (1B), `ushort powerKwQuant` (2B), `sbyte capPctQuant` (1B), `byte rechargePctQuant` (`10..100`, 1B) |
 | `aegis_ctrl` | Client → Server | Discrete clicks = `Reliable`; diagram/slider drags = `Unreliable` @ 15 Hz + final `Reliable` commit (server caps at `30 pkt/s` per client) | **7 bytes:** `ushort itemId` (2B) + `byte opCode` (`0..9`, 1B — `9 = SetDomeRadius`) + `float value` (4B) |
 | `aegis_hit` | Server → Client | `Unreliable`, capped at `15/s` per submarine | **8 bytes:** `ushort itemId` (2B), `short relX` (2B), `short relY` (2B), `byte intensityQuant` (1B), `byte hitFlags` (1B — top 4 bits = 16-sector impact angle, bits `0..3` = `IsEmp`/`Broke`/`IsSubmarine`/`IsDome`) |
-| `aegis_break` | Server → Client | `Reliable` | **14 bytes:** `ushort itemId` (2B), `float worldX` (4B), `float worldY` (4B), `byte breakFlags` (1B — bits `0..2` = `IsEmp`/`IsSubmarine`/`IsDome`), `ColorR8G8B8` (3B) |
-| `aegis_discharge` | Server → Client | `Reliable` | **18 bytes:** `ushort itemId` (2B), `float worldX` (4B), `float worldY` (4B), `float radiusPx` (4B), `byte intensityQuant` (1B), `ColorR8G8B8` (3B) |
-| `aegis_req_sync` | Client → Server | `Reliable` | Empty payload; requests full snapshot for newly joined client |
+| `aegis_break` | Server → Client | `Reliable` (client verifies `float.IsFinite` world coords) | **14 bytes:** `ushort itemId` (2B), `float worldX` (4B), `float worldY` (4B), `byte breakFlags` (1B — bits `0..2` = `IsEmp`/`IsSubmarine`/`IsDome`), `ColorR8G8B8` (3B) |
+| `aegis_discharge` | Server → Client | `Reliable` (client verifies `float.IsFinite` coords & radius) | **18 bytes:** `ushort itemId` (2B), `float worldX` (4B), `float worldY` (4B), `float radiusPx` (4B), `byte intensityQuant` (1B), `ColorR8G8B8` (3B) |
+| `aegis_req_sync` | Client → Server | `Reliable` (`2.0 s` per-session server cooldown) | Empty payload; requests full snapshot for newly joined client |
 
 ---
 
@@ -154,6 +157,7 @@ All 7 power-of-two RGBA8 PNG atlases in `mod/Content/Textures/` are built reprod
     rm -f /tmp/aegis_sprite_packer
   ```
 - **Chroma-Keying:** Border BFS flood-fill + enclosed chroma-hole cutout (e.g., armor armhole) + 3-pass JPEG macroblock edge despill (`#FF00FF` magenta for cyan/emerald items; `#00FF00` green for violet Phase-Null/Vanguard items), followed by pixel-aligned procedural `BrokenSprite` (80%/0%) and strict-saturation `LightComponent` glow mask extraction.
+- **Verification Manifest:** `scripts/sprite_packer.swift` writes the atlas cell manifest to `art_raw/sprite_manifest.json` (never inside `mod/`). Both `scripts/validate_sprites.py` and `scripts/validate_xml.py` fail if `sprite_manifest.json` exists anywhere inside `mod/`.
 
 ---
 
@@ -162,17 +166,20 @@ All 7 power-of-two RGBA8 PNG atlases in `mod/Content/Textures/` are built reprod
 Run the full local verification suite before every commit:
 
 ```bash
-# 1. XML schema, pin, dependency, upgrade & localization checks
+# 1. XML schema, pin, dependency, upgrade, stray-manifest & localization checks
 python3 scripts/validate_xml.py mod/
 
 # 2. Strict libxml2 well-formedness check
 find mod/ -name "*.xml" -exec xmllint --noout {} +
 
-# 3. RGBA8 PNG headers, power-of-two sizes, chroma-leak scan & XML sourcerect bounds
+# 3. RGBA8 PNG headers, power-of-two sizes, chroma-leak scan, art_raw/sprite_manifest.json & XML sourcerect bounds
 python3 scripts/validate_sprites.py mod/
 
-# 4. Sync clean mod/ package into Barotrauma LocalMods/ (excludes .git, art_raw, sprite_manifest.json)
+# 4. Tutorial submarine hull, propeller, dimensions & waypoint validation
+python3 scripts/validate_sub.py
+
+# 5. Sync clean mod/ package into Barotrauma LocalMods/ (excludes .git and art_raw/)
 ./scripts/deploy_local.sh
 ```
 
-After deploying, launch Barotrauma (with `LuaCsForBarotrauma` active and **Are C# Mods Allowed** = **Enabled**), enter Sub Editor or Singleplayer, press `F3`, and run `aegis_selftest` to confirm all **28 unit tests** pass with zero F3 errors.
+After deploying, launch Barotrauma (or fully restart it if files were added/renamed in `LocalMods/`, with `LuaCsForBarotrauma` active and **Are C# Mods Allowed** = **Enabled**), enter Sub Editor or Singleplayer, press `F3`, and run `aegis_selftest` to confirm all **33 unit tests** pass with zero F3 errors.

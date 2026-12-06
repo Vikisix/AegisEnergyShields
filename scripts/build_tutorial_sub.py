@@ -22,7 +22,7 @@ import sys
 import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 
 # ---- Submarine Geometry Constants (+X right/bow, +Y up/dorsal; rect = x, topY, w, h) ----
@@ -880,12 +880,55 @@ class SubBuilder:
         idat = zlib.compress(bytes(raw_rows), level=6)
         return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
+    def compute_entity_dimensions(self) -> Tuple[int, int]:
+        """Compute actual submarine bounding box across structures, hulls, gaps, and placed non-wire items."""
+        contained_ids: Set[str] = set()
+        for el in self.items:
+            ic = el.find("ItemContainer")
+            if ic is not None and "contained" in ic.attrib:
+                for tok in ic.attrib["contained"].split(","):
+                    tok = tok.strip()
+                    if tok:
+                        contained_ids.add(tok)
+
+        min_x = float("inf")
+        max_x = float("-inf")
+        min_y = float("inf")
+        max_y = float("-inf")
+
+        def include_rect(el: ET.Element) -> None:
+            nonlocal min_x, max_x, min_y, max_y
+            rect_raw = el.attrib.get("rect")
+            if not rect_raw:
+                return
+            x, y, w, h = [float(p.strip()) for p in rect_raw.split(",")]
+            min_x = min(min_x, x)
+            max_x = max(max_x, x + w)
+            min_y = min(min_y, y - h)
+            max_y = max(max_y, y)
+
+        for el in self.structures:
+            include_rect(el)
+        for el in self.hulls:
+            include_rect(el)
+        for el in self.gaps:
+            include_rect(el)
+        for el in self.items:
+            if el.find("Wire") is not None:
+                continue
+            if el.attrib.get("ID", "") in contained_ids:
+                continue
+            include_rect(el)
+
+        if min_x == float("inf"):
+            return 0, 0
+        return int(round(max_x - min_x)), int(round(max_y - min_y))
+
     def build_xml(self, *, name: str, description: str) -> bytes:
         self.finalize_waypoints()
         preview_b64 = base64.b64encode(self.render_preview_png()).decode("ascii")
 
-        dims_w = 2784
-        dims_h = 880
+        dims_w, dims_h = self.compute_entity_dimensions()
 
         root = ET.Element(
             "Submarine",
@@ -1152,6 +1195,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
                     "PowerConsumption": "5",
                     "MinVoltage": "0.1",
                     "CastShadows": "False",
+                    "DrawBehindSubs": "True",
                 },
             )
         ],
@@ -1263,7 +1307,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
             ET.Element(
                 "CustomInterface",
                 {
-                    "Labels": "Toggle Aegis-360,Toggle Phase-Null,label.reactorshutdown",
+                    "Labels": "aegis.nav.toggle360,aegis.nav.togglephase,label.reactorshutdown",
                     "Signals": "1;1;1",
                     "ElementStates": "False,False,False",
                     "AllowInGameEditing": "True",
@@ -1818,7 +1862,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
                 "Engine",
                 {
                     "MaxForce": "420",
-                    "PropellerPos": "-300,0",
+                    "PropellerPos": "-600,0",
                     "MinVoltage": "0.5",
                     "PowerConsumption": "1200",
                     "IsActive": "True",
@@ -2142,6 +2186,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     wp_d_b1_st2 = sb.add_waypoint(-432, ly, gap_id=gap_bal1_st2)
     wp_st2_w = sb.add_waypoint(-220, ly)
     wp_st2_lad = sb.add_waypoint(0, ly, ladder_id=lad_mid)
+    wp_st2_m = sb.add_waypoint(150, ly)
     wp_st2_c = sb.add_waypoint(300, ly)
     wp_st2_e = sb.add_waypoint(560, ly)
     wp_st2_lad_bow = sb.add_waypoint(808, ly, ladder_id=lad_bow)
@@ -2150,7 +2195,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
 
     lower_chain = [
         wp_eng_w, wp_eng_lad, wp_d_eng_b1, wp_b1_mid, wp_d_b1_st2,
-        wp_st2_w, wp_st2_lad, wp_st2_c, wp_st2_e, wp_st2_lad_bow,
+        wp_st2_w, wp_st2_lad, wp_st2_m, wp_st2_c, wp_st2_e, wp_st2_lad_bow,
         wp_d_st2_b2, wp_b2_mid,
     ]
     for a, b in zip(lower_chain, lower_chain[1:]):
@@ -2175,23 +2220,47 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     sb.link_waypoints(wp_airlock_dock, wp_dock_gap)
     sb.link_waypoints(wp_dock_gap, wp_dock_top)
 
-    # Exterior perimeter swim loop
+    # Exterior perimeter swim loop (~154-240 px segments, clearing stern propeller and ventral emitter)
+    wp_ext_airlock_out = sb.add_waypoint(-1400, uy)
+    wp_ext_dock_top = sb.add_waypoint(-1072, 480)
     ext_ring = [
-        sb.add_waypoint(-1380, uy),
-        sb.add_waypoint(-1380, 480),
-        sb.add_waypoint(-1072, 480),
-        sb.add_waypoint(-500, 520),
-        sb.add_waypoint(160, 520),
-        sb.add_waypoint(860, 520),
+        wp_ext_airlock_out,
+        sb.add_waypoint(-1400, 310),
+        sb.add_waypoint(-1400, 480),
+        sb.add_waypoint(-1236, 480),
+        wp_ext_dock_top,
+        sb.add_waypoint(-850, 505),
+        sb.add_waypoint(-620, 520),
+        sb.add_waypoint(-380, 520),
+        sb.add_waypoint(-140, 520),
+        sb.add_waypoint(100, 520),
+        sb.add_waypoint(340, 520),
+        sb.add_waypoint(580, 520),
+        sb.add_waypoint(820, 520),
+        sb.add_waypoint(1060, 520),
+        sb.add_waypoint(1240, 505),
         sb.add_waypoint(1400, 480),
+        sb.add_waypoint(1400, 240),
         sb.add_waypoint(1400, 0),
+        sb.add_waypoint(1400, -240),
         sb.add_waypoint(1400, -480),
-        sb.add_waypoint(500, -520),
-        sb.add_waypoint(-400, -520),
-        sb.add_waypoint(-1380, -480),
+        sb.add_waypoint(1200, -525),
+        sb.add_waypoint(960, -540),
+        sb.add_waypoint(720, -540),
+        sb.add_waypoint(480, -540),
+        sb.add_waypoint(240, -540),
+        sb.add_waypoint(0, -540),
+        sb.add_waypoint(-240, -540),
+        sb.add_waypoint(-480, -540),
+        sb.add_waypoint(-720, -540),
+        sb.add_waypoint(-960, -540),
+        sb.add_waypoint(-1180, -520),
+        sb.add_waypoint(-1400, -480),
+        sb.add_waypoint(-1400, -280),
+        sb.add_waypoint(-1400, -80),
     ]
-    sb.link_waypoints(wp_ext_airlock, ext_ring[0])
-    sb.link_waypoints(wp_dock_top, ext_ring[2])
+    sb.link_waypoints(wp_ext_airlock, wp_ext_airlock_out)
+    sb.link_waypoints(wp_dock_top, wp_ext_dock_top)
     for i in range(len(ext_ring)):
         sb.link_waypoints(ext_ring[i], ext_ring[(i + 1) % len(ext_ring)])
 
