@@ -306,13 +306,21 @@ namespace AegisEnergyShields.Client
                     float prevMax = state.MaxHp;
                     bool prevEnabled = state.IsEnabled;
 
-                    float facingDeg = (angleQuant / 255f) * 360f;
+                    bool isDome = state.ShieldDef.Category == ShieldCategory.DeployableDome;
+                    float facingDeg = isDome ? state.FacingAngleDeg : (angleQuant / 255f) * 360f;
                     float phaseCharge = (phaseQuant / 255f) * Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold);
                     float livePowerKw = ShieldRuntimeState.DequantizePowerKw(powerKwQuant);
                     float linkedCapPct = ShieldRuntimeState.DequantizeCapacitorPct(capPctQuant);
                     float rechargeRatePct = ShieldRuntimeState.DequantizeRechargePct(rechargePctQuant);
 
                     state.ApplySyncedState(hp, maxHp, flags, facingDeg, phaseCharge, livePowerKw, linkedCapPct, rechargeRatePct);
+                    if (isDome)
+                    {
+                        state.DomeRadiusPx = ShieldRuntimeState.DequantizeDomeRadius(
+                            angleQuant,
+                            state.ShieldDef.MinRadiusPx,
+                            state.ShieldDef.MaxRadiusPx);
+                    }
                     state.LastSyncTime = now;
 
                     if (state.Item?.ParentInventory?.Owner is Character owner && !owner.Removed)

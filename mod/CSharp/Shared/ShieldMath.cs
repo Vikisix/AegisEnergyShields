@@ -153,6 +153,46 @@ namespace AegisEnergyShields
             return true;
         }
 
+        /// <summary>
+        /// Exact polar radius on an axis-aligned ellipse of semi-axes (<paramref name="rx"/>, <paramref name="ry"/>)
+        /// at Barotrauma world bearing <paramref name="bearingDeg"/> (0 deg bow/+X, 90 deg dorsal/+Y, 180 deg stern/-X, 270 deg ventral/-Y).
+        /// Shared single source of truth for conformal outer-ellipse arcs across world rendering, MiniMap diagram, and sonar overlays.
+        /// </summary>
+        public static float ComputeEllipseRadiusAtAngle(float rx, float ry, float bearingDeg)
+        {
+            float a = Math.Max(0f, rx);
+            float b = Math.Max(0f, ry);
+            if (a <= Epsilon || b <= Epsilon) { return 0f; }
+
+            float rad = NormalizeAngleDeg(bearingDeg) * DegToRad;
+            float c = MathF.Cos(rad);
+            float s = MathF.Sin(rad);
+            float denomSq = (b * c) * (b * c) + (a * s) * (a * s);
+            return (a * b) / MathF.Sqrt(Math.Max(1e-6f, denomSq));
+        }
+
+        /// <summary>
+        /// Samples a world-space point on an axis-aligned ellipse (<paramref name="center"/>, <paramref name="rx"/>, <paramref name="ry"/>)
+        /// at polar world bearing <paramref name="bearingDeg"/> (+X right, +Y up).
+        /// </summary>
+        public static Vector2 SampleEllipsePoint(Vector2 center, float rx, float ry, float bearingDeg)
+        {
+            float r = ComputeEllipseRadiusAtAngle(rx, ry, bearingDeg);
+            float rad = NormalizeAngleDeg(bearingDeg) * DegToRad;
+            return new Vector2(center.X + r * MathF.Cos(rad), center.Y + r * MathF.Sin(rad));
+        }
+
+        /// <summary>
+        /// Scales Sanctuary Dome wired kW and battery drain non-linearly with adjustable radius relative to 180 px:
+        /// <c>clamp((max(60, radiusPx) / 180)^1.5, 0.45, 2.25)</c>.
+        /// </summary>
+        public static float ComputeDomeRadiusPowerScale(float radiusPx)
+        {
+            if (!float.IsFinite(radiusPx)) { return 1.0f; }
+            float clampedRadius = Math.Max(60f, radiusPx);
+            return Math.Clamp(MathF.Pow(clampedRadius / 180f, 1.5f), 0.45f, 2.25f);
+        }
+
         /// <summary>Returns true if <paramref name="point"/> lies strictly inside or on the ellipse.</summary>
         public static bool IsPointInsideEllipse(Vector2 point, Vector2 center, float rx, float ry)
         {

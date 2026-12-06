@@ -2303,6 +2303,17 @@ namespace AegisEnergyShields
             if (mgr._livePowerDemandKw.TryGetValue(__instance.Item, out float dynamicKw))
             {
                 __result = dynamicKw;
+                return;
+            }
+
+            // Bug #4: Support wired Sanctuary Dome Projectors so radius-scaled kW draw hits the grid accurately
+            if (ShieldStateStore.TryGet(__instance.Item, out var state) &&
+                state?.ShieldDef != null &&
+                state.ShieldDef.Category == ShieldCategory.DeployableDome)
+            {
+                __result = (state.IsEnabled && __instance.Item.ParentInventory == null && __instance.powerIn?.Grid != null)
+                    ? Math.Max(0f, state.LivePowerDemandKw)
+                    : 0f;
             }
         }
 
@@ -2311,8 +2322,10 @@ namespace AegisEnergyShields
             if (__instance?.Item == null) { return true; }
 
             // Bug 1B guard: prevent CustomInterface.ReceiveSignal from setting IsEnabled=false and locking out
-            // the management UI when wired toggle/set_state signals arrive on submarine shields or console.
-            return !ShieldDefinitions.ShouldSuppressCustomInterfaceSignal(__instance.Item.Prefab?.Identifier.Value);
+            // the management UI when wired toggle/set_state signals arrive on submarine shields, console, or Sanctuary Dome.
+            string? id = __instance.Item.Prefab?.Identifier.Value;
+            if (ShieldDefinitions.ShouldSuppressCustomInterfaceSignal(id)) { return false; }
+            return !string.Equals(id, ShieldDefinitions.IdSanctuaryDome, StringComparison.OrdinalIgnoreCase);
         }
 
         private static void ConnectionPanelReceiveSignalPostfix(ConnectionPanel __instance, Signal signal, Connection connection)

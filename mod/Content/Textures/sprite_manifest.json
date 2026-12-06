@@ -272,6 +272,18 @@
       112,
       56
     ],
+    "helios_belt_side_emissive" : [
+      640,
+      64,
+      112,
+      56
+    ],
+    "helios_belt_side_intact" : [
+      640,
+      0,
+      112,
+      56
+    ],
     "prosthetic_emissive" : [
       92,
       304,
@@ -322,6 +334,18 @@
     ],
     "vanguard_intact" : [
       320,
+      0,
+      128,
+      180
+    ],
+    "vanguard_side_emissive" : [
+      512,
+      256,
+      128,
+      180
+    ],
+    "vanguard_side_intact" : [
+      512,
       0,
       128,
       180

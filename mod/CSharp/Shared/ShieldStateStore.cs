@@ -21,7 +21,9 @@ namespace AegisEnergyShields
         Collapsed,
         EmpDisrupted,
         ArmedStandby,
-        Sealing
+        Sealing,
+        Interference,
+        NoBattery
     }
 
     /// <summary>
@@ -40,12 +42,14 @@ namespace AegisEnergyShields
         public float EmpLockoutTimer { get; set; }
 
         public float FacingAngleDeg { get; set; }
+        public float DomeRadiusPx { get; set; } = 180f;
         public bool FixedMode { get; set; }
         public bool IsEnabled { get; set; } = true;
         public bool SilentMode { get; set; }
         public bool PhaseMode { get; set; }
         public bool OverchargeMode { get; set; }
         public bool FocusMode { get; set; }
+        public bool IsAimProjecting { get; set; }
 
         public float PhaseCharge { get; set; }
         public float RechargeRatePct { get; set; } = 1.0f;
@@ -65,6 +69,9 @@ namespace AegisEnergyShields
         public bool UiInitialized { get; set; }
         public float LastSyncedHp { get; set; } = -1f;
         public ushort LastSyncedFlags { get; set; }
+        public float LastSyncedDomeRadius { get; set; } = -1f;
+        public float LastSyncedFacingAngleDeg { get; set; } = -999f;
+        public float LastSyncedPowerKw { get; set; } = -1f;
 
         /// <summary>Authoritative live electrical load in kW (0 when OFF).</summary>
         public float LivePowerDemandKw;
@@ -83,6 +90,7 @@ namespace AegisEnergyShields
             Item = item;
             ShieldDef = def;
             IsEnabled = def.DefaultEnabled;
+            DomeRadiusPx = def.RadiusPx > 1f ? def.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
             MaxHp = ShieldDefinitions.GetEffectiveMaxHp(def);
             CurrentHp = MaxHp;
             LivePowerDemandKw = 0f;
@@ -103,10 +111,18 @@ namespace AegisEnergyShields
         /// <summary>Returns the canonical UI status kind for this shield.</summary>
         public ShieldStatusKind GetStatusKind()
         {
-            if (!IsEnabled || IsInterferenceDisabled) { return ShieldStatusKind.Off; }
+            if (!IsEnabled) { return ShieldStatusKind.Off; }
+            if (IsInterferenceDisabled) { return ShieldStatusKind.Interference; }
             if (EmpLockoutTimer > 0f) { return ShieldStatusKind.EmpDisrupted; }
             if (LockoutTimer > 0f) { return ShieldStatusKind.Collapsed; }
-            if (!HasPower) { return ShieldStatusKind.LowVoltage; }
+            if (!HasPower)
+            {
+                bool isBatteryPowered = ShieldDef != null &&
+                    (ShieldDef.Category == ShieldCategory.PersonalDirectional ||
+                     ShieldDef.Category == ShieldCategory.Personal360 ||
+                     (ShieldDef.Category == ShieldCategory.DeployableDome && LastVoltage <= 0.01f && LivePowerDemandKw <= 0.01f));
+                return isBatteryPowered ? ShieldStatusKind.NoBattery : ShieldStatusKind.LowVoltage;
+            }
 
             if (ShieldDef != null && ShieldDef.Category == ShieldCategory.SubmarineBreachSeal)
             {
@@ -161,7 +177,23 @@ namespace AegisEnergyShields
             return Math.Clamp((int)quantized, 10, 100) / 100f;
         }
 
-        /// <summary>Packs boolean mode &amp; status flags into a 16-bit bitmask (bits 0..7 core, bit 8 FocusMode, bits 9..15 reserved).</summary>
+        /// <summary>Quantizes Sanctuary Dome radius [minR..maxR] into a single byte [0..255] (&lt;0.71 px resolution for 100..280 px).</summary>
+        public static byte QuantizeDomeRadius(float radiusPx, float minR = 100f, float maxR = 280f)
+        {
+            if (!float.IsFinite(radiusPx)) { return QuantizeDomeRadius(180f, minR, maxR); }
+            float span = Math.Max(1f, maxR - minR);
+            float t = Math.Clamp((radiusPx - minR) / span, 0f, 1f);
+            return (byte)Math.Clamp((int)MathF.Round(t * 255f), 0, 255);
+        }
+
+        /// <summary>Dequantizes a network-synced Sanctuary Dome radius byte [0..255] back to [minR..maxR] px.</summary>
+        public static float DequantizeDomeRadius(byte q, float minR = 100f, float maxR = 280f)
+        {
+            float span = Math.Max(1f, maxR - minR);
+            return minR + (q / 255f) * span;
+        }
+
+        /// <summary>Packs boolean mode &amp; status flags into a 16-bit bitmask (bits 0..7 core, bit 8 FocusMode, bit 9 IsAimProjecting, bit 10 NoPower, bits 11..15 reserved).</summary>
         public ushort PackStateFlags()
         {
             ushort f = 0;
@@ -174,6 +206,8 @@ namespace AegisEnergyShields
             if (EmpLockoutTimer > 0f) { f |= 1 << 6; }
             if (LockoutTimer > 0f) { f |= 1 << 7; }
             if (FocusMode) { f |= 1 << 8; }
+            if (IsAimProjecting) { f |= 1 << 9; }
+            if (!HasPower) { f |= 1 << 10; }
             return f;
         }
 
@@ -219,6 +253,8 @@ namespace AegisEnergyShields
             OverchargeMode = (flags & (1 << 4)) != 0;
             IsInterferenceDisabled = (flags & (1 << 5)) != 0;
             FocusMode = (flags & (1 << 8)) != 0;
+            IsAimProjecting = (flags & (1 << 9)) != 0;
+            bool noPowerFlag = (flags & (1 << 10)) != 0;
 
             bool empActive = (flags & (1 << 6)) != 0;
             bool collapsed = (flags & (1 << 7)) != 0;
@@ -231,7 +267,8 @@ namespace AegisEnergyShields
             LivePowerDemandKw = IsEnabled ? Math.Max(0f, livePowerKw) : 0f;
             LinkedCapacitorChargePct = linkedCapPct < 0f ? -1f : Math.Clamp(linkedCapPct, 0f, 100f);
             RechargeRatePct = Math.Clamp(rechargeRatePct, 0.1f, 1.0f);
-            HasPower = IsEnabled && (LivePowerDemandKw > 0f || CurrentHp > 0f || collapsed || empActive);
+            HasPower = IsEnabled && !noPowerFlag &&
+                       (LivePowerDemandKw > 0f || CurrentHp > 0f || collapsed || empActive || (ShieldDef != null && ShieldDef.IsPersonal));
         }
 
         public void MarkDirty()
@@ -565,6 +602,10 @@ namespace AegisEnergyShields
                 __result.SetAttributeValue("aegis_phase", state.PhaseMode ? "true" : "false");
                 __result.SetAttributeValue("aegis_focus", state.FocusMode ? "true" : "false");
                 __result.SetAttributeValue("aegis_hp", state.CurrentHp.ToString("F1", CultureInfo.InvariantCulture));
+                if (state.ShieldDef.Category == ShieldCategory.DeployableDome)
+                {
+                    __result.SetAttributeValue("aegis_domeradius", state.DomeRadiusPx.ToString("F0", CultureInfo.InvariantCulture));
+                }
             }
             catch (Exception ex)
             {
@@ -617,6 +658,12 @@ namespace AegisEnergyShields
                 if (TryReadFloat(xel, "aegis_hp", out float hp))
                 {
                     state.CurrentHp = Math.Clamp(hp, 0f, state.MaxHp);
+                }
+                if (TryReadFloat(xel, "aegis_domeradius", out float domeRadius))
+                {
+                    float minR = state.ShieldDef.MinRadiusPx > 1f ? state.ShieldDef.MinRadiusPx : 100f;
+                    float maxR = state.ShieldDef.MaxRadiusPx >= minR ? state.ShieldDef.MaxRadiusPx : 280f;
+                    state.DomeRadiusPx = Math.Clamp(domeRadius, minR, maxR);
                 }
                 state.MarkDirty();
             }

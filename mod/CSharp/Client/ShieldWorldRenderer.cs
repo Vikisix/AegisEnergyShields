@@ -306,7 +306,7 @@ namespace AegisEnergyShields.Client
                 if (shouldBeOn && state.ShieldDef.AutoActivateOnAim)
                 {
                     Character? owner = state.OwnerCharacter ?? item.ParentInventory?.Owner as Character;
-                    shouldBeOn = owner != null && !owner.Removed && (owner.AnimController?.aiming ?? false);
+                    shouldBeOn = owner != null && !owner.Removed && IsDirectionalShieldAimProjecting(owner, state);
                 }
 
                 if (shouldBeOn && state.ShieldDef.Category == ShieldCategory.DeployableDome && item.ParentInventory != null)
@@ -474,7 +474,7 @@ namespace AegisEnergyShields.Client
             if (__instance.Removed || __instance.IsDead || !__instance.IsHuman) { return; }
             if (Screen.Selected != GameMain.GameScreen) { return; }
 
-            var dirShield = PersonalShieldManager.GetActiveDirectionalShield(__instance);
+            var dirShield = GetRenderableDirectionalShield(__instance);
             var fullShield = PersonalShieldManager.GetActive360Shield(__instance);
 
             if (dirShield == null && fullShield == null) { return; }
@@ -678,91 +678,129 @@ namespace AegisEnergyShields.Client
                 15f,
                 359f);
 
+            Vector2 centerDraw = WorldToDraw(centerWorld);
+            float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
+
+            // Focused 360° cores trace the EXACT outer hull envelope (rx, ry) — literally the 360° shell minus the unused 250°.
+            // Bastion / Retrofit directional emitters wrap conformally just outside (rx, ry) so elongated subs never clip!
+            float pad = isFocusedCore ? 0f : (state.ShieldDef.MaxHp >= 1500f ? 18f : 14f);
+            float outerRx = rx + pad;
+            float outerRy = ry + pad;
+
             if (!state.IsOperational)
             {
-                // Draw subtle rebooting sector edge markers if collapsed with power
+                // Draw subtle conformal rebooting sector outline if collapsed/EMP-disrupted with power
                 if ((state.IsCollapsed || state.IsEmpDisrupted) && state.HasPower)
                 {
-                    Vector2 cDrawOff = WorldToDraw(centerWorld);
-                    float rFail = ComputeEllipseRadiusAtAngle(rx, ry, state.FacingAngleDeg) + 8f;
-                    float arcRadOff = effectiveArcDeg * ShieldMath.DegToRad;
-                    float rotRadOff = WorldArcToDonutRotation(state.FacingAngleDeg, effectiveArcDeg);
-                    float blink = 0.18f + 0.22f * (0.5f + 0.5f * (float)Math.Sin(now * 18.0));
+                    float blink = 0.18f + 0.24f * (0.5f + 0.5f * (float)Math.Sin(now * 18.0));
                     Color failCol = (state.IsEmpDisrupted ? new Color(185, 100, 255, 255) : state.ShieldDef.CollapseColor) * blink;
-                    GUI.DrawDonutSection(sb, cDrawOff, new Barotrauma.Range<float>(rFail - 6f, rFail), arcRadOff, failCol, 0.05f, rotRadOff);
+                    DrawDashedEllipticalArcOutline(sb, centerDraw, outerRx, outerRy, facingDeg, effectiveArcDeg, 28, failCol, 2.8f);
                 }
                 return;
             }
 
-            Vector2 centerDraw = WorldToDraw(centerWorld);
-            float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
-            float arcDeg = effectiveArcDeg;
-            float arcRad = arcDeg * ShieldMath.DegToRad;
-            float rotRad = WorldArcToDonutRotation(facingDeg, arcDeg);
-
-            // Place the directional band just outside the hull envelope along the aimed bearing;
-            // Focused 360° cores project a thicker, brighter concentrated 110° hardlight barrier.
-            float outerR = ComputeEllipseRadiusAtAngle(rx, ry, facingDeg) + (isFocusedCore ? 18f : 14f);
-            float bandWidth = isFocusedCore ? 56f : (state.ShieldDef.MaxHp >= 1500f ? 44f : 34f);
-            float innerR = Math.Max(32f, outerR - bandWidth);
+            float bandWidth = isFocusedCore
+                ? Math.Clamp(Math.Min(rx, ry) * 0.16f, 44f, 84f)
+                : (state.ShieldDef.MaxHp >= 1500f ? 44f : 34f);
+            float innerRx = Math.Max(16f, outerRx - bandWidth);
+            float innerRy = Math.Max(16f, outerRy - bandWidth);
 
             Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
             float baseBand = isFocusedCore ? 0.34f : 0.26f;
             float bandAlpha = Math.Clamp((baseBand + hitBoost * 0.36f) * alphaMult, 0.08f, 0.86f);
-            float rimAlpha = Math.Clamp(((isFocusedCore ? 0.84f : 0.72f) + hitBoost * 0.28f) * alphaMult, 0.22f, 1.0f);
+            float rimAlpha = Math.Clamp(((isFocusedCore ? 0.86f : 0.74f) + hitBoost * 0.26f) * alphaMult, 0.22f, 1.0f);
 
-            // 1. Primary swept glowing sector band via Barotrauma.GUI.DrawDonutSection
-            GUI.DrawDonutSection(
-                sb,
-                centerDraw,
-                new Barotrauma.Range<float>(innerR, outerR),
-                arcRad,
-                tint * bandAlpha,
-                0.06f,
-                rotRad);
+            const int arcSegments = 32;
 
-            // 2. Layered tiled hex-grid texture along the directional arc band
+            // 1. Soft additive conformal elliptical backing band
+            if (GUI.WhiteTexture != null)
+            {
+                DrawEllipticalArcQuadStrip(
+                    sb,
+                    GUI.WhiteTexture,
+                    centerDraw,
+                    innerRx,
+                    innerRy,
+                    outerRx,
+                    outerRy,
+                    facingDeg,
+                    effectiveArcDeg,
+                    arcSegments,
+                    tint * (bandAlpha * 0.16f),
+                    tint * (bandAlpha * 0.82f),
+                    0f,
+                    0f,
+                    0.06f);
+            }
+
+            // 2. Layered tiled scrolled hex-grid texture along the conformal elliptical arc
             if (_hexGridTexture != null)
             {
-                DrawCircularArcHexBand(
+                DrawEllipticalArcQuadStrip(
                     sb,
                     _hexGridTexture,
                     centerDraw,
-                    innerR,
-                    outerR,
+                    innerRx,
+                    innerRy,
+                    outerRx,
+                    outerRy,
                     facingDeg,
-                    arcDeg,
-                    24,
-                    tint * (bandAlpha * 0.28f),
-                    tint * (bandAlpha * (isFocusedCore ? 1.30f : 1.15f)),
+                    effectiveArcDeg,
+                    arcSegments,
+                    tint * (bandAlpha * 0.22f),
+                    tint * (bandAlpha * (isFocusedCore ? 1.32f : 1.15f)),
                     (float)(now * 0.08),
+                    1f / 150f,
                     0.055f);
             }
 
-            // 3. Soft wide focused outer halo (Focused 360° Core) + bright outer containment edge
-            if (isFocusedCore)
-            {
-                GUI.DrawDonutSection(
-                    sb,
-                    centerDraw,
-                    new Barotrauma.Range<float>(outerR - 9f, outerR + 8f),
-                    arcRad,
-                    tint * (rimAlpha * 0.34f),
-                    0.048f,
-                    rotRad);
-            }
-
-            GUI.DrawDonutSection(
+            // 3. Wide soft additive outer glow halo + crisp outer containment rim + radial end-caps
+            DrawEllipticalArcRimAndCaps(
                 sb,
                 centerDraw,
-                new Barotrauma.Range<float>(outerR - 6f, outerR + 3f),
-                arcRad,
-                tint * rimAlpha,
-                0.045f,
-                rotRad);
+                innerRx,
+                innerRy,
+                outerRx,
+                outerRy,
+                facingDeg,
+                effectiveArcDeg,
+                arcSegments,
+                tint * (rimAlpha * (isFocusedCore ? 0.38f : 0.28f)),
+                isFocusedCore ? 13.0f : 9.5f,
+                drawCaps: false);
 
-            // 4. Crisp rim highlight polyline & radial end-caps along FacingAngleDeg ± ArcWidthDeg / 2
-            DrawArcRimAndCaps(sb, centerDraw, innerR, outerR, facingDeg, arcDeg, 24, tint * rimAlpha, isFocusedCore ? 3.8f : 3.0f);
+            DrawEllipticalArcRimAndCaps(
+                sb,
+                centerDraw,
+                innerRx,
+                innerRy,
+                outerRx,
+                outerRy,
+                facingDeg,
+                effectiveArcDeg,
+                arcSegments,
+                tint * rimAlpha,
+                isFocusedCore ? 3.8f : 3.0f,
+                drawCaps: true);
+
+            // 4. Subtle inner harmonic contour line matching 360° shell feel
+            if (isFocusedCore)
+            {
+                float breath = 1.0f + 0.004f * (float)Math.Sin(now * 2.4);
+                DrawEllipticalArcRimAndCaps(
+                    sb,
+                    centerDraw,
+                    innerRx,
+                    innerRy,
+                    Math.Max(16f, (outerRx - 14f) * breath),
+                    Math.Max(16f, (outerRy - 14f) * breath),
+                    facingDeg,
+                    effectiveArcDeg,
+                    arcSegments,
+                    tint * (rimAlpha * 0.36f),
+                    1.6f,
+                    drawCaps: false);
+            }
 
             // 5. Emitter focal glow at the mounted hardware item itself (skip for interior Focused 360° cores)
             if (!isFocusedCore && state.Item != null && !state.Item.Removed)
@@ -913,11 +951,13 @@ namespace AegisEnergyShields.Client
                 var state = domes[i];
                 var item = state?.Item;
                 if (state == null || item == null || item.Removed || item.ParentInventory != null) { continue; }
-                if (!state.IsOperational) { continue; }
+                if (!state.IsEnabled || !state.HasPower || !state.IsOperational) { continue; }
 
-                float radius = state.ShieldDef.RadiusPx > 1f
-                    ? state.ShieldDef.RadiusPx
-                    : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
+                float radius = state.DomeRadiusPx > 1f
+                    ? state.DomeRadiusPx
+                    : (state.ShieldDef.RadiusPx > 1f
+                        ? state.ShieldDef.RadiusPx
+                        : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx);
                 Vector2 centerWorld = item.WorldPosition;
 
                 if (!IsBoundsNearWorldView(centerWorld, radius + 40f, radius + 40f, worldView))
@@ -958,6 +998,49 @@ namespace AegisEnergyShields.Client
         }
 
         // ---- Personal Shields (Directional Frontal Arc & 360 Contour) ----
+
+        private static bool IsDirectionalShieldAimProjecting(Character character, ShieldRuntimeState state)
+        {
+            if (character == null || character.Removed || character.IsDead) { return false; }
+            if (!state.ShieldDef.AutoActivateOnAim) { return true; }
+
+            // Local controlled character & authoritative SP read live InputType.Aim for 0-latency feedback;
+            // remote MP characters respect server-synced aegis_state bit 9 (IsAimProjecting) without clobbering.
+            if (ReferenceEquals(character, Character.Controlled) || AegisShieldsMod.IsAuthoritative)
+            {
+                return ShieldControlDispatcher.IsCharacterAiming(character);
+            }
+            return state.IsAimProjecting || ShieldControlDispatcher.IsCharacterAiming(character);
+        }
+
+        private static ShieldRuntimeState? GetRenderableDirectionalShield(Character character)
+        {
+            var inv = character?.Inventory;
+            if (inv == null) { return null; }
+
+            if (TryGetRenderableDirectionalSlot(character!, inv.GetItemInLimbSlot(InvSlotType.LeftHand), out var st)) { return st; }
+            if (TryGetRenderableDirectionalSlot(character!, inv.GetItemInLimbSlot(InvSlotType.RightHand), out st)) { return st; }
+            if (TryGetRenderableDirectionalSlot(character!, inv.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic), out st)) { return st; }
+            if (TryGetRenderableDirectionalSlot(character!, inv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic), out st)) { return st; }
+            return null;
+        }
+
+        private static bool TryGetRenderableDirectionalSlot(Character character, Item? item, out ShieldRuntimeState state)
+        {
+            state = null!;
+            if (item == null || item.Removed) { return false; }
+            var st = ShieldStateStore.GetOrCreate(item);
+            if (st == null || st.ShieldDef.Category != ShieldCategory.PersonalDirectional || !st.IsOperational)
+            {
+                return false;
+            }
+            if (!IsDirectionalShieldAimProjecting(character, st))
+            {
+                return false;
+            }
+            state = st;
+            return true;
+        }
 
         private static bool ShouldRenderPersonal360(ShieldRuntimeState state, double now)
         {
@@ -1026,20 +1109,20 @@ namespace AegisEnergyShields.Client
             float pct = state.NormalizedCharge;
             double hitAge = now - state.LastHitTime;
 
-            // Faint-at-100% / flare-on-hit visibility curve
+            // Clearly visible idle contour at 100% + bright flare-on-hit (Silent Mode suppresses idle to 0%)
             float visibility;
             if (state.SilentMode)
             {
-                visibility = (float)Math.Clamp(1.0 - hitAge / 0.45, 0.0, 1.0) * 0.75f;
+                visibility = (float)Math.Clamp(1.0 - hitAge / 0.45, 0.0, 1.0) * 0.78f;
             }
             else if (pct >= 0.995f && hitAge > 2.2)
             {
-                visibility = 0.17f + 0.04f * (float)Math.Sin(now * 2.2);
+                visibility = 0.36f + 0.05f * (float)Math.Sin(now * 2.4);
             }
             else
             {
-                float dmgVis = Math.Clamp((1f - pct) * 0.85f + 0.25f, 0.25f, 0.85f);
-                visibility = Math.Clamp(Math.Max(dmgVis, 0.25f + hitBoost * 0.72f), 0.18f, 0.95f);
+                float dmgVis = Math.Clamp((1f - pct) * 0.65f + 0.42f, 0.42f, 0.90f);
+                visibility = Math.Clamp(Math.Max(dmgVis, 0.40f + hitBoost * 0.58f), 0.36f, 0.98f);
             }
 
             visibility *= alphaMult;
@@ -1060,15 +1143,15 @@ namespace AegisEnergyShields.Client
                     rx,
                     ry,
                     28,
-                    tint * (visibility * 0.08f),
-                    tint * (visibility * 0.42f),
+                    tint * (visibility * 0.14f),
+                    tint * (visibility * 0.50f),
                     (float)(now * 0.09),
                     0.055f);
             }
 
-            // 2. Soft halo + crisp contour rim
-            DrawEllipseOutline(sb, centerDraw, rx, ry, 32, tint * (visibility * 0.30f), 6.0f);
-            DrawEllipseOutline(sb, centerDraw, rx, ry, 32, tint * visibility, 2.0f);
+            // 2. Soft halo + crisp glowing contour rim
+            DrawEllipseOutline(sb, centerDraw, rx, ry, 32, tint * (visibility * 0.36f), 6.5f);
+            DrawEllipseOutline(sb, centerDraw, rx, ry, 32, tint * Math.Clamp(visibility * 1.15f, 0f, 1f), 2.2f);
 
             // 3. Vanguard Phase-Capacitor Harness: frontal 180-deg efficiency arc + phase-ready pulse
             if (state.ShieldDef.Identifier.Equals(ShieldDefinitions.IdVanguardHarness, StringComparison.OrdinalIgnoreCase))
@@ -1241,6 +1324,131 @@ namespace AegisEnergyShields.Client
             sb.Draw(hexTex, _meshVerts, layerDepth, segs);
         }
 
+        private void DrawEllipticalArcQuadStrip(
+            SpriteBatch sb,
+            Texture2D tex,
+            Vector2 centerDraw,
+            float innerRx,
+            float innerRy,
+            float outerRx,
+            float outerRy,
+            float facingDegWorld,
+            float arcWidthDeg,
+            int segments,
+            Color innerColor,
+            Color outerColor,
+            float uvScroll,
+            float invTile,
+            float layerDepth)
+        {
+            int segs = Math.Clamp(segments, 4, MaxMeshQuads);
+            float startWorldDeg = facingDegWorld - arcWidthDeg * 0.5f;
+            float stepDeg = arcWidthDeg / segs;
+
+            float deg0 = startWorldDeg;
+            Vector2 out0 = SampleDrawEllipsePoint(centerDraw, outerRx, outerRy, deg0);
+            Vector2 in0 = SampleDrawEllipsePoint(centerDraw, innerRx, innerRy, deg0);
+
+            for (int i = 0; i < segs; i++)
+            {
+                float deg1 = startWorldDeg + (i + 1) * stepDeg;
+                Vector2 out1 = SampleDrawEllipsePoint(centerDraw, outerRx, outerRy, deg1);
+                Vector2 in1 = SampleDrawEllipsePoint(centerDraw, innerRx, innerRy, deg1);
+
+                int q = i * 4;
+                if (invTile > 0f)
+                {
+                    _meshVerts[q + 0] = MakeVert(out0, outerColor, out0.X * invTile + uvScroll, out0.Y * invTile);
+                    _meshVerts[q + 1] = MakeVert(out1, outerColor, out1.X * invTile + uvScroll, out1.Y * invTile);
+                    _meshVerts[q + 2] = MakeVert(in0, innerColor, in0.X * invTile + uvScroll, in0.Y * invTile);
+                    _meshVerts[q + 3] = MakeVert(in1, innerColor, in1.X * invTile + uvScroll, in1.Y * invTile);
+                }
+                else
+                {
+                    _meshVerts[q + 0] = MakeVert(out0, outerColor, 0.5f, 0.5f);
+                    _meshVerts[q + 1] = MakeVert(out1, outerColor, 0.5f, 0.5f);
+                    _meshVerts[q + 2] = MakeVert(in0, innerColor, 0.5f, 0.5f);
+                    _meshVerts[q + 3] = MakeVert(in1, innerColor, 0.5f, 0.5f);
+                }
+
+                out0 = out1;
+                in0 = in1;
+            }
+
+            sb.Draw(tex, _meshVerts, layerDepth, segs);
+        }
+
+        private static void DrawEllipticalArcRimAndCaps(
+            SpriteBatch sb,
+            Vector2 centerDraw,
+            float innerRx,
+            float innerRy,
+            float outerRx,
+            float outerRy,
+            float facingDegWorld,
+            float arcWidthDeg,
+            int segments,
+            Color color,
+            float thickness,
+            bool drawCaps)
+        {
+            int segs = Math.Max(4, segments);
+            float startDeg = facingDegWorld - arcWidthDeg * 0.5f;
+            float endDeg = facingDegWorld + arcWidthDeg * 0.5f;
+            float stepDeg = arcWidthDeg / segs;
+
+            Vector2 prevOut = SampleDrawEllipsePoint(centerDraw, outerRx, outerRy, startDeg);
+            for (int i = 1; i <= segs; i++)
+            {
+                Vector2 curOut = SampleDrawEllipsePoint(centerDraw, outerRx, outerRy, startDeg + i * stepDeg);
+                ShapeExtensions.DrawLine(sb, prevOut, curOut, color, thickness);
+                prevOut = curOut;
+            }
+
+            if (drawCaps)
+            {
+                Vector2 startIn = SampleDrawEllipsePoint(centerDraw, innerRx, innerRy, startDeg);
+                Vector2 startOut = SampleDrawEllipsePoint(centerDraw, outerRx, outerRy, startDeg);
+                Vector2 endIn = SampleDrawEllipsePoint(centerDraw, innerRx, innerRy, endDeg);
+                Vector2 endOut = SampleDrawEllipsePoint(centerDraw, outerRx, outerRy, endDeg);
+                ShapeExtensions.DrawLine(sb, startIn, startOut, color * 0.92f, thickness * 0.85f);
+                ShapeExtensions.DrawLine(sb, endIn, endOut, color * 0.92f, thickness * 0.85f);
+            }
+        }
+
+        private static void DrawDashedEllipticalArcOutline(
+            SpriteBatch sb,
+            Vector2 centerDraw,
+            float rx,
+            float ry,
+            float facingDegWorld,
+            float arcWidthDeg,
+            int segments,
+            Color color,
+            float thickness)
+        {
+            int segs = Math.Max(4, segments);
+            float startDeg = facingDegWorld - arcWidthDeg * 0.5f;
+            float stepDeg = arcWidthDeg / segs;
+            Vector2 prev = SampleDrawEllipsePoint(centerDraw, rx, ry, startDeg);
+            for (int i = 1; i <= segs; i++)
+            {
+                Vector2 cur = SampleDrawEllipsePoint(centerDraw, rx, ry, startDeg + i * stepDeg);
+                if ((i & 1) == 0)
+                {
+                    ShapeExtensions.DrawLine(sb, prev, cur, color, thickness);
+                }
+                prev = cur;
+            }
+        }
+
+        private static Vector2 SampleDrawEllipsePoint(Vector2 centerDraw, float rx, float ry, float worldBearingDeg)
+        {
+            float r = ShieldMath.ComputeEllipseRadiusAtAngle(rx, ry, worldBearingDeg);
+            float drawRad = -ShieldMath.NormalizeAngleDeg(worldBearingDeg) * ShieldMath.DegToRad;
+            return new Vector2(centerDraw.X + MathF.Cos(drawRad) * r, centerDraw.Y + MathF.Sin(drawRad) * r);
+        }
+
         private void DrawCircularArcHexBand(
             SpriteBatch sb,
             Texture2D hexTex,
@@ -1397,15 +1605,6 @@ namespace AegisEnergyShields.Client
         {
             float startWorldRad = (facingDegWorld + arcWidthDeg * 0.5f) * ShieldMath.DegToRad;
             return MathHelper.PiOver2 - startWorldRad;
-        }
-
-        private static float ComputeEllipseRadiusAtAngle(float rx, float ry, float angleDeg)
-        {
-            float rad = angleDeg * ShieldMath.DegToRad;
-            float c = (float)Math.Cos(rad);
-            float s = (float)Math.Sin(rad);
-            float denom = (float)Math.Sqrt((ry * c) * (ry * c) + (rx * s) * (rx * s));
-            return denom > 1e-4f ? (rx * ry) / denom : Math.Max(rx, ry);
         }
 
         internal static Color GetShieldDisplayColor(ShieldRuntimeState state, double now, out float alphaMult, out float hitBoost)

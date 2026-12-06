@@ -229,8 +229,8 @@ All pin names below match `mod/Content/Items/SubmarineShields.xml`, `mod/Content
 
 | Pin Name | Direction | Signal Format | Function |
 |---|---|---|---|
-| `power_in` | Input | Electrical Power | Optional wired feed (`60 kW` idle / `180 kW` recharging); supersedes internal battery drain when powered |
-| `toggle` / `set_state` | Input | Pulse / `"0"`–`"1"` | Remote On/Off switch |
+| `power_in` | Input | Electrical Power | Optional wired feed (`60 kW` idle / `180 kW` recharging at default `180 px`, scaled by `(r/180)^1.5` across `100–280 px`); supersedes internal battery drain when powered by an energized grid |
+| `toggle` / `set_state` | Input | Pulse / `"0"`–`"1"` | Remote On/Off switch (starts **OFF** by default on spawn/placement) |
 | `shield_hp_out` / `state_out` | Output | `0`–`100` / `"0"`–`"1"` | Dome HP % and active status |
 
 ---
@@ -240,13 +240,14 @@ All pin names below match `mod/Content/Items/SubmarineShields.xml`, `mod/Content
 Every Aegis device uses **Barotrauma-native machine controls** (no generic tickbox lists):
 
 - **Bridge Shield Tactical Terminal (`subshield_console`, `680×420`):**
-  - **Left Viewport — Live Interactive Submarine Hull Diagram:** Renders the submarine's live rooms and active hull breaches (`MiniMap`), overlaid with all online shield bubbles, `110°` Focus wedges, Bastion sector arcs, Breach-Seal `400 px` emerald rings, and a fading crimson tick showing the last impact bearing.
+  - **Left Viewport — Live Interactive Submarine Hull Diagram:** Renders the submarine's live rooms and active hull breaches (`MiniMap`), overlaid with all online shield bubbles, **conformal `110°` outer-ellipse Focus wedges**, Bastion sector arcs, Breach-Seal `400 px` emerald rings, and a fading crimson tick showing the last impact bearing.
   - **Click or drag anywhere on the hull diagram** to rotate the Focus Mode / directional aim vector immediately (`0°` = bow/right, `90°` = dorsal/up, `180°` = stern/left, `270°` = ventral/down).
-  - **Right Control Deck:** Fleet status readout (`ONLINE`, live kW draw, capacitor %), round **`PowerButton`** (Master Shields), **`360° BUBBLE | FOCUS 110°`** switch, **`OVERCHARGE`** switch, **`PHASE STEALTH`** toggle (when a Phase-Null core is aboard), draggable **`RECHARGE`** lever (`10%–100%`), and compact per-shield HP bars.
-- **Core Panels (`subshield_core_360` / `subshield_phase_emp`, `580×360`):** Mini hull diagram with click-to-aim Focus Mode, round `PowerButton`, `360° / FOCUS 110°` switch, `OVERCHARGE` (and `PHASE STEALTH` on Phase-Null), `RECHARGE` lever, and live crush-depth buffer status badge (`+500m READY` in 360° vs. `360° ONLY` in Focus).
-- **Directional Emitter & Retrofit Panels (`540×340`):** Live emitter-centered sector diagram with click-to-aim, `PowerButton`, **`STEER | FIXED`** switch, `OVERCHARGE` switch, and `RECHARGE` lever.
+  - **Right Control Deck:** Fleet status readout (`ONLINE`, live kW draw, capacitor %), round **`PowerButton`** (Master Shields), **`360° BUBBLE | FOCUS 110°`** switch, **`OVERCHARGE`** switch, **`PHASE STEALTH`** toggle (drops Phase-Null idle draw to `300 kW` and lowers submarine sonar/AI noise by 40% at `-60%` kinetic HP; automatically exits Focus Mode), draggable **`RECHARGE`** lever (`10%–100%`), and compact per-shield HP bars.
+- **Core Panels (`subshield_core_360` / `subshield_phase_emp`, `580×360`):** Mini hull diagram with click-to-aim conformal outer-ellipse Focus Mode, round `PowerButton`, `360° / FOCUS 110°` switch, `OVERCHARGE` (and `PHASE STEALTH` on Phase-Null), `RECHARGE` lever, and live crush-depth buffer status badge (`+500m READY` in 360° vs. `360° ONLY` in Focus).
+- **Directional Emitter & Retrofit Panels (`540×340`):** Live emitter-centered conformal sector diagram with click-to-aim, `PowerButton`, **`STEER | FIXED`** switch, `OVERCHARGE` switch, and `RECHARGE` lever.
 - **Breach-Seal Panel (`480×280`):** Live `400 px` emerald coverage circle over the hull diagram showing active breach count + `PowerButton`.
-- **Personal Shield HUD Strips:** Compact `CenterLeft` equipment strips whenever equipped (`PowerButton` + LED + shield HP / battery % bar; plus `SILENT` switch on Helios-360 and `DISCHARGE` button + violet `PhaseCharge` bar on Vanguard).
+- **Sanctuary Dome Machine Panel (`sanctuary_dome_projector`, `500×300`):** Full Barotrauma-native deployable panel docking cleanly beside its 2-battery container (`allowuioverlap="false"`), featuring a round **`PowerButton`**, **`RADIUS` lever (`100–280 px`)** with live **`PWR SCALE`** readout (`(r/180)^1.5`), `DeviceProgressBar`, and live circular dome coverage preview. Starts **OFF** by default so deployed domes never waste batteries until switched on.
+- **Personal Shield HUD Strips:** Non-overlapping vertically stacked `CenterLeft` equipment strips (`OuterClothes` top, `Bag` middle, `LeftHand`/`Prosthetic` bottom) with `PowerButton` + LED + shield HP / battery % bar (shows **`NO BATTERY`** when unpowered and **`INTERFERENCE`** if two 360° shields conflict), **`SILENT`** switch on Helios-360 (hides glow & hum near monsters while still blocking damage), **`HOLD RMB TO AIM`** hint on mouse-aimed directional shields (`aegis_directional_shield` & `aegis_prosthetic_arm`), and **`DISCHARGE`** button + violet `PhaseCharge` bar on Vanguard.
 
 ---
 

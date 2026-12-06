@@ -16,7 +16,8 @@ namespace AegisEnergyShields
         SetSilentMode = 5,
         SetFacingAngle = 6,
         SetRechargeRate = 7,
-        TriggerPhaseDischarge = 8
+        TriggerPhaseDischarge = 8,
+        SetDomeRadius = 9
     }
 
     /// <summary>
@@ -41,7 +42,9 @@ namespace AegisEnergyShields
         {
             if (!float.IsFinite(value))
             {
-                return op == ShieldControlOp.SetRechargeRate ? 0.1f : 0f;
+                if (op == ShieldControlOp.SetRechargeRate) { return 0.1f; }
+                if (op == ShieldControlOp.SetDomeRadius) { return 180f; }
+                return 0f;
             }
 
             switch (op)
@@ -51,6 +54,9 @@ namespace AegisEnergyShields
 
                 case ShieldControlOp.SetRechargeRate:
                     return Math.Clamp(value, 0.1f, 1.0f);
+
+                case ShieldControlOp.SetDomeRadius:
+                    return Math.Clamp(value, 100f, 280f);
 
                 case ShieldControlOp.SetEnabled:
                 case ShieldControlOp.SetFocusMode:
@@ -64,6 +70,22 @@ namespace AegisEnergyShields
                 default:
                     return 0f;
             }
+        }
+
+        /// <summary>
+        /// Server-authoritative aim check using <see cref="Character.IsKeyDown(InputType)"/> with
+        /// <see cref="InputType.Aim"/> (synced over MP via <c>InputNetFlags.Aim</c>).
+        /// Never reads <c>HumanoidAnimController.aiming</c>, which Barotrauma clears at the end of
+        /// <c>UpdateAnim()</c> before <c>OnServerTick</c> and <c>Character.Draw</c> run.
+        /// </summary>
+        public static bool IsCharacterAiming(Character? c)
+        {
+            return c != null &&
+                   !c.Removed &&
+                   !c.IsDead &&
+                   !c.IsIncapacitated &&
+                   c.Stun <= 0f &&
+                   c.IsKeyDown(InputType.Aim);
         }
 
         /// <summary>

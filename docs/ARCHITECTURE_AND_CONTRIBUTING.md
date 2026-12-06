@@ -15,7 +15,7 @@ AegisEnergyShields/
 │   ├── SUBMARINE_INTEGRATION.md
 │   ├── SHIELD_CATALOG_AND_BALANCE.md
 │   └── ARCHITECTURE_AND_CONTRIBUTING.md
-├── art_raw/                               # 17 raw chroma-keyed hardware source images (.jpg)
+├── art_raw/                               # 19 raw chroma-keyed hardware source images (.jpg; 17 base/frontal + 2 RIGHT-facing side wearables)
 ├── scripts/
 │   ├── sprite_packer.swift                # macOS CoreGraphics+ImageIO chroma cutout & atlas packer
 │   ├── validate_sprites.py                # Python 3.13 stdlib PNG RGBA8 / sourcerect validator
@@ -40,13 +40,13 @@ AegisEnergyShields/
         │   ├── AegisShieldsMod.cs         # IAssemblyPlugin entry point, Harmony owner, aegis_selftest
         │   ├── IAegisSharedModule.cs      # Shared module contract
         │   ├── ShieldDefinitions.cs       # XML + LuaCs ConfigService loader & DLC detector
-        │   ├── ShieldMath.cs              # Pure geometry, Focus Mode, absorption & coordinate math
+        │   ├── ShieldMath.cs              # Pure geometry, conformal ellipse, dome radius scaling & math
         │   ├── ShieldStateStore.cs        # ConditionalWeakTable state, 16-bit flags & Item.Save/Load
         │   ├── ShieldEventHub.cs          # Cross-assembly tick & VFX event bus
-        │   ├── ShieldControlDispatcher.cs # Authoritative control routing & security reach checks
+        │   ├── ShieldControlDispatcher.cs # Authoritative control routing, InputType.Aim & reach checks
         │   ├── PersonalShieldManager.cs   # Personal shield & Sanctuary Dome runtime state machine
         │   ├── SubmarineShieldManager.cs  # Submarine/outpost shield, Focus Mode, wiring & crush depth
-        │   ├── SelfTests.cs               # 23 built-in unit tests (F3: aegis_selftest)
+        │   ├── SelfTests.cs               # 28 built-in unit tests (F3: aegis_selftest)
         │   └── Patches/                   # PersonalDamage, SubmarineDamage, ProjectileIntercept, ExteriorMount, DlcInterop
         ├── Client/                        # Target="Client" only
         │   ├── AegisClientMod.cs          # Client entry point
@@ -75,12 +75,13 @@ Important engineering constraints verified against local Barotrauma `v1.15.34.1`
    - Every Harmony instance (`"aegis.energy.shields"`, client/server IDs) **must** call `UnpatchSelf()` in `Stop()` and dispose any loaded `Texture2D` assets so hot-reloading never leaks patches or VRAM.
 3. **No Custom XML `<ItemComponent>` Registration:**
    - Because Barotrauma parses item XML prefabs before LuaCs compiles runtime C# mods, items **must** use only standard Vanilla XML components (`Powered`, `PowerContainer`, `ConnectionPanel`, `CustomInterface`, `ItemContainer`, `Holdable`, `Wearable`, `Turret`, `LightComponent`, `TriggerComponent`).
-   - All custom shield state binds at runtime via `ConditionalWeakTable<Item, ShieldRuntimeState>` in `ShieldStateStore.cs` and persists via Harmony Postfixes on `Item.Save(XElement)` / `Item.Load(...)` (`aegis_angle`, `aegis_fixed`, `aegis_recharge`, `aegis_enabled`, `aegis_silent`, `aegis_phase`, `aegis_focus`).
-4. **Barotrauma XML Pitfalls (`<CustomInterface>` & `<PowerContainer>`):**
-   - Vanilla `CustomInterface.UpdateHUDComponentSpecific` hides `GuiFrame` if `uiElements` is empty. Keep existing `<TickBox>` / `<Button>` children with `<StatusEffect type="OnUse" target="This" />` inside `<CustomInterface>`, then let `ShieldInterfaceHud.cs` hide `ci.uiElementContainer` (`Visible = false`, `IgnoreLayoutGroups = true`) and mount Barotrauma-native controls (`PowerButton`, `SwitchHorizontal`, `DeviceSlider`, `DeviceProgressBar`, `IndicatorLight*`, `MiniMap.CreateMiniMap(...)`) as sibling children of `ci.GuiFrame.RectTransform`.
+   - All custom shield state binds at runtime via `ConditionalWeakTable<Item, ShieldRuntimeState>` in `ShieldStateStore.cs` and persists via Harmony Postfixes on `Item.Save(XElement)` / `Item.Load(...)` (`aegis_angle`, `aegis_fixed`, `aegis_recharge`, `aegis_enabled`, `aegis_silent`, `aegis_phase`, `aegis_focus`, `aegis_domeradius`).
+4. **Barotrauma XML & Input Pitfalls (`<CustomInterface>`, `<PowerContainer>`, `InputType.Aim`):**
+   - Vanilla `CustomInterface.UpdateHUDComponentSpecific` hides `GuiFrame` if `uiElements` is empty. Keep existing `<TickBox>` / `<Button>` children with `<StatusEffect type="OnUse" target="This" />` inside `<CustomInterface>`, then let `ShieldInterfaceHud.cs` hide `ci.uiElementContainer` (`Visible = false`, `IgnoreLayoutGroups = true`) and mount Barotrauma-native controls (`PowerButton`, `SwitchHorizontal`, `DeviceSliderSeeThrough`, `DeviceProgressBar`, `IndicatorLight*`, `MiniMap.CreateMiniMap(...)`) as sibling children of `ci.GuiFrame.RectTransform`. For machines that also expose an `<ItemContainer>` (e.g., `sanctuary_dome_projector`), set `allowuioverlap="false"` on BOTH components so `Item.SetHUDLayout()` docks them side-by-side cleanly.
+   - Never check `HumanoidAnimController.aiming` for hold-to-aim logic—`UpdateAnim()` resets `aiming = false` before `OnServerTick` and `Character.Draw` run! Use server-authoritative `Character.IsKeyDown(InputType.Aim)` via `ShieldControlDispatcher.IsCharacterAiming(...)`.
    - Never call `MiniMap.CreateMiniMap(...)` inside `CustomInterface.CreateGUI()` (before `Hull.HullList` and `parent.Rect` are finalized)—always build lazily on first `UpdateHUDComponentSpecific` and pass `MiniMapSettings.Default` (never `default(MiniMapSettings)`).
-   - Never use `[Obsolete]` `Submarine.CreateMiniMap(...)`.
-   - On `<PowerContainer>`, set `Capacity` before `Charge` and set `ExponentialRechargeSpeed="False"` on shield capacitor banks for predictable linear recharge curves.
+   - Never use `[Obsolete]` `Submarine.CreateMiniMap(...)`, and remember `MiniMap.ScaleRectToUI(...)` returns coordinates relative to `(0, 0)`—always add `parentUiRect.Location`!
+   - On `<PowerContainer>`, set `Capacity` before `Charge` and set `ExponentialRechargeSpeed="False"` on shield capacitor banks for predictable linear recharge curves. On circular `<TriggerComponent>`s, omit `width`/`height` and set `radius` (scaled by `1 / item.Scale` in world units).
    - In `filelist.xml`, standalone negative dependency checks **must** use `<Conditional dependencies="neq homeandharbor" />` (never `!homeandharbor`), and `<Dependency>` must specify `ids="2559634234"` / `steamappids="3714450"` with `order="Above"`.
 5. **Zero-Dependency Reflection Interop for Home & Harbor DLC:**
    - Never add `using HomeAndHarbor;` anywhere in C#.
@@ -95,22 +96,22 @@ Important engineering constraints verified against local Barotrauma `v1.15.34.1`
 - **`ShieldDefinitions`:** Loads `Content/ShieldDefinitions.xml` (with full fallback defaults), polls `LuaCsSetup.Instance.ConfigService` for synced settings, and caches Home & Harbor DLC presence.
 - **`ShieldMath`:** Pure static allocation-light math:
   - Angle normalization & 0°/360° arc checks (`NormalizeAngleDeg`, `DeltaAngleDeg`, `IsAngleInArc`).
-  - ~140 px outer-envelope swept segment (`TryIntersectSegmentEllipse`) & hitscan ray (`TryIntersectRayEllipse`) interception.
-  - 180 px Sanctuary Dome swept segment/ray circle interception + outward friendly-fire filter (`IsOutwardFriendlyShot`).
+  - Conformal outer-ellipse sampling (`ComputeEllipseRadiusAtAngle`, `SampleEllipsePoint`) shared across world rendering, Sonar, MiniMap, and ~140 px outer-envelope swept segment (`TryIntersectSegmentEllipse`) & hitscan ray (`TryIntersectRayEllipse`) interception.
+  - Adjustable `100–280 px` Sanctuary Dome swept segment/ray circle interception, `(r/180)^1.5` power scaling (`ComputeDomeRadiusPowerScale`), and outward friendly-fire filter (`IsOutwardFriendlyShot`).
   - Focus Mode helpers (`ComputeEffectiveArcWidthDeg`, `ComputeFocusDamageMultiplier`, `ComputeFocusKnockbackMultiplier`, `CanBufferCrushDepth`, `ComputeSubmarinePowerDemandKw`, `ScreenDeltaToWorldBearingDeg`).
   - Absorption/overflow & timer stepping (`ComputeAbsorption`, `StepShieldTimers`).
-- **`ShieldControlDispatcher`:** Unified singleplayer & multiplayer control gate (`ShieldControlOp` enum `0..8`), value clamping (`ClampControlValue`), reach/ownership validation (`CanCharacterControlItem`: alive/can-interact + `HasEquippedItem` for wearables or `IsAnySelectedItem || CanInteractWith` for submarine/deployed items), and dispatch to `PersonalShieldManager` / `SubmarineShieldManager`.
+- **`ShieldControlDispatcher`:** Unified singleplayer & multiplayer control gate (`ShieldControlOp` enum `0..9`, incl. `SetDomeRadius = 9`), server-synced aim check (`IsCharacterAiming` via `InputType.Aim`), value clamping (`ClampControlValue`), reach/ownership validation (`CanCharacterControlItem`), and dispatch to `PersonalShieldManager` / `SubmarineShieldManager`.
 - **Harmony Patch Modules (`Shared/Patches/`):**
   - `PersonalDamagePatches.cs` — `Character.ApplyAttack` & `Character.DamageLimb` interception, melee shield-bash charge spend.
   - `SubmarineDamagePatches.cs` — `Structure.AddDamage`, `Item.AddDamage`, `Explosion.Explode` (scoped EMP deduplication), crush-depth interception.
-  - `ProjectileInterceptPatches.cs` — ~140 px outer-hull swept + hitscan interception & Sanctuary Dome one-way filtering.
+  - `ProjectileInterceptPatches.cs` — ~140 px outer-hull swept + hitscan interception & dynamic-radius Sanctuary Dome one-way filtering.
   - `ExteriorMountPatches.cs` — EVA hull-clamp attachment validation & through-hull wiring support for `subshield_retrofit_*`.
   - `DlcInteropPatches.cs` — Optional Home & Harbor Research Tree & Device Catalog injection.
 
 ### Client (`AegisShieldsClient`) & Server (`AegisShieldsServer`)
-- **`ShieldWorldRenderer.cs`:** Harmony hooks on `Submarine.DrawFront` and `Character.Draw` drawing textured `hex_grid.png` bubbles, thickened brighter `110°` Focus Mode arcs, Sanctuary domes, Breach-Seal patches, hit-ripple rings (`AegisUIAtlas.png`), and positional water distortion (`GameScreen.AddPositionalDistortion`).
-- **`ShieldSonarOverlay.cs`:** Harmony hook on `Sonar.DrawSonar` drawing conformal shield shells and directional/Focus sector arcs via `GUI.DrawDonutSection`.
-- **`ShieldInterfaceHud.cs`:** Replaces generic `<CustomInterface>` tickboxes with Barotrauma-native diegetic panels, lazy `MiniMap.CreateMiniMap` hull diagrams, click/drag aiming, and compact personal HUD strips.
+- **`ShieldWorldRenderer.cs`:** Harmony hooks on `Submarine.DrawFront` and `Character.Draw` drawing conformal elliptical `hex_grid.png` quad-strip shells & `110°` Focus/directional outer-ellipse arcs (hugging elongated hulls cleanly), dynamic-radius Sanctuary domes, Breach-Seal patches, hit-ripple rings (`AegisUIAtlas.png`), and positional water distortion (`GameScreen.AddPositionalDistortion`).
+- **`ShieldSonarOverlay.cs`:** Harmony hook on `Sonar.DrawSonar` drawing conformal elliptical shield shells & directional/Focus sector arcs, plus floating HUD progress bars (gated by `HasPower` and local sub-relative coordinates).
+- **`ShieldInterfaceHud.cs`:** Replaces generic `<CustomInterface>` tickboxes with Barotrauma-native diegetic panels, lazy `MiniMap.CreateMiniMap` hull diagrams with conformal elliptical arcs & click/drag aiming, the docked Sanctuary Dome radius machine panel, and vertically stacked personal HUD strips.
 - **`ShieldServerNet.cs` & `ShieldClientNet.cs`:** Authoritative sync + client control transport.
 
 ---
@@ -121,8 +122,8 @@ All packets use `LuaCsSetup.Instance.NetworkingService` (1-arg `Receive(IReadMes
 
 | Packet | Direction | Delivery & Rate | Binary Wire Layout |
 |---|---|---|---|
-| `aegis_state` | Server → Client | `Unreliable` 8 Hz delta; `Reliable` full snapshot on join/sync | `byte count` + `count × 18 bytes`: `ushort itemId` (2B), `float hp` (4B), `float maxHp` (4B), `ushort flags` (2B — bits `0..7` state/modes, **bit 8 = `FocusMode`**), `byte angleQuant` (1B), `byte phaseQuant` (1B), `ushort powerKwQuant` (2B), `sbyte capPctQuant` (1B), `byte rechargePctQuant` (`10..100`, 1B) |
-| `aegis_ctrl` | Client → Server | Discrete clicks = `Reliable`; diagram/slider drags = `Unreliable` @ 15 Hz + final `Reliable` commit (server caps at `30 pkt/s` per client) | **7 bytes:** `ushort itemId` (2B) + `byte opCode` (`0..8`, 1B) + `float value` (4B) |
+| `aegis_state` | Server → Client | `Unreliable` 8 Hz delta; `Reliable` full snapshot on join/sync | `byte count` + `count × 18 bytes`: `ushort itemId` (2B), `float hp` (4B), `float maxHp` (4B), `ushort flags` (2B — bits `0..7` state/modes, **bit 8 = `FocusMode`**, **bit 9 = `IsAimProjecting`**, **bit 10 = `!HasPower`**), `byte angleQuant` (1B — stores quantized `DomeRadiusPx` `100..280` for `DeployableDome`), `byte phaseQuant` (1B), `ushort powerKwQuant` (2B), `sbyte capPctQuant` (1B), `byte rechargePctQuant` (`10..100`, 1B) |
+| `aegis_ctrl` | Client → Server | Discrete clicks = `Reliable`; diagram/slider drags = `Unreliable` @ 15 Hz + final `Reliable` commit (server caps at `30 pkt/s` per client) | **7 bytes:** `ushort itemId` (2B) + `byte opCode` (`0..9`, 1B — `9 = SetDomeRadius`) + `float value` (4B) |
 | `aegis_hit` | Server → Client | `Unreliable`, capped at `15/s` per submarine | **8 bytes:** `ushort itemId` (2B), `short relX` (2B), `short relY` (2B), `byte intensityQuant` (1B), `byte hitFlags` (1B — top 4 bits = 16-sector impact angle, bits `0..3` = `IsEmp`/`Broke`/`IsSubmarine`/`IsDome`) |
 | `aegis_break` | Server → Client | `Reliable` | **14 bytes:** `ushort itemId` (2B), `float worldX` (4B), `float worldY` (4B), `byte breakFlags` (1B — bits `0..2` = `IsEmp`/`IsSubmarine`/`IsDome`), `ColorR8G8B8` (3B) |
 | `aegis_discharge` | Server → Client | `Reliable` | **18 bytes:** `ushort itemId` (2B), `float worldX` (4B), `float worldY` (4B), `float radiusPx` (4B), `byte intensityQuant` (1B), `ColorR8G8B8` (3B) |
@@ -143,16 +144,16 @@ All packets use `LuaCsSetup.Instance.NetworkingService` (1-arg `Receive(IReadMes
 
 ## 6. Art & Sprite Pipeline (macOS CoreGraphics)
 
-All 7 power-of-two RGBA8 PNG atlases in `mod/Content/Textures/` are built reproducibly from the 17 chroma-keyed hardware sources in `art_raw/` plus procedural vector/hologram generators via `scripts/sprite_packer.swift`:
+All 7 power-of-two RGBA8 PNG atlases in `mod/Content/Textures/` are built reproducibly from the **19** chroma-keyed hardware sources in `art_raw/` (17 base/frontal sprites + 2 dedicated RIGHT-facing side-profile worn sprites) plus procedural vector/hologram generators via `scripts/sprite_packer.swift`:
 
-- **Atlases Produced:** `AegisIconsAtlas.png` (`512×256`), `PersonalShields.png` (`512×512`), `SubShieldDevices.png` (`1024×1024`), `SubShieldTurrets.png` (`1024×1024`), `AegisSchematics.png` (`1024×512`), `AegisUIAtlas.png` (`512×512`), and seamless tileable `hex_grid.png` (`256×256`).
+- **Atlases Produced:** `AegisIconsAtlas.png` (`512×256`), `PersonalShields.png` (`1024×512` — left half `0..512` frontal floor/storage sprites; right half `512..1024` dedicated RIGHT-facing side-profile worn sprites for `vanguard_phase_harness` at `512,0,128,180` and `helios_personal_shield` at `640,0,112,56` matching Vanilla `toolbelt` & DLC `bodyarmordescendant`), `SubShieldDevices.png` (`1024×1024`), `SubShieldTurrets.png` (`1024×1024`), `AegisSchematics.png` (`1024×512`), `AegisUIAtlas.png` (`512×512`), and seamless tileable `hex_grid.png` (`256×256`).
 - **Rebuild All Atlases (zero external dependencies beyond macOS Xcode Command Line Tools):**
   ```bash
   swiftc -O scripts/sprite_packer.swift -o /tmp/aegis_sprite_packer && \
     /tmp/aegis_sprite_packer "$(pwd)" && \
     rm -f /tmp/aegis_sprite_packer
   ```
-- **Chroma-Keying:** Border BFS flood-fill + enclosed chroma-hole cutout + 3-pass JPEG macroblock edge despill (`#FF00FF` magenta for cyan/emerald items; `#00FF00` green for violet Phase-Null/Vanguard items), followed by pixel-aligned procedural `BrokenSprite` (80%/0%) and strict-saturation `LightComponent` glow mask extraction.
+- **Chroma-Keying:** Border BFS flood-fill + enclosed chroma-hole cutout (e.g., armor armhole) + 3-pass JPEG macroblock edge despill (`#FF00FF` magenta for cyan/emerald items; `#00FF00` green for violet Phase-Null/Vanguard items), followed by pixel-aligned procedural `BrokenSprite` (80%/0%) and strict-saturation `LightComponent` glow mask extraction.
 
 ---
 
@@ -174,4 +175,4 @@ python3 scripts/validate_sprites.py mod/
 ./scripts/deploy_local.sh
 ```
 
-After deploying, launch Barotrauma (with `LuaCsForBarotrauma` active and **Are C# Mods Allowed** = **Enabled**), enter Sub Editor or Singleplayer, press `F3`, and run `aegis_selftest` to confirm all **23 unit tests** pass with zero F3 errors.
+After deploying, launch Barotrauma (with `LuaCsForBarotrauma` active and **Are C# Mods Allowed** = **Enabled**), enter Sub Editor or Singleplayer, press `F3`, and run `aegis_selftest` to confirm all **28 unit tests** pass with zero F3 errors.

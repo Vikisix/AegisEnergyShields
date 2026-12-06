@@ -526,7 +526,7 @@ namespace AegisEnergyShields.Patches
                         continue;
                     }
 
-                    float radius = dome.ShieldDef.RadiusPx > 1f ? dome.ShieldDef.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
+                    float radius = GetEffectiveDomeRadius(dome);
                     Vector2 domeCenter = dome.Item.WorldPosition;
                     float dist = Vector2.Distance(worldPosition, domeCenter);
 
@@ -733,6 +733,14 @@ namespace AegisEnergyShields.Patches
             return attacker.CurrentHull != null && ReferenceEquals(attacker.Submarine, sub);
         }
 
+        private static float GetEffectiveDomeRadius(ShieldRuntimeState dome)
+        {
+            if (dome.DomeRadiusPx > 1f) { return dome.DomeRadiusPx; }
+            return dome.ShieldDef.RadiusPx > 1f
+                ? dome.ShieldDef.RadiusPx
+                : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
+        }
+
         private static bool IsPointInsideAbsorbedDome(Vector2 worldPos, ExplosionContextScope scope)
         {
             if (scope.AbsorbedDomeIds.Count == 0) { return false; }
@@ -741,7 +749,7 @@ namespace AegisEnergyShields.Patches
             {
                 var dome = domes[i];
                 if (dome?.Item == null || !scope.AbsorbedDomeIds.Contains(dome.Item.ID)) { continue; }
-                float r = dome.ShieldDef.RadiusPx > 1f ? dome.ShieldDef.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
+                float r = GetEffectiveDomeRadius(dome);
                 if (ShieldMath.IsPointInsideCircle(worldPos, dome.Item.WorldPosition, r))
                 {
                     return true;

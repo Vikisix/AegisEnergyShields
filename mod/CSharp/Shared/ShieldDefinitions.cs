@@ -77,6 +77,8 @@ namespace AegisEnergyShields
         public float EnergyEffectiveHp { get; set; } = 0f;
         public float ArcWidthDegrees { get; set; } = 360f;
         public float RadiusPx { get; set; } = 0f;
+        public float MinRadiusPx { get; set; } = 100f;
+        public float MaxRadiusPx { get; set; } = 280f;
         public bool OneWayFriendlyFire { get; set; } = true;
 
         public float RechargeDelay { get; set; } = 6.0f;
@@ -660,6 +662,7 @@ namespace AegisEnergyShields
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
                 BashChargeCostFraction = 0.15f,
+                AutoActivateOnAim = true,
                 SupportsSilentMode = false,
                 InterferencePriority = 0,
                 ShieldColorHex = "#7EF2FF",
@@ -692,9 +695,12 @@ namespace AegisEnergyShields
                 Identifier = IdSanctuaryDome,
                 Category = ShieldCategory.DeployableDome,
                 Slot = "Deployable",
+                DefaultEnabled = false,
                 MaxHp = 450f,
                 ArcWidthDegrees = 360f,
                 RadiusPx = 180f,
+                MinRadiusPx = 100f,
+                MaxRadiusPx = 280f,
                 OneWayFriendlyFire = true,
                 RechargeDelay = 8.0f,
                 CollapseLockout = 12.0f,
@@ -1064,6 +1070,8 @@ namespace AegisEnergyShields
                     def.EnergyEffectiveHp = GetFloatAttr(el, def.EnergyEffectiveHp, "energyEffectiveHp");
                     def.ArcWidthDegrees = GetFloatAttr(el, def.ArcWidthDegrees, "arcWidthDeg", "arcWidthDegrees");
                     def.RadiusPx = GetFloatAttr(el, def.RadiusPx, "radiusPx", "sealRadiusPx");
+                    def.MinRadiusPx = GetFloatAttr(el, def.MinRadiusPx, "minRadiusPx");
+                    def.MaxRadiusPx = GetFloatAttr(el, def.MaxRadiusPx, "maxRadiusPx");
                     def.OneWayFriendlyFire = GetBoolAttr(el, def.OneWayFriendlyFire, "oneWayFriendlyFire");
 
                     def.RechargeDelay = GetFloatAttr(el, def.RechargeDelay, "rechargeDelay");

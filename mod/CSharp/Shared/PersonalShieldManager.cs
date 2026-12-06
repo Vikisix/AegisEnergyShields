@@ -113,6 +113,55 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
+        /// Pure testable absorption gate for personal shields.
+        /// Requires operational state AND active right-click aiming (<see cref="ShieldRuntimeState.IsAimProjecting"/>)
+        /// for <c>AutoActivateOnAim</c> directional shields (<c>aegis_directional_shield</c>, <c>aegis_prosthetic_arm</c>).
+        /// </summary>
+        public static bool CanAbsorbPersonalHit(ShieldRuntimeState? state)
+        {
+            if (state == null || state.ShieldDef == null) { return false; }
+            if (!state.IsEnabled ||
+                state.IsInterferenceDisabled ||
+                !state.HasPower ||
+                state.EmpLockoutTimer > 0f ||
+                state.CurrentHp <= 0.001f)
+            {
+                return false;
+            }
+            if (state.Item != null && state.Item.Removed) { return false; }
+            if (state.ShieldDef.AutoActivateOnAim && !state.IsAimProjecting)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Computes live per-second idle battery drain for an equipped personal shield.
+        /// Guarantees 0 drain when unpowered, disabled, silent, EMP-locked, or retracted
+        /// (<c>AutoActivateOnAim &amp;&amp; !IsAimProjecting</c>).
+        /// </summary>
+        public static float ComputePersonalIdleDrainPerSec(ShieldRuntimeState? state)
+        {
+            if (state == null || state.ShieldDef == null) { return 0f; }
+            var def = state.ShieldDef;
+            if (!state.HasPower ||
+                !state.IsEnabled ||
+                state.IsInterferenceDisabled ||
+                state.SilentMode ||
+                state.EmpLockoutTimer > 0f)
+            {
+                return 0f;
+            }
+            if (def.AutoActivateOnAim && !state.IsAimProjecting)
+            {
+                return 0f;
+            }
+            float drainMult = state.IsUnderwater ? ShieldDefinitions.GlobalRules.UnderwaterDrainMultiplier : 1.0f;
+            return Math.Max(0f, def.IdleBatteryDrainPerSec) * drainMult;
+        }
+
+        /// <summary>
         /// Main authoritative tick invoked from <see cref="ShieldEventHub.OnServerTick"/>.
         /// Updates equipped personal shields, stacking interference, batteries, recharge timers,
         /// Sanctuary Domes, and vanilla HUD buff afflictions.
@@ -210,6 +259,7 @@ namespace AegisEnergyShields
             }
 
             bool isUnderwater = character.InWater;
+            bool isCharAiming = ShieldControlDispatcher.IsCharacterAiming(character);
             float aimAngle = GetCharacterAimAngleDeg(character);
             float bestActivePct = 0f;
             float maxEmpTimer = 0f;
@@ -223,27 +273,8 @@ namespace AegisEnergyShields
                 state.IsUnderwater = isUnderwater;
                 EnsureInitialTickBoxState(state);
 
-                // Update facing angle for directional & frontal-boosted shields
-                if (def.Category == ShieldCategory.PersonalDirectional)
-                {
-                    state.FacingAngleDeg = aimAngle;
-                }
-                else if (def.Identifier.Equals(ShieldDefinitions.IdVanguardHarness, StringComparison.OrdinalIgnoreCase))
-                {
-                    state.FacingAngleDeg = character.AnimController != null && character.AnimController.Dir < 0f ? 180f : 0f;
-                }
-
-                // Check auto-activate-on-aim for Aegis-Link Prosthetic Arm
-                bool wantsActive = state.IsEnabled && !state.IsInterferenceDisabled;
-                if (def.AutoActivateOnAim && wantsActive)
-                {
-                    bool aiming = character.AnimController != null && character.AnimController.aiming;
-                    // Remain powered to recharge when not aiming, but only burn active idle drain when aiming or damaged
-                    wantsActive = aiming || state.CurrentHp < state.MaxHp - 0.1f;
-                }
-
-                // Inspect contained battery cells
-                Item? battery = FindBestBattery(state.Item, out bool hasFulgurium);
+                // Inspect contained battery cells across all ItemContainer slots
+                InspectContainedBatteries(state.Item, out float totalBatteryCondition, out bool hasFulgurium);
                 state.HasFulguriumCell = hasFulgurium;
 
                 float targetMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, hasFulgurium);
@@ -255,8 +286,13 @@ namespace AegisEnergyShields
                     state.MarkDirty();
                 }
 
-                bool hasBatteryPower = battery != null && battery.Condition > 0.05f;
+                bool hasBatteryPower = totalBatteryCondition > 0.01f;
+                bool prevHasPower = state.HasPower;
                 state.HasPower = hasBatteryPower && state.IsEnabled && !state.IsInterferenceDisabled;
+                if (state.HasPower != prevHasPower)
+                {
+                    state.MarkDirty();
+                }
 
                 // Check EMP affliction on wearer (XML EMP sources apply affliction 'emp')
                 float charEmp = character.CharacterHealth?.GetAfflictionStrengthByIdentifier(IdEmp, true) ?? 0f;
@@ -265,27 +301,53 @@ namespace AegisEnergyShields
                     ApplyEmpDisruption(state, charEmp * 0.4f, character.WorldPosition);
                 }
 
-                // Drain idle battery when active & not in Silent Mode
-                if (state.HasPower && wantsActive && !state.SilentMode && state.EmpLockoutTimer <= 0f)
+                // Bug #7: Server-authoritative right-click hold-to-aim projection (never reads AnimController.aiming!)
+                bool nextAimProjecting = def.AutoActivateOnAim && state.IsOperational && isCharAiming;
+                if (state.IsAimProjecting != nextAimProjecting)
                 {
-                    float drainMult = isUnderwater ? ShieldDefinitions.GlobalRules.UnderwaterDrainMultiplier : 1.0f;
-                    float idleDrain = def.IdleBatteryDrainPerSec * drainMult * dt;
-                    if (battery != null && idleDrain > 0f)
+                    state.IsAimProjecting = nextAimProjecting;
+                    state.MarkDirty();
+                }
+
+                // Update facing angle for directional & frontal-boosted shields
+                if (def.Category == ShieldCategory.PersonalDirectional)
+                {
+                    if (!def.AutoActivateOnAim || state.IsAimProjecting)
                     {
-                        battery.Condition = Math.Max(0f, battery.Condition - idleDrain);
-                        if (battery.Condition <= 0.05f)
+                        if (Math.Abs(ShieldMath.DeltaAngleDeg(aimAngle, state.FacingAngleDeg)) >= 1.5f)
                         {
-                            state.HasPower = false;
-                            state.CurrentHp = 0f;
-                            state.MarkDirty();
+                            state.FacingAngleDeg = aimAngle;
+                            if (state.IsAimProjecting)
+                            {
+                                state.MarkDirty();
+                            }
                         }
                     }
                 }
+                else if (def.Identifier.Equals(ShieldDefinitions.IdVanguardHarness, StringComparison.OrdinalIgnoreCase))
+                {
+                    state.FacingAngleDeg = character.AnimController != null && character.AnimController.Dir < 0f ? 180f : 0f;
+                }
 
-                // Step recharge timers & HP restoration
+                // Drain idle battery ONLY when active, not silent, and (for AutoActivateOnAim) actively aiming
+                float idleDrainPerSec = ComputePersonalIdleDrainPerSec(state);
+                if (idleDrainPerSec > 0f && totalBatteryCondition > 0.01f)
+                {
+                    float idleDrain = idleDrainPerSec * dt;
+                    ConsumeContainedBatteryCondition(state.Item, idleDrain);
+                    totalBatteryCondition = Math.Max(0f, totalBatteryCondition - idleDrain);
+                    if (totalBatteryCondition <= 0.01f)
+                    {
+                        state.HasPower = false;
+                        state.IsAimProjecting = false;
+                        state.MarkDirty();
+                    }
+                }
+
+                // Step recharge timers & HP restoration (still recharges depleted HP while retracted!)
                 float rechargeRate = def.RechargeRate * (hasFulgurium ? ShieldDefinitions.GlobalRules.FulguriumRechargeMultiplier : 1.0f);
                 float costPerHp = Math.Max(0.01f, def.RechargeBatteryCostPerHp);
-                float availableEnergyHp = (state.HasPower && battery != null) ? (battery.Condition / costPerHp) : 0f;
+                float availableEnergyHp = state.HasPower ? (totalBatteryCondition / costPerHp) : 0f;
 
                 var step = ShieldMath.StepRechargeState(
                     state.CurrentHp,
@@ -302,18 +364,21 @@ namespace AegisEnergyShields
                 state.LockoutTimer = step.NewLockoutTimer;
                 state.EmpLockoutTimer = step.NewEmpLockoutTimer;
 
-                if (step.HpRestored > 0f && battery != null)
+                if (step.HpRestored > 0f)
                 {
-                    battery.Condition = Math.Max(0f, battery.Condition - step.HpRestored * costPerHp);
+                    float rechargeDrain = step.HpRestored * costPerHp;
+                    ConsumeContainedBatteryCondition(state.Item, rechargeDrain);
+                    totalBatteryCondition = Math.Max(0f, totalBatteryCondition - rechargeDrain);
+                    if (totalBatteryCondition <= 0.01f)
+                    {
+                        state.HasPower = false;
+                        state.IsAimProjecting = false;
+                    }
                     state.MarkDirty();
                 }
 
-                // If unpowered or disabled, decay active barrier quickly so unpowered items never stay buffered
-                if (!state.HasPower && state.CurrentHp > 0f)
-                {
-                    state.CurrentHp = Math.Max(0f, state.CurrentHp - state.MaxHp * 0.5f * dt);
-                    state.MarkDirty();
-                }
+                // Bug #1 fix: Do NOT decay CurrentHp to 0 when !HasPower (no battery inserted).
+                // IsOperational is already false whenever !HasPower, so inserting a battery later will not trigger a false 0->100% recharge bar.
 
                 // Vanguard emergency 4000m pressure seal while powered & operational
                 if (def.EmergencyPressureProtectionMeters > 0f &&
@@ -324,8 +389,8 @@ namespace AegisEnergyShields
                     character.PressureProtection = Math.Max(character.PressureProtection, def.EmergencyPressureProtectionMeters);
                 }
 
-                // Update LightComponent visual feedback
-                UpdateShieldLight(state, state.IsOperational && !state.SilentMode && (!def.AutoActivateOnAim || (character.AnimController?.aiming ?? false)));
+                // Update LightComponent visual feedback (retracted AutoActivateOnAim shields keep LightComponent OFF)
+                UpdateShieldLight(state, state.IsOperational && !state.SilentMode && (!def.AutoActivateOnAim || state.IsAimProjecting));
 
                 // Mirror Aegis-IV physical riotshield condition to Shield HP so vanilla Holdable body never breaks prematurely
                 if (def.Identifier.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase))
@@ -337,7 +402,7 @@ namespace AegisEnergyShields
                     }
                 }
 
-                if (state.IsOperational)
+                if (state.IsOperational && (!def.AutoActivateOnAim || state.IsAimProjecting))
                 {
                     anyActive = true;
                     bestActivePct = Math.Max(bestActivePct, state.NormalizedCharge * 100f);
@@ -363,13 +428,21 @@ namespace AegisEnergyShields
             state.OwnerCharacter = null;
             EnsureInitialTickBoxState(state);
 
-            // Dome only projects when deployed in the world (attached to floor/wall or dropped & toggled active)
-            var holdable = item.GetComponent<Holdable>();
-            bool isDeployed = item.ParentInventory == null && (holdable == null || holdable.Attached || state.IsEnabled);
+            // Clamp adjustable dome radius into definition bounds
+            float minR = def.MinRadiusPx > 1f ? def.MinRadiusPx : 100f;
+            float maxR = def.MaxRadiusPx >= minR ? def.MaxRadiusPx : 280f;
+            float domeRadius = Math.Clamp(state.DomeRadiusPx, minR, maxR);
+            if (Math.Abs(domeRadius - state.DomeRadiusPx) > 0.01f)
+            {
+                state.DomeRadiusPx = domeRadius;
+            }
 
+            // Bug #4: Only deploy/activate when explicitly enabled AND placed in world (never when OFF!)
+            bool isDeployed = item.ParentInventory == null;
             var powered = item.GetComponent<Powered>();
             if (!isDeployed || !state.IsEnabled)
             {
+                bool changed = state.HasPower || state.LivePowerDemandKw > 0.01f;
                 state.HasPower = false;
                 state.LivePowerDemandKw = 0f;
                 state.LastVoltage = 0f;
@@ -379,14 +452,28 @@ namespace AegisEnergyShields
                     powered.PowerConsumption = 0f;
                 }
                 UpdateShieldLight(state, false);
-                SetDomeTriggerActive(item, false);
+                SyncDomeTrigger(item, state, active: false);
+                if (changed)
+                {
+                    state.MarkDirty();
+                }
+                EmitStateChangedIfNeeded(state, now);
                 return;
             }
 
-            // Power priority: 1) Wired submarine/outpost grid, 2) 2x mobilebattery container
-            bool gridPowered = powered != null && powered.Voltage >= Math.Max(0.1f, powered.MinVoltage);
+            // Bug #4: Inspect true grid connection via powered.powerIn.Grid (NEVER read powered.Voltage when unwired —
+            // Barotrauma's Powered.get_Voltage() returns 1.0f when unwired & PowerConsumption <= 0!).
+            bool hasGridWire = powered?.powerIn?.Grid != null;
+            float gridVoltage = hasGridWire ? powered!.powerIn!.Grid!.Voltage : 0f;
+            bool gridPowered = hasGridWire && gridVoltage >= Math.Max(0.1f, powered!.MinVoltage);
+            float radiusScale = ShieldMath.ComputeDomeRadiusPowerScale(state.DomeRadiusPx);
+
             bool hasFulgurium = false;
-            Item? battery = gridPowered ? null : FindBestBattery(item, out hasFulgurium);
+            float totalBatteryCondition = 0f;
+            if (!gridPowered)
+            {
+                InspectContainedBatteries(item, out totalBatteryCondition, out hasFulgurium);
+            }
 
             state.HasFulguriumCell = hasFulgurium;
             float targetMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, hasFulgurium);
@@ -398,37 +485,64 @@ namespace AegisEnergyShields
                 state.MarkDirty();
             }
 
-            bool hasPower = gridPowered || (battery != null && battery.Condition > 0.05f);
-            state.HasPower = hasPower;
+            bool hasBatteryPower = !gridPowered && totalBatteryCondition > 0.01f;
+            bool prevHasPower = state.HasPower;
+            state.HasPower = gridPowered || hasBatteryPower;
+            if (state.HasPower != prevHasPower)
+            {
+                state.MarkDirty();
+            }
             state.IsUnderwater = item.InWater;
+            state.LastVoltage = gridVoltage;
 
             bool needsRecharge = state.CurrentHp < state.MaxHp - 0.5f &&
                                  state.RechargeDelayTimer <= 0f &&
                                  state.LockoutTimer <= 0f &&
                                  state.EmpLockoutTimer <= 0f;
 
-            if (powered != null)
+            if (gridPowered)
             {
-                powered.IsActive = gridPowered;
-                powered.PowerConsumption = gridPowered
-                    ? (needsRecharge ? def.MaxRechargePowerKw : def.IdlePowerConsumptionKw)
-                    : 0f;
-                state.LivePowerDemandKw = powered.PowerConsumption;
-                state.LastVoltage = powered.Voltage;
+                float baseKw = needsRecharge ? def.MaxRechargePowerKw : def.IdlePowerConsumptionKw;
+                float scaledKw = Math.Max(0f, baseKw) * radiusScale;
+                state.LivePowerDemandKw = scaledKw;
+                if (powered != null)
+                {
+                    powered.IsActive = true;
+                    powered.PowerConsumption = scaledKw;
+                }
+                if (Math.Abs(scaledKw - state.LastSyncedPowerKw) >= 1.0f)
+                {
+                    state.MarkDirty();
+                }
             }
             else
             {
+                if (state.LivePowerDemandKw > 0.01f)
+                {
+                    state.MarkDirty();
+                }
                 state.LivePowerDemandKw = 0f;
-                state.LastVoltage = 0f;
+                if (powered != null)
+                {
+                    powered.IsActive = false;
+                    powered.PowerConsumption = 0f;
+                }
             }
 
-            if (!gridPowered && battery != null && state.IsOperational)
+            // When unwired (or grid dead) & enabled, ALWAYS drain contained mobilebattery cells across ALL ItemContainer slots
+            if (!gridPowered && hasBatteryPower && state.EmpLockoutTimer <= 0f && state.LockoutTimer <= 0f)
             {
                 float drainMult = state.IsUnderwater ? ShieldDefinitions.GlobalRules.UnderwaterDrainMultiplier : 1.0f;
-                battery.Condition = Math.Max(0f, battery.Condition - def.IdleBatteryDrainPerSec * drainMult * dt);
-                if (battery.Condition <= 0.05f)
+                float idleDrain = def.IdleBatteryDrainPerSec * radiusScale * drainMult * dt;
+                if (idleDrain > 0f)
                 {
-                    state.HasPower = false;
+                    ConsumeContainedBatteryCondition(item, idleDrain);
+                    totalBatteryCondition = Math.Max(0f, totalBatteryCondition - idleDrain);
+                    if (totalBatteryCondition <= 0.01f)
+                    {
+                        state.HasPower = false;
+                        state.MarkDirty();
+                    }
                 }
             }
 
@@ -436,7 +550,7 @@ namespace AegisEnergyShields
             float costPerHp = Math.Max(0.01f, def.RechargeBatteryCostPerHp);
             float availableEnergyHp = gridPowered
                 ? rechargeRate * dt
-                : (battery != null ? battery.Condition / costPerHp : 0f);
+                : (state.HasPower ? totalBatteryCondition / costPerHp : 0f);
 
             var step = ShieldMath.StepRechargeState(
                 state.CurrentHp,
@@ -455,16 +569,22 @@ namespace AegisEnergyShields
 
             if (step.HpRestored > 0f)
             {
-                if (!gridPowered && battery != null)
+                if (!gridPowered)
                 {
-                    battery.Condition = Math.Max(0f, battery.Condition - step.HpRestored * costPerHp);
+                    float rechargeDrain = step.HpRestored * costPerHp;
+                    ConsumeContainedBatteryCondition(item, rechargeDrain);
+                    totalBatteryCondition = Math.Max(0f, totalBatteryCondition - rechargeDrain);
+                    if (totalBatteryCondition <= 0.01f)
+                    {
+                        state.HasPower = false;
+                    }
                 }
                 state.MarkDirty();
             }
 
             bool operational = state.IsOperational;
             UpdateShieldLight(state, operational);
-            SetDomeTriggerActive(item, operational);
+            SyncDomeTrigger(item, state, operational);
 
             if (operational)
             {
@@ -481,10 +601,26 @@ namespace AegisEnergyShields
             EmitStateChangedIfNeeded(state, now);
         }
 
-        private static void SetDomeTriggerActive(Item item, bool active)
+        private static float GetEffectiveDomeRadius(ShieldRuntimeState dome)
         {
-            var trig = item.GetComponent<TriggerComponent>();
-            if (trig != null && trig.IsActive != active)
+            if (dome == null) { return ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx; }
+            if (dome.DomeRadiusPx > 1f) { return dome.DomeRadiusPx; }
+            if (dome.ShieldDef != null && dome.ShieldDef.RadiusPx > 1f) { return dome.ShieldDef.RadiusPx; }
+            return ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
+        }
+
+        private static void SyncDomeTrigger(Item item, ShieldRuntimeState state, bool active)
+        {
+            var trig = item?.GetComponent<TriggerComponent>();
+            if (trig == null) { return; }
+
+            float desiredRawRadius = GetEffectiveDomeRadius(state) / Math.Max(0.05f, item!.Scale);
+            if (Math.Abs(trig.Radius - desiredRawRadius) > 0.5f)
+            {
+                trig.Radius = desiredRawRadius;
+            }
+
+            if (trig.IsActive != active)
             {
                 trig.IsActive = active;
             }
@@ -493,7 +629,7 @@ namespace AegisEnergyShields
         private static void ApplyDomeHostileRepulsion(ShieldRuntimeState dome, float dt)
         {
             var def = dome.ShieldDef;
-            float radius = def.RadiusPx > 1f ? def.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
+            float radius = GetEffectiveDomeRadius(dome);
             Vector2 domePos = dome.Item.WorldPosition;
             CharacterTeamType domeTeam = dome.Item.Submarine?.TeamID ?? CharacterTeamType.Team1;
 
@@ -591,7 +727,7 @@ namespace AegisEnergyShields
 
             // 4. Layer 2: Personal Directional Shield (LeftHand Aegis-IV or LeftHandProsthetic Aegis-Link)
             var dirShield = GetActiveDirectionalShield(target);
-            if (dirShield != null && dirShield.IsOperational)
+            if (dirShield != null && CanAbsorbPersonalHit(dirShield))
             {
                 Vector2 toThreat = attackOrigin - target.WorldPosition;
                 if (toThreat.LengthSquared() < 1f) { toThreat = -impulseDirection; }
@@ -724,12 +860,14 @@ namespace AegisEnergyShields
 
             // Layer 2: Directional Personal Shield
             var dirShield = GetActiveDirectionalShield(target);
-            if (dirShield != null && dirShield.IsOperational)
+            if (dirShield != null && CanAbsorbPersonalHit(dirShield))
             {
                 Vector2 toThreat = origin - target.WorldPosition;
                 float incomingAngle = ShieldMath.VectorToAngleDeg(toThreat);
+                float aimAngle = GetCharacterAimAngleDeg(target);
+                dirShield.FacingAngleDeg = aimAngle;
                 if (toThreat.LengthSquared() > 1f &&
-                    ShieldMath.IsAngleInArc(incomingAngle, GetCharacterAimAngleDeg(target), dirShield.ShieldDef.ArcWidthDegrees))
+                    ShieldMath.IsAngleInArc(incomingAngle, aimAngle, dirShield.ShieldDef.ArcWidthDegrees))
                 {
                     var res = ApplyDamageToShieldState(dirShield, absorbableDamage * remainingRatio, hasEmp, hasEnergy, worldPosition, incomingAngle, 1.0f);
                     remainingRatio *= res.OverflowRatio;
@@ -816,7 +954,7 @@ namespace AegisEnergyShields
                 var dome = domes[i];
                 if (dome == null || !dome.IsOperational || dome.Item.ParentInventory != null) { continue; }
 
-                float radius = dome.ShieldDef.RadiusPx > 1f ? dome.ShieldDef.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
+                float radius = GetEffectiveDomeRadius(dome);
                 Vector2 domeCenter = dome.Item.WorldPosition;
 
                 if (!ShieldMath.TryIntersectSegmentCircle(segmentStart, segmentEnd, domeCenter, radius, out Vector2 candidateHit, out float t))
@@ -874,7 +1012,7 @@ namespace AegisEnergyShields
                 var dome = domes[i];
                 if (dome == null || !dome.IsOperational || dome.Item.ParentInventory != null) { continue; }
 
-                float radius = dome.ShieldDef.RadiusPx > 1f ? dome.ShieldDef.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
+                float radius = GetEffectiveDomeRadius(dome);
                 Vector2 center = dome.Item.WorldPosition;
 
                 // Target must be inside the Sanctuary Dome while the threat originated outside
@@ -1163,6 +1301,15 @@ namespace AegisEnergyShields
                 case ShieldControlOp.TriggerPhaseDischarge:
                     return TryTriggerVanguardDischarge(actor ?? state.OwnerCharacter, state);
 
+                case ShieldControlOp.SetDomeRadius:
+                    if (state.ShieldDef.Category != ShieldCategory.DeployableDome) { return false; }
+                    float minR = state.ShieldDef.MinRadiusPx > 1f ? state.ShieldDef.MinRadiusPx : 100f;
+                    float maxR = state.ShieldDef.MaxRadiusPx >= minR ? state.ShieldDef.MaxRadiusPx : 280f;
+                    state.DomeRadiusPx = Math.Clamp(value, minR, maxR);
+                    SyncDomeTrigger(item, state, state.IsEnabled && state.IsOperational);
+                    state.MarkDirty();
+                    return true;
+
                 default:
                     return false;
             }
@@ -1257,30 +1404,45 @@ namespace AegisEnergyShields
             if (inv == null) { return null; }
 
             var left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
-            if (TryGetOperationalPersonal(left, ShieldCategory.PersonalDirectional, out var st)) { return st; }
+            if (TryGetOperationalDirectional(character!, left, out var st)) { return st; }
 
             var right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
-            if (TryGetOperationalPersonal(right, ShieldCategory.PersonalDirectional, out st)) { return st; }
+            if (TryGetOperationalDirectional(character!, right, out st)) { return st; }
 
             var leftProst = inv.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic);
-            if (TryGetOperationalPersonal(leftProst, ShieldCategory.PersonalDirectional, out st))
-            {
-                if (!st.ShieldDef.AutoActivateOnAim || (character!.AnimController?.aiming ?? false))
-                {
-                    return st;
-                }
-            }
+            if (TryGetOperationalDirectional(character!, leftProst, out st)) { return st; }
 
             var rightProst = inv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic);
-            if (TryGetOperationalPersonal(rightProst, ShieldCategory.PersonalDirectional, out st))
+            if (TryGetOperationalDirectional(character!, rightProst, out st)) { return st; }
+
+            return null;
+        }
+
+        private static bool TryGetOperationalDirectional(Character character, Item? item, out ShieldRuntimeState state)
+        {
+            state = null!;
+            if (!TryGetOperationalPersonal(item, ShieldCategory.PersonalDirectional, out var st))
             {
-                if (!st.ShieldDef.AutoActivateOnAim || (character!.AnimController?.aiming ?? false))
+                return false;
+            }
+
+            if (st.ShieldDef.AutoActivateOnAim)
+            {
+                bool aimingNow = ShieldControlDispatcher.IsCharacterAiming(character);
+                if (st.IsAimProjecting != aimingNow)
                 {
-                    return st;
+                    st.IsAimProjecting = aimingNow;
+                    st.MarkDirty();
                 }
             }
 
-            return null;
+            if (!CanAbsorbPersonalHit(st))
+            {
+                return false;
+            }
+
+            state = st;
+            return true;
         }
 
         public static ShieldRuntimeState? GetActive360Shield(Character character)
@@ -1349,29 +1511,47 @@ namespace AegisEnergyShields
             return (character.AnimController != null && character.AnimController.Dir < 0f) ? 180f : 0f;
         }
 
-        private static Item? FindBestBattery(Item containerItem, out bool hasFulgurium)
+        private static bool IsBatteryCell(Item? item)
         {
+            if (item == null || item.Removed) { return false; }
+            return item.HasTag(TagMobileBattery) ||
+                   (item.Prefab?.Identifier.Value.IndexOf("battery", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        private static void InspectContainedBatteries(Item containerItem, out float totalCondition, out bool hasFulgurium)
+        {
+            totalCondition = 0f;
             hasFulgurium = false;
             var ownInv = containerItem?.OwnInventory;
-            if (ownInv == null) { return null; }
+            if (ownInv == null) { return; }
 
-            Item? best = null;
             foreach (var contained in ownInv.AllItems)
             {
-                if (contained == null || contained.Removed || contained.Condition <= 0.01f) { continue; }
-                bool isBattery = contained.HasTag(TagMobileBattery) ||
-                                 (contained.Prefab?.Identifier.Value.IndexOf("battery", StringComparison.OrdinalIgnoreCase) >= 0);
-                if (!isBattery) { continue; }
-
-                bool isFulg = contained.Prefab != null && contained.Prefab.Identifier == IdFulguriumBattery;
-                if (isFulg) { hasFulgurium = true; }
-
-                if (best == null || (isFulg && best.Prefab?.Identifier != IdFulguriumBattery) || contained.Condition > best.Condition)
+                if (!IsBatteryCell(contained) || contained!.Condition <= 0.01f) { continue; }
+                totalCondition += contained.Condition;
+                if (contained.Prefab != null && contained.Prefab.Identifier == IdFulguriumBattery)
                 {
-                    best = contained;
+                    hasFulgurium = true;
                 }
             }
-            return best;
+        }
+
+        private static void ConsumeContainedBatteryCondition(Item containerItem, float amount)
+        {
+            if (amount <= 0f) { return; }
+            var ownInv = containerItem?.OwnInventory;
+            if (ownInv == null) { return; }
+
+            float remaining = amount;
+            foreach (var contained in ownInv.AllItems)
+            {
+                if (remaining <= 0f) { break; }
+                if (!IsBatteryCell(contained) || contained!.Condition <= 0.01f) { continue; }
+
+                float take = Math.Min(contained.Condition, remaining);
+                contained.Condition = Math.Max(0f, contained.Condition - take);
+                remaining -= take;
+            }
         }
 
         private static bool AnalyzeAfflictions(
@@ -1514,10 +1694,23 @@ namespace AegisEnergyShields
             if (now - state.LastSyncTime < 0.10) { return; }
 
             ushort flags = state.PackStateFlags();
-            if (Math.Abs(state.CurrentHp - state.LastSyncedHp) >= 0.5f || flags != state.LastSyncedFlags)
+            bool hpChanged = Math.Abs(state.CurrentHp - state.LastSyncedHp) >= 0.5f;
+            bool flagsChanged = flags != state.LastSyncedFlags;
+            bool radiusChanged = state.ShieldDef.Category == ShieldCategory.DeployableDome &&
+                                 Math.Abs(state.DomeRadiusPx - state.LastSyncedDomeRadius) >= 0.5f;
+            bool angleChanged = state.ShieldDef.Category == ShieldCategory.PersonalDirectional &&
+                                state.IsAimProjecting &&
+                                Math.Abs(ShieldMath.DeltaAngleDeg(state.FacingAngleDeg, state.LastSyncedFacingAngleDeg)) >= 3.0f;
+            bool powerChanged = state.ShieldDef.Category == ShieldCategory.DeployableDome &&
+                                Math.Abs(state.LivePowerDemandKw - state.LastSyncedPowerKw) >= 1.0f;
+
+            if (hpChanged || flagsChanged || radiusChanged || angleChanged || powerChanged)
             {
                 state.LastSyncedHp = state.CurrentHp;
                 state.LastSyncedFlags = flags;
+                state.LastSyncedDomeRadius = state.DomeRadiusPx;
+                state.LastSyncedFacingAngleDeg = state.FacingAngleDeg;
+                state.LastSyncedPowerKw = state.LivePowerDemandKw;
                 state.LastSyncTime = now;
                 state.DirtyFlag = false;
                 ShieldEventHub.RaiseShieldStateChanged(state);

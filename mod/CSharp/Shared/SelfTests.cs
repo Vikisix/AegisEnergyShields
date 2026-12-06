@@ -77,6 +77,13 @@ namespace AegisEnergyShields
             RunCase("ControlProtocol_Flags16_And_RechargeQuantization", TestControlProtocolFlagsAndQuantization);
             RunCase("DiagramCoordinate_BearingConversion", TestDiagramBearingConversion);
 
+            // Playtest polish regression tests (Bugs #1, #2, #4, #7, #8) — total 28 tests
+            RunCase("Bug1_NoFalseRecharging_WithoutBattery", TestBug1NoFalseRechargingWithoutBattery);
+            RunCase("Bug2_HeliosBelt_StatusInterference_And_NoBattery", TestBug2HeliosBeltInterferenceAndNoBattery);
+            RunCase("Bug4_DomeRadius_PowerScale_Clamping_And_Quantization", TestBug4DomeRadiusPowerScaleClampingAndQuantization);
+            RunCase("Bug7_DirectionalAim_FlagsBit9_And_IdleDrainZero", TestBug7DirectionalAimFlagsBit9AndIdleDrainZero);
+            RunCase("Bug8_ConformalEllipseArc_AlwaysOutsideSubmarine", TestBug8ConformalEllipseArcAlwaysOutsideSubmarine);
+
             return new TestSummary(passed, failed, logs);
         }
 
@@ -788,6 +795,231 @@ namespace AegisEnergyShields
             AssertNear(ShieldMath.ScreenDeltaToWorldBearingDeg(new Vector2(-1f, 0f)), 180f, 0.01f, "(-1,0) -> 180 deg stern");
             AssertNear(ShieldMath.ScreenDeltaToWorldBearingDeg(new Vector2(0f, 1f)), 270f, 0.01f, "(0,1) -> 270 deg ventral/down");
             AssertNear(ShieldMath.ScreenDeltaToWorldBearingDeg(new Vector2(1f, -1f)), 45f, 0.01f, "(1,-1) -> 45 deg dorsal-bow");
+        }
+
+        private static void TestBug1NoFalseRechargingWithoutBattery()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisDirectional, out var aegisDef), "Missing aegis_directional_shield");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdVanguardHarness, out var vanguardDef), "Missing vanguard_phase_harness");
+
+            // Fresh personal shield equipped with NO battery: HasPower=false, full HP retained (no artificial decay to 0)
+            var helios = new ShieldRuntimeState(null!, heliosDef)
+            {
+                IsEnabled = true,
+                HasPower = false
+            };
+            Assert(helios.GetStatusKind() == ShieldStatusKind.NoBattery, "Unpowered Helios must report NoBattery");
+            Assert(!PersonalShieldManager.CanAbsorbPersonalHit(helios), "Unpowered Helios must not absorb hits even at full HP");
+
+            // Even if partially depleted with delay=0 and no battery, must NEVER show Recharging
+            helios.CurrentHp = helios.MaxHp * 0.4f;
+            helios.RechargeDelayTimer = 0f;
+            Assert(helios.GetStatusKind() == ShieldStatusKind.NoBattery, "Depleted unpowered Helios must report NoBattery, not Recharging");
+
+            // Same check for Aegis-IV and Vanguard
+            var aegis = new ShieldRuntimeState(null!, aegisDef) { IsEnabled = true, HasPower = false, CurrentHp = 50f };
+            var vanguard = new ShieldRuntimeState(null!, vanguardDef) { IsEnabled = true, HasPower = false, CurrentHp = 100f };
+            Assert(aegis.GetStatusKind() == ShieldStatusKind.NoBattery, "Unpowered Aegis-IV must report NoBattery");
+            Assert(vanguard.GetStatusKind() == ShieldStatusKind.NoBattery, "Unpowered Vanguard must report NoBattery");
+
+            // MP sync round-trip preserves HasPower=false via bit 10 even when CurrentHp == MaxHp
+            helios.CurrentHp = helios.MaxHp;
+            ushort packedNoPower = helios.PackStateFlags();
+            Assert((packedNoPower & (1 << 10)) != 0, "Bit 10 (NoPower) must be set when HasPower=false");
+            var rx = new ShieldRuntimeState(null!, heliosDef);
+            rx.ApplySyncedState(helios.MaxHp, helios.MaxHp, packedNoPower, 0f, 0f, 0f, -1f, 1.0f);
+            Assert(!rx.HasPower, "Synced client must preserve HasPower=false when bit 10 is set");
+            Assert(rx.GetStatusKind() == ShieldStatusKind.NoBattery, "Synced client unpowered Helios must report NoBattery");
+
+            // Inserting a fresh battery restores Online immediately without false 0->100% recharge
+            helios.HasPower = true;
+            Assert(helios.GetStatusKind() == ShieldStatusKind.Online, "Powered full-HP Helios must report Online");
+        }
+
+        private static void TestBug2HeliosBeltInterferenceAndNoBattery()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdVanguardHarness, out var vanguardDef), "Missing vanguard_phase_harness");
+            Assert(heliosDef.Slot.Equals("Bag", StringComparison.OrdinalIgnoreCase), "Helios slot must be Bag");
+
+            var helios = new ShieldRuntimeState(null!, heliosDef) { IsEnabled = true, HasPower = false };
+            var vanguard = new ShieldRuntimeState(null!, vanguardDef) { IsEnabled = true, HasPower = true };
+
+            // Wearing Helios alone without battery -> NoBattery
+            Assert(helios.GetStatusKind() == ShieldStatusKind.NoBattery, "Helios without battery must report NoBattery");
+
+            // Wearing Helios + Vanguard with Double-360 disallowed -> Helios reports Interference (not generic Off)
+            helios.HasPower = true;
+            var pair = new List<ShieldRuntimeState> { helios, vanguard };
+            PersonalShieldManager.EvaluatePersonalStacking(pair, allowDouble360: false, out var disabled);
+            Assert(ReferenceEquals(disabled, helios), "Helios must be lower-priority disabled shield");
+            Assert(helios.IsInterferenceDisabled, "Helios IsInterferenceDisabled must be true");
+            Assert(helios.GetStatusKind() == ShieldStatusKind.Interference, "Interference-disabled Helios must report ShieldStatusKind.Interference");
+            Assert(vanguard.GetStatusKind() == ShieldStatusKind.Online, "Higher-priority Vanguard must remain Online");
+
+            // Network flag sync preserves Interference status
+            ushort packed = helios.PackStateFlags();
+            var rx = new ShieldRuntimeState(null!, heliosDef);
+            rx.ApplySyncedState(helios.CurrentHp, helios.MaxHp, packed, 0f, 0f, 0f, -1f, 1.0f);
+            Assert(rx.IsInterferenceDisabled, "Synced Helios must retain IsInterferenceDisabled");
+            Assert(rx.GetStatusKind() == ShieldStatusKind.Interference, "Synced Helios must report Interference");
+
+            // Manually turned OFF -> Off
+            helios.IsEnabled = false;
+            Assert(helios.GetStatusKind() == ShieldStatusKind.Off, "Manually disabled Helios must report Off");
+        }
+
+        private static void TestBug4DomeRadiusPowerScaleClampingAndQuantization()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSanctuaryDome, out var domeDef), "Missing sanctuary_dome_projector");
+
+            // Starts OFF by default with 100..280 px adjustable radius bounds (default 180 px)
+            Assert(!domeDef.DefaultEnabled, "sanctuary_dome_projector must default to DefaultEnabled=false");
+            AssertNear(domeDef.RadiusPx, 180f, 0.01f, "Dome default RadiusPx");
+            AssertNear(domeDef.MinRadiusPx, 100f, 0.01f, "Dome MinRadiusPx");
+            AssertNear(domeDef.MaxRadiusPx, 280f, 0.01f, "Dome MaxRadiusPx");
+
+            var dome = new ShieldRuntimeState(null!, domeDef);
+            Assert(!dome.IsEnabled, "Fresh Sanctuary Dome runtime state must start OFF");
+            AssertNear(dome.DomeRadiusPx, 180f, 0.01f, "Fresh Sanctuary Dome radius must default to 180 px");
+            Assert(dome.GetStatusKind() == ShieldStatusKind.Off, "Fresh Sanctuary Dome status must be Off");
+
+            // Enabled unwired dome without battery -> NoBattery
+            dome.IsEnabled = true;
+            dome.HasPower = false;
+            dome.LastVoltage = 0f;
+            dome.LivePowerDemandKw = 0f;
+            Assert(dome.GetStatusKind() == ShieldStatusKind.NoBattery, "Unwired unpowered enabled dome must report NoBattery");
+
+            // Non-linear radius power scaling: clamp((max(60, r) / 180)^1.5, 0.45, 2.25)
+            AssertNear(ShieldMath.ComputeDomeRadiusPowerScale(180f), 1.00f, 0.001f, "180px scale = 1.00x");
+            AssertNear(ShieldMath.ComputeDomeRadiusPowerScale(100f), 0.45f, 0.001f, "100px clamps to 0.45x");
+            AssertNear(ShieldMath.ComputeDomeRadiusPowerScale(280f), MathF.Pow(280f / 180f, 1.5f), 0.005f, "280px scale ~1.94x");
+            AssertNear(ShieldMath.ComputeDomeRadiusPowerScale(600f), 2.25f, 0.001f, "600px clamps to 2.25x");
+            AssertNear(ShieldMath.ComputeDomeRadiusPowerScale(float.NaN), 1.00f, 0.001f, "NaN radius scale -> 1.00x");
+
+            // ShieldControlOp.SetDomeRadius clamping [100..280]
+            Assert((byte)ShieldControlOp.SetDomeRadius == 9, "SetDomeRadius op code must be 9");
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetDomeRadius, 40f), 100f, 0.01f, "Low radius clamps to 100");
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetDomeRadius, 180f), 180f, 0.01f, "Default radius 180 preserved");
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetDomeRadius, 240f), 240f, 0.01f, "240 px radius preserved");
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetDomeRadius, 500f), 280f, 0.01f, "High radius clamps to 280");
+            AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.SetDomeRadius, float.NaN), 180f, 0.01f, "NaN radius clamps to 180");
+
+            // Byte quantization round-trip (<0.75 px error across 100..280 px)
+            float[] radii = { 100f, 120f, 150f, 180f, 220f, 250f, 280f };
+            foreach (float r in radii)
+            {
+                byte q = ShieldRuntimeState.QuantizeDomeRadius(r);
+                float deq = ShieldRuntimeState.DequantizeDomeRadius(q);
+                AssertNear(deq, r, 0.75f, $"DomeRadius quantization round-trip ({r})");
+            }
+            Assert(ShieldRuntimeState.QuantizeDomeRadius(20f) == 0, "Sub-min radius quantizes to 0");
+            Assert(ShieldRuntimeState.QuantizeDomeRadius(999f) == 255, "Super-max radius quantizes to 255");
+        }
+
+        private static void TestBug7DirectionalAimFlagsBit9AndIdleDrainZero()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisDirectional, out var bucklerDef), "Missing aegis_directional_shield");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisProsthetic, out var prostDef), "Missing aegis_prosthetic_arm");
+
+            // Both directional personal shields require right-click aim to project
+            Assert(bucklerDef.AutoActivateOnAim, "aegis_directional_shield must have AutoActivateOnAim=true");
+            Assert(prostDef.AutoActivateOnAim, "aegis_prosthetic_arm must have AutoActivateOnAim=true");
+            Assert(!ShieldControlDispatcher.IsCharacterAiming(null), "IsCharacterAiming(null) must return false");
+
+            // Retracted (IsAimProjecting=false): ZERO idle drain, cannot absorb hits, bit 9 = 0
+            var buckler = new ShieldRuntimeState(null!, bucklerDef)
+            {
+                IsEnabled = true,
+                HasPower = true,
+                IsAimProjecting = false
+            };
+            Assert(!PersonalShieldManager.CanAbsorbPersonalHit(buckler), "Retracted Aegis-IV must not absorb hits");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(buckler), 0f, 1e-4f, "Retracted Aegis-IV idle drain must be 0");
+            ushort flagsRetracted = buckler.PackStateFlags();
+            Assert((flagsRetracted & (1 << 9)) == 0, "Bit 9 must be 0 when IsAimProjecting=false");
+
+            // Depleted retracted shield STILL recharges after delay
+            var rechStep = ShieldMath.StepRechargeState(buckler.MaxHp * 0.5f, buckler.MaxHp, 0f, 0f, 0f, bucklerDef.RechargeRate, 100f, 1.0f);
+            Assert(rechStep.HpRestored > 15f, "Retracted shield must still recharge depleted HP");
+
+            // Aiming (IsAimProjecting=true): absorbs hits, burns normal idle drain, bit 9 = 1
+            buckler.IsAimProjecting = true;
+            Assert(PersonalShieldManager.CanAbsorbPersonalHit(buckler), "Aiming Aegis-IV must absorb hits");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(buckler), bucklerDef.IdleBatteryDrainPerSec, 1e-4f, "Aiming Aegis-IV idle drain");
+            ushort flagsAiming = buckler.PackStateFlags();
+            Assert((flagsAiming & (1 << 9)) != 0, "Bit 9 must be set when IsAimProjecting=true");
+
+            // MP sync round-trip restores IsAimProjecting cleanly (both true and false)
+            var rx = new ShieldRuntimeState(null!, bucklerDef);
+            rx.ApplySyncedState(buckler.CurrentHp, buckler.MaxHp, flagsAiming, 35f, 0f, 0f, -1f, 1.0f);
+            Assert(rx.IsAimProjecting, "Synced client must restore IsAimProjecting=true from bit 9");
+            rx.ApplySyncedState(buckler.CurrentHp, buckler.MaxHp, flagsRetracted, 35f, 0f, 0f, -1f, 1.0f);
+            Assert(!rx.IsAimProjecting, "Synced client must clear IsAimProjecting=false when bit 9 is 0");
+
+            // Prosthetic arm matches the exact same idle-drain-zero & aim-gate rules
+            var prost = new ShieldRuntimeState(null!, prostDef) { IsEnabled = true, HasPower = true, IsAimProjecting = false };
+            Assert(!PersonalShieldManager.CanAbsorbPersonalHit(prost), "Retracted Aegis-Link must not absorb hits");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), 0f, 1e-4f, "Retracted Aegis-Link idle drain must be 0");
+            prost.IsAimProjecting = true;
+            Assert(PersonalShieldManager.CanAbsorbPersonalHit(prost), "Aiming Aegis-Link must absorb hits");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), prostDef.IdleBatteryDrainPerSec, 1e-4f, "Aiming Aegis-Link idle drain");
+        }
+
+        private static void TestBug8ConformalEllipseArcAlwaysOutsideSubmarine()
+        {
+            // Elongated submarine hull (semi-axes 1660 x 360) + 140 px outer shield envelope => rx=1800, ry=500
+            Vector2 center = new Vector2(500f, -200f);
+            const float hullRx = 1660f;
+            const float hullRy = 360f;
+            const float envRx = 1800f;
+            const float envRy = 500f;
+
+            // Exact cardinal radii
+            AssertNear(ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 0f), envRx, 0.05f, "Ellipse radius @ 0 deg");
+            AssertNear(ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 90f), envRy, 0.05f, "Ellipse radius @ 90 deg");
+            AssertNear(ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 180f), envRx, 0.05f, "Ellipse radius @ 180 deg");
+            AssertNear(ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 270f), envRy, 0.05f, "Ellipse radius @ 270 deg");
+
+            // Sweep all four 110-deg Focus arcs (facing +/- 55 deg)
+            float[] facings = { 0f, 90f, 180f, 270f };
+            const int samples = 24;
+            foreach (float facing in facings)
+            {
+                for (int s = 0; s <= samples; s++)
+                {
+                    float theta = facing - 55f + (110f * s / samples);
+                    Vector2 p = ShieldMath.SampleEllipsePoint(center, envRx, envRy, theta);
+
+                    // Must lie strictly on the outer envelope ellipse
+                    float nx = (p.X - center.X) / envRx;
+                    float ny = (p.Y - center.Y) / envRy;
+                    AssertNear(nx * nx + ny * ny, 1.0f, 0.005f, $"Sample on outer ellipse @ {theta:F1} deg");
+
+                    // Must NEVER cut inside the submarine hull ellipse
+                    Assert(!ShieldMath.IsPointInsideEllipse(p, center, hullRx, hullRy),
+                        $"Conformal Focus arc @ {theta:F1} deg cut inside submarine hull ({p.X - center.X:F1}, {p.Y - center.Y:F1})");
+
+                    // Dorsal/ventral Focus arcs must stay strictly outside roof/keel y = +/-360
+                    // (old circular bug dropped to 500 * sin(35 deg) = 286.8 < 360!)
+                    if (Math.Abs(facing - 90f) < 0.1f || Math.Abs(facing - 270f) < 0.1f)
+                    {
+                        Assert(Math.Abs(p.Y - center.Y) > hullRy + 10f,
+                            $"Dorsal/ventral Focus arc @ {theta:F1} deg must clear hull roof/keel {hullRy} (got |dy|={Math.Abs(p.Y - center.Y):F1})");
+                    }
+                }
+            }
+
+            // Bow Focus arc edge (+/-55 deg) must conform tightly to hull (~599 px) instead of old 1800 px circle floating in empty ocean
+            float bowEdgeRadius = ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 55f);
+            Assert(bowEdgeRadius < 700f && bowEdgeRadius > 550f,
+                $"Bow Focus arc edge at 55 deg must conform near ~599 px, got {bowEdgeRadius:F1}");
         }
     }
 }

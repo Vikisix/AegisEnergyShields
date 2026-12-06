@@ -69,6 +69,14 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.dome",
     "shield.ui.breaches",
     "shield.ui.empbonus",
+    "shield.ui.status.interference",
+    "shield.ui.status.nobattery",
+    "shield.ui.radius",
+    "shield.ui.powerscale",
+    "shield.ui.aimhold",
+    "shield.tooltip.silentmode",
+    "shield.tooltip.phasestealth",
+    "shield.tooltip.domeradius",
 }
 
 BARO_ROOT = Path(
@@ -458,6 +466,63 @@ def main() -> int:
                     elif iid == "subshield_console":
                         if "focus_mode_out" not in out_pins:
                             err(f"Focus Mode regression in {ipath.name} ({iid}): missing <output name='focus_mode_out' />")
+
+            # Playtest Bug #2, #4, #6 regression checks on PersonalShields.xml
+            if iid == "helios_personal_shield":
+                wear = item.find("Wearable")
+                if wear is None:
+                    err(f"Bug #2 regression in {ipath.name} ({iid}): missing <Wearable>")
+                else:
+                    slots = wear.attrib.get("slots", "")
+                    if slots != "Bag":
+                        err(f"Bug #2 regression in {ipath.name} ({iid}): <Wearable slots='{slots}'> must be 'Bag' (no 'Any')")
+                    wspr = wear.find("sprite")
+                    if wspr is None:
+                        wspr = wear.find("Sprite")
+                    fspr = item.find("Sprite")
+                    wrect = wspr.attrib.get("sourcerect", "") if wspr is not None else ""
+                    frect = fspr.attrib.get("sourcerect", "") if fspr is not None else ""
+                    if wrect != "640,0,112,56" or wrect == frect:
+                        err(
+                            f"Bug #6 regression in {ipath.name} ({iid}): <Wearable><sprite sourcerect='{wrect}'> "
+                            f"must be side-profile '640,0,112,56' distinct from frontal <Sprite sourcerect='{frect}'>"
+                        )
+            elif iid == "vanguard_phase_harness":
+                wear = item.find("Wearable")
+                wspr = None
+                if wear is not None:
+                    wspr = wear.find("sprite")
+                    if wspr is None:
+                        wspr = wear.find("Sprite")
+                fspr = item.find("Sprite")
+                wrect = wspr.attrib.get("sourcerect", "") if wspr is not None else ""
+                frect = fspr.attrib.get("sourcerect", "") if fspr is not None else ""
+                if wrect != "512,0,128,180" or wrect == frect:
+                    err(
+                        f"Bug #6 regression in {ipath.name} ({iid}): <Wearable><sprite sourcerect='{wrect}'> "
+                        f"must be side-profile '512,0,128,180' distinct from frontal <Sprite sourcerect='{frect}'>"
+                    )
+            elif iid == "sanctuary_dome_projector":
+                ci = item.find("CustomInterface")
+                ic = item.find("ItemContainer")
+                trig = item.find("TriggerComponent")
+                if ci is None or ci.attrib.get("ElementStates", "").lower() != "false":
+                    err(f"Bug #4 regression in {ipath.name} ({iid}): <CustomInterface> must set ElementStates='false'")
+                if ci is None or ci.attrib.get("allowuioverlap", "").lower() != "false":
+                    err(f"Bug #4 regression in {ipath.name} ({iid}): <CustomInterface> must set allowuioverlap='false'")
+                if ic is None or ic.attrib.get("allowuioverlap", "").lower() != "false":
+                    err(f"Bug #4 regression in {ipath.name} ({iid}): <ItemContainer> must set allowuioverlap='false'")
+                if trig is None:
+                    err(f"Bug #4 regression in {ipath.name} ({iid}): missing <TriggerComponent>")
+                else:
+                    tkeys = {k.lower() for k in trig.attrib.keys()}
+                    if "width" in tkeys or "height" in tkeys:
+                        err(
+                            f"Bug #4 regression in {ipath.name} ({iid}): <TriggerComponent> must NOT set width/height "
+                            "(forces rectangular box ignoring circular radius)"
+                        )
+                    if "radius" not in tkeys:
+                        err(f"Bug #4 regression in {ipath.name} ({iid}): <TriggerComponent> missing circular radius")
             # Check ItemCatalogBlueprint targets later
 
     # Check Afflictions
@@ -509,6 +574,16 @@ def main() -> int:
                     err(f"ShieldDefinitions.xml <{group_tag}> references unknown item '{sid}'")
                 if "defaultEnabled" not in sh.attrib:
                     err(f"ShieldDefinitions.xml <{group_tag}> '{sid}' missing defaultEnabled attribute")
+                if group_tag == "PersonalShields":
+                    if sid in ("aegis_directional_shield", "aegis_prosthetic_arm"):
+                        if sh.attrib.get("autoActivateOnAim", "").lower() != "true":
+                            err(f"Bug #7 regression: ShieldDefinitions.xml '{sid}' must set autoActivateOnAim='true'")
+                    if sid == "sanctuary_dome_projector":
+                        if sh.attrib.get("defaultEnabled", "").lower() != "false":
+                            err("Bug #4 regression: ShieldDefinitions.xml 'sanctuary_dome_projector' must set defaultEnabled='false'")
+                        for rad_attr in ("radiusPx", "minRadiusPx", "maxRadiusPx"):
+                            if rad_attr not in sh.attrib:
+                                err(f"Bug #4 regression: ShieldDefinitions.xml 'sanctuary_dome_projector' missing {rad_attr}")
                 if group_tag == "SubmarineShields" and "activeWearPerSec" not in sh.attrib:
                     err(f"ShieldDefinitions.xml <SubmarineShields> '{sid}' missing activeWearPerSec attribute")
                 if group_tag == "SubmarineShields":

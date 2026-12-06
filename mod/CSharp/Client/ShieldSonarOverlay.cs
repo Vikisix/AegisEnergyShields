@@ -19,6 +19,10 @@ namespace AegisEnergyShields.Client
 
         private const double FullChargeFadeDelaySec = 2.5;
         private const double RecentHitHoldSec = 3.5;
+        private const int MaxSonarArcSegments = 48;
+
+        private static readonly VertexPositionColorTexture[] SonarArcVerts =
+            new VertexPositionColorTexture[MaxSonarArcSegments * 4];
 
         private readonly Dictionary<ushort, float> _lastObservedCharge = new Dictionary<ushort, float>();
         private readonly Dictionary<ushort, double> _lastHudActivityTime = new Dictionary<ushort, double>();
@@ -135,9 +139,13 @@ namespace AegisEnergyShields.Client
                 return;
             }
 
-            // Compute a readable radius hugging the submarine icon cleanly inside the sonar screen
-            float avgWorldR = (rx + ry) * 0.5f;
-            float baseSonarR = Math.Clamp(avgWorldR * sonar.DisplayScale, 18f, maxDisplayR * 0.72f);
+            // Compute conformal elliptical radii hugging the elongated submarine silhouette inside the sonar disc
+            float rawSonarRx = Math.Max(14f, rx * sonar.DisplayScale);
+            float rawSonarRy = Math.Max(10f, ry * sonar.DisplayScale);
+            float maxAxis = Math.Max(rawSonarRx, rawSonarRy);
+            float clampScale = maxAxis > maxDisplayR * 0.78f ? (maxDisplayR * 0.78f) / maxAxis : 1f;
+            float sonarRx = Math.Max(14f, rawSonarRx * clampScale);
+            float sonarRy = Math.Max(10f, rawSonarRy * clampScale);
 
             var subShields = ShieldStateStore.ActiveSubShields;
             double now = Timing.TotalTime;
@@ -173,103 +181,191 @@ namespace AegisEnergyShields.Client
                 bool isFocusedCore = state.FocusMode && state.ShieldDef.SupportsFocusMode;
                 if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
                 {
-                    float ringOffset = 6f + (directionalIndex % 3) * 5.5f;
+                    float ringOffset = 5.5f + (directionalIndex % 3) * 5.0f;
                     directionalIndex++;
 
-                    float innerR = Math.Min(maxDisplayR * 0.84f, baseSonarR + ringOffset);
-                    float outerR = Math.Min(maxDisplayR * 0.90f, innerR + 5.5f);
-                    if (outerR <= innerR + 1f) { continue; }
+                    float outerRx = Math.Min(maxDisplayR * 0.88f, sonarRx + ringOffset);
+                    float outerRy = Math.Min(maxDisplayR * 0.88f, sonarRy + ringOffset);
+                    float innerRx = Math.Max(8f, outerRx - 5.5f);
+                    float innerRy = Math.Max(6f, outerRy - 5.5f);
 
                     float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
                     float arcDeg = Math.Clamp(ShieldMath.ComputeEffectiveArcWidthDeg(state.ShieldDef, state.FocusMode), 15f, 359f);
-                    float arcRad = arcDeg * ShieldMath.DegToRad;
-                    float rotRad = ShieldWorldRenderer.WorldArcToDonutRotation(facingDeg, arcDeg);
 
-                    // Dim backing sector showing full angular coverage
-                    GUI.DrawDonutSection(sb, subScreenPos, new Barotrauma.Range<float>(innerR, outerR), arcRad, baseCol * (alpha * 0.24f), 0.02f, rotRad);
+                    // Conformal elliptical backing band
+                    DrawSonarEllipticalArcBand(sb, subScreenPos, innerRx, innerRy, outerRx, outerRy, facingDeg, arcDeg, 28, baseCol * (alpha * 0.24f), 0.02f);
 
-                    // Active charge fill proportionally centered within the directional sector
+                    // Charge-proportional active sector fill centered on facingDeg
                     if (operational && pct > 0.01f)
                     {
                         float fillArcDeg = Math.Max(4f, arcDeg * pct);
-                        float fillArcRad = fillArcDeg * ShieldMath.DegToRad;
-                        float fillRotRad = ShieldWorldRenderer.WorldArcToDonutRotation(facingDeg, fillArcDeg);
-                        GUI.DrawDonutSection(sb, subScreenPos, new Barotrauma.Range<float>(innerR, outerR), fillArcRad, baseCol * (alpha * 0.85f), 0.015f, fillRotRad);
+                        DrawSonarEllipticalArcBand(sb, subScreenPos, innerRx, innerRy, outerRx, outerRy, facingDeg, fillArcDeg, 28, baseCol * (alpha * 0.86f), 0.015f);
                     }
 
-                    // Crisp sector boundary ticks & center facing pointer
-                    DrawSonarSectorTicks(sb, subScreenPos, innerR - 1.5f, outerR + 2.5f, facingDeg, arcDeg, baseCol * alpha);
+                    // Crisp outer rim + radial boundary ticks & center facing pointer
+                    DrawSonarEllipticalArcOutline(sb, subScreenPos, outerRx, outerRy, facingDeg, arcDeg, 28, baseCol * (alpha * 0.92f), 1.5f);
+                    DrawSonarEllipticalSectorTicks(sb, subScreenPos, innerRx - 1.5f, innerRy - 1.5f, outerRx + 2.5f, outerRy + 2.5f, facingDeg, arcDeg, baseCol * alpha);
                 }
                 else if (isFocusedCore)
                 {
-                    // Concentrated 110-deg Focus Mode wedge on a 360-capable Containment / Phase-Null Core
-                    float innerR = Math.Max(10f, baseSonarR - 6f);
-                    float outerR = Math.Min(maxDisplayR * 0.88f, baseSonarR + 1.5f);
-                    if (outerR <= innerR + 1f) { continue; }
+                    // Concentrated 110-deg Focus Mode conformal elliptical wedge on a 360-capable core
+                    float outerRx = Math.Min(maxDisplayR * 0.86f, sonarRx + 1.5f);
+                    float outerRy = Math.Min(maxDisplayR * 0.86f, sonarRy + 1.5f);
+                    float innerRx = Math.Max(8f, sonarRx - 6.0f);
+                    float innerRy = Math.Max(6f, sonarRy - 6.0f);
 
                     float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
                     float arcDeg = Math.Clamp(ShieldMath.ComputeEffectiveArcWidthDeg(state.ShieldDef, true), 15f, 359f);
-                    float arcRad = arcDeg * ShieldMath.DegToRad;
-                    float rotRad = ShieldWorldRenderer.WorldArcToDonutRotation(facingDeg, arcDeg);
 
-                    // Faint 360-deg reference ring showing flanks are unshielded while focused
-                    ShapeExtensions.DrawCircle(sb, subScreenPos, baseSonarR, 40, baseCol * (alpha * 0.16f), 1.0f);
+                    // Faint 360-deg conformal reference ellipse showing flanks are unshielded while focused
+                    DrawSonarEllipseOutline(sb, subScreenPos, sonarRx, sonarRy, 40, baseCol * (alpha * 0.18f), 1.0f);
 
-                    // Dim backing sector for the focused 110-deg envelope
-                    GUI.DrawDonutSection(sb, subScreenPos, new Barotrauma.Range<float>(innerR, outerR), arcRad, baseCol * (alpha * 0.28f), 0.022f, rotRad);
-
-                    // Concentrated charge fill wedge
+                    // Conformal backing + concentrated charge fill wedge
+                    DrawSonarEllipticalArcBand(sb, subScreenPos, innerRx, innerRy, outerRx, outerRy, facingDeg, arcDeg, 28, baseCol * (alpha * 0.28f), 0.022f);
                     if (operational && pct > 0.01f)
                     {
                         float fillArcDeg = Math.Max(6f, arcDeg * pct);
-                        float fillArcRad = fillArcDeg * ShieldMath.DegToRad;
-                        float fillRotRad = ShieldWorldRenderer.WorldArcToDonutRotation(facingDeg, fillArcDeg);
-                        GUI.DrawDonutSection(sb, subScreenPos, new Barotrauma.Range<float>(innerR, outerR), fillArcRad, baseCol * (alpha * 0.92f), 0.016f, fillRotRad);
+                        DrawSonarEllipticalArcBand(sb, subScreenPos, innerRx, innerRy, outerRx, outerRy, facingDeg, fillArcDeg, 28, baseCol * (alpha * 0.92f), 0.016f);
                     }
 
-                    DrawSonarSectorTicks(sb, subScreenPos, innerR - 2f, outerR + 3f, facingDeg, arcDeg, baseCol * alpha);
+                    DrawSonarEllipticalArcOutline(sb, subScreenPos, outerRx, outerRy, facingDeg, arcDeg, 28, baseCol * alpha, 1.8f);
+                    DrawSonarEllipticalSectorTicks(sb, subScreenPos, innerRx - 2f, innerRy - 2f, outerRx + 3f, outerRy + 3f, facingDeg, arcDeg, baseCol * alpha);
                 }
                 else
                 {
-                    // 360-deg Hull Containment Core or Phase-Null Core
-                    float innerR = Math.Max(10f, baseSonarR - 4.5f);
-                    float outerR = baseSonarR;
+                    // 360-deg conformal elliptical Hull Containment Core or Phase-Null Core
+                    float innerRx = Math.Max(8f, sonarRx - 4.5f);
+                    float innerRy = Math.Max(6f, sonarRy - 4.5f);
 
-                    // Dim full 360-deg track ring
-                    GUI.DrawDonutSection(sb, subScreenPos, new Barotrauma.Range<float>(innerR, outerR), MathHelper.TwoPi, baseCol * (alpha * 0.22f), 0.025f, 0f);
+                    // Dim full 360-deg conformal track ring
+                    DrawSonarEllipticalArcBand(sb, subScreenPos, innerRx, innerRy, sonarRx, sonarRy, 90f, 360f, 40, baseCol * (alpha * 0.22f), 0.025f);
 
-                    // Charge-proportional arc starting at 12 o'clock (rotationRad = 0)
+                    // Charge-proportional conformal arc centered at dorsal 90°
                     if (operational && pct > 0.01f)
                     {
-                        float fillRad = MathHelper.TwoPi * Math.Clamp(pct, 0.02f, 1f);
-                        GUI.DrawDonutSection(sb, subScreenPos, new Barotrauma.Range<float>(innerR, outerR), fillRad, baseCol * (alpha * 0.78f), 0.02f, 0f);
+                        float fillDeg = 360f * Math.Clamp(pct, 0.02f, 1f);
+                        DrawSonarEllipticalArcBand(sb, subScreenPos, innerRx, innerRy, sonarRx, sonarRy, 90f, fillDeg, 40, baseCol * (alpha * 0.78f), 0.02f);
                     }
 
-                    ShapeExtensions.DrawCircle(sb, subScreenPos, outerR, 40, baseCol * (alpha * 0.88f), 1.4f);
+                    DrawSonarEllipseOutline(sb, subScreenPos, sonarRx, sonarRy, 40, baseCol * (alpha * 0.88f), 1.4f);
                 }
             }
         }
 
-        private static void DrawSonarSectorTicks(
+        private static Vector2 SampleSonarEllipsePoint(Vector2 center, float rx, float ry, float worldBearingDeg)
+        {
+            float r = ShieldMath.ComputeEllipseRadiusAtAngle(rx, ry, worldBearingDeg);
+            float drawRad = -ShieldMath.NormalizeAngleDeg(worldBearingDeg) * ShieldMath.DegToRad;
+            return new Vector2(center.X + MathF.Cos(drawRad) * r, center.Y + MathF.Sin(drawRad) * r);
+        }
+
+        private static void DrawSonarEllipticalArcBand(
             SpriteBatch sb,
             Vector2 center,
-            float innerR,
-            float outerR,
+            float innerRx,
+            float innerRy,
+            float outerRx,
+            float outerRy,
+            float facingDegWorld,
+            float arcWidthDeg,
+            int segments,
+            Color color,
+            float depth)
+        {
+            Texture2D? tex = GUI.WhiteTexture;
+            if (tex == null || arcWidthDeg <= 0.1f) { return; }
+
+            int segs = Math.Clamp(segments, 4, MaxSonarArcSegments);
+            float startDeg = facingDegWorld - arcWidthDeg * 0.5f;
+            float stepDeg = arcWidthDeg / segs;
+
+            Vector2 out0 = SampleSonarEllipsePoint(center, outerRx, outerRy, startDeg);
+            Vector2 in0 = SampleSonarEllipsePoint(center, innerRx, innerRy, startDeg);
+
+            for (int i = 0; i < segs; i++)
+            {
+                float nextDeg = startDeg + (i + 1) * stepDeg;
+                Vector2 out1 = SampleSonarEllipsePoint(center, outerRx, outerRy, nextDeg);
+                Vector2 in1 = SampleSonarEllipsePoint(center, innerRx, innerRy, nextDeg);
+
+                int q = i * 4;
+                SonarArcVerts[q + 0] = new VertexPositionColorTexture(new Vector3(out0.X, out0.Y, 0f), color, new Vector2(0.5f, 0.5f));
+                SonarArcVerts[q + 1] = new VertexPositionColorTexture(new Vector3(out1.X, out1.Y, 0f), color, new Vector2(0.5f, 0.5f));
+                SonarArcVerts[q + 2] = new VertexPositionColorTexture(new Vector3(in0.X, in0.Y, 0f), color, new Vector2(0.5f, 0.5f));
+                SonarArcVerts[q + 3] = new VertexPositionColorTexture(new Vector3(in1.X, in1.Y, 0f), color, new Vector2(0.5f, 0.5f));
+
+                out0 = out1;
+                in0 = in1;
+            }
+
+            sb.Draw(tex, SonarArcVerts, depth, segs);
+        }
+
+        private static void DrawSonarEllipticalArcOutline(
+            SpriteBatch sb,
+            Vector2 center,
+            float rx,
+            float ry,
+            float facingDegWorld,
+            float arcWidthDeg,
+            int segments,
+            Color color,
+            float thickness)
+        {
+            int segs = Math.Max(4, segments);
+            float startDeg = facingDegWorld - arcWidthDeg * 0.5f;
+            float stepDeg = arcWidthDeg / segs;
+            Vector2 prev = SampleSonarEllipsePoint(center, rx, ry, startDeg);
+            for (int i = 1; i <= segs; i++)
+            {
+                Vector2 cur = SampleSonarEllipsePoint(center, rx, ry, startDeg + i * stepDeg);
+                ShapeExtensions.DrawLine(sb, prev, cur, color, thickness);
+                prev = cur;
+            }
+        }
+
+        private static void DrawSonarEllipseOutline(
+            SpriteBatch sb,
+            Vector2 center,
+            float rx,
+            float ry,
+            int segments,
+            Color color,
+            float thickness)
+        {
+            DrawSonarEllipticalArcOutline(sb, center, rx, ry, 0f, 360f, segments, color, thickness);
+        }
+
+        private static void DrawSonarEllipticalSectorTicks(
+            SpriteBatch sb,
+            Vector2 center,
+            float innerRx,
+            float innerRy,
+            float outerRx,
+            float outerRy,
             float facingDegWorld,
             float arcWidthDeg,
             Color color)
         {
-            float leftDrawRad = -(facingDegWorld + arcWidthDeg * 0.5f) * ShieldMath.DegToRad;
-            float rightDrawRad = -(facingDegWorld - arcWidthDeg * 0.5f) * ShieldMath.DegToRad;
-            float midDrawRad = -facingDegWorld * ShieldMath.DegToRad;
+            float leftDeg = facingDegWorld + arcWidthDeg * 0.5f;
+            float rightDeg = facingDegWorld - arcWidthDeg * 0.5f;
 
-            Vector2 dLeft = new Vector2((float)Math.Cos(leftDrawRad), (float)Math.Sin(leftDrawRad));
-            Vector2 dRight = new Vector2((float)Math.Cos(rightDrawRad), (float)Math.Sin(rightDrawRad));
-            Vector2 dMid = new Vector2((float)Math.Cos(midDrawRad), (float)Math.Sin(midDrawRad));
+            ShapeExtensions.DrawLine(
+                sb,
+                SampleSonarEllipsePoint(center, Math.Max(4f, innerRx), Math.Max(4f, innerRy), leftDeg),
+                SampleSonarEllipsePoint(center, outerRx, outerRy, leftDeg),
+                color,
+                1.5f);
+            ShapeExtensions.DrawLine(
+                sb,
+                SampleSonarEllipsePoint(center, Math.Max(4f, innerRx), Math.Max(4f, innerRy), rightDeg),
+                SampleSonarEllipsePoint(center, outerRx, outerRy, rightDeg),
+                color,
+                1.5f);
 
-            ShapeExtensions.DrawLine(sb, center + dLeft * innerR, center + dLeft * outerR, color, 1.5f);
-            ShapeExtensions.DrawLine(sb, center + dRight * innerR, center + dRight * outerR, color, 1.5f);
-            ShapeExtensions.DrawLine(sb, center + dMid * outerR, center + dMid * (outerR + 4.5f), color, 1.8f);
+            Vector2 midStart = SampleSonarEllipsePoint(center, outerRx, outerRy, facingDegWorld);
+            Vector2 midEnd = SampleSonarEllipsePoint(center, outerRx + 4.5f, outerRy + 4.5f, facingDegWorld);
+            ShapeExtensions.DrawLine(sb, midStart, midEnd, color, 1.8f);
         }
 
         // ---- Personal World-Space HUD Progress Bar (Character.UpdateHUDProgressBar) ----
@@ -299,15 +395,28 @@ namespace AegisEnergyShields.Client
             {
                 var state = _hudScratch[i];
                 if (state?.Item == null || state.Item.Removed) { continue; }
-                if (!state.IsEnabled || state.IsInterferenceDisabled) { continue; }
+                if (!state.IsEnabled || state.IsInterferenceDisabled || !state.HasPower) { continue; }
 
                 ushort id = state.Item.ID;
                 float pct = state.NormalizedCharge;
 
-                if (!_lastObservedCharge.TryGetValue(id, out float prevPct) || Math.Abs(prevPct - pct) >= 0.004f)
+                // First sighting on equip: record baseline charge WITHOUT triggering a false 2.5s activity bar!
+                if (!_lastObservedCharge.TryGetValue(id, out float prevPct))
+                {
+                    _lastObservedCharge[id] = pct;
+                }
+                else if (Math.Abs(prevPct - pct) >= 0.004f)
                 {
                     _lastObservedCharge[id] = pct;
                     _lastHudActivityTime[id] = now;
+                }
+
+                // Do not show overhead bar when an aim-activated directional shield is retracted at full charge
+                bool aimingNow = ShieldControlDispatcher.IsCharacterAiming(controlled);
+                bool aimProjecting = !state.ShieldDef.AutoActivateOnAim || aimingNow || state.IsAimProjecting;
+                if (state.ShieldDef.AutoActivateOnAim && !aimProjecting && pct >= 0.995f && !state.IsCollapsed && !state.IsEmpDisrupted)
+                {
+                    continue;
                 }
 
                 bool recentlyHit = (now - state.LastHitTime) < RecentHitHoldSec;
@@ -335,7 +444,7 @@ namespace AegisEnergyShields.Client
                 {
                     textTag = "shield.hud.phasecharged";
                 }
-                else if (pct < 0.995f && state.RechargeDelayTimer <= 0f)
+                else if (state.HasPower && pct < 0.995f && state.RechargeDelayTimer <= 0f)
                 {
                     textTag = "shield.hud.recharging";
                 }
@@ -344,7 +453,9 @@ namespace AegisEnergyShields.Client
                     textTag = "shield.hud.active";
                 }
 
-                Vector2 barWorldPos = controlled.WorldPosition + new Vector2(0f, 82f + barSlot * 24f);
+                // HUDProgressBar.Draw adds parentSub.DrawPosition when inside a submarine; pass sub-local Position inside a sub!
+                Vector2 anchorPos = controlled.Submarine != null ? controlled.Position : controlled.WorldPosition;
+                Vector2 barPos = anchorPos + new Vector2(0f, 82f + barSlot * 24f);
                 barSlot++;
 
                 Color emptyCol = state.IsEmpDisrupted ? new Color(185, 95, 255, 255) : state.ShieldDef.CollapseColor;
@@ -354,7 +465,7 @@ namespace AegisEnergyShields.Client
                 {
                     controlled.UpdateHUDProgressBar(
                         state,
-                        barWorldPos,
+                        barPos,
                         pct,
                         emptyCol,
                         fullCol,

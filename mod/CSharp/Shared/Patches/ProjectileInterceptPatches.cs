@@ -295,7 +295,9 @@ namespace AegisEnergyShields.Patches
                     var dome = domes[i];
                     if (dome?.Item == null || !dome.IsOperational || dome.Item.ParentInventory != null) { continue; }
 
-                    float radius = dome.ShieldDef.RadiusPx > 1f ? dome.ShieldDef.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
+                    float radius = dome.DomeRadiusPx > 1f
+                        ? dome.DomeRadiusPx
+                        : (dome.ShieldDef.RadiusPx > 1f ? dome.ShieldDef.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx);
                     Vector2 center = dome.Item.WorldPosition;
 
                     if (!ShieldMath.TryIntersectRayCircle(startWorldPos, unitDir, maxRange, center, radius, out Vector2 hitPos, out float t))

@@ -153,6 +153,8 @@
   <shield.ui.status.empdisrupted>EMP DISRUPTED</shield.ui.status.empdisrupted>
   <shield.ui.status.armed>ARMED STANDBY</shield.ui.status.armed>
   <shield.ui.status.sealing>SEALING BREACHES</shield.ui.status.sealing>
+  <shield.ui.status.interference>INTERFERENCE</shield.ui.status.interference>
+  <shield.ui.status.nobattery>NO BATTERY</shield.ui.status.nobattery>
   <shield.ui.integrity>INTEGRITY</shield.ui.integrity>
   <shield.ui.grid>GRID DRAW</shield.ui.grid>
   <shield.ui.capacitor>CAPACITOR</shield.ui.capacitor>
@@ -181,6 +183,12 @@
   <shield.ui.dome>180px DOME</shield.ui.dome>
   <shield.ui.breaches>OPEN BREACHES</shield.ui.breaches>
   <shield.ui.empbonus>EMP 0.25x / ABSORB</shield.ui.empbonus>
+  <shield.ui.radius>RADIUS</shield.ui.radius>
+  <shield.ui.powerscale>PWR SCALE</shield.ui.powerscale>
+  <shield.ui.aimhold>HOLD RMB TO AIM</shield.ui.aimhold>
+  <shield.tooltip.silentmode>Hides shield glow and hum so divers stay quiet near monsters. Shield still blocks damage.</shield.tooltip.silentmode>
+  <shield.tooltip.phasestealth>Drops idle draw to 300 kW and lowers submarine sonar/AI noise by 40%, at -60% kinetic HP (turns off Focus Mode).</shield.tooltip.phasestealth>
+  <shield.tooltip.domeradius>Adjusts dome radius (100-280 px). Larger domes draw more battery or grid power.</shield.tooltip.domeradius>
 
   <!-- LuaCs Synced Settings Labels (XmlConvert.EncodeLocalName("Aegis Energy Shields")) -->
   <Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>Personal Shield HP Scale</Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>

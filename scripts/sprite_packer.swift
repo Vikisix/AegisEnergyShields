@@ -1375,6 +1375,38 @@ func fallbackHardware(_ name: String) -> RGBAImage {
             drawRivets(ctx, pts: [(24, CGFloat(h) - 24), (CGFloat(w) - 24, CGFloat(h) - 24), (50, CGFloat(h) * 0.5), (CGFloat(w) - 50, CGFloat(h) * 0.5)], r: 3.5)
         }
 
+    case "helios_personal_shield_side":
+        return renderTopLeft(width: 224, height: 112) { ctx in
+            // Compact curved side-profile hip-wrap belt (facing RIGHT)
+            drawMetalRect(ctx, CGRect(x: 24, y: 26, width: 58, height: 60), topHex: Palette.slate, botHex: Palette.deepRecess, radius: 14, lw: 3.5)
+            drawMetalRect(ctx, CGRect(x: 138, y: 30, width: 62, height: 52), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 12, lw: 3.5)
+            ctx.setFillColor(hexColor(Palette.ceramicWhite))
+            ctx.fillEllipse(in: CGRect(x: 68, y: 12, width: 88, height: 88))
+            ctx.setStrokeColor(hexColor(Palette.outline)); ctx.setLineWidth(4)
+            ctx.strokeEllipse(in: CGRect(x: 68, y: 12, width: 88, height: 88))
+            ctx.setFillColor(hexColor(Palette.deepRecess))
+            ctx.fillEllipse(in: CGRect(x: 84, y: 28, width: 56, height: 56))
+            drawGlowOrb(ctx, cx: 112, cy: 56, r: 28, hex: Palette.cyan)
+        }
+
+    case "vanguard_phase_harness_side":
+        return renderTopLeft(width: 256, height: 360) { ctx in
+            // Side-profile armor carapace facing RIGHT (spine left, chest & abdomen guard right, armhole cutout upper-left)
+            drawMetalRect(ctx, CGRect(x: 34, y: 40, width: 176, height: 240), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 34, lw: 4.5)
+            drawMetalRect(ctx, CGRect(x: 156, y: 210, width: 58, height: 130), topHex: Palette.ceramicWhite, botHex: Palette.titanium, radius: 14, lw: 4)
+            // Armhole cutout on upper-left
+            ctx.setBlendMode(.clear)
+            ctx.fillEllipse(in: CGRect(x: 64, y: 74, width: 78, height: 96))
+            ctx.setBlendMode(.normal)
+            ctx.setStrokeColor(hexColor(Palette.outline)); ctx.setLineWidth(4)
+            ctx.strokeEllipse(in: CGRect(x: 64, y: 74, width: 78, height: 96))
+            // Violet phase vents along right chest
+            drawGlowOrb(ctx, cx: 184, cy: 176, r: 26, hex: Palette.violet)
+            ctx.setFillColor(hexColor(Palette.violet, 0.95))
+            ctx.fill(CGRect(x: 162, y: 168, width: 38, height: 12))
+            ctx.fill(CGRect(x: 152, y: 214, width: 34, height: 10))
+        }
+
     default:
         return RGBAImage(width: 128, height: 128)
     }
@@ -1425,11 +1457,13 @@ func fetch(_ name: String, hint: ChromaHint = .magenta) -> RGBAImage {
     return res.img
 }
 
-// Fetch all 17 hardware sprites
+// Fetch all 19 hardware sprites (17 base/frontal + 2 dedicated RIGHT-facing side-profile wearables)
 let sAegisDir      = fetch("aegis_directional_shield", hint: .magenta)
 let sHelios        = fetch("helios_personal_shield", hint: .magenta)
+let sHeliosSide    = fetch("helios_personal_shield_side", hint: .magenta)
 let sSanctuary     = fetch("sanctuary_dome_projector", hint: .magenta)
 let sVanguard      = fetch("vanguard_phase_harness", hint: .green)
+let sVanguardSide  = fetch("vanguard_phase_harness_side", hint: .green)
 let sProsthetic    = fetch("aegis_prosthetic_arm", hint: .magenta)
 let sDataDrive     = fetch("aegis_data_blueprint", hint: .magenta)
 let sCore360       = fetch("subshield_core_360", hint: .magenta)
@@ -1467,9 +1501,11 @@ func record(_ atlas: String, _ key: String, _ x: Int, _ y: Int, _ w: Int, _ h: I
 }
 
 // -----------------------------------------------------------------------------
-// 1. PersonalShields.png (512x512)
+// 1. PersonalShields.png (1024x512)
+//    Left half (0..512): Frontal/world sprites (floors, storage, held)
+//    Right half (512..1024): Dedicated RIGHT-facing side-profile worn sprites
 // -----------------------------------------------------------------------------
-var personalAtlas = RGBAImage(width: 512, height: 512)
+var personalAtlas = RGBAImage(width: 1024, height: 512)
 
 let pAegisIntact = trimAndFit(sAegisDir, targetW: 64, targetH: 296, pad: 2)
 let pAegisBroken = makeDamagedVariant(pAegisIntact, severe: true, seed: 101)
@@ -1506,6 +1542,23 @@ blit(pProstGlow,    into: &personalAtlas, x: 92, y: 304); record("PersonalShield
 
 let pDataWorld = trimAndFit(sDataDrive, targetW: 112, targetH: 48, pad: 2)
 blit(pDataWorld, into: &personalAtlas, x: 0, y: 400); record("PersonalShields.png", "aegis_data_blueprint_world", 0, 400, 112, 48)
+
+// Right half (x >= 512): Dedicated RIGHT-facing side-profile wearable sprites
+// Vanguard side-profile armor: 114x174 opaque centered inside 128x180 (matches DLC bodyarmordescendant 110x173)
+var pVangSideCell = RGBAImage(width: 128, height: 180)
+let pVangSideFit = trimAndFit(sVanguardSide, targetW: 114, targetH: 174, pad: 0)
+blit(pVangSideFit, into: &pVangSideCell, x: (128 - 114) / 2, y: (180 - 174) / 2)
+let pVangSideGlow = makeEmissiveGlow(pVangSideCell, accentHex: Palette.violet)
+blit(pVangSideCell, into: &personalAtlas, x: 512, y: 0);   record("PersonalShields.png", "vanguard_side_intact",   512, 0,   128, 180)
+blit(pVangSideGlow, into: &personalAtlas, x: 512, y: 256); record("PersonalShields.png", "vanguard_side_emissive", 512, 256, 128, 180)
+
+// Helios side-profile hip-wrap belt: 84x48 opaque centered inside 112x56 (14px side margins matching Vanilla toolbelt 87x49)
+var pHeliosSideCell = RGBAImage(width: 112, height: 56)
+let pHeliosSideFit = trimAndFit(sHeliosSide, targetW: 84, targetH: 48, pad: 0)
+blit(pHeliosSideFit, into: &pHeliosSideCell, x: (112 - 84) / 2, y: (56 - 48) / 2)
+let pHeliosSideGlow = makeEmissiveGlow(pHeliosSideCell, accentHex: Palette.cyan)
+blit(pHeliosSideCell, into: &personalAtlas, x: 640, y: 0);  record("PersonalShields.png", "helios_belt_side_intact",   640, 0,  112, 56)
+blit(pHeliosSideGlow, into: &personalAtlas, x: 640, y: 64); record("PersonalShields.png", "helios_belt_side_emissive", 640, 64, 112, 56)
 
 personalAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("PersonalShields.png"))
 

@@ -279,7 +279,13 @@ namespace AegisEnergyShields.Patches
                 return;
             }
 
-            // Spend 15% Aegis-IV shield charge on kinetic bash impact against a character/limb
+            // Spend 15% Aegis-IV shield charge on kinetic bash impact only while the barrier is actively raised
+            if (!ShieldStateStore.TryGet(__instance.Item, out var shieldState) ||
+                !PersonalShieldManager.CanAbsorbPersonalHit(shieldState))
+            {
+                return;
+            }
+
             if (targetFixture.Body?.UserData is Limb hitLimb && hitLimb.character != null && !ReferenceEquals(hitLimb.character, __instance.User))
             {
                 PersonalShieldManager.Instance?.TrySpendBashCharge(__instance.User, __instance.Item, hitLimb.WorldPosition);

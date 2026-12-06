@@ -144,7 +144,7 @@ namespace AegisEnergyShields.Server
                 byte rawOp = message.ReadByte();
                 float rawValue = message.ReadSingle();
 
-                if (rawOp > (byte)ShieldControlOp.TriggerPhaseDischarge) { return; }
+                if (rawOp > (byte)ShieldControlOp.SetDomeRadius) { return; }
                 if (!float.IsFinite(rawValue)) { return; }
 
                 if (!TryConsumeControlRateSlot(sender.SessionId, Timing.TotalTime))
@@ -180,7 +180,9 @@ namespace AegisEnergyShields.Server
                 }
 
                 // Bump delta timer for discrete toggles/triggers so clients see LED/mode updates on next tick
-                if (op != ShieldControlOp.SetFacingAngle && op != ShieldControlOp.SetRechargeRate)
+                if (op != ShieldControlOp.SetFacingAngle &&
+                    op != ShieldControlOp.SetRechargeRate &&
+                    op != ShieldControlOp.SetDomeRadius)
                 {
                     _deltaAccum = DeltaSyncIntervalSec;
                 }
@@ -617,7 +619,9 @@ namespace AegisEnergyShields.Server
         private static BroadcastSnapshot BuildSnapshot(ShieldRuntimeState state)
         {
             float maxPhase = Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold);
-            byte angleQuant = (byte)Math.Clamp((int)Math.Round(ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg) / 360f * 255f), 0, 255);
+            byte angleQuant = state.ShieldDef.Category == ShieldCategory.DeployableDome
+                ? ShieldRuntimeState.QuantizeDomeRadius(state.DomeRadiusPx, state.ShieldDef.MinRadiusPx, state.ShieldDef.MaxRadiusPx)
+                : (byte)Math.Clamp((int)Math.Round(ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg) / 360f * 255f), 0, 255);
             byte phaseQuant = (byte)Math.Clamp((int)Math.Round(Math.Clamp(state.PhaseCharge, 0f, maxPhase) / maxPhase * 255f), 0, 255);
 
             return new BroadcastSnapshot

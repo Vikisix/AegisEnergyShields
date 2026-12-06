@@ -19,14 +19,14 @@ Designed around the Descendants' "NASA-punk" electromagnetic containment aesthet
 ## Feature Highlights
 
 ### Personal (Crew) Energy Shields
-- **Aegis-IV Hardlight Buckler** (`aegis_directional_shield`) — `LeftHand` (stows in `Bag`) 140° aimed hardlight buckler with a Kinetic Repulse Bash (`MeleeWeapon`); leaves `RightHand` free for 1H weapons and tools.
-- **Helios-360 Containment Belt** (`helios_personal_shield`) — `Bag`-slot 360° personal containment field compatible with Diving Suits during EVA, featuring On/Off and Silent Mode controls.
-- **Sanctuary Dome Projector** (`sanctuary_dome_projector`) — Deployable (`attachable="true"`) 180 px one-way hardlight dome: stops incoming hostile projectiles and slows/pushes monsters while letting friendly crew fire outward. Runs on 2× `mobilebattery` or wired `power_in`.
+- **Aegis-IV Hardlight Buckler** (`aegis_directional_shield`) — `LeftHand` (stows in `Bag`) 140° directional hardlight buckler with a Kinetic Repulse Bash (`MeleeWeapon`). Hold **Right-Click (Aim)** to project the barrier toward your mouse cursor (zero idle battery drain when retracted); leaves `RightHand` free for 1H weapons and tools.
+- **Helios-360 Containment Belt** (`helios_personal_shield`) — `Bag`-slot (`slots="Bag"`) 360° personal containment field compatible with Diving Suits during EVA, featuring On/Off and **Silent Mode** (hides shield glow & hum near monsters while still blocking damage).
+- **Sanctuary Dome Projector** (`sanctuary_dome_projector`) — Deployable (`attachable="true"`, starts OFF) one-way hardlight dome with an **adjustable radius lever (`100–280 px`, default `180 px`)** and power scaling `(r/180)^1.5`: blocks incoming hostile projectiles and slows/pushes monsters while letting friendly crew fire outward. Runs on 2× `mobilebattery` or wired `power_in` with a native machine panel docking cleanly beside its battery slots.
 - **Vanguard Phase-Capacitor Harness** (`vanguard_phase_harness`) — Tier-3 `OuterClothes` breacher rig with 360° coverage, 180° reinforced frontal efficiency (`0.70×` drain), 4,000 m powered emergency pressure seal, and an absorbed-damage kinetic/EMP Phase Discharge pulse.
-- **Aegis-Link Cybernetic Shield Arm** (`aegis_prosthetic_arm`) — `LeftHandProsthetic` emitter (works in both Vanilla v1.15+ and Home & Harbor) projecting a 110° frontal arc while keeping both hands free for 2H weapons.
+- **Aegis-Link Cybernetic Shield Arm** (`aegis_prosthetic_arm`) — `LeftHandProsthetic` emitter (works in both Vanilla v1.15+ and Home & Harbor) projecting a 110° mouse-aimed frontal arc while holding **Right-Click** (zero idle drain when retracted) while keeping both hands free for 2H weapons.
 
 ### Submarine & Outpost Energy Shields
-- **Aegis-360 Hull Containment Core** (`subshield_core_360`) — Conformal 360° outer-hull bubble with **~140 px outer-envelope projectile & hitscan interception**, a **+500 m Emergency Crush-Depth Buffer**, and live **360° Bubble ↔ 110° Focus Mode** switching (`~2,182` eff. HP focused at `1,760 kW` sustain).
+- **Aegis-360 Hull Containment Core** (`subshield_core_360`) — Conformal 360° outer-hull bubble with **~140 px outer-envelope projectile & hitscan interception**, a **+500 m Emergency Crush-Depth Buffer**, and live **360° Bubble ↔ conformal 110° outer-ellipse Focus Mode** switching (`~2,182` eff. HP focused at `1,760 kW` sustain, hugging elongated hulls cleanly outside the outer walls).
 - **Bastion Directional Arc Emitters** (`subshield_emitter_small` / `subshield_emitter_large`) — Low-power (`450–750 kW`), zero-idle-wear directional barriers installed via Shipyard hardpoint swaps (`basicturret` / `largeturret`) with periscope aiming, fixed-sector mode, and auto-swapped `subshield_capacitor_loader`.
 - **Bastion Exterior Hull Retrofit Kits** (`subshield_retrofit_small` / `subshield_retrofit_large`) — EVA hull-mountable directional shield kits that clamp onto exterior submarine or outpost hulls and wire through the hull in-campaign.
 - **Hardlight Breach-Seal Projector** (`subshield_breachseal`) — Interior bulkhead projector that seals nearby hull breaches (~400 px radius) with localized emerald hardlight patches, cutting flooding by 85% while mechanics weld.
@@ -59,7 +59,7 @@ Designed around the Descendants' "NASA-punk" electromagnetic containment aesthet
    ```text
    aegis_selftest
    ```
-   All **23 built-in unit tests** should pass (covering ~140 px outer-envelope swept/hitscan interception, 180 px Sanctuary Dome geometry, 0°/360° wrapping, outward friendly-fire filtering, 360° vs. 110° Focus Mode damage/power/crush-depth rules, Phase-Null Stealth mutual exclusion, EMP/underwater/overflow math, double-360° Field Interference, 16-bit flag + recharge quantization, and diagram bearing conversion).
+   All **28 built-in unit tests** should pass (covering ~140 px outer-envelope swept/hitscan interception, conformal outer-ellipse 110° Focus arcs on elongated hulls, Sanctuary Dome `100–280 px` radius & `(r/180)^1.5` power scaling, right-click mouse-aim directional shields & `IsAimProjecting` bit 9, 0°/360° wrapping, outward friendly-fire filtering, 360° vs. 110° Focus Mode rules, Phase-Null Stealth mutual exclusion, EMP/underwater/overflow math, `NoBattery`/`Interference` status handling, 16-bit flag + recharge quantization, and diagram bearing conversion).
 
 ---
 
