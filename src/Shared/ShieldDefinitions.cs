@@ -4,8 +4,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
-using Barotrauma.LuaCs;
-using Barotrauma.LuaCs.Data;
+using Barotrauma.Networking;
+using Barotrauma.Plugins;
 using Microsoft.Xna.Framework;
 
 namespace AegisEnergyShields
@@ -163,7 +163,8 @@ namespace AegisEnergyShields
     }
 
     /// <summary>
-    /// Snapshot of server-authoritative synced mod settings from <c>Config/SettingsShared.xml</c>.
+    /// Snapshot of server-authoritative &amp; client mod settings registered with native Barotrauma
+    /// <see cref="ISettingsService"/>.
     /// </summary>
     public sealed class ShieldModSettings
     {
@@ -178,14 +179,25 @@ namespace AegisEnergyShields
     }
 
     /// <summary>
-    /// Registry of all Aegis Energy Shield definitions, global rules, audio events, synced LuaCs settings,
-    /// Home &amp; Harbor DLC detection (reflection-safe), and damage/affliction classification helpers.
+    /// Registry of all Aegis Energy Shield definitions, global rules, audio events, native Barotrauma
+    /// <see cref="ISettingsService"/> configuration, Home &amp; Harbor DLC detection (reflection-safe),
+    /// and damage/affliction classification helpers.
     /// </summary>
     public static class ShieldDefinitions
     {
         public const string ModDisplayName = "Aegis Energy Shields";
         public const string HomeAndHarborName = "Home & Harbor Expansion";
         public const ulong HomeAndHarborAppId = 3714450UL;
+
+        // Native ISettingsService identifiers
+        public const string SettingPersonalShieldHpScale = "PersonalShieldHpScale";
+        public const string SettingSubShieldHpScale = "SubShieldHpScale";
+        public const string SettingSubShieldPowerScale = "SubShieldPowerScale";
+        public const string SettingEmpDamageMultiplier = "EmpDamageMultiplier";
+        public const string SettingOuterEnvelopePaddingPx = "OuterEnvelopePaddingPx";
+        public const string SettingCrushDepthBufferMeters = "CrushDepthBufferMeters";
+        public const string SettingAllowDouble360Stacking = "AllowDouble360Stacking";
+        public const string SettingShowSonarOverlay = "ShowSonarOverlay";
 
         // Canonical Personal Shield identifiers
         public const string IdAegisDirectional = "aegis_directional_shield";
@@ -299,6 +311,17 @@ namespace AegisEnergyShields
         private static bool _loaded;
         private static bool? _cachedDlcActive;
 
+        // Cached references to native Barotrauma ISettingsService settings (cleared on Reset)
+        private static ISettingsService? _settingsService;
+        private static FloatSetting? _settingPersonalHpScale;
+        private static FloatSetting? _settingSubHpScale;
+        private static FloatSetting? _settingSubPowerScale;
+        private static FloatSetting? _settingEmpMultiplier;
+        private static IntSetting? _settingOuterPaddingPx;
+        private static IntSetting? _settingCrushDepthBuffer;
+        private static BooleanSetting? _settingAllowDouble360;
+        private static BooleanSetting? _settingShowSonarOverlay;
+
         public static ShieldGlobalRules GlobalRules { get; private set; } = new ShieldGlobalRules();
         public static ShieldModSettings Settings { get; private set; } = new ShieldModSettings();
 
@@ -310,6 +333,8 @@ namespace AegisEnergyShields
                 return Definitions;
             }
         }
+
+        public static IReadOnlyDictionary<string, ShieldDefinition> All => AllDefinitions;
 
         public static IReadOnlyDictionary<string, ShieldSoundDefinition> Sounds
         {
@@ -352,25 +377,215 @@ namespace AegisEnergyShields
             _loaded = true;
         }
 
-        public static void RefreshSettings(ContentPackage? modPackage = null)
+        /// <summary>
+        /// Constructs the 8 native Barotrauma <see cref="ISetting"/> instances for Aegis Energy Shields
+        /// with explicit UI visibility (<c>ShowInUI = true</c>), slider mode on floats (<c>UseSlider = true</c>),
+        /// localized labels/tooltips, and dedicated-server admin edit permissions (<c>ManageSettings</c>).
+        /// </summary>
+        public static IReadOnlyList<ISetting> CreateNativeSettings()
         {
-            var s = new ShieldModSettings();
-            var pkg = modPackage ?? FindOwnContentPackage();
-            var configSvc = LuaCsSetup.Instance?.ConfigService as ILuaConfigService;
-
-            if (pkg != null && configSvc != null)
+            var personalHp = new FloatSetting(
+                new Identifier(SettingPersonalShieldHpScale),
+                1.0f,
+                GetLocalizedOrFallback("aegis.setting.personalshieldhpscale.name", "Personal Shield HP Scale"))
             {
-                s.PersonalShieldHpScale = ReadFloatSetting(configSvc, pkg, "PersonalShieldHpScale", s.PersonalShieldHpScale, 0.25f, 5.0f);
-                s.SubShieldHpScale = ReadFloatSetting(configSvc, pkg, "SubShieldHpScale", s.SubShieldHpScale, 0.25f, 5.0f);
-                s.SubShieldPowerScale = ReadFloatSetting(configSvc, pkg, "SubShieldPowerScale", s.SubShieldPowerScale, 0.25f, 5.0f);
-                s.EmpDamageMultiplier = ReadFloatSetting(configSvc, pkg, "EmpDamageMultiplier", s.EmpDamageMultiplier, 1.0f, 10.0f);
-                s.OuterEnvelopePaddingPx = ReadFloatSetting(configSvc, pkg, "OuterEnvelopePaddingPx", s.OuterEnvelopePaddingPx, 40f, 320f);
-                s.CrushDepthBufferMeters = ReadFloatSetting(configSvc, pkg, "CrushDepthBufferMeters", s.CrushDepthBufferMeters, 0f, 2000f);
-                s.AllowDouble360Stacking = ReadBoolSetting(configSvc, pkg, "AllowDouble360Stacking", s.AllowDouble360Stacking);
-                s.ShowSonarOverlay = ReadBoolSetting(configSvc, pkg, "ShowSonarOverlay", s.ShowSonarOverlay);
+                ToolTip = GetLocalizedOrFallback("aegis.setting.personalshieldhpscale.tooltip", "Multiplier applied to all personal energy shield and Sanctuary Dome HP pools."),
+                Range = new Vector2(0.25f, 3.0f),
+                StepValue = 0.05f,
+                UseSlider = true,
+                ShowInUI = true,
+                SyncMode = SettingSyncMode.ServerAuthority,
+                IsAllowedToSet = AllowServerAdminOrLocal,
+                LabelFunc = FormatMultiplier
+            };
+
+            var subHp = new FloatSetting(
+                new Identifier(SettingSubShieldHpScale),
+                1.0f,
+                GetLocalizedOrFallback("aegis.setting.subshieldhpscale.name", "Submarine Shield HP Scale"))
+            {
+                ToolTip = GetLocalizedOrFallback("aegis.setting.subshieldhpscale.tooltip", "Multiplier applied to all submarine and outpost hull shield HP pools."),
+                Range = new Vector2(0.25f, 3.0f),
+                StepValue = 0.05f,
+                UseSlider = true,
+                ShowInUI = true,
+                SyncMode = SettingSyncMode.ServerAuthority,
+                IsAllowedToSet = AllowServerAdminOrLocal,
+                LabelFunc = FormatMultiplier
+            };
+
+            var subPower = new FloatSetting(
+                new Identifier(SettingSubShieldPowerScale),
+                1.0f,
+                GetLocalizedOrFallback("aegis.setting.subshieldpowerscale.name", "Submarine Shield Power Scale"))
+            {
+                ToolTip = GetLocalizedOrFallback("aegis.setting.subshieldpowerscale.tooltip", "Multiplier applied to submarine shield idle and recharge electrical kW draw."),
+                Range = new Vector2(0.25f, 3.0f),
+                StepValue = 0.05f,
+                UseSlider = true,
+                ShowInUI = true,
+                SyncMode = SettingSyncMode.ServerAuthority,
+                IsAllowedToSet = AllowServerAdminOrLocal,
+                LabelFunc = FormatMultiplier
+            };
+
+            var empMult = new FloatSetting(
+                new Identifier(SettingEmpDamageMultiplier),
+                3.5f,
+                GetLocalizedOrFallback("aegis.setting.empdamagemultiplier.name", "EMP Damage Multiplier"))
+            {
+                ToolTip = GetLocalizedOrFallback("aegis.setting.empdamagemultiplier.tooltip", "Global multiplier applied to EMP damage dealt to standard energy shields."),
+                Range = new Vector2(1.0f, 8.0f),
+                StepValue = 0.25f,
+                UseSlider = true,
+                ShowInUI = true,
+                SyncMode = SettingSyncMode.ServerAuthority,
+                IsAllowedToSet = AllowServerAdminOrLocal,
+                LabelFunc = FormatMultiplier
+            };
+
+            var outerPadding = new IntSetting(
+                new Identifier(SettingOuterEnvelopePaddingPx),
+                140,
+                GetLocalizedOrFallback("aegis.setting.outerenvelopepaddingpx.name", "Outer Envelope Padding (px)"))
+            {
+                ToolTip = GetLocalizedOrFallback("aegis.setting.outerenvelopepaddingpx.tooltip", "Distance in pixels that the conformal submarine shield envelope extends beyond the outer hull."),
+                Range = new Point(40, 300),
+                StepValue = 10,
+                ShowInUI = true,
+                SyncMode = SettingSyncMode.ServerAuthority,
+                IsAllowedToSet = AllowServerAdminOrLocal
+            };
+
+            var crushBuffer = new IntSetting(
+                new Identifier(SettingCrushDepthBufferMeters),
+                500,
+                GetLocalizedOrFallback("aegis.setting.crushdepthbuffermeters.name", "Crush Depth Buffer (m)"))
+            {
+                ToolTip = GetLocalizedOrFallback("aegis.setting.crushdepthbuffermeters.tooltip", "Extra depth protection in meters provided by an active Aegis-360 Full-Hull Shield Core in 360 mode."),
+                Range = new Point(0, 1500),
+                StepValue = 50,
+                ShowInUI = true,
+                SyncMode = SettingSyncMode.ServerAuthority,
+                IsAllowedToSet = AllowServerAdminOrLocal
+            };
+
+            var allowDouble360 = new BooleanSetting(
+                new Identifier(SettingAllowDouble360Stacking),
+                false,
+                GetLocalizedOrFallback("aegis.setting.allowdouble360stacking.name", "Allow Double-360 Shield Stacking"))
+            {
+                ToolTip = GetLocalizedOrFallback("aegis.setting.allowdouble360stacking.tooltip", "If enabled, wearing both a Helios-360 Belt and a Vanguard Phase Harness will allow both 360-degree personal shields to operate simultaneously."),
+                ShowInUI = true,
+                SyncMode = SettingSyncMode.ServerAuthority,
+                IsAllowedToSet = AllowServerAdminOrLocal
+            };
+
+            var showSonar = new BooleanSetting(
+                new Identifier(SettingShowSonarOverlay),
+                true,
+                GetLocalizedOrFallback("aegis.setting.showsonaroverlay.name", "Show Shield Sonar Overlay"))
+            {
+                ToolTip = GetLocalizedOrFallback("aegis.setting.showsonaroverlay.tooltip", "Draws live submarine shield arcs, charge health, and breach-seal status on navigation sonar monitors."),
+                ShowInUI = true,
+                SyncMode = SettingSyncMode.ClientPermissiveDesync
+            };
+
+            return new ISetting[]
+            {
+                personalHp,
+                subHp,
+                subPower,
+                empMult,
+                outerPadding,
+                crushBuffer,
+                allowDouble360,
+                showSonar
+            };
+        }
+
+        /// <summary>
+        /// Registers all 8 Aegis Energy Shields settings with Barotrauma's native <see cref="ISettingsService"/>.
+        /// Must be called from <see cref="IBarotraumaPlugin.Init"/> so <c>PluginInfoFile.FinalizeLoad()</c>
+        /// populates persisted values automatically.
+        /// </summary>
+        public static void RegisterNativeSettings(ISettingsService? settingsService)
+        {
+            _settingsService = settingsService;
+            IReadOnlyList<ISetting> created = CreateNativeSettings();
+
+            _settingPersonalHpScale = created[0] as FloatSetting;
+            _settingSubHpScale = created[1] as FloatSetting;
+            _settingSubPowerScale = created[2] as FloatSetting;
+            _settingEmpMultiplier = created[3] as FloatSetting;
+            _settingOuterPaddingPx = created[4] as IntSetting;
+            _settingCrushDepthBuffer = created[5] as IntSetting;
+            _settingAllowDouble360 = created[6] as BooleanSetting;
+            _settingShowSonarOverlay = created[7] as BooleanSetting;
+
+            if (settingsService != null)
+            {
+                for (int i = 0; i < created.Count; i++)
+                {
+                    try
+                    {
+                        settingsService.RegisterSetting(created[i]);
+                    }
+                    catch (Exception ex)
+                    {
+                        AegisShieldsMod.LogWarning($"Could not register native setting '{created[i].Identifier}': {ex.Message}");
+                    }
+                }
             }
 
-            Settings = s;
+            RefreshSettings();
+        }
+
+        public static void RefreshSettings(ContentPackage? modPackage = null)
+        {
+            var defaults = new ShieldModSettings();
+
+            float personalHp = ReadNativeFloat(_settingPersonalHpScale, SettingPersonalShieldHpScale, defaults.PersonalShieldHpScale);
+            float subHp = ReadNativeFloat(_settingSubHpScale, SettingSubShieldHpScale, defaults.SubShieldHpScale);
+            float subPower = ReadNativeFloat(_settingSubPowerScale, SettingSubShieldPowerScale, defaults.SubShieldPowerScale);
+            float empMult = ReadNativeFloat(_settingEmpMultiplier, SettingEmpDamageMultiplier, defaults.EmpDamageMultiplier);
+            int outerPadding = ReadNativeInt(_settingOuterPaddingPx, SettingOuterEnvelopePaddingPx, (int)defaults.OuterEnvelopePaddingPx);
+            int crushBuffer = ReadNativeInt(_settingCrushDepthBuffer, SettingCrushDepthBufferMeters, (int)defaults.CrushDepthBufferMeters);
+            bool allowDouble360 = ReadNativeBool(_settingAllowDouble360, SettingAllowDouble360Stacking, defaults.AllowDouble360Stacking);
+            bool showSonar = ReadNativeBool(_settingShowSonarOverlay, SettingShowSonarOverlay, defaults.ShowSonarOverlay);
+
+            Settings = BuildSanitizedSettings(
+                personalHp,
+                subHp,
+                subPower,
+                empMult,
+                outerPadding,
+                crushBuffer,
+                allowDouble360,
+                showSonar);
+        }
+
+        internal static ShieldModSettings BuildSanitizedSettings(
+            float personalHpScale,
+            float subHpScale,
+            float subPowerScale,
+            float empMultiplier,
+            int outerPaddingPx,
+            int crushDepthBufferMeters,
+            bool allowDouble360,
+            bool showSonarOverlay)
+        {
+            return new ShieldModSettings
+            {
+                PersonalShieldHpScale = SanitizeFloat(personalHpScale, 1.0f, 0.25f, 3.0f),
+                SubShieldHpScale = SanitizeFloat(subHpScale, 1.0f, 0.25f, 3.0f),
+                SubShieldPowerScale = SanitizeFloat(subPowerScale, 1.0f, 0.25f, 3.0f),
+                EmpDamageMultiplier = SanitizeFloat(empMultiplier, 3.5f, 1.0f, 8.0f),
+                OuterEnvelopePaddingPx = Math.Clamp(outerPaddingPx, 40, 300),
+                CrushDepthBufferMeters = Math.Clamp(crushDepthBufferMeters, 0, 1500),
+                AllowDouble360Stacking = allowDouble360,
+                ShowSonarOverlay = showSonarOverlay
+            };
         }
 
         public static bool TryGet(string? identifier, out ShieldDefinition def)
@@ -406,8 +621,35 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
+        /// Checks whether a <see cref="ContentPackage"/> is the Home &amp; Harbor Expansion DLC
+        /// without referencing platform-specific <c>Facepunch.Steamworks.*</c> assemblies.
+        /// </summary>
+        public static bool IsHomeAndHarborPackage(ContentPackage? package)
+        {
+            if (package == null) { return false; }
+            if (package.NameMatches(HomeAndHarborName)) { return true; }
+            if (package.Dir != null &&
+                package.Dir.IndexOf("HomeAndHarbor", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+            try
+            {
+                object? appId = package.GetType().GetProperty("SteamDlcAppId")?.GetValue(package);
+                string appIdText = appId?.ToString() ?? string.Empty;
+                if (appIdText.Contains("3714450", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>
         /// Checks whether Home &amp; Harbor Expansion is active using <see cref="ContentPackageManager.EnabledPackages"/>
-        /// with ZERO static references to HomeAndHarbor assemblies.
+        /// and <see cref="IContentPackageRetrievalService"/> with ZERO static references to HomeAndHarbor
+        /// or platform-specific Steamworks assemblies.
         /// </summary>
         public static bool IsHomeAndHarborActive()
         {
@@ -418,19 +660,23 @@ namespace AegisEnergyShields
 
             try
             {
+                if (AegisServices.ContentPackages != null &&
+                    AegisServices.ContentPackages.IsDependencyPresent(new Identifier("homeandharbor")))
+                {
+                    _cachedDlcActive = true;
+                    return true;
+                }
+            }
+            catch { }
+
+            try
+            {
                 var packages = ContentPackageManager.EnabledPackages.All;
                 if (packages != null)
                 {
                     foreach (var p in packages)
                     {
-                        if (p == null) { continue; }
-                        if (p.NameMatches(HomeAndHarborName))
-                        {
-                            _cachedDlcActive = true;
-                            return true;
-                        }
-                        string appIdText = p.SteamDlcAppId.ToString() ?? string.Empty;
-                        if (appIdText.Contains("3714450", StringComparison.Ordinal))
+                        if (IsHomeAndHarborPackage(p))
                         {
                             _cachedDlcActive = true;
                             return true;
@@ -460,6 +706,16 @@ namespace AegisEnergyShields
             Settings = new ShieldModSettings();
             _cachedDlcActive = null;
             _loaded = false;
+
+            _settingsService = null;
+            _settingPersonalHpScale = null;
+            _settingSubHpScale = null;
+            _settingSubPowerScale = null;
+            _settingEmpMultiplier = null;
+            _settingOuterPaddingPx = null;
+            _settingCrushDepthBuffer = null;
+            _settingAllowDouble360 = null;
+            _settingShowSonarOverlay = null;
         }
 
         public static bool IsBypassedAffliction(string? identifier, string? afflictionType = null, bool isBuff = false)
@@ -591,6 +847,16 @@ namespace AegisEnergyShields
 
             try
             {
+                var fromService = AegisServices.ContentPackages?.ContentPackage ?? AegisServices.Settings?.ContentPackage;
+                if (fromService != null)
+                {
+                    return fromService;
+                }
+            }
+            catch { }
+
+            try
+            {
                 var packages = ContentPackageManager.EnabledPackages.All;
                 if (packages != null)
                 {
@@ -619,32 +885,72 @@ namespace AegisEnergyShields
             return null;
         }
 
-        private static float ReadFloatSetting(ILuaConfigService cfg, ContentPackage pkg, string name, float fallback, float min, float max)
+        private static bool AllowServerAdminOrLocal(ISetting _, Barotrauma.Networking.Client? client)
+        {
+            return client == null || client.HasPermission(ClientPermissions.ManageSettings);
+        }
+
+        private static string FormatMultiplier(float value)
+        {
+            return float.IsFinite(value) ? $"{value:0.00}x" : "1.00x";
+        }
+
+        private static LocalizedString GetLocalizedOrFallback(string tag, string englishFallback)
         {
             try
             {
-                if (cfg.TryGetConfig<ISettingBase<float>>(pkg, name, out var setting) && setting != null)
+                LocalizedString localized = TextManager.Get(tag);
+                if (localized != null)
                 {
-                    float val = setting.Value;
-                    if (!float.IsNaN(val) && !float.IsInfinity(val))
-                    {
-                        return Math.Clamp(val, min, max);
-                    }
+                    return localized;
                 }
-                if (cfg.TryGetConfig<ISettingBase<int>>(pkg, name, out var intSetting) && intSetting != null)
+            }
+            catch
+            {
+                // Headless runner fallback when TextManager tables are not initialized
+            }
+            return new RawLString(englishFallback);
+        }
+
+        private static float SanitizeFloat(float value, float fallback, float min, float max)
+        {
+            return float.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
+        }
+
+        private static float ReadNativeFloat(FloatSetting? cached, string identifier, float fallback)
+        {
+            try
+            {
+                FloatSetting? setting = cached ?? _settingsService?.RetrieveSetting<FloatSetting>(new Identifier(identifier));
+                if (setting != null)
                 {
-                    return Math.Clamp(intSetting.Value, min, max);
+                    return setting.Value;
                 }
             }
             catch { }
             return fallback;
         }
 
-        private static bool ReadBoolSetting(ILuaConfigService cfg, ContentPackage pkg, string name, bool fallback)
+        private static int ReadNativeInt(IntSetting? cached, string identifier, int fallback)
         {
             try
             {
-                if (cfg.TryGetConfig<ISettingBase<bool>>(pkg, name, out var setting) && setting != null)
+                IntSetting? setting = cached ?? _settingsService?.RetrieveSetting<IntSetting>(new Identifier(identifier));
+                if (setting != null)
+                {
+                    return setting.Value;
+                }
+            }
+            catch { }
+            return fallback;
+        }
+
+        private static bool ReadNativeBool(BooleanSetting? cached, string identifier, bool fallback)
+        {
+            try
+            {
+                BooleanSetting? setting = cached ?? _settingsService?.RetrieveSetting<BooleanSetting>(new Identifier(identifier));
+                if (setting != null)
                 {
                     return setting.Value;
                 }

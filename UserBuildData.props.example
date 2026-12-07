@@ -1,0 +1,16 @@
+<Project>
+  <!--
+    Copy this file to UserBuildData.props (gitignored) to override the Barotrauma install directory
+    on machines where Steam is installed in a non-default location.
+  -->
+  <PropertyGroup>
+    <!-- macOS example -->
+    <!-- <BarotraumaDir>/Users/YourName/Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS</BarotraumaDir> -->
+
+    <!-- Windows example -->
+    <!-- <BarotraumaDir>D:\SteamLibrary\steamapps\common\Barotrauma</BarotraumaDir> -->
+
+    <!-- Linux example -->
+    <!-- <BarotraumaDir>/home/yourname/.local/share/Steam/steamapps/common/Barotrauma</BarotraumaDir> -->
+  </PropertyGroup>
+</Project>

@@ -171,19 +171,14 @@ namespace AegisEnergyShields.Client
 
             ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
 
-            for (int i = 0; i < _trackedRoots.Count; i++)
-            {
-                if (_trackedRoots[i].TryGetTarget(out var root) && root.RectTransform != null)
-                {
-                    try { root.RectTransform.Parent = null; } catch { }
-                }
-            }
-            _trackedRoots.Clear();
-
             for (int i = 0; i < _trackedHosts.Count; i++)
             {
                 if (_trackedHosts[i].TryGetTarget(out var ci) && ci != null)
                 {
+                    if (_panels.TryGetValue(ci, out var panel))
+                    {
+                        ClearPanelDelegatesAndChildren(panel);
+                    }
                     try
                     {
                         if (ci.uiElementContainer != null)
@@ -195,6 +190,25 @@ namespace AegisEnergyShields.Client
                     catch { }
                 }
             }
+
+            for (int i = 0; i < _trackedRoots.Count; i++)
+            {
+                if (_trackedRoots[i].TryGetTarget(out var root) && root != null)
+                {
+                    ClearComponentTreeCallbacks(root);
+                    try
+                    {
+                        root.ClearChildren();
+                        if (root.RectTransform != null)
+                        {
+                            root.RectTransform.Parent = null;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            _trackedRoots.Clear();
             _trackedHosts.Clear();
             _panels.Clear();
 
@@ -202,6 +216,84 @@ namespace AegisEnergyShields.Client
             {
                 Instance = null;
             }
+        }
+
+        private static void ClearPanelDelegatesAndChildren(DiegeticPanel? panel)
+        {
+            if (panel == null) { return; }
+            try
+            {
+                if (panel.DiagramOverlay != null)
+                {
+                    panel.DiagramOverlay.OnDraw = null;
+                    panel.DiagramOverlay.OnUpdate = null;
+                }
+                if (panel.PowerButton != null) { panel.PowerButton.OnClicked = null; }
+                if (panel.FocusSwitch != null) { panel.FocusSwitch.OnClicked = null; }
+                if (panel.OverchargeSwitch != null) { panel.OverchargeSwitch.OnClicked = null; }
+                if (panel.PhaseSwitch != null) { panel.PhaseSwitch.OnClicked = null; }
+                if (panel.FixedSwitch != null) { panel.FixedSwitch.OnClicked = null; }
+                if (panel.SilentSwitch != null) { panel.SilentSwitch.OnClicked = null; }
+                if (panel.DischargeButton != null) { panel.DischargeButton.OnClicked = null; }
+                if (panel.RechargeSlider != null)
+                {
+                    panel.RechargeSlider.OnMoved = null;
+                    panel.RechargeSlider.OnReleased = null;
+                }
+                if (panel.DomeRadiusSlider != null)
+                {
+                    panel.DomeRadiusSlider.OnMoved = null;
+                    panel.DomeRadiusSlider.OnReleased = null;
+                }
+
+                if (panel.RootFrame != null)
+                {
+                    ClearComponentTreeCallbacks(panel.RootFrame);
+                }
+                panel.MiniMapHost?.ClearChildren();
+                panel.MiniMapFrame = null;
+                panel.RootFrame?.ClearChildren();
+                if (panel.RootFrame?.RectTransform != null)
+                {
+                    panel.RootFrame.RectTransform.Parent = null;
+                }
+            }
+            catch { }
+        }
+
+        private static void ClearComponentTreeCallbacks(GUIComponent? root)
+        {
+            if (root == null) { return; }
+            try
+            {
+                if (root is GUIButton btn)
+                {
+                    btn.OnClicked = null;
+                }
+                else if (root is GUIScrollBar sb)
+                {
+                    sb.OnMoved = null;
+                    sb.OnReleased = null;
+                }
+                else if (root is GUITickBox tb)
+                {
+                    tb.OnSelected = null;
+                }
+                else if (root is GUICustomComponent cc)
+                {
+                    cc.OnDraw = null;
+                    cc.OnUpdate = null;
+                }
+
+                if (root.Children != null)
+                {
+                    foreach (var child in root.Children)
+                    {
+                        ClearComponentTreeCallbacks(child);
+                    }
+                }
+            }
+            catch { }
         }
 
         private void HandleRoundEnded()
@@ -318,10 +410,7 @@ namespace AegisEnergyShields.Client
         {
             if (_panels.TryGetValue(ci, out var oldPanel))
             {
-                if (oldPanel.RootFrame?.RectTransform != null)
-                {
-                    oldPanel.RootFrame.RectTransform.Parent = null;
-                }
+                ClearPanelDelegatesAndChildren(oldPanel);
                 _panels.Remove(ci);
             }
 

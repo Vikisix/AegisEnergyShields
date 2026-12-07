@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PluginInfo notsyncedinmultiplayer="false">
+  <MainAssemblyInfo assemblypath="%ModDir%/bin/Client/Mac/AegisEnergyShieldsClient.dll" platforms="Mac" targets="Client" />
+  <MainAssemblyInfo assemblypath="%ModDir%/bin/Client/Windows/AegisEnergyShieldsClient.dll" platforms="Windows" targets="Client" />
+  <MainAssemblyInfo assemblypath="%ModDir%/bin/Client/Linux/AegisEnergyShieldsClient.dll" platforms="Linux" targets="Client" />
+  <MainAssemblyInfo assemblypath="%ModDir%/bin/Server/AegisEnergyShieldsServer.dll" platforms="Any" targets="Server" />
+</PluginInfo>

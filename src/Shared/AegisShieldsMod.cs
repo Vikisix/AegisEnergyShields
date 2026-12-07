@@ -2,19 +2,21 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using Barotrauma.LuaCs;
+using Barotrauma.Plugins;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
 namespace AegisEnergyShields
 {
     /// <summary>
-    /// Root LuaCsForBarotrauma v1.0.121 C# entry point for Aegis Energy Shields.
-    /// Automatically discovers and manages all <see cref="IAegisSharedModule"/> implementations
-    /// inside <c>AegisShieldsShared</c>, exposes cross-assembly lifecycle events for Client/Server
-    /// assemblies, and registers the <c>aegis_selftest</c> console command.
+    /// Root native Barotrauma v1.15+ <see cref="IBarotraumaPlugin"/> entry point for Aegis Energy Shields v2.0.
+    /// Compiles into both <c>AegisEnergyShieldsClient.dll</c> (Client + Singleplayer) and
+    /// <c>AegisEnergyShieldsServer.dll</c> (Dedicated Server), manages plugin services via
+    /// <see cref="AegisServices"/>, discovers all <see cref="IAegisSharedModule"/> implementations,
+    /// registers native <see cref="AegisNetHeader"/> packets, native <see cref="ISettingsService"/> settings,
+    /// and the <c>aegis_selftest</c> console command.
     /// </summary>
-    public class AegisShieldsMod : IAssemblyPlugin
+    public sealed class AegisShieldsMod : IBarotraumaPlugin
     {
         public const string HarmonyId = "aegis.energy.shields";
 
@@ -28,7 +30,7 @@ namespace AegisEnergyShields
         /// </summary>
         public static bool IsAuthoritative => GameMain.NetworkMember == null || !GameMain.NetworkMember.IsClient;
 
-        // Convenience forwarding events mirroring ShieldEventHub so Client/Server assemblies
+        // Convenience forwarding events mirroring ShieldEventHub so Client/Server subsystems
         // can subscribe via either AegisShieldsMod.* or ShieldEventHub.*
         public static event Action<float>? OnServerTick
         {
@@ -55,47 +57,70 @@ namespace AegisEnergyShields
         }
 
         private readonly List<IAegisSharedModule> _modules = new List<IAegisSharedModule>();
-        private DebugConsole.Command? _selfTestCommand;
         private double _lastPruneTime;
+        private bool _postFinalizeSettingsRefreshed;
+        private bool _commandRegistered;
         private bool _stopped;
 
         public IReadOnlyList<IAegisSharedModule> LoadedModules => _modules;
 
-        public void PreInitPatching()
+        /// <summary>
+        /// Parameterless constructor required by Barotrauma's <c>PluginLoader</c>.
+        /// Must stay side-effect free: <see cref="PluginServiceProvider"/> services are acquired in <see cref="Init"/>.
+        /// </summary>
+        public AegisShieldsMod()
         {
-            _stopped = false;
-            Instance = this;
-            ResolveOwnPackage();
-            HarmonyInstance = new Harmony(HarmonyId);
         }
 
-        public void Initialize()
+        public void Init()
         {
             _stopped = false;
+            _postFinalizeSettingsRefreshed = false;
             Instance = this;
-            if (OwnPackage == null)
+
+            AegisServices.Init();
+            ResolveOwnPackage();
+
+            ShieldDefinitions.RegisterNativeSettings(AegisServices.Settings);
+            RegisterDebugCommands();
+
+            try
             {
-                ResolveOwnPackage();
+                AegisServices.GameNetwork?.RegisterNetworkHeaders<AegisNetHeader>();
             }
-            if (HarmonyInstance == null)
+            catch (Exception ex)
             {
-                HarmonyInstance = new Harmony(HarmonyId);
+                LogWarning($"RegisterNetworkHeaders<AegisNetHeader> failed: {ex.Message}");
             }
+
+            HarmonyInstance = AegisServices.HarmonyProvider?.GetHarmony() ?? new Harmony(HarmonyId);
 
             ShieldDefinitions.Load(OwnPackage);
 
             RegisterLifecyclePatches(HarmonyInstance);
             ShieldStateStore.RegisterPersistencePatches(HarmonyInstance);
-
             DiscoverAndInitializeModules(HarmonyInstance);
-            RegisterDebugCommands();
 
-            LogInfo($"Initialized ({_modules.Count} shared module(s), Home & Harbor DLC active: {ShieldDefinitions.IsHomeAndHarborActive()}).");
+#if CLIENT
+            Client.AegisClientMod.Init(HarmonyInstance);
+#elif SERVER
+            Server.AegisServerMod.Init(HarmonyInstance);
+#endif
+
+            LogInfo($"Initialized v2.0.0 native plugin ({_modules.Count} shared module(s), Home & Harbor DLC active: {ShieldDefinitions.IsHomeAndHarborActive()}).");
         }
 
-        public void OnLoadCompleted()
+        public void OnContentLoaded()
         {
+            if (_stopped) { return; }
+
+            if (OwnPackage == null)
+            {
+                ResolveOwnPackage();
+            }
+
             ShieldDefinitions.InvalidateDlcCache();
+            ShieldDefinitions.Load(OwnPackage);
             ShieldDefinitions.RefreshSettings(OwnPackage);
 
             for (int i = 0; i < _modules.Count; i++)
@@ -109,6 +134,12 @@ namespace AegisEnergyShields
                     LogError($"Module {_modules[i].GetType().Name}.OnLoadCompleted() failed: {ex}");
                 }
             }
+
+#if CLIENT
+            Client.AegisClientMod.OnContentLoaded();
+#elif SERVER
+            Server.AegisServerMod.OnContentLoaded();
+#endif
         }
 
         public void Dispose()
@@ -120,6 +151,27 @@ namespace AegisEnergyShields
         {
             if (_stopped) { return; }
             _stopped = true;
+
+#if CLIENT
+            try
+            {
+                Client.AegisClientMod.Stop();
+            }
+            catch (Exception ex)
+            {
+                LogError($"AegisClientMod.Stop() failed: {ex}");
+            }
+#elif SERVER
+            try
+            {
+                Server.AegisServerMod.Stop();
+            }
+            catch (Exception ex)
+            {
+                LogError($"AegisServerMod.Stop() failed: {ex}");
+            }
+#endif
+
             UnregisterDebugCommands();
 
             for (int i = _modules.Count - 1; i >= 0; i--)
@@ -151,15 +203,23 @@ namespace AegisEnergyShields
             ShieldDefinitions.Reset();
             ShieldEventHub.ClearAllSubscribers();
             ShieldControlDispatcher.ClearSubscribers();
+            AegisNetPacketCache.PurgePluginTypesFromNetCache();
+
             OwnPackage = null;
-            Instance = null;
+            if (ReferenceEquals(Instance, this))
+            {
+                Instance = null;
+            }
 
             LogInfo("Stopped and unpatched cleanly.");
+            AegisServices.Reset();
         }
 
         private void ResolveOwnPackage()
         {
-            OwnPackage = ShieldDefinitions.FindOwnContentPackage();
+            OwnPackage = AegisServices.ContentPackages?.ContentPackage
+                ?? AegisServices.Settings?.ContentPackage
+                ?? ShieldDefinitions.FindOwnContentPackage();
         }
 
         private void DiscoverAndInitializeModules(Harmony harmony)
@@ -216,7 +276,7 @@ namespace AegisEnergyShields
                 LogError("Failed to patch GameSession.Update(float)!");
             }
 
-            // Patch all StartRound overloads so state refreshes on every round start
+            // Patch all StartRound/EndRound overloads so state refreshes cleanly across campaign rounds
             foreach (var m in typeof(GameSession).GetMethods(BindingFlags.Public | BindingFlags.Instance))
             {
                 if (m.Name == nameof(GameSession.StartRound))
@@ -241,11 +301,20 @@ namespace AegisEnergyShields
             var inst = Instance;
             if (inst != null)
             {
+                // PluginInfoFile.FinalizeLoad() calls SettingsService.Load() after OnContentLoaded(),
+                // so refresh immediately on first tick and periodically to pick up live UI edits.
+                if (!inst._postFinalizeSettingsRefreshed)
+                {
+                    inst._postFinalizeSettingsRefreshed = true;
+                    ShieldDefinitions.RefreshSettings(OwnPackage);
+                }
+
                 double now = Timing.TotalTime;
                 if (now - inst._lastPruneTime >= 2.0)
                 {
                     inst._lastPruneTime = now;
                     ShieldStateStore.PruneRemoved();
+                    ShieldDefinitions.RefreshSettings(OwnPackage);
                 }
             }
 
@@ -274,16 +343,27 @@ namespace AegisEnergyShields
             ShieldStateStore.ResetAll();
         }
 
+        private static void ExecuteSelfTestCommand(string[] args)
+        {
+            SelfTests.RunAndPrint();
+        }
+
         private void RegisterDebugCommands()
         {
             try
             {
                 UnregisterDebugCommands();
-                _selfTestCommand = new DebugConsole.Command(
+                var console = AegisServices.DebugConsole;
+                if (console == null) { return; }
+
+                // Named getValidArgs argument keeps Client (5-param) and Server (6-param) signatures identical.
+                console.RegisterCommand(
                     "aegis_selftest",
                     "aegis_selftest: Runs Aegis Energy Shields unit & geometry self-tests.",
-                    args => SelfTests.RunAndPrint());
-                DebugConsole.Commands.Add(_selfTestCommand);
+                    CommandFlags.DoNotRelayToServer,
+                    ExecuteSelfTestCommand,
+                    getValidArgs: null);
+                _commandRegistered = true;
             }
             catch (Exception ex)
             {
@@ -293,14 +373,11 @@ namespace AegisEnergyShields
 
         private void UnregisterDebugCommands()
         {
+            if (!_commandRegistered) { return; }
+            _commandRegistered = false;
             try
             {
-                if (_selfTestCommand != null)
-                {
-                    DebugConsole.Commands.Remove(_selfTestCommand);
-                    _selfTestCommand = null;
-                }
-                DebugConsole.Commands.RemoveAll(c => c.Names.Any(n => n.Value.Equals("aegis_selftest", StringComparison.OrdinalIgnoreCase)));
+                AegisServices.DebugConsole?.DeregisterCommand("aegis_selftest");
             }
             catch
             {
@@ -313,15 +390,15 @@ namespace AegisEnergyShields
             string line = $"[AegisEnergyShields] {message}";
             try
             {
-                var logger = LuaCsSetup.Instance?.Logger;
-                if (logger != null)
+                var console = AegisServices.DebugConsole;
+                if (console != null)
                 {
-                    logger.LogMessage(line, Color.Cyan, Color.Cyan);
+                    console.NewMessage(line, Color.Cyan);
                     return;
                 }
+                DebugConsole.NewMessage(line, Color.Cyan);
             }
             catch { }
-            DebugConsole.NewMessage(line, Color.Cyan);
         }
 
         public static void LogWarning(string message)
@@ -329,15 +406,15 @@ namespace AegisEnergyShields
             string line = $"[AegisEnergyShields] WARN: {message}";
             try
             {
-                var logger = LuaCsSetup.Instance?.Logger;
-                if (logger != null)
+                var console = AegisServices.DebugConsole;
+                if (console != null)
                 {
-                    logger.LogWarning(line);
+                    console.AddWarning(line);
                     return;
                 }
+                DebugConsole.AddWarning(line);
             }
             catch { }
-            DebugConsole.NewMessage(line, Color.Orange);
         }
 
         public static void LogError(string message)
@@ -345,15 +422,15 @@ namespace AegisEnergyShields
             string line = $"[AegisEnergyShields] ERROR: {message}";
             try
             {
-                var logger = LuaCsSetup.Instance?.Logger;
-                if (logger != null)
+                var console = AegisServices.DebugConsole;
+                if (console != null)
                 {
-                    logger.LogError(line);
+                    console.ThrowError(line);
                     return;
                 }
+                DebugConsole.ThrowError(line);
             }
             catch { }
-            DebugConsole.NewMessage(line, Color.Red);
         }
     }
 }

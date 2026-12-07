@@ -20,16 +20,31 @@ FORBIDDEN_CUSTOM_COMPONENTS = {
     "BreachSealComponent",
 }
 
-REQUIRED_SETTINGS = {
-    "PersonalShieldHpScale",
-    "SubShieldHpScale",
-    "SubShieldPowerScale",
-    "EmpDamageMultiplier",
-    "OuterEnvelopePaddingPx",
-    "CrushDepthBufferMeters",
-    "AllowDouble360Stacking",
-    "ShowSonarOverlay",
+REQUIRED_SETTING_KEYS = {
+    "aegis.setting.personalshieldhpscale.name",
+    "aegis.setting.personalshieldhpscale.tooltip",
+    "aegis.setting.subshieldhpscale.name",
+    "aegis.setting.subshieldhpscale.tooltip",
+    "aegis.setting.subshieldpowerscale.name",
+    "aegis.setting.subshieldpowerscale.tooltip",
+    "aegis.setting.empdamagemultiplier.name",
+    "aegis.setting.empdamagemultiplier.tooltip",
+    "aegis.setting.outerenvelopepaddingpx.name",
+    "aegis.setting.outerenvelopepaddingpx.tooltip",
+    "aegis.setting.crushdepthbuffermeters.name",
+    "aegis.setting.crushdepthbuffermeters.tooltip",
+    "aegis.setting.allowdouble360stacking.name",
+    "aegis.setting.allowdouble360stacking.tooltip",
+    "aegis.setting.showsonaroverlay.name",
+    "aegis.setting.showsonaroverlay.tooltip",
 }
+
+EXPECTED_PLUGIN_ASSEMBLIES = [
+    ("%ModDir%/bin/Client/Mac/AegisEnergyShieldsClient.dll", "Mac", "Client"),
+    ("%ModDir%/bin/Client/Windows/AegisEnergyShieldsClient.dll", "Windows", "Client"),
+    ("%ModDir%/bin/Client/Linux/AegisEnergyShieldsClient.dll", "Linux", "Client"),
+    ("%ModDir%/bin/Server/AegisEnergyShieldsServer.dll", "Any", "Server"),
+]
 
 REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.status",
@@ -190,13 +205,15 @@ def main() -> int:
                 "ignored 'accentcolor' attribute"
             )
 
-        deps = {d.attrib.get("identifier"): d.attrib for d in fl_root.findall("Dependency")}
-        if "luacs" not in deps:
-            err("filelist.xml missing <Dependency identifier='luacs' ... />")
-        else:
-            d = deps["luacs"]
-            if d.get("ids") != "2559634234" or d.get("order") != "Above":
-                err(f"filelist.xml luacs dependency must have ids='2559634234' order='Above', got {d}")
+        deps = {d.attrib.get("identifier", "").lower(): d.attrib for d in fl_root.findall("Dependency")}
+        for dep_el in fl_root.findall("Dependency"):
+            dep_id = dep_el.attrib.get("identifier", "").lower()
+            dep_ids = dep_el.attrib.get("ids", "")
+            dep_names = dep_el.attrib.get("names", "")
+            if dep_id == "luacs" or "2559634234" in dep_ids or "luacs" in dep_names.lower():
+                err(
+                    "v2.0 native plugin regression: filelist.xml must NOT depend on LuaCsForBarotrauma (2559634234)"
+                )
 
         if "homeandharbor" not in deps:
             err("filelist.xml missing <Dependency identifier='homeandharbor' ... />")
@@ -211,6 +228,10 @@ def main() -> int:
                     f"filelist.xml homeandharbor dependency must have steamappids='3714450' "
                     f"isoptional='true' order='Above', got {d}"
                 )
+
+        plugin_entries = [p.attrib.get("file", "") for p in fl_root.findall("PluginInfo")]
+        if "%ModDir%/Content/PluginInfo.xml" not in plugin_entries:
+            err("filelist.xml missing <PluginInfo file='%ModDir%/Content/PluginInfo.xml' /> under Base Content")
 
         # Check conditionals & FileGroups
         saw_neq_hh = False
@@ -258,71 +279,46 @@ def main() -> int:
                 f"got {dlc_content_types}"
             )
 
-    # 3. Check ModConfig.xml
-    modconfig_path = mod_dir / "ModConfig.xml"
-    if modconfig_path not in parsed:
-        err("Missing or invalid mod/ModConfig.xml")
-    else:
-        mc_root = parsed[modconfig_path]
-        if mc_root.tag != "ModConfig":
-            err(f"ModConfig.xml root tag must be <ModConfig>, got <{mc_root.tag}>")
-        cfg = mc_root.find("Config")
-        if cfg is None or cfg.attrib.get("File") != "%ModDir%/Config/SettingsShared.xml":
-            err("ModConfig.xml must include <Config File='%ModDir%/Config/SettingsShared.xml' />")
-        else:
-            if not case_sensitive_exists(mod_dir, "Config/SettingsShared.xml"):
-                err("ModConfig.xml references missing Config/SettingsShared.xml")
+    # 3. Ensure legacy LuaCs files/dirs are completely removed from mod/
+    for legacy_rel in ("ModConfig.xml", "Config/SettingsShared.xml", "Config", "CSharp"):
+        if (mod_dir / legacy_rel).exists():
+            err(
+                f"v2.0 native plugin regression: legacy LuaCs artifact still present inside mod/: {legacy_rel}"
+            )
 
-        assemblies = {a.attrib.get("Name"): a.attrib for a in mc_root.findall("Assembly")}
-        for expected_name, expected_target in [
-            ("AegisShieldsShared", None),
-            ("AegisShieldsClient", "Client"),
-            ("AegisShieldsServer", "Server"),
-        ]:
-            if expected_name not in assemblies:
-                err(f"ModConfig.xml missing <Assembly Name='{expected_name}' ... />")
+    # 4. Check Content/PluginInfo.xml & compiled native plugin DLLs
+    plugininfo_path = mod_dir / "Content/PluginInfo.xml"
+    if plugininfo_path not in parsed:
+        err("Missing or invalid mod/Content/PluginInfo.xml")
+    else:
+        pi_root = parsed[plugininfo_path]
+        if pi_root.tag != "PluginInfo":
+            err(f"PluginInfo.xml root tag must be <PluginInfo>, got <{pi_root.tag}>")
+        nsm = pi_root.attrib.get("notsyncedinmultiplayer", "").lower()
+        if nsm != "false":
+            err(
+                f"PluginInfo.xml must set notsyncedinmultiplayer='false' for MP hash parity, got '{nsm}'"
+            )
+
+        found_assemblies: set[tuple[str, str, str]] = set()
+        for mai in pi_root.findall("MainAssemblyInfo"):
+            apath = mai.attrib.get("assemblypath", "")
+            plats = mai.attrib.get("platforms", "")
+            targs = mai.attrib.get("targets", "")
+            found_assemblies.add((apath, plats, targs))
+            if not apath.startswith("%ModDir%/"):
+                err(f"PluginInfo.xml assemblypath must start with %ModDir%/: {apath}")
             else:
-                a = assemblies[expected_name]
-                if a.get("IsScript", "").lower() != "true":
-                    err(f"ModConfig.xml assembly {expected_name} must have IsScript='true'")
-                if a.get("UseInternalAccessName", "false").lower() == "true":
-                    err(
-                        f"ModConfig.xml assembly {expected_name} must NOT set UseInternalAccessName='true' "
-                        "(disables publicized refs & IgnoreAccessibility in LuaCs v1.0.121)"
-                    )
-                if a.get("FriendlyName") != "AegisEnergyShields":
-                    err(f"ModConfig.xml assembly {expected_name} must have FriendlyName='AegisEnergyShields'")
-                if expected_target and a.get("Target") != expected_target:
-                    err(f"ModConfig.xml assembly {expected_name} must have Target='{expected_target}'")
+                rel_dll = apath[len("%ModDir%/") :]
+                if not case_sensitive_exists(mod_dir, rel_dll):
+                    err(f"PluginInfo.xml references missing compiled plugin DLL: {apath}")
 
-    # 4. Check Config/SettingsShared.xml
-    settings_path = mod_dir / "Config/SettingsShared.xml"
-    if settings_path not in parsed:
-        err("Missing or invalid mod/Config/SettingsShared.xml")
-    else:
-        s_root = parsed[settings_path]
-        settings_el = s_root.find("Settings")
-        if s_root.tag != "Configuration" or settings_el is None:
-            err("SettingsShared.xml must have <Configuration><Settings>...</Settings></Configuration>")
-        else:
-            found_settings: set[str] = set()
-            for st in settings_el.findall("Setting"):
-                name = st.attrib.get("Name", "")
-                stype = st.attrib.get("Type", "")
-                netsync = st.attrib.get("NetSync", "")
-                found_settings.add(name)
-                if netsync != "ServerAuthority":
-                    err(f"Setting '{name}' must have NetSync='ServerAuthority', got '{netsync}'")
-                if stype in ("rangeFloat", "rangeInt"):
-                    for req_attr in ("Value", "Min", "Max", "Steps"):
-                        if req_attr not in st.attrib:
-                            err(f"Setting '{name}' ({stype}) missing required attribute '{req_attr}'")
-                elif stype == "bool":
-                    if st.attrib.get("Value", "").lower() not in ("true", "false"):
-                        err(f"Bool setting '{name}' has invalid Value='{st.attrib.get('Value')}'")
-            missing_settings = REQUIRED_SETTINGS - found_settings
-            if missing_settings:
-                err(f"SettingsShared.xml missing required settings: {sorted(missing_settings)}")
+        for expected_tuple in EXPECTED_PLUGIN_ASSEMBLIES:
+            if expected_tuple not in found_assemblies:
+                err(
+                    f"PluginInfo.xml missing <MainAssemblyInfo assemblypath='{expected_tuple[0]}' "
+                    f"platforms='{expected_tuple[1]}' targets='{expected_tuple[2]}' />"
+                )
 
     # 5. Collect English.xml text keys
     english_path = mod_dir / "Content/Texts/English.xml"
@@ -626,13 +622,16 @@ def main() -> int:
                             "<CustomInterface> must set allowuioverlap='false'"
                         )
 
-    hud_cs_path = mod_dir / "CSharp/Client/ShieldInterfaceHud.cs"
+    repo_root = mod_dir.parent
+    hud_cs_path = repo_root / "src/Client/ShieldInterfaceHud.cs"
+    if not hud_cs_path.is_file():
+        hud_cs_path = Path(__file__).resolve().parent.parent / "src/Client/ShieldInterfaceHud.cs"
     if hud_cs_path.is_file():
         hud_cs_text = hud_cs_path.read_text(encoding="utf-8")
         digital_font_count = hud_cs_text.count("GUIStyle.DigitalFont")
         if digital_font_count > 0:
             err(
-                f"UI typography regression in CSharp/Client/ShieldInterfaceHud.cs: found {digital_font_count} "
+                f"UI typography regression in src/Client/ShieldInterfaceHud.cs: found {digital_font_count} "
                 "occurrence(s) of 'GUIStyle.DigitalFont' (must be 0; use SubHeadingFont/Font/SmallFont)"
             )
 
@@ -882,10 +881,16 @@ def main() -> int:
         if tkey not in text_keys or not text_values.get(tkey):
             err(f"English.xml missing or empty tutorial key <{tkey}>")
 
-    for setting_name in sorted(REQUIRED_SETTINGS):
-        dn = f"aegis_x0020_energy_x0020_shields.{setting_name}.displayname".lower()
-        if dn not in text_keys:
-            warn(f"English.xml missing setting display name <Aegis_x0020_Energy_x0020_Shields.{setting_name}.DisplayName>")
+    for skey in sorted(REQUIRED_SETTING_KEYS):
+        if skey not in text_keys or not text_values.get(skey):
+            err(f"English.xml missing or empty native setting key <{skey}>")
+
+    legacy_luacs_keys = sorted(k for k in text_keys if k.startswith("aegis_x0020_energy_x0020_shields."))
+    if legacy_luacs_keys:
+        err(
+            f"v2.0 native plugin regression: English.xml still contains {len(legacy_luacs_keys)} "
+            f"legacy LuaCs setting key(s): {legacy_luacs_keys[:3]}"
+        )
 
     # Summary
     print(f"Validated {len(xml_files)} XML files in {mod_dir}")
@@ -906,7 +911,7 @@ def main() -> int:
             print(f"  [ERROR] {e}")
         return 1
 
-    print("\nPASS: All XML schema, filelist, ModConfig, settings, audio, and cross-reference checks succeeded (0 errors, 0 warnings)." if not warnings else f"\nPASS with {len(warnings)} warning(s) (0 errors).")
+    print("\nPASS: All XML schema, filelist, PluginInfo, settings, audio, and cross-reference checks succeeded (0 errors, 0 warnings)." if not warnings else f"\nPASS with {len(warnings)} warning(s) (0 errors).")
     return 0
 
 

@@ -10,7 +10,7 @@ This handbook covers everything submarine builders, captains, and campaign engin
 
 Before wiring your own submarine, load the included guided tutorial & testing vessel **`AEV-01 Aegis Proving Ground`** (`mod/Content/Submarines/AegisProvingGround.sub` — **Tier 1 / `1,000 mk` Scout**, 100% Vanilla structures + all **15 base Aegis items**, zero DLC requirement):
 
-- **Quick Launch:** Open in **Sub Editor → Test Mode** to inspect live wires and run risk-free tests, or launch directly in **Singleplayer Sandbox / Mission**, **Multiplayer**, or **Campaign** (`1,000 mk` starter-friendly price) to test monsters, crush depth, and Shipyard swaps/upgrades.
+- **Quick Launch (Native v2.0 Plugin — Zero `LuaCsForBarotrauma` Required):** Enable **Aegis Energy Shields** in Barotrauma → **Mods** (approve the one-time community native plugin prompt and restart), then open `AEV-01 Aegis Proving Ground` in **Sub Editor → Test Mode** to inspect live wires and run risk-free tests, or launch directly in **Singleplayer Sandbox / Mission**, **Multiplayer**, or **Campaign** (`1,000 mk` starter-friendly price) to test monsters, crush depth, and Shipyard swaps/upgrades. All v1.0 custom submarines, wired circuits, and `aegis_*` save attributes remain **100% compatible** in v2.0.
 - Every compartment has a wall sign (`label`) and a read-only **Tutorial Terminal** (`terminal`) with step-by-step checklists:
 
 | Station | Key Hardware Installed | Hands-On Tests |
@@ -25,7 +25,7 @@ Before wiring your own submarine, load the included guided tutorial & testing ve
 
 ## 1. Fastest Sub Editor Setup (2 Wires — Pre-Wired Item Assembly)
 
-The mod ships a ready-to-use Sub Editor `ItemAssembly` named **`Aegis-360 Shield Bay`** (`mod/Content/ItemAssemblies/AegisShieldAssemblies.xml`).
+The mod ships a ready-to-use Sub Editor `ItemAssembly` named **`Aegis-360 Shield Bay`** (`identifier="aegis_360_shield_bay"`, [`mod/Content/ItemAssemblies/AegisShieldAssemblies.xml`](../mod/Content/ItemAssemblies/AegisShieldAssemblies.xml)).
 
 1. Open your submarine in **Sub Editor**.
 2. Open the **Item Assemblies** tab and drop **`Aegis-360 Shield Bay`** into an engineering or operations compartment.
@@ -283,7 +283,7 @@ You do **not** have to edit `.sub` files to add energy shields during an ongoing
 3. **3-Tier Shipyard Upgrades (`UpgradeCategory="shieldgenerators"`):**
    - Visit any Shipyard → **Upgrades** tab under **Shield Generators**:
      - **Aegis Containment Capacitors** (`aegis_shield_capacity`, `2,500 mk` base): `+15%` max shield HP & `+10%` physical durability per level (Attack class gets `+1` max level).
-     - **Rapid Field Inductors** (`aegis_shield_recharge`, `2,200 mk` base): `+15%` shield recharge rate & `+5%` durability per level (Scout class gets `+1` max level).
+     - **Rapid Field Inductors** (`aegis_shield_recharge`, `2,200 mk` base): `+15%` shield recharge rate & `-10%` low-skill repair duration per level (Scout class gets `+1` max level).
      - **Superconducting Coils** (`aegis_shield_efficiency`, `2,000 mk` base): `-10%` power consumption per level (Transport class gets `+1` max level).
 4. **Home & Harbor `devicecatalog` Blueprints (DLC Active):**
    - Once researched, purchase and place `blueprint_subshield_core_360`, `blueprint_subshield_breachseal`, `blueprint_subshield_phase_emp`, `blueprint_subshield_capacitor`, `blueprint_subshield_console`, and `blueprint_sanctuary_dome_projector` directly inside **both your submarine and player-owned outposts** using the **Device Catalog**.

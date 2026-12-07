@@ -1,7 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Xml.Linq;
 using Barotrauma.Items.Components;
+using Barotrauma.Networking;
+using Barotrauma.Plugins;
 using Microsoft.Xna.Framework;
 
 namespace AegisEnergyShields
@@ -85,12 +90,19 @@ namespace AegisEnergyShields
             RunCase("Bug7_DirectionalAim_FlagsBit9_And_IdleDrainZero", TestBug7DirectionalAimFlagsBit9AndIdleDrainZero);
             RunCase("Bug8_ConformalEllipseArc_AlwaysOutsideSubmarine", TestBug8ConformalEllipseArcAlwaysOutsideSubmarine);
 
-            // BaroModDoc compliance regression tests (persistence, unload hygiene, cached events, reliable net sync) — total 33 tests
+            // BaroModDoc compliance regression tests (persistence, unload hygiene, cached events, reliable net sync)
             RunCase("Persistence_FiniteFloat_And_RechargeClamp", TestPersistenceFiniteFloatAndRechargeClamp);
             RunCase("Persistence_PhaseStealth_And_UpgradedMaxHp_RoundTrip", TestPersistencePhaseStealthAndUpgradedMaxHp);
             RunCase("StateStore_ResetAll_ClearsConditionalWeakTables_And_ReRegisters", TestStateStoreResetAllClearsWeakTables);
             RunCase("EventHub_CachedInvocationDispatch_And_UnsubscribeSafety", TestEventHubCachedDispatchAndUnsubscribeSafety);
             RunCase("NetSync_RequiresReliableStateSync_DiscreteVsContinuous", TestRequiresReliableStateSync);
+
+            // Native Barotrauma v1.15+ IBarotraumaPlugin migration regression tests — total 38 tests
+            RunCase("NativePlugin_Lifecycle_Init_OnContentLoaded_Dispose_Idempotent", TestNativePluginLifecycleIdempotent);
+            RunCase("NativeSettings_All8Settings_Schema_Bounds_And_NonFiniteClamp", TestNativeSettingsSchemaAndClamp);
+            RunCase("NativeNet_PacketPayload_RoundTrip_And_BoundsRejection", TestNativeNetPacketRoundTripAndBounds);
+            RunCase("NativeUnload_StaticRootsCleared_AfterDispose", TestNativeUnloadStaticRootsCleared);
+            RunCase("NativeCompat_V1SaveAttributes_RoundTrip", TestNativeCompatV1SaveAttributesRoundTrip);
 
             return new TestSummary(passed, failed, logs);
         }
@@ -98,18 +110,33 @@ namespace AegisEnergyShields
         public static void RunAndPrint()
         {
             var summary = RunAll();
-            DebugConsole.NewMessage("=== Aegis Energy Shields Self-Test Suite ===", Color.Cyan);
+            PrintLine("=== Aegis Energy Shields Self-Test Suite ===", Color.Cyan);
             for (int i = 0; i < summary.Logs.Count; i++)
             {
                 string line = summary.Logs[i];
                 Color c = line.StartsWith("[PASS]", StringComparison.Ordinal) ? Color.LightGreen : Color.OrangeRed;
-                DebugConsole.NewMessage(line, c);
+                PrintLine(line, c);
             }
 
             Color totalColor = summary.Failed == 0 ? Color.LightGreen : Color.Red;
-            DebugConsole.NewMessage(
+            PrintLine(
                 $"=== Result: {summary.Passed} passed, {summary.Failed} failed ===",
                 totalColor);
+        }
+
+        private static void PrintLine(string line, Color color)
+        {
+            try
+            {
+                var console = AegisServices.DebugConsole;
+                if (console != null)
+                {
+                    console.NewMessage(line, color);
+                    return;
+                }
+                DebugConsole.NewMessage(line, color);
+            }
+            catch { }
         }
 
         private static void Assert(bool cond, string msg)
@@ -1229,6 +1256,420 @@ namespace AegisEnergyShields
                 prevRechargeQuant: 100, curRechargeQuant: 100,
                 prevAngleQuant: 10, curAngleQuant: 45,
                 ShieldCategory.PersonalDirectional), "Personal cursor aim angle stays Unreliable");
+        }
+
+        private static void TestNativePluginLifecycleIdempotent()
+        {
+            Type pluginType = typeof(AegisShieldsMod);
+            Assert(pluginType.IsPublic && !pluginType.IsAbstract, "AegisShieldsMod must be public and non-abstract");
+            Assert(typeof(IBarotraumaPlugin).IsAssignableFrom(pluginType), "AegisShieldsMod must implement IBarotraumaPlugin");
+            Assert(typeof(IDisposable).IsAssignableFrom(pluginType), "AegisShieldsMod must implement IDisposable");
+
+            // Confirm zero legacy LuaCs interfaces remain on the root plugin type
+            Type[] ifaces = pluginType.GetInterfaces();
+            for (int i = 0; i < ifaces.Length; i++)
+            {
+                string fullName = ifaces[i].FullName ?? string.Empty;
+                Assert(!fullName.Contains("LuaCs", StringComparison.OrdinalIgnoreCase) &&
+                       !fullName.Contains("IAssemblyPlugin", StringComparison.OrdinalIgnoreCase),
+                    $"Legacy LuaCs interface found on AegisShieldsMod: {fullName}");
+            }
+
+            ConstructorInfo? ctor = pluginType.GetConstructor(Type.EmptyTypes);
+            Assert(ctor != null && ctor.IsPublic, "AegisShieldsMod must expose a public parameterless constructor");
+
+            // Instantiating must never throw or mutate live state before Init()
+            var candidate = new AegisShieldsMod();
+            Assert(candidate.LoadedModules.Count == 0, "Fresh AegisShieldsMod must have 0 loaded modules before Init()");
+
+            // If running live in-game, never tear down the active plugin instance
+            if (AegisShieldsMod.Instance != null)
+            {
+                Assert(AegisServices.IsInitialized, "Live in-game plugin must have AegisServices initialized");
+                Assert(AegisShieldsMod.HarmonyInstance != null, "Live in-game plugin must hold a Harmony instance");
+                return;
+            }
+
+            // Headless unit-test path: verify Init service probe, settings registration, and idempotent double-Dispose()
+            try
+            {
+                AegisServices.Init();
+                Assert(AegisServices.IsInitialized, "AegisServices.Init() must mark IsInitialized=true even outside PluginLoader");
+                ShieldDefinitions.RegisterNativeSettings(null);
+                candidate.OnContentLoaded();
+                candidate.Dispose();
+                candidate.Dispose();
+                Assert(!AegisServices.IsInitialized, "Dispose() must reset AegisServices");
+                Assert(AegisShieldsMod.Instance == null, "Dispose() must clear AegisShieldsMod.Instance");
+                Assert(AegisShieldsMod.HarmonyInstance == null, "Dispose() must clear AegisShieldsMod.HarmonyInstance");
+            }
+            finally
+            {
+                ShieldDefinitions.Load();
+            }
+        }
+
+        private static void TestNativeSettingsSchemaAndClamp()
+        {
+            IReadOnlyList<ISetting> settings = ShieldDefinitions.CreateNativeSettings();
+            Assert(settings.Count == 8, $"Expected exactly 8 native settings, got {settings.Count}");
+
+            var byId = new Dictionary<string, ISetting>(StringComparer.Ordinal);
+            for (int i = 0; i < settings.Count; i++)
+            {
+                ISetting s = settings[i];
+                Assert(s.ShowInUI, $"Setting '{s.Identifier}' must set ShowInUI=true (Barotrauma defaults to false)");
+                byId[s.Identifier.Value] = s;
+            }
+
+            Assert(byId.Count == 8, "All 8 native setting identifiers must be unique");
+
+            // Verify 4 FloatSettings (slider mode, exact ranges, ServerAuthority, admin permission)
+            (string id, float def, float min, float max, float step)[] floatSpecs =
+            {
+                (ShieldDefinitions.SettingPersonalShieldHpScale, 1.0f, 0.25f, 3.0f, 0.05f),
+                (ShieldDefinitions.SettingSubShieldHpScale, 1.0f, 0.25f, 3.0f, 0.05f),
+                (ShieldDefinitions.SettingSubShieldPowerScale, 1.0f, 0.25f, 3.0f, 0.05f),
+                (ShieldDefinitions.SettingEmpDamageMultiplier, 3.5f, 1.0f, 8.0f, 0.25f)
+            };
+
+            foreach (var spec in floatSpecs)
+            {
+                Assert(byId.TryGetValue(spec.id, out var raw) && raw is FloatSetting, $"Missing FloatSetting '{spec.id}'");
+                var f = (FloatSetting)byId[spec.id];
+                Assert(f.UseSlider, $"{spec.id} must enable UseSlider=true");
+                AssertNear(f.DefaultValue, spec.def, 1e-4f, $"{spec.id} default");
+                AssertNear(f.Range.X, spec.min, 1e-4f, $"{spec.id} min");
+                AssertNear(f.Range.Y, spec.max, 1e-4f, $"{spec.id} max");
+                AssertNear(f.StepValue, spec.step, 1e-4f, $"{spec.id} step");
+                Assert(f.SyncMode == SettingSyncMode.ServerAuthority, $"{spec.id} must be ServerAuthority");
+                Assert(f.IsAllowedToSet != null && f.IsAllowedToSet(f, null), $"{spec.id} must allow local/server null client");
+                Assert(f.LabelFunc != null && f.LabelFunc(1.5f).Contains("1.50", StringComparison.Ordinal), $"{spec.id} LabelFunc formats multiplier");
+            }
+
+            // Verify 2 IntSettings
+            (string id, int def, int min, int max, int step)[] intSpecs =
+            {
+                (ShieldDefinitions.SettingOuterEnvelopePaddingPx, 140, 40, 300, 10),
+                (ShieldDefinitions.SettingCrushDepthBufferMeters, 500, 0, 1500, 50)
+            };
+
+            foreach (var spec in intSpecs)
+            {
+                Assert(byId.TryGetValue(spec.id, out var raw) && raw is IntSetting, $"Missing IntSetting '{spec.id}'");
+                var iv = (IntSetting)byId[spec.id];
+                Assert(iv.DefaultValue == spec.def, $"{spec.id} default expected {spec.def}, got {iv.DefaultValue}");
+                Assert(iv.Range.X == spec.min && iv.Range.Y == spec.max, $"{spec.id} range expected [{spec.min},{spec.max}], got [{iv.Range.X},{iv.Range.Y}]");
+                Assert(iv.StepValue == spec.step, $"{spec.id} step expected {spec.step}, got {iv.StepValue}");
+                Assert(iv.SyncMode == SettingSyncMode.ServerAuthority, $"{spec.id} must be ServerAuthority");
+                Assert(iv.IsAllowedToSet != null && iv.IsAllowedToSet(iv, null), $"{spec.id} must allow local/server null client");
+            }
+
+            // Verify 2 BooleanSettings (ServerAuthority vs ClientPermissiveDesync)
+            Assert(byId[ShieldDefinitions.SettingAllowDouble360Stacking] is BooleanSetting dbl &&
+                   !dbl.DefaultValue &&
+                   dbl.SyncMode == SettingSyncMode.ServerAuthority &&
+                   dbl.IsAllowedToSet != null &&
+                   dbl.IsAllowedToSet(dbl, null),
+                "AllowDouble360Stacking schema mismatch");
+
+            Assert(byId[ShieldDefinitions.SettingShowSonarOverlay] is BooleanSetting sonar &&
+                   sonar.DefaultValue &&
+                   sonar.SyncMode == SettingSyncMode.ClientPermissiveDesync,
+                "ShowSonarOverlay must default true with ClientPermissiveDesync");
+
+            // Non-finite + out-of-range sanitization (guards Barotrauma FloatSetting/IntSetting lack of clamping on Load/ReadMessage)
+            var nonFinite = ShieldDefinitions.BuildSanitizedSettings(
+                float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.NaN,
+                outerPaddingPx: -999, crushDepthBufferMeters: 999999,
+                allowDouble360: true, showSonarOverlay: false);
+            AssertNear(nonFinite.PersonalShieldHpScale, 1.0f, 1e-4f, "NaN PersonalShieldHpScale fallback");
+            AssertNear(nonFinite.SubShieldHpScale, 1.0f, 1e-4f, "+Inf SubShieldHpScale fallback");
+            AssertNear(nonFinite.SubShieldPowerScale, 1.0f, 1e-4f, "-Inf SubShieldPowerScale fallback");
+            AssertNear(nonFinite.EmpDamageMultiplier, 3.5f, 1e-4f, "NaN EmpDamageMultiplier fallback");
+            AssertNear(nonFinite.OuterEnvelopePaddingPx, 40f, 1e-4f, "Low OuterEnvelopePaddingPx clamps to 40");
+            AssertNear(nonFinite.CrushDepthBufferMeters, 1500f, 1e-4f, "High CrushDepthBufferMeters clamps to 1500");
+            Assert(nonFinite.AllowDouble360Stacking && !nonFinite.ShowSonarOverlay, "Bool values preserved");
+
+            var clampedHigh = ShieldDefinitions.BuildSanitizedSettings(
+                12.0f, 0.01f, 99.0f, 0.1f,
+                outerPaddingPx: 800, crushDepthBufferMeters: -25,
+                allowDouble360: false, showSonarOverlay: true);
+            AssertNear(clampedHigh.PersonalShieldHpScale, 3.0f, 1e-4f, "High PersonalShieldHpScale clamps to 3.0");
+            AssertNear(clampedHigh.SubShieldHpScale, 0.25f, 1e-4f, "Low SubShieldHpScale clamps to 0.25");
+            AssertNear(clampedHigh.SubShieldPowerScale, 3.0f, 1e-4f, "High SubShieldPowerScale clamps to 3.0");
+            AssertNear(clampedHigh.EmpDamageMultiplier, 1.0f, 1e-4f, "Low EmpDamageMultiplier clamps to 1.0");
+            AssertNear(clampedHigh.OuterEnvelopePaddingPx, 300f, 1e-4f, "High OuterEnvelopePaddingPx clamps to 300");
+            AssertNear(clampedHigh.CrushDepthBufferMeters, 0f, 1e-4f, "Negative CrushDepthBufferMeters clamps to 0");
+        }
+
+        private static void TestNativeNetPacketRoundTripAndBounds()
+        {
+            // Verify locked opcode enum values
+            Assert((byte)AegisNetHeader.StateBatch == 0, "StateBatch == 0");
+            Assert((byte)AegisNetHeader.Hit == 1, "Hit == 1");
+            Assert((byte)AegisNetHeader.Break == 2, "Break == 2");
+            Assert((byte)AegisNetHeader.Discharge == 3, "Discharge == 3");
+            Assert((byte)AegisNetHeader.Control == 4, "Control == 4");
+            Assert((byte)AegisNetHeader.RequestSync == 5, "RequestSync == 5");
+
+            // Verify byte capacitor encoding (255 = none, 0..100 = percent)
+            Assert(AegisShieldStateRecord.EncodeCapacitorPct(-1f) == 255, "-1 -> 255");
+            Assert(AegisShieldStateRecord.EncodeCapacitorPct(float.NaN) == 255, "NaN -> 255");
+            Assert(AegisShieldStateRecord.EncodeCapacitorPct(0f) == 0, "0 -> 0");
+            Assert(AegisShieldStateRecord.EncodeCapacitorPct(84.4f) == 84, "84.4 -> 84");
+            Assert(AegisShieldStateRecord.EncodeCapacitorPct(150f) == 100, "150 -> 100");
+            AssertNear(AegisShieldStateRecord.DecodeCapacitorPct(255), -1f, 1e-4f, "255 -> -1");
+            AssertNear(AegisShieldStateRecord.DecodeCapacitorPct(84), 84f, 1e-4f, "84 -> 84");
+
+            // Verify CreateSafe never leaves null Entries and enforces ArrayMaxSize=64 cap
+            var emptyBatch = AegisStateBatchPacket.CreateSafe(null);
+            Assert(emptyBatch.Entries != null && emptyBatch.Entries.Length == 0, "CreateSafe(null) returns non-null empty array");
+            var oversizedBatch = AegisStateBatchPacket.CreateSafe(new AegisShieldStateRecord[96]);
+            Assert(oversizedBatch.Entries.Length == AegisStateBatchPacket.MaxEntries, "CreateSafe caps oversized batch at 64");
+
+            FieldInfo? entriesField = typeof(AegisStateBatchPacket).GetField(nameof(AegisStateBatchPacket.Entries));
+            var netAttr = entriesField?.GetCustomAttribute<NetworkSerialize>();
+            Assert(netAttr != null && netAttr.ArrayMaxSize == AegisStateBatchPacket.MaxEntries,
+                "AegisStateBatchPacket.Entries must declare [NetworkSerialize(ArrayMaxSize = 64)]");
+
+            // Real Barotrauma INetSerializableStruct wire round-trip for all 6 packet types
+            try
+            {
+                static T RoundTrip<T>(T value) where T : struct, INetSerializableStruct
+                {
+                    var writeMsg = new WriteOnlyMessage();
+                    value.Write(writeMsg);
+                    var readMsg = new ReadOnlyMessage(writeMsg.Buffer, isCompressed: false, 0, writeMsg.LengthBytes, sender: null);
+                    return INetSerializableStruct.Read<T>(readMsg);
+                }
+
+                var batchIn = AegisStateBatchPacket.CreateSafe(new[]
+                {
+                    new AegisShieldStateRecord
+                    {
+                        ItemId = 412,
+                        Hp = 875.5f,
+                        MaxHp = 1200f,
+                        Flags = 0x0315,
+                        AngleQuant = 128,
+                        PhaseQuant = 200,
+                        PowerKwQuant = 2200,
+                        CapPctQuant = 84,
+                        RechargePctQuant = 65
+                    },
+                    new AegisShieldStateRecord
+                    {
+                        ItemId = 999,
+                        Hp = 150f,
+                        MaxHp = 150f,
+                        Flags = 0x0401,
+                        AngleQuant = 113,
+                        PhaseQuant = 0,
+                        PowerKwQuant = 0,
+                        CapPctQuant = AegisShieldStateRecord.NoCapacitorByte,
+                        RechargePctQuant = 100
+                    }
+                });
+                var batchOut = RoundTrip(batchIn);
+                AegisShieldStateRecord[] outEntries = batchOut.Entries ?? Array.Empty<AegisShieldStateRecord>();
+                Assert(outEntries.Length == 2, "StateBatch entry count round-trip");
+                Assert(outEntries[0].ItemId == 412 && outEntries[0].Flags == 0x0315 && outEntries[0].CapPctQuant == 84,
+                    "StateBatch[0] fields round-trip");
+                AssertNear(outEntries[0].Hp, 875.5f, 0.01f, "StateBatch[0] Hp");
+                Assert(outEntries[1].ItemId == 999 && outEntries[1].CapPctQuant == 255 && outEntries[1].AngleQuant == 113,
+                    "StateBatch[1] fields round-trip");
+
+                var hitOut = RoundTrip(new AegisHitPacket { ItemId = 77, RelX = -320, RelY = 145, IntensityQuant = 190, HitFlags = 0x57 });
+                Assert(hitOut.ItemId == 77 && hitOut.RelX == -320 && hitOut.RelY == 145 && hitOut.IntensityQuant == 190 && hitOut.HitFlags == 0x57,
+                    "AegisHitPacket round-trip");
+
+                var breakOut = RoundTrip(new AegisBreakPacket
+                {
+                    ItemId = 88,
+                    WorldX = 1234.5f,
+                    WorldY = -567.25f,
+                    BreakFlags = 0x05,
+                    ShieldColor = new Color(126, 242, 255, 255)
+                });
+                Assert(breakOut.ItemId == 88 && breakOut.BreakFlags == 0x05 &&
+                       breakOut.ShieldColor.R == 126 && breakOut.ShieldColor.G == 242 && breakOut.ShieldColor.B == 255,
+                    "AegisBreakPacket round-trip");
+                AssertNear(breakOut.WorldX, 1234.5f, 0.01f, "AegisBreakPacket WorldX");
+                AssertNear(breakOut.WorldY, -567.25f, 0.01f, "AegisBreakPacket WorldY");
+
+                var disOut = RoundTrip(new AegisDischargePacket
+                {
+                    ItemId = 99,
+                    WorldX = -42.5f,
+                    WorldY = 88.75f,
+                    RadiusPx = 220f,
+                    IntensityQuant = 210,
+                    ShieldColor = new Color(255, 165, 255, 255)
+                });
+                Assert(disOut.ItemId == 99 && disOut.IntensityQuant == 210 &&
+                       disOut.ShieldColor.R == 255 && disOut.ShieldColor.G == 165 && disOut.ShieldColor.B == 255,
+                    "AegisDischargePacket round-trip");
+                AssertNear(disOut.RadiusPx, 220f, 0.01f, "AegisDischargePacket RadiusPx");
+
+                var ctrlOut = RoundTrip(new AegisControlPacket
+                {
+                    ItemId = 321,
+                    OpCode = (byte)ShieldControlOp.SetDomeRadius,
+                    Value = 240f
+                });
+                Assert(ctrlOut.ItemId == 321 && ctrlOut.OpCode == (byte)ShieldControlOp.SetDomeRadius, "AegisControlPacket round-trip");
+                AssertNear(ctrlOut.Value, 240f, 0.01f, "AegisControlPacket Value");
+
+                var syncOut = RoundTrip(new AegisRequestSyncPacket { Version = 2 });
+                Assert(syncOut.Version == 2, "AegisRequestSyncPacket round-trip");
+            }
+            finally
+            {
+                // Keep NetSerializableProperties free of collectible-ALC plugin Type roots
+                AegisNetPacketCache.PurgePluginTypesFromNetCache();
+            }
+        }
+
+        private static void TestNativeUnloadStaticRootsCleared()
+        {
+            // When running inside a live Barotrauma session, verify unload primitives non-destructively
+            if (AegisShieldsMod.Instance != null)
+            {
+                var snapshot = ShieldStateStore.SnapshotTrackedForTesting();
+                try
+                {
+                    ShieldStateStore.ResetAll();
+                    Assert(ShieldStateStore.AllTrackedStates.Count == 0, "ResetAll cleared live snapshot temporarily");
+                }
+                finally
+                {
+                    ShieldStateStore.RestoreSnapshotForTesting(snapshot);
+                }
+                Assert(AegisServices.IsInitialized, "Live session services remain intact");
+                return;
+            }
+
+            // Headless full static-root cleanup verification
+            var liveSnapshot = ShieldStateStore.SnapshotTrackedForTesting();
+            try
+            {
+                ShieldDefinitions.EnsureLoaded();
+                Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
+
+                AegisServices.Init();
+                ShieldDefinitions.RegisterNativeSettings(null);
+                var dummyItem = (Item)RuntimeHelpers.GetUninitializedObject(typeof(Item));
+                ShieldStateStore.RegisterStateForTesting(dummyItem, new ShieldRuntimeState(dummyItem, heliosDef));
+
+                int tickHits = 0;
+                ShieldEventHub.OnServerTick += _ => tickHits++;
+                ShieldControlDispatcher.OnPersonalControlRequested += (_, _, _, _) => true;
+
+                // Execute exact Dispose/Stop teardown sequence
+                Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
+                SubmarineShieldManager.ClearRuntimeCaches();
+                ShieldStateStore.ResetAll();
+                ShieldDefinitions.Reset();
+                ShieldEventHub.ClearAllSubscribers();
+                ShieldControlDispatcher.ClearSubscribers();
+                AegisNetPacketCache.PurgePluginTypesFromNetCache();
+                AegisServices.Reset();
+
+                Assert(!AegisServices.IsInitialized, "AegisServices.IsInitialized must be false after Reset");
+                Assert(AegisServices.HarmonyProvider == null &&
+                       AegisServices.GameNetwork == null &&
+                       AegisServices.Settings == null &&
+                       AegisServices.DebugConsole == null &&
+                       AegisServices.ContentPackages == null,
+                    "All 5 AegisServices properties must be null after Reset");
+                Assert(ShieldStateStore.AllTrackedStates.Count == 0, "AllTrackedStates empty after ResetAll");
+                Assert(!ShieldStateStore.TryGet(dummyItem, out _), "Weak table empty after ResetAll");
+
+                ShieldEventHub.RaiseServerTick(0.016f);
+                Assert(tickHits == 0, "Cleared ShieldEventHub must not invoke stale handlers");
+
+                const BindingFlags staticNonPub = BindingFlags.Static | BindingFlags.NonPublic;
+                var ctrlType = typeof(ShieldControlDispatcher);
+                Assert(ctrlType.GetField("_onPersonalControlRequested", staticNonPub)?.GetValue(null) == null,
+                    "Cleared ShieldControlDispatcher._onPersonalControlRequested must be null");
+                Assert(ctrlType.GetField("_onSubmarineControlRequested", staticNonPub)?.GetValue(null) == null,
+                    "Cleared ShieldControlDispatcher._onSubmarineControlRequested must be null");
+                var pCache = ctrlType.GetField("_personalControlCache", staticNonPub)?.GetValue(null) as Array;
+                var sCache = ctrlType.GetField("_subControlCache", staticNonPub)?.GetValue(null) as Array;
+                Assert(pCache != null && pCache.Length == 0, "Cleared ShieldControlDispatcher._personalControlCache must be empty");
+                Assert(sCache != null && sCache.Length == 0, "Cleared ShieldControlDispatcher._subControlCache must be empty");
+            }
+            finally
+            {
+                ShieldDefinitions.Load();
+                ShieldStateStore.RestoreSnapshotForTesting(liveSnapshot);
+            }
+        }
+
+        private static void TestNativeCompatV1SaveAttributesRoundTrip()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var coreDef), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSanctuaryDome, out var domeDef), "Missing sanctuary_dome_projector");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdVanguardHarness, out var vanguardDef), "Missing vanguard_phase_harness");
+
+            // 1. v1.0 submarine shield core save XML attributes round-trip identically under v2.0
+            var v1CoreXml = new XElement("Item",
+                new XAttribute("identifier", ShieldDefinitions.IdSubCore360),
+                new XAttribute("aegis_angle", "405.5"),
+                new XAttribute("aegis_fixed", "true"),
+                new XAttribute("aegis_recharge", "0.650"),
+                new XAttribute("aegis_enabled", "true"),
+                new XAttribute("aegis_silent", "false"),
+                new XAttribute("aegis_phase", "true"),
+                new XAttribute("aegis_focus", "true"),
+                new XAttribute("aegis_hp", "1300.0"),
+                new XAttribute("aegis_maxhp", "1740.0"));
+
+            var coreState = new ShieldRuntimeState(null!, coreDef);
+            Assert(ShieldStateStore.TryReadFiniteFloat(v1CoreXml.Attribute("aegis_angle")?.Value, out float angle), "Read aegis_angle");
+            coreState.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(angle);
+            Assert(bool.TryParse(v1CoreXml.Attribute("aegis_fixed")?.Value, out bool fixedMode), "Read aegis_fixed");
+            coreState.FixedMode = fixedMode;
+            Assert(ShieldStateStore.TryReadFiniteFloat(v1CoreXml.Attribute("aegis_recharge")?.Value, out float rech), "Read aegis_recharge");
+            coreState.RechargeRatePct = ShieldStateStore.ClampPersistedRechargeRate(rech);
+            Assert(bool.TryParse(v1CoreXml.Attribute("aegis_enabled")?.Value, out bool enabled), "Read aegis_enabled");
+            coreState.IsEnabled = enabled;
+            Assert(bool.TryParse(v1CoreXml.Attribute("aegis_phase")?.Value, out bool phase), "Read aegis_phase");
+            coreState.PhaseMode = phase;
+            Assert(bool.TryParse(v1CoreXml.Attribute("aegis_focus")?.Value, out bool focus), "Read aegis_focus");
+            coreState.FocusMode = focus && coreDef.SupportsFocusMode;
+            if (coreState.FocusMode) { coreState.PhaseMode = false; }
+
+            bool hasMax = ShieldStateStore.TryReadFiniteFloat(v1CoreXml.Attribute("aegis_maxhp")?.Value, out float maxHp);
+            Assert(ShieldStateStore.TryReadFiniteFloat(v1CoreXml.Attribute("aegis_hp")?.Value, out float hp), "Read aegis_hp");
+            ShieldStateStore.ApplyPersistedHpAndMaxHp(coreState, hp, hasMax, maxHp);
+
+            AssertNear(coreState.FacingAngleDeg, 45.5f, 0.01f, "v1 aegis_angle normalized");
+            Assert(coreState.FixedMode && coreState.IsEnabled && coreState.FocusMode && !coreState.PhaseMode,
+                "v1 discrete flags & Focus/Phase exclusivity");
+            AssertNear(coreState.RechargeRatePct, 0.65f, 0.001f, "v1 aegis_recharge preserved");
+            AssertNear(coreState.MaxHp, 1740f, 0.01f, "v1 upgraded aegis_maxhp preserved");
+            AssertNear(coreState.CurrentHp, 1300f, 0.01f, "v1 aegis_hp preserved");
+
+            // 2. v1.0 Sanctuary Dome radius + NaN/high bounds check
+            var v1DomeXml = new XElement("Item",
+                new XAttribute("identifier", ShieldDefinitions.IdSanctuaryDome),
+                new XAttribute("aegis_domeradius", "240"));
+            var domeState = new ShieldRuntimeState(null!, domeDef);
+            Assert(ShieldStateStore.TryReadFiniteFloat(v1DomeXml.Attribute("aegis_domeradius")?.Value, out float domeRad), "Read aegis_domeradius");
+            domeState.DomeRadiusPx = Math.Clamp(domeRad, domeDef.MinRadiusPx, domeDef.MaxRadiusPx);
+            AssertNear(domeState.DomeRadiusPx, 240f, 0.01f, "v1 aegis_domeradius preserved");
+            Assert(!ShieldStateStore.TryReadFiniteFloat("NaN", out _), "v1 corrupted NaN domeradius rejected");
+
+            // 3. v1.0 Vanguard phase charge + bridge console angle
+            Assert(ShieldStateStore.TryReadFiniteFloat("72.5", out float phaseCharge), "Read aegis_phasecharge");
+            float clampedPhase = Math.Clamp(phaseCharge, 0f, vanguardDef.PhaseDischargeThreshold);
+            AssertNear(clampedPhase, 72.5f, 0.01f, "v1 aegis_phasecharge preserved");
+
+            Assert(ShieldStateStore.TryReadFiniteFloat("-45.0", out float consoleRaw), "Read aegis_console_angle");
+            AssertNear(ShieldMath.NormalizeAngleDeg(consoleRaw), 315.0f, 0.01f, "v1 aegis_console_angle normalized");
         }
     }
 }

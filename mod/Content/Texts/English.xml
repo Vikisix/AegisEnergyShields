@@ -226,36 +226,28 @@
   <aegis.tutorial.station3>=== STATION 3: PERSONAL SHIELDS ARMORY ===\n\nLocker A holds all 5 personal shields; Locker B holds battery cells, Fulgurium cells, weapons, and EMP grenades.\n\n1. Aegis-IV Hardlight Buckler (Left Hand)\n- Equip the empty buckler first to observe the No Battery indicator, then insert a battery cell to bring it online.\n- Hold RMB to raise the 140° arc (keeping your right hand free for a sidearm); press LMB for Kinetic Repulse Bash.\n\n2. Helios-360 Containment Belt (Bag Slot)\n- Equip in your Bag slot (works with diving suits for EVA) and toggle Silent mode to hide glow and hum.\n\n3. Vanguard Phase-Capacitor Harness (OuterClothes)\n- Equip for heavy armor + 360° phase shield + Phase Discharge.\n- Wear alongside Helios-360 to test the double-360 Interference warning.\n\n4. Aegis-Link Cybernetic Shield Arm (LeftHandProsthetic)\n- Equip and hold RMB to auto-raise a 110° arc while firing two-handed weapons.\n\n5. Fulgurium &amp; EMP Tests\n- Swap in Fulgurium cells for +20% shield HP, or test an EMP grenade (3.5x disruption on standard fields).\n\nNext: Head aft to Station 4 (Breach-Seal, Dome &amp; EVA).</aegis.tutorial.station3>
   <aegis.tutorial.station4>=== STATION 4: BREACH-SEAL, DOME &amp; EVA ===\n\n1. Hardlight Breach-Seal Projector (Armed)\n- Use a plasma cutter on the nearby outer wall to create a breach.\n- Watch the emerald hardlight lattice seal the gap (-85% flooding) while you weld the hull shut.\n\n2. Wired Sanctuary Dome Projector (OFF by default)\n- Press E to toggle Power ON and drag the Dome Radius slider (100-280 px).\n- Compare Grid vs Battery power source and watch power draw scale with radius.\n- A portable Sanctuary Dome is also stocked in Station 3 Locker A.\n\n3. EVA Retrofit Test Pad (Exterior Stern)\n- Grab a diving suit, wrench, screwdriver, wires, and the spare Bastion Hull Retrofit Emitter (Heavy) from the EVA rack.\n- Exit through the stern airlock to the lit EVA RETROFIT TEST PAD.\n- Clamp the retrofit emitter onto the outer hull with a wrench, then wire it through the wall to interior power and signals.\n- Compare it with the pre-mounted stern-dorsal Small Retrofit Emitter.</aegis.tutorial.station4>
 
-  <!-- LuaCs Synced Settings Labels (XmlConvert.EncodeLocalName("Aegis Energy Shields")) -->
-  <Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>Personal Shield HP Scale</Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayName>
-  <Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.Tooltip>Global multiplier applied to all personal energy shield maximum HP pools.</Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.Tooltip>
-  <Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayCategory>Balance</Aegis_x0020_Energy_x0020_Shields.PersonalShieldHpScale.DisplayCategory>
+  <!-- Native Plugin Settings Labels (ISettingsService) -->
+  <aegis.setting.personalshieldhpscale.name>Personal Shield HP Scale</aegis.setting.personalshieldhpscale.name>
+  <aegis.setting.personalshieldhpscale.tooltip>Global multiplier applied to all personal energy shield maximum HP pools.</aegis.setting.personalshieldhpscale.tooltip>
 
-  <Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.DisplayName>Submarine Shield HP Scale</Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.DisplayName>
-  <Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.Tooltip>Global multiplier applied to all submarine and outpost energy shield maximum HP pools.</Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.Tooltip>
-  <Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.DisplayCategory>Balance</Aegis_x0020_Energy_x0020_Shields.SubShieldHpScale.DisplayCategory>
+  <aegis.setting.subshieldhpscale.name>Submarine Shield HP Scale</aegis.setting.subshieldhpscale.name>
+  <aegis.setting.subshieldhpscale.tooltip>Global multiplier applied to all submarine and outpost energy shield maximum HP pools.</aegis.setting.subshieldhpscale.tooltip>
 
-  <Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.DisplayName>Submarine Shield Power Scale</Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.DisplayName>
-  <Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.Tooltip>Global multiplier applied to submarine shield idle and recharge electrical power draw.</Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.Tooltip>
-  <Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.DisplayCategory>Balance</Aegis_x0020_Energy_x0020_Shields.SubShieldPowerScale.DisplayCategory>
+  <aegis.setting.subshieldpowerscale.name>Submarine Shield Power Scale</aegis.setting.subshieldpowerscale.name>
+  <aegis.setting.subshieldpowerscale.tooltip>Global multiplier applied to submarine shield idle and recharge electrical power draw.</aegis.setting.subshieldpowerscale.tooltip>
 
-  <Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.DisplayName>EMP Damage Multiplier</Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.DisplayName>
-  <Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.Tooltip>Damage multiplier dealt by EMP explosions and EMP weapons against standard energy shields.</Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.Tooltip>
-  <Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.DisplayCategory>Balance</Aegis_x0020_Energy_x0020_Shields.EmpDamageMultiplier.DisplayCategory>
+  <aegis.setting.empdamagemultiplier.name>EMP Damage Multiplier</aegis.setting.empdamagemultiplier.name>
+  <aegis.setting.empdamagemultiplier.tooltip>Damage multiplier dealt by EMP explosions and EMP weapons against standard energy shields.</aegis.setting.empdamagemultiplier.tooltip>
 
-  <Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.DisplayName>Outer Shield Envelope Padding (px)</Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.DisplayName>
-  <Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.Tooltip>Distance in world pixels outside the submarine hull where incoming projectiles and lasers are intercepted.</Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.Tooltip>
-  <Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.DisplayCategory>Submarine Shields</Aegis_x0020_Energy_x0020_Shields.OuterEnvelopePaddingPx.DisplayCategory>
+  <aegis.setting.outerenvelopepaddingpx.name>Outer Shield Envelope Padding (px)</aegis.setting.outerenvelopepaddingpx.name>
+  <aegis.setting.outerenvelopepaddingpx.tooltip>Distance in world pixels outside the submarine hull where incoming projectiles and lasers are intercepted.</aegis.setting.outerenvelopepaddingpx.tooltip>
 
-  <Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.DisplayName>Crush-Depth Buffer (m)</Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.DisplayName>
-  <Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.Tooltip>Additional emergency depth protection in meters granted by active 360° hull containment cores.</Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.Tooltip>
-  <Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.DisplayCategory>Submarine Shields</Aegis_x0020_Energy_x0020_Shields.CrushDepthBufferMeters.DisplayCategory>
+  <aegis.setting.crushdepthbuffermeters.name>Crush-Depth Buffer (m)</aegis.setting.crushdepthbuffermeters.name>
+  <aegis.setting.crushdepthbuffermeters.tooltip>Additional emergency depth protection in meters granted by active 360° hull containment cores.</aegis.setting.crushdepthbuffermeters.tooltip>
 
-  <Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.DisplayName>Allow Double 360° Personal Shield Stacking</Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.DisplayName>
-  <Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.Tooltip>When disabled, wearing two 360° personal shields (e.g., Helios-360 Belt + Vanguard Harness) triggers Field Interference on the lower-priority shield.</Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.Tooltip>
-  <Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.DisplayCategory>Personal Shields</Aegis_x0020_Energy_x0020_Shields.AllowDouble360Stacking.DisplayCategory>
+  <aegis.setting.allowdouble360stacking.name>Allow Double 360° Personal Shield Stacking</aegis.setting.allowdouble360stacking.name>
+  <aegis.setting.allowdouble360stacking.tooltip>When disabled, wearing two 360° personal shields (e.g., Helios-360 Belt + Vanguard Harness) triggers Field Interference on the lower-priority shield.</aegis.setting.allowdouble360stacking.tooltip>
 
-  <Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.DisplayName>Show Shield Sonar Overlay</Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.DisplayName>
-  <Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.Tooltip>Displays active submarine 360° and directional shield sector arcs directly on sonar screens.</Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.Tooltip>
-  <Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.DisplayCategory>Visuals</Aegis_x0020_Energy_x0020_Shields.ShowSonarOverlay.DisplayCategory>
+  <aegis.setting.showsonaroverlay.name>Show Shield Sonar Overlay</aegis.setting.showsonaroverlay.name>
+  <aegis.setting.showsonaroverlay.tooltip>Displays active submarine 360° and directional shield sector arcs directly on sonar screens.</aegis.setting.showsonaroverlay.tooltip>
 </infotexts>

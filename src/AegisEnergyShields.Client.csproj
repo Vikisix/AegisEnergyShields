@@ -1,0 +1,73 @@
+<Project>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>obj/Client/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <Import Project="../BuildData.props" />
+
+  <PropertyGroup>
+    <AssemblyName>AegisEnergyShieldsClient</AssemblyName>
+    <RootNamespace>AegisEnergyShields</RootNamespace>
+    <OutputPath Condition="$([MSBuild]::IsOSPlatform('OSX'))">$(ModBinDir)/Client/Mac/</OutputPath>
+    <OutputPath Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(ModBinDir)/Client/Windows/</OutputPath>
+    <OutputPath Condition="$([MSBuild]::IsOSPlatform('Linux'))">$(ModBinDir)/Client/Linux/</OutputPath>
+    <DefineConstants Condition="$([MSBuild]::IsOSPlatform('OSX'))">$(DefineConstants);CLIENT;OSX</DefineConstants>
+    <DefineConstants Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(DefineConstants);CLIENT;WINDOWS</DefineConstants>
+    <DefineConstants Condition="$([MSBuild]::IsOSPlatform('Linux'))">$(DefineConstants);CLIENT;LINUX</DefineConstants>
+
+    <MonoGameFrameworkDll Condition="$([MSBuild]::IsOSPlatform('OSX'))">MonoGame.Framework.MacOS.NetStandard.dll</MonoGameFrameworkDll>
+    <MonoGameFrameworkDll Condition="$([MSBuild]::IsOSPlatform('Windows'))">MonoGame.Framework.Windows.NetStandard.dll</MonoGameFrameworkDll>
+    <MonoGameFrameworkDll Condition="$([MSBuild]::IsOSPlatform('Linux'))">MonoGame.Framework.Linux.NetStandard.dll</MonoGameFrameworkDll>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <IgnoresAccessChecksTo Include="Barotrauma" />
+    <IgnoresAccessChecksTo Include="BarotraumaCore" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="Shared/**/*.cs" />
+    <Compile Include="Client/**/*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Publicized compile-time game references (runtime uses real unpublicized Barotrauma.dll via IgnoresAccessChecksTo) -->
+    <Reference Include="Barotrauma">
+      <HintPath>$(PublicizedDir)/Barotrauma.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BarotraumaCore">
+      <HintPath>$(PublicizedDir)/BarotraumaCore.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
+    <!-- Game runtime libraries (never copied into mod/bin/) -->
+    <Reference Include="0Harmony">
+      <HintPath>$(BarotraumaDir)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="MonoGame.Framework">
+      <HintPath>$(BarotraumaDir)/$(MonoGameFrameworkDll)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Farseer.NetStandard">
+      <HintPath>$(BarotraumaDir)/Farseer.NetStandard.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="XNATypes">
+      <HintPath>$(BarotraumaDir)/XNATypes.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Lidgren.NetStandard">
+      <HintPath>$(BarotraumaDir)/Lidgren.NetStandard.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Collections.Immutable">
+      <HintPath>$(BarotraumaDir)/System.Collections.Immutable.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+</Project>

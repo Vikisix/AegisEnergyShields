@@ -1,9 +1,7 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.Reflection;
-using Barotrauma.LuaCs;
 using Barotrauma.Networking;
+using Barotrauma.Plugins;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 using NetClient = Barotrauma.Networking.Client;
@@ -11,32 +9,25 @@ using NetClient = Barotrauma.Networking.Client;
 namespace AegisEnergyShields.Server
 {
     /// <summary>
-    /// Authoritative multiplayer networking module for Aegis Energy Shields.
+    /// Authoritative multiplayer networking module for Aegis Energy Shields using native
+    /// Barotrauma <see cref="IGameNetwork"/> (<see cref="AegisNetHeader"/> typed packets).
     /// <list type="bullet">
-    ///   <item><description><c>aegis_state</c>: Throttled 8 Hz delta sync (18 bytes/shield with 16-bit flags &amp; recharge rate) for dirty shields, plus reliable full snapshots on client connect / sync request.</description></item>
-    ///   <item><description><c>aegis_ctrl</c>: Compact 7-byte client-to-server diegetic control command (<c>ushort itemId</c>, <c>byte op</c>, <c>float value</c>) with reach/ownership validation and 30 pkt/s per-client rate limiting.</description></item>
-    ///   <item><description><c>aegis_hit</c>: Compact 8-byte unreliable hit-flash packet capped at 15/sec per submarine.</description></item>
-    ///   <item><description><c>aegis_break</c>: Reliable shatter/collapse &amp; EMP-disruption packet.</description></item>
-    ///   <item><description><c>aegis_discharge</c>: Reliable Vanguard Phase Discharge / Kinetic Bash wave packet.</description></item>
-    ///   <item><description><c>aegis_req_sync</c>: Client-to-server reliable snapshot request.</description></item>
+    ///   <item><description><see cref="AegisNetHeader.StateBatch"/>: Immediate discrete flag/mode/recharge/dome-radius flushes + throttled ~8 Hz continuous HP/angle/power telemetry batches, plus full snapshots on client connect / sync request.</description></item>
+    ///   <item><description><see cref="AegisNetHeader.Control"/>: Client-to-server diegetic control command with alive/reach/ownership validation and 30 pkt/s per-client rate limiting.</description></item>
+    ///   <item><description><see cref="AegisNetHeader.Hit"/>: Compact hit-flash packet capped at 15/sec per submarine.</description></item>
+    ///   <item><description><see cref="AegisNetHeader.Break"/>: Shatter/collapse &amp; EMP-disruption packet.</description></item>
+    ///   <item><description><see cref="AegisNetHeader.Discharge"/>: Vanguard Phase Discharge / Kinetic Bash wave packet.</description></item>
+    ///   <item><description><see cref="AegisNetHeader.RequestSync"/>: Client-to-server snapshot request with 2.0 s per-client cooldown.</description></item>
     /// </list>
     /// </summary>
     public sealed class ShieldServerNet
     {
-        public const string PacketState = "aegis_state";
-        public const string PacketControl = "aegis_ctrl";
-        public const string PacketHit = "aegis_hit";
-        public const string PacketBreak = "aegis_break";
-        public const string PacketDischarge = "aegis_discharge";
-        public const string PacketRequestSync = "aegis_req_sync";
-
-        private const float DeltaSyncIntervalSec = 0.125f; // 8 Hz (within 5-10 Hz budget)
+        private const float DeltaSyncIntervalSec = 0.125f; // 8 Hz continuous telemetry cap
         private const float NewClientSyncDelaySec = 0.75f;
         private const int MaxShieldsPerPacket = 64;
         private const int MaxHitsPerSecPerBucket = 15;
         private const int MaxControlPacketsPerSecPerClient = 30;
         private const double SyncRequestCooldownSec = 2.0;
-        private const int ControlPayloadBits = 7 * 8;
 
         private struct BroadcastSnapshot
         {
@@ -46,15 +37,14 @@ namespace AegisEnergyShields.Server
             public byte AngleQuant;
             public byte PhaseQuant;
             public ushort PowerKwQuant;
-            public sbyte CapPctQuant;
+            public byte CapPctQuant; // 255 = no capacitor, 0..100 = percent
             public byte RechargePctQuant;
         }
 
         private readonly Dictionary<ushort, BroadcastSnapshot> _lastSent = new Dictionary<ushort, BroadcastSnapshot>();
         private readonly HashSet<ushort> _dirtyItemIds = new HashSet<ushort>();
         private readonly List<ShieldRuntimeState> _scratchDirtyList = new List<ShieldRuntimeState>(32);
-        private readonly List<ShieldRuntimeState> _scratchReliableList = new List<ShieldRuntimeState>(16);
-        private readonly List<ShieldRuntimeState> _scratchUnreliableList = new List<ShieldRuntimeState>(32);
+        private readonly List<ShieldRuntimeState> _scratchFlushList = new List<ShieldRuntimeState>(32);
         private readonly Dictionary<int, Queue<double>> _hitTimestampsByBucket = new Dictionary<int, Queue<double>>();
         private readonly Dictionary<byte, Queue<double>> _ctrlTimestampsByClient = new Dictionary<byte, Queue<double>>();
         private readonly Dictionary<byte, double> _lastSyncRequestByClient = new Dictionary<byte, double>();
@@ -96,10 +86,6 @@ namespace AegisEnergyShields.Server
         {
             if (!_initialized) { return; }
             _initialized = false;
-
-#if SERVER
-            UnregisterNetworkReceivers();
-#endif
             _receiversRegistered = false;
 
             ShieldEventHub.OnServerTick -= HandleServerTick;
@@ -119,57 +105,20 @@ namespace AegisEnergyShields.Server
             if (_receiversRegistered) { return; }
             try
             {
-                var net = LuaCsSetup.Instance?.NetworkingService;
+                var net = AegisServices.GameNetwork;
                 if (net == null) { return; }
 
-                // Server Receive ALWAYS uses the 2-arg delegate (IReadMessage, Client)
-                net.Receive(PacketRequestSync, HandleClientRequestSync);
-                net.Receive(PacketControl, HandleClientControl);
+                net.RegisterHandler<AegisNetHeader, AegisRequestSyncPacket>(AegisNetHeader.RequestSync, HandleClientRequestSync);
+                net.RegisterHandler<AegisNetHeader, AegisControlPacket>(AegisNetHeader.Control, HandleClientControl);
                 _receiversRegistered = true;
             }
             catch (Exception ex)
             {
-                AegisShieldsMod.LogWarning($"ShieldServerNet failed to register receiver: {ex.Message}");
+                AegisShieldsMod.LogWarning($"ShieldServerNet failed to register receivers: {ex.Message}");
             }
         }
 
-        private void UnregisterNetworkReceivers()
-        {
-            if (!_receiversRegistered) { return; }
-            try
-            {
-                object? net = LuaCsSetup.Instance?.NetworkingService;
-                if (net == null) { return; }
-
-                Type netType = net.GetType();
-                FieldInfo? field = netType.GetField("netReceives", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                Type? netIdType = netType.GetNestedType("NetId", BindingFlags.Public | BindingFlags.NonPublic);
-                if (field?.GetValue(net) is not IDictionary receives || netIdType == null)
-                {
-                    return;
-                }
-
-                RemoveOwnReceiver(receives, netIdType, PacketRequestSync);
-                RemoveOwnReceiver(receives, netIdType, PacketControl);
-            }
-            catch (Exception ex)
-            {
-                AegisShieldsMod.LogWarning($"ShieldServerNet failed to unregister receivers: {ex.Message}");
-            }
-        }
-
-        private void RemoveOwnReceiver(IDictionary receives, Type netIdType, string packetId)
-        {
-            object? key = Activator.CreateInstance(netIdType, packetId);
-            if (key == null || !receives.Contains(key)) { return; }
-            if (receives[key] is Delegate existing && !ReferenceEquals(existing.Target, this))
-            {
-                return;
-            }
-            receives.Remove(key);
-        }
-
-        private void HandleClientRequestSync(IReadMessage message, NetClient sender)
+        private void HandleClientRequestSync(AegisRequestSyncPacket packet, NetClient sender)
         {
             if (!_initialized || sender?.Connection == null) { return; }
 
@@ -186,21 +135,18 @@ namespace AegisEnergyShields.Server
             _pendingClientFullSync.Remove(sender.SessionId);
         }
 
-        private void HandleClientControl(IReadMessage message, NetClient sender)
+        private void HandleClientControl(AegisControlPacket packet, NetClient sender)
         {
-            if (!_initialized || message == null || sender?.Connection == null || !sender.InGame) { return; }
+            if (!_initialized || sender?.Connection == null || !sender.InGame) { return; }
 
             Character? actor = sender.Character;
             if (actor == null || actor.Removed || actor.IsDead) { return; }
 
             try
             {
-                if (message.BitPosition + ControlPayloadBits > message.LengthBits) { return; }
-
-                // Exact 7-byte control payload: ushort itemId (2) + byte op (1) + float value (4)
-                ushort itemId = message.ReadUInt16();
-                byte rawOp = message.ReadByte();
-                float rawValue = message.ReadSingle();
+                ushort itemId = packet.ItemId;
+                byte rawOp = packet.OpCode;
+                float rawValue = packet.Value;
 
                 if (rawOp > (byte)ShieldControlOp.SetDomeRadius) { return; }
                 if (!float.IsFinite(rawValue)) { return; }
@@ -237,7 +183,7 @@ namespace AegisEnergyShields.Server
                     _dirtyItemIds.Add(item.ID);
                 }
 
-                // Bump delta timer for discrete toggles/triggers so clients see LED/mode updates on next tick
+                // Bump delta timer for discrete toggles/triggers so clients see LED/mode updates immediately
                 if (op != ShieldControlOp.SetFacingAngle &&
                     op != ShieldControlOp.SetRechargeRate &&
                     op != ShieldControlOp.SetDomeRadius)
@@ -247,7 +193,7 @@ namespace AegisEnergyShields.Server
             }
             catch (Exception ex)
             {
-                AegisShieldsMod.LogWarning($"ShieldServerNet aegis_ctrl parse error: {ex.Message}");
+                AegisShieldsMod.LogWarning($"ShieldServerNet Control handle error: {ex.Message}");
             }
         }
 
@@ -306,8 +252,7 @@ namespace AegisEnergyShields.Server
             _lastSent.Clear();
             _dirtyItemIds.Clear();
             _scratchDirtyList.Clear();
-            _scratchReliableList.Clear();
-            _scratchUnreliableList.Clear();
+            _scratchFlushList.Clear();
             _hitTimestampsByBucket.Clear();
             _ctrlTimestampsByClient.Clear();
             _lastSyncRequestByClient.Clear();
@@ -328,8 +273,8 @@ namespace AegisEnergyShields.Server
         {
 #if SERVER
             var server = GameMain.Server;
-            var net = LuaCsSetup.Instance?.NetworkingService;
-            if (server == null || net == null || !net.IsActive) { return; }
+            var net = AegisServices.GameNetwork;
+            if (server == null || server.ServerPeer == null || net == null) { return; }
 
             var clients = server.ConnectedClients;
             if (clients == null || clients.Count == 0) { return; }
@@ -338,10 +283,18 @@ namespace AegisEnergyShields.Server
             CheckNewAndPendingClients(clients, now);
 
             _deltaAccum += deltaTime;
-            if (_deltaAccum < DeltaSyncIntervalSec) { return; }
-            _deltaAccum = 0f;
+            bool flushContinuous = _deltaAccum >= DeltaSyncIntervalSec;
+            if (flushContinuous)
+            {
+                _deltaAccum = 0f;
+            }
 
-            BroadcastDirtyStates(net, clients);
+            // Native IGameNetwork sends reliably: flush discrete state changes immediately while
+            // throttling continuous HP/angle/power telemetry to ~8 Hz.
+            if (flushContinuous || _dirtyItemIds.Count > 0)
+            {
+                BroadcastDirtyStates(net, clients, flushContinuous);
+            }
 #endif
         }
 
@@ -361,7 +314,7 @@ namespace AegisEnergyShields.Server
                 }
             }
 
-            // Prune disconnected clients from tracking sets (handles 1-out/1-in session swaps too)
+            // Prune disconnected clients from tracking sets unconditionally (handles 1-out/1-in session swaps too)
             if (_syncedClientSessions.Count > 0)
             {
                 _expiredPendingScratch.Clear();
@@ -444,13 +397,12 @@ namespace AegisEnergyShields.Server
             return null;
         }
 
-        private void BroadcastDirtyStates(INetworkingService net, IReadOnlyList<NetClient> clients)
+        private void BroadcastDirtyStates(IGameNetwork net, IReadOnlyList<NetClient> clients, bool flushContinuous)
         {
             var all = ShieldStateStore.AllTrackedStates;
             if (all.Count == 0) { return; }
 
-            _scratchReliableList.Clear();
-            _scratchUnreliableList.Clear();
+            _scratchFlushList.Clear();
 
             for (int i = 0; i < all.Count; i++)
             {
@@ -463,13 +415,14 @@ namespace AegisEnergyShields.Server
 
                 if (!_lastSent.TryGetValue(id, out var prev))
                 {
-                    _scratchReliableList.Add(st);
+                    // Newly tracked shield: flush immediately so clients see initial flags/state
+                    _scratchFlushList.Add(st);
                     _lastSent[id] = snap;
+                    st.DirtyFlag = false;
                 }
-                else if (HasMaterialChange(prev, snap) ||
-                         (markedDirty && HasAnyChange(prev, snap)))
+                else
                 {
-                    bool needsReliable = ShieldStateStore.RequiresReliableStateSync(
+                    bool isDiscrete = ShieldStateStore.RequiresReliableStateSync(
                         prev.Flags,
                         snap.Flags,
                         prev.RechargePctQuant,
@@ -477,36 +430,49 @@ namespace AegisEnergyShields.Server
                         prev.AngleQuant,
                         snap.AngleQuant,
                         st.ShieldDef.Category);
-                    if (needsReliable)
+
+                    if (isDiscrete)
                     {
-                        _scratchReliableList.Add(st);
+                        _scratchFlushList.Add(st);
+                        _lastSent[id] = snap;
+                        st.DirtyFlag = false;
                     }
-                    else
+                    else if (flushContinuous &&
+                             (HasMaterialChange(prev, snap) || (markedDirty && HasAnyChange(prev, snap))))
                     {
-                        _scratchUnreliableList.Add(st);
+                        _scratchFlushList.Add(st);
+                        _lastSent[id] = snap;
+                        st.DirtyFlag = false;
                     }
-                    _lastSent[id] = snap;
+                    else if (flushContinuous)
+                    {
+                        st.DirtyFlag = false;
+                    }
                 }
-
-                st.DirtyFlag = false;
             }
 
-            _dirtyItemIds.Clear();
-
-            if (_scratchReliableList.Count > 0)
+            if (flushContinuous)
             {
-                SendStateChunks(net, clients, null, _scratchReliableList, DeliveryMethod.Reliable);
+                _dirtyItemIds.Clear();
             }
-            if (_scratchUnreliableList.Count > 0)
+            else if (_scratchFlushList.Count > 0)
             {
-                SendStateChunks(net, clients, null, _scratchUnreliableList, DeliveryMethod.Unreliable);
+                for (int i = 0; i < _scratchFlushList.Count; i++)
+                {
+                    _dirtyItemIds.Remove(_scratchFlushList[i].Item.ID);
+                }
+            }
+
+            if (_scratchFlushList.Count > 0)
+            {
+                SendStateChunks(net, clients, null, _scratchFlushList);
             }
         }
 
         private void SendFullSnapshotToClient(NetClient client)
         {
-            var net = LuaCsSetup.Instance?.NetworkingService;
-            if (net == null || !net.IsActive || client?.Connection == null) { return; }
+            var net = AegisServices.GameNetwork;
+            if (net == null || GameMain.Server?.ServerPeer == null || client?.Connection == null) { return; }
 
             var all = ShieldStateStore.AllTrackedStates;
             if (all.Count == 0) { return; }
@@ -521,47 +487,51 @@ namespace AegisEnergyShields.Server
 
             if (_scratchDirtyList.Count == 0) { return; }
 
-            SendStateChunks(net, null, client.Connection, _scratchDirtyList, DeliveryMethod.Reliable);
+            SendStateChunks(net, null, client, _scratchDirtyList);
         }
 
         private static void SendStateChunks(
-            INetworkingService net,
+            IGameNetwork net,
             IReadOnlyList<NetClient>? broadcastClients,
-            NetworkConnection? singleTarget,
-            List<ShieldRuntimeState> list,
-            DeliveryMethod method)
+            NetClient? singleTarget,
+            List<ShieldRuntimeState> list)
         {
             int offset = 0;
             while (offset < list.Count)
             {
                 int batchCount = Math.Min(MaxShieldsPerPacket, list.Count - offset);
-                IWriteMessage msg = net.Start(PacketState);
-                msg.WriteByte((byte)batchCount);
+                var entries = new AegisShieldStateRecord[batchCount];
 
                 for (int i = 0; i < batchCount; i++)
                 {
                     var st = list[offset + i];
                     var snap = BuildSnapshot(st);
-                    // Exact 18-byte per-shield record:
-                    // UInt16(2) + Single(4) + Single(4) + UInt16(2) + Byte(1) + Byte(1) + UInt16(2) + Byte(1) + Byte(1)
-                    msg.WriteUInt16(st.Item.ID);
-                    msg.WriteSingle(snap.Hp);
-                    msg.WriteSingle(snap.MaxHp);
-                    msg.WriteUInt16(snap.Flags);
-                    msg.WriteByte(snap.AngleQuant);
-                    msg.WriteByte(snap.PhaseQuant);
-                    msg.WriteUInt16(snap.PowerKwQuant);
-                    msg.WriteByte(unchecked((byte)snap.CapPctQuant));
-                    msg.WriteByte(snap.RechargePctQuant);
+                    entries[i] = new AegisShieldStateRecord
+                    {
+                        ItemId = st.Item.ID,
+                        Hp = snap.Hp,
+                        MaxHp = snap.MaxHp,
+                        Flags = snap.Flags,
+                        AngleQuant = snap.AngleQuant,
+                        PhaseQuant = snap.PhaseQuant,
+                        PowerKwQuant = snap.PowerKwQuant,
+                        CapPctQuant = snap.CapPctQuant,
+                        RechargePctQuant = snap.RechargePctQuant
+                    };
                 }
+
+                var packet = new AegisStateBatchPacket { Entries = entries };
 
                 if (singleTarget != null)
                 {
-                    net.SendToClient(msg, singleTarget, method);
+                    if (singleTarget.Connection != null)
+                    {
+                        net.SendToClient(singleTarget, AegisNetHeader.StateBatch, packet);
+                    }
                 }
                 else if (broadcastClients != null)
                 {
-                    SendToInGameClients(net, broadcastClients, msg, method);
+                    SendToInGameClients(net, broadcastClients, AegisNetHeader.StateBatch, packet);
                 }
 
                 offset += batchCount;
@@ -573,8 +543,8 @@ namespace AegisEnergyShields.Server
         {
 #if SERVER
             var server = GameMain.Server;
-            var net = LuaCsSetup.Instance?.NetworkingService;
-            if (server == null || net == null || !net.IsActive) { return; }
+            var net = AegisServices.GameNetwork;
+            if (server == null || server.ServerPeer == null || net == null) { return; }
 
             var clients = server.ConnectedClients;
             if (clients == null || clients.Count == 0) { return; }
@@ -604,15 +574,16 @@ namespace AegisEnergyShields.Server
             if (args.IsSubmarine) { hitFlags |= 1 << 2; }
             if (args.IsDome) { hitFlags |= 1 << 3; }
 
-            // Exact 8-byte hit-flash payload: ushort(2) + short(2) + short(2) + byte(1) + byte(1)
-            IWriteMessage msg = net.Start(PacketHit);
-            msg.WriteUInt16(args.ItemId);
-            msg.WriteInt16(relX);
-            msg.WriteInt16(relY);
-            msg.WriteByte(intensityQuant);
-            msg.WriteByte(hitFlags);
+            var packet = new AegisHitPacket
+            {
+                ItemId = args.ItemId,
+                RelX = relX,
+                RelY = relY,
+                IntensityQuant = intensityQuant,
+                HitFlags = hitFlags
+            };
 
-            SendToInGameClients(net, clients, msg, DeliveryMethod.Unreliable);
+            SendToInGameClients(net, clients, AegisNetHeader.Hit, packet);
 #endif
         }
 
@@ -620,8 +591,8 @@ namespace AegisEnergyShields.Server
         {
 #if SERVER
             var server = GameMain.Server;
-            var net = LuaCsSetup.Instance?.NetworkingService;
-            if (server == null || net == null || !net.IsActive) { return; }
+            var net = AegisServices.GameNetwork;
+            if (server == null || server.ServerPeer == null || net == null) { return; }
 
             var clients = server.ConnectedClients;
             if (clients == null || clients.Count == 0) { return; }
@@ -631,14 +602,16 @@ namespace AegisEnergyShields.Server
             if (args.IsSubmarine) { breakFlags |= 1 << 1; }
             if (args.IsDome) { breakFlags |= 1 << 2; }
 
-            IWriteMessage msg = net.Start(PacketBreak);
-            msg.WriteUInt16(args.ItemId);
-            msg.WriteSingle(args.WorldPos.X);
-            msg.WriteSingle(args.WorldPos.Y);
-            msg.WriteByte(breakFlags);
-            msg.WriteColorR8G8B8(args.ShieldColor);
+            var packet = new AegisBreakPacket
+            {
+                ItemId = args.ItemId,
+                WorldX = args.WorldPos.X,
+                WorldY = args.WorldPos.Y,
+                BreakFlags = breakFlags,
+                ShieldColor = args.ShieldColor
+            };
 
-            SendToInGameClients(net, clients, msg, DeliveryMethod.Reliable);
+            SendToInGameClients(net, clients, AegisNetHeader.Break, packet);
 #endif
         }
 
@@ -646,23 +619,25 @@ namespace AegisEnergyShields.Server
         {
 #if SERVER
             var server = GameMain.Server;
-            var net = LuaCsSetup.Instance?.NetworkingService;
-            if (server == null || net == null || !net.IsActive) { return; }
+            var net = AegisServices.GameNetwork;
+            if (server == null || server.ServerPeer == null || net == null) { return; }
 
             var clients = server.ConnectedClients;
             if (clients == null || clients.Count == 0) { return; }
 
             byte intensityQuant = (byte)Math.Clamp((int)Math.Round(Math.Clamp(args.Intensity, 0f, 2f) * 127.5f), 0, 255);
 
-            IWriteMessage msg = net.Start(PacketDischarge);
-            msg.WriteUInt16(args.ItemId);
-            msg.WriteSingle(args.WorldPos.X);
-            msg.WriteSingle(args.WorldPos.Y);
-            msg.WriteSingle(args.RadiusPx);
-            msg.WriteByte(intensityQuant);
-            msg.WriteColorR8G8B8(args.ShieldColor);
+            var packet = new AegisDischargePacket
+            {
+                ItemId = args.ItemId,
+                WorldX = args.WorldPos.X,
+                WorldY = args.WorldPos.Y,
+                RadiusPx = args.RadiusPx,
+                IntensityQuant = intensityQuant,
+                ShieldColor = args.ShieldColor
+            };
 
-            SendToInGameClients(net, clients, msg, DeliveryMethod.Reliable);
+            SendToInGameClients(net, clients, AegisNetHeader.Discharge, packet);
 #endif
         }
 
@@ -711,22 +686,28 @@ namespace AegisEnergyShields.Server
         }
 
 #if SERVER
-        private static void SendToInGameClients(
-            INetworkingService net,
+        private static void SendToInGameClients<TData>(
+            IGameNetwork net,
             IReadOnlyList<NetClient> clients,
-            IWriteMessage msg,
-            DeliveryMethod method)
+            AegisNetHeader header,
+            TData packet) where TData : struct, INetSerializableStruct
         {
             for (int i = 0; i < clients.Count; i++)
             {
                 var c = clients[i];
                 if (c != null && c.InGame && c.Connection != null)
                 {
-                    net.SendToClient(msg, c.Connection, method);
+                    net.SendToClient(c, header, packet);
                 }
             }
         }
 #endif
+
+        private static byte QuantizeCapPctWire(float pct)
+        {
+            if (!float.IsFinite(pct) || pct < 0f) { return 255; }
+            return (byte)Math.Clamp((int)Math.Round(pct), 0, 100);
+        }
 
         private static BroadcastSnapshot BuildSnapshot(ShieldRuntimeState state)
         {
@@ -744,21 +725,25 @@ namespace AegisEnergyShields.Server
                 AngleQuant = angleQuant,
                 PhaseQuant = phaseQuant,
                 PowerKwQuant = ShieldRuntimeState.QuantizePowerKw(state.LivePowerDemandKw),
-                CapPctQuant = ShieldRuntimeState.QuantizeCapacitorPct(state.LinkedCapacitorChargePct),
+                CapPctQuant = QuantizeCapPctWire(state.LinkedCapacitorChargePct),
                 RechargePctQuant = ShieldRuntimeState.QuantizeRechargePct(state.RechargeRatePct)
             };
         }
 
         private static bool HasMaterialChange(BroadcastSnapshot prev, BroadcastSnapshot cur)
         {
+            bool prevNone = prev.CapPctQuant == 255;
+            bool curNone = cur.CapPctQuant == 255;
+            bool capChanged = (prevNone != curNone) ||
+                              (!prevNone && Math.Abs((int)prev.CapPctQuant - (int)cur.CapPctQuant) >= 2);
+
             return Math.Abs(prev.Hp - cur.Hp) >= 0.5f ||
                    Math.Abs(prev.MaxHp - cur.MaxHp) >= 0.5f ||
                    prev.Flags != cur.Flags ||
                    prev.AngleQuant != cur.AngleQuant ||
                    prev.PhaseQuant != cur.PhaseQuant ||
                    Math.Abs((int)prev.PowerKwQuant - (int)cur.PowerKwQuant) >= 25 ||
-                   Math.Abs((int)prev.CapPctQuant - (int)cur.CapPctQuant) >= 2 ||
-                   (prev.CapPctQuant < 0) != (cur.CapPctQuant < 0) ||
+                   capChanged ||
                    prev.RechargePctQuant != cur.RechargePctQuant;
         }
 

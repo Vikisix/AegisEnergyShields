@@ -1,10 +1,8 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
-using Barotrauma.LuaCs;
 using Barotrauma.Networking;
+using Barotrauma.Plugins;
 using Barotrauma.Sounds;
 using Microsoft.Xna.Framework;
 
@@ -14,7 +12,7 @@ namespace AegisEnergyShields.Client
     /// Client-side networking, singleplayer VFX bridge, positional distortion, and directional audio
     /// player for Aegis Energy Shields.
     /// <list type="bullet">
-    ///   <item><description>Multiplayer Client (<c>GameMain.NetworkMember?.IsClient == true</c>): receives <c>aegis_state</c>, 8-byte <c>aegis_hit</c>, <c>aegis_break</c>, and <c>aegis_discharge</c> packets via <see cref="LuaCsSetup.Instance"/> <c>NetworkingService</c>.</description></item>
+    ///   <item><description>Multiplayer Client (<c>GameMain.NetworkMember?.IsClient == true</c>): receives typed <see cref="AegisNetHeader"/> packets via native <see cref="IGameNetwork"/>.</description></item>
     ///   <item><description>Singleplayer (<c>GameMain.NetworkMember == null</c>): subscribes directly to <see cref="ShieldEventHub"/> VFX events for identical instant visuals and audio with zero duplicate triggering.</description></item>
     /// </list>
     /// </summary>
@@ -22,19 +20,9 @@ namespace AegisEnergyShields.Client
     {
         public static ShieldClientNet? Instance { get; private set; }
 
-        public const string PacketState = "aegis_state";
-        public const string PacketControl = "aegis_ctrl";
-        public const string PacketHit = "aegis_hit";
-        public const string PacketBreak = "aegis_break";
-        public const string PacketDischarge = "aegis_discharge";
-        public const string PacketRequestSync = "aegis_req_sync";
-
         private const double ContinuousControlIntervalSec = 0.066; // ~15 Hz continuous drag cap
         private const int MaxShieldsPerStatePacket = 64;
-        private const int StateRecordBits = 18 * 8;
-        private const int HitPayloadBits = 8 * 8;
-        private const int BreakPayloadBits = 14 * 8;
-        private const int DischargePayloadBits = 18 * 8;
+        private const byte ProtocolVersion = 2;
 
         private static bool IsMultiplayerClient => GameMain.NetworkMember != null && GameMain.NetworkMember.IsClient;
 
@@ -81,10 +69,6 @@ namespace AegisEnergyShields.Client
         {
             if (!_initialized) { return; }
             _initialized = false;
-
-#if CLIENT
-            UnregisterNetworkReceivers();
-#endif
             _receiversRegistered = false;
 
             ShieldEventHub.OnClientTick -= HandleClientTick;
@@ -126,9 +110,8 @@ namespace AegisEnergyShields.Client
         /// Dispatches a diegetic machine UI control command.
         /// In Singleplayer (<see cref="AegisShieldsMod.IsAuthoritative"/>), invokes
         /// <see cref="ShieldControlDispatcher.ApplyControl"/> directly with zero network round-trip.
-        /// In Multiplayer Client, sends a compact 7-byte <c>"aegis_ctrl"</c> packet (continuous drags throttled to
-        /// 15 Hz via <see cref="DeliveryMethod.Unreliable"/>; discrete toggles &amp; drag releases sent immediately via
-        /// <see cref="DeliveryMethod.Reliable"/>).
+        /// In Multiplayer Client, sends a compact <see cref="AegisControlPacket"/> via native
+        /// <see cref="IGameNetwork"/> (continuous drags throttled to 15 Hz; discrete toggles &amp; drag releases sent immediately).
         /// </summary>
         public static bool SendOrApplyControl(
             Item? item,
@@ -164,7 +147,7 @@ namespace AegisEnergyShields.Client
             bool isContinuousDrag,
             bool isDragEnd)
         {
-            if (!IsMultiplayerClient) { return false; }
+            if (!IsMultiplayerClient || GameMain.Client?.ClientPeer == null) { return false; }
 
             double now = Timing.TotalTime;
             uint throttleKey = ((uint)item.ID << 8) | (uint)op;
@@ -179,26 +162,22 @@ namespace AegisEnergyShields.Client
 
             try
             {
-                var net = LuaCsSetup.Instance?.NetworkingService;
-                if (net == null || !net.IsActive) { return false; }
+                var net = AegisServices.GameNetwork;
+                if (net == null) { return false; }
 
-                // Exact 7-byte payload: ushort itemId (2) + byte op (1) + float value (4)
-                IWriteMessage msg = net.Start(PacketControl);
-                msg.WriteUInt16(item.ID);
-                msg.WriteByte((byte)op);
-                msg.WriteSingle(clampedValue);
-
-                DeliveryMethod method = throttleContinuous
-                    ? DeliveryMethod.Unreliable
-                    : DeliveryMethod.Reliable;
-                net.SendToServer(msg, method);
+                net.Send(AegisNetHeader.Control, new AegisControlPacket
+                {
+                    ItemId = item.ID,
+                    OpCode = (byte)op,
+                    Value = clampedValue
+                });
 
                 _lastContinuousCtrlSend[throttleKey] = now;
                 return true;
             }
             catch (Exception ex)
             {
-                AegisShieldsMod.LogWarning($"ShieldClientNet aegis_ctrl send error: {ex.Message}");
+                AegisShieldsMod.LogWarning($"ShieldClientNet Control send error: {ex.Message}");
                 return false;
             }
         }
@@ -210,58 +189,19 @@ namespace AegisEnergyShields.Client
             if (_receiversRegistered) { return; }
             try
             {
-                var net = LuaCsSetup.Instance?.NetworkingService;
+                var net = AegisServices.GameNetwork;
                 if (net == null) { return; }
 
-                // Client Receive ALWAYS uses the 1-arg delegate (IReadMessage)
-                net.Receive(PacketState, OnReceiveStatePacket);
-                net.Receive(PacketHit, OnReceiveHitPacket);
-                net.Receive(PacketBreak, OnReceiveBreakPacket);
-                net.Receive(PacketDischarge, OnReceiveDischargePacket);
+                net.RegisterHandler<AegisNetHeader, AegisStateBatchPacket>(AegisNetHeader.StateBatch, OnReceiveStatePacket);
+                net.RegisterHandler<AegisNetHeader, AegisHitPacket>(AegisNetHeader.Hit, OnReceiveHitPacket);
+                net.RegisterHandler<AegisNetHeader, AegisBreakPacket>(AegisNetHeader.Break, OnReceiveBreakPacket);
+                net.RegisterHandler<AegisNetHeader, AegisDischargePacket>(AegisNetHeader.Discharge, OnReceiveDischargePacket);
                 _receiversRegistered = true;
             }
             catch (Exception ex)
             {
                 AegisShieldsMod.LogWarning($"ShieldClientNet failed to register receivers: {ex.Message}");
             }
-        }
-
-        private void UnregisterNetworkReceivers()
-        {
-            if (!_receiversRegistered) { return; }
-            try
-            {
-                object? net = LuaCsSetup.Instance?.NetworkingService;
-                if (net == null) { return; }
-
-                Type netType = net.GetType();
-                FieldInfo? field = netType.GetField("netReceives", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                Type? netIdType = netType.GetNestedType("NetId", BindingFlags.Public | BindingFlags.NonPublic);
-                if (field?.GetValue(net) is not IDictionary receives || netIdType == null)
-                {
-                    return;
-                }
-
-                RemoveOwnReceiver(receives, netIdType, PacketState);
-                RemoveOwnReceiver(receives, netIdType, PacketHit);
-                RemoveOwnReceiver(receives, netIdType, PacketBreak);
-                RemoveOwnReceiver(receives, netIdType, PacketDischarge);
-            }
-            catch (Exception ex)
-            {
-                AegisShieldsMod.LogWarning($"ShieldClientNet failed to unregister receivers: {ex.Message}");
-            }
-        }
-
-        private void RemoveOwnReceiver(IDictionary receives, Type netIdType, string packetId)
-        {
-            object? key = Activator.CreateInstance(netIdType, packetId);
-            if (key == null || !receives.Contains(key)) { return; }
-            if (receives[key] is Delegate existing && !ReferenceEquals(existing.Target, this))
-            {
-                return;
-            }
-            receives.Remove(key);
         }
 #endif
 
@@ -275,16 +215,15 @@ namespace AegisEnergyShields.Client
                 RegisterNetworkReceivers();
             }
 
-            // Once LuaCs NetworkingService finishes ID sync in multiplayer, request a full reliable state snapshot
-            if (!_requestedInitialSync)
+            // Once the native multiplayer client peer is connected, request a full state snapshot
+            if (!_requestedInitialSync && GameMain.Client?.ClientPeer != null)
             {
                 try
                 {
-                    var net = LuaCsSetup.Instance?.NetworkingService;
-                    if (net != null && net.IsActive && net.IsSynchronized)
+                    var net = AegisServices.GameNetwork;
+                    if (net != null)
                     {
-                        IWriteMessage req = net.Start(PacketRequestSync);
-                        net.SendToServer(req, DeliveryMethod.Reliable);
+                        net.Send(AegisNetHeader.RequestSync, new AegisRequestSyncPacket { Version = ProtocolVersion });
                         _requestedInitialSync = true;
                     }
                 }
@@ -326,35 +265,24 @@ namespace AegisEnergyShields.Client
         // ---- Network Packet Handlers (MP Client) ----
 
 #if CLIENT
-        private void OnReceiveStatePacket(IReadMessage msg)
+        private void OnReceiveStatePacket(AegisStateBatchPacket packet)
         {
-            if (!_initialized || !IsMultiplayerClient || msg == null) { return; }
+            if (!_initialized || !IsMultiplayerClient) { return; }
 
             try
             {
-                if (msg.BitPosition + 8 > msg.LengthBits) { return; }
-                byte count = msg.ReadByte();
-                int safeCount = Math.Min((int)count, MaxShieldsPerStatePacket);
+                var entries = packet.Entries;
+                if (entries == null || entries.Length == 0) { return; }
+
+                int safeCount = Math.Min(entries.Length, MaxShieldsPerStatePacket);
                 double now = Timing.TotalTime;
 
                 for (int i = 0; i < safeCount; i++)
                 {
-                    if (msg.BitPosition + StateRecordBits > msg.LengthBits) { break; }
+                    AegisShieldStateRecord rec = entries[i];
+                    if (!float.IsFinite(rec.Hp) || !float.IsFinite(rec.MaxHp) || rec.MaxHp <= 0f) { continue; }
 
-                    // Exact 18-byte per-shield record matching ShieldServerNet.SendStateChunks
-                    ushort itemId = msg.ReadUInt16();
-                    float hp = msg.ReadSingle();
-                    float maxHp = msg.ReadSingle();
-                    ushort flags = msg.ReadUInt16();
-                    byte angleQuant = msg.ReadByte();
-                    byte phaseQuant = msg.ReadByte();
-                    ushort powerKwQuant = msg.ReadUInt16();
-                    sbyte capPctQuant = unchecked((sbyte)msg.ReadByte());
-                    byte rechargePctQuant = msg.ReadByte();
-
-                    if (!float.IsFinite(hp) || !float.IsFinite(maxHp) || maxHp <= 0f) { continue; }
-
-                    var state = ShieldStateStore.FindByItemId(itemId);
+                    var state = ShieldStateStore.FindByItemId(rec.ItemId);
                     if (state == null) { continue; }
 
                     float prevHp = state.CurrentHp;
@@ -362,17 +290,17 @@ namespace AegisEnergyShields.Client
                     bool prevEnabled = state.IsEnabled;
 
                     bool isDome = state.ShieldDef.Category == ShieldCategory.DeployableDome;
-                    float facingDeg = isDome ? state.FacingAngleDeg : (angleQuant / 255f) * 360f;
-                    float phaseCharge = (phaseQuant / 255f) * Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold);
-                    float livePowerKw = ShieldRuntimeState.DequantizePowerKw(powerKwQuant);
-                    float linkedCapPct = ShieldRuntimeState.DequantizeCapacitorPct(capPctQuant);
-                    float rechargeRatePct = ShieldRuntimeState.DequantizeRechargePct(rechargePctQuant);
+                    float facingDeg = isDome ? state.FacingAngleDeg : (rec.AngleQuant / 255f) * 360f;
+                    float phaseCharge = (rec.PhaseQuant / 255f) * Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold);
+                    float livePowerKw = ShieldRuntimeState.DequantizePowerKw(rec.PowerKwQuant);
+                    float linkedCapPct = rec.CapPctQuant == 255 ? -1f : Math.Clamp((float)rec.CapPctQuant, 0f, 100f);
+                    float rechargeRatePct = ShieldRuntimeState.DequantizeRechargePct(rec.RechargePctQuant);
 
-                    state.ApplySyncedState(hp, maxHp, flags, facingDeg, phaseCharge, livePowerKw, linkedCapPct, rechargeRatePct);
+                    state.ApplySyncedState(rec.Hp, rec.MaxHp, rec.Flags, facingDeg, phaseCharge, livePowerKw, linkedCapPct, rechargeRatePct);
                     if (isDome)
                     {
                         state.DomeRadiusPx = ShieldRuntimeState.DequantizeDomeRadius(
-                            angleQuant,
+                            rec.AngleQuant,
                             state.ShieldDef.MinRadiusPx,
                             state.ShieldDef.MaxRadiusPx);
                     }
@@ -399,24 +327,21 @@ namespace AegisEnergyShields.Client
             }
             catch (Exception ex)
             {
-                AegisShieldsMod.LogWarning($"ShieldClientNet aegis_state parse error: {ex.Message}");
+                AegisShieldsMod.LogWarning($"ShieldClientNet StateBatch handle error: {ex.Message}");
             }
         }
 
-        private void OnReceiveHitPacket(IReadMessage msg)
+        private void OnReceiveHitPacket(AegisHitPacket packet)
         {
-            if (!_initialized || !IsMultiplayerClient || msg == null) { return; }
+            if (!_initialized || !IsMultiplayerClient) { return; }
 
             try
             {
-                if (msg.BitPosition + HitPayloadBits > msg.LengthBits) { return; }
-
-                // Exact 8-byte hit-flash payload: ushort(2) + short(2) + short(2) + byte(1) + byte(1)
-                ushort itemId = msg.ReadUInt16();
-                short relX = msg.ReadInt16();
-                short relY = msg.ReadInt16();
-                byte intensityQuant = msg.ReadByte();
-                byte hitFlags = msg.ReadByte();
+                ushort itemId = packet.ItemId;
+                short relX = packet.RelX;
+                short relY = packet.RelY;
+                byte intensityQuant = packet.IntensityQuant;
+                byte hitFlags = packet.HitFlags;
 
                 bool isEmp = (hitFlags & (1 << 0)) != 0;
                 bool broke = (hitFlags & (1 << 1)) != 0;
@@ -461,75 +386,59 @@ namespace AegisEnergyShields.Client
             }
             catch (Exception ex)
             {
-                AegisShieldsMod.LogWarning($"ShieldClientNet aegis_hit parse error: {ex.Message}");
+                AegisShieldsMod.LogWarning($"ShieldClientNet Hit handle error: {ex.Message}");
             }
         }
 
-        private void OnReceiveBreakPacket(IReadMessage msg)
+        private void OnReceiveBreakPacket(AegisBreakPacket packet)
         {
-            if (!_initialized || !IsMultiplayerClient || msg == null) { return; }
+            if (!_initialized || !IsMultiplayerClient) { return; }
 
             try
             {
-                if (msg.BitPosition + BreakPayloadBits > msg.LengthBits) { return; }
+                if (!float.IsFinite(packet.WorldX) || !float.IsFinite(packet.WorldY)) { return; }
 
-                ushort itemId = msg.ReadUInt16();
-                float wx = msg.ReadSingle();
-                float wy = msg.ReadSingle();
-                byte flags = msg.ReadByte();
-                Color color = msg.ReadColorR8G8B8();
-
-                if (!float.IsFinite(wx) || !float.IsFinite(wy)) { return; }
-
+                byte flags = packet.BreakFlags;
                 bool isEmp = (flags & (1 << 0)) != 0;
                 bool isSubmarine = (flags & (1 << 1)) != 0;
                 bool isDome = (flags & (1 << 2)) != 0;
 
                 DispatchBreakVfx(new ShieldBreakEventArgs
                 {
-                    ItemId = itemId,
-                    WorldPos = new Vector2(wx, wy),
+                    ItemId = packet.ItemId,
+                    WorldPos = new Vector2(packet.WorldX, packet.WorldY),
                     IsEmp = isEmp,
                     IsSubmarine = isSubmarine,
                     IsDome = isDome,
-                    ShieldColor = color
+                    ShieldColor = packet.ShieldColor
                 });
             }
             catch (Exception ex)
             {
-                AegisShieldsMod.LogWarning($"ShieldClientNet aegis_break parse error: {ex.Message}");
+                AegisShieldsMod.LogWarning($"ShieldClientNet Break handle error: {ex.Message}");
             }
         }
 
-        private void OnReceiveDischargePacket(IReadMessage msg)
+        private void OnReceiveDischargePacket(AegisDischargePacket packet)
         {
-            if (!_initialized || !IsMultiplayerClient || msg == null) { return; }
+            if (!_initialized || !IsMultiplayerClient) { return; }
 
             try
             {
-                if (msg.BitPosition + DischargePayloadBits > msg.LengthBits) { return; }
-
-                ushort itemId = msg.ReadUInt16();
-                float wx = msg.ReadSingle();
-                float wy = msg.ReadSingle();
-                float radiusPx = msg.ReadSingle();
-                byte intensityQuant = msg.ReadByte();
-                Color color = msg.ReadColorR8G8B8();
-
-                if (!float.IsFinite(wx) || !float.IsFinite(wy) || !float.IsFinite(radiusPx)) { return; }
+                if (!float.IsFinite(packet.WorldX) || !float.IsFinite(packet.WorldY) || !float.IsFinite(packet.RadiusPx)) { return; }
 
                 DispatchDischargeVfx(new ShieldDischargeEventArgs
                 {
-                    ItemId = itemId,
-                    WorldPos = new Vector2(wx, wy),
-                    RadiusPx = Math.Clamp(radiusPx, 32f, 600f),
-                    Intensity = Math.Clamp(intensityQuant / 127.5f, 0.25f, 2.0f),
-                    ShieldColor = color
+                    ItemId = packet.ItemId,
+                    WorldPos = new Vector2(packet.WorldX, packet.WorldY),
+                    RadiusPx = Math.Clamp(packet.RadiusPx, 32f, 600f),
+                    Intensity = Math.Clamp(packet.IntensityQuant / 127.5f, 0.25f, 2.0f),
+                    ShieldColor = packet.ShieldColor
                 });
             }
             catch (Exception ex)
             {
-                AegisShieldsMod.LogWarning($"ShieldClientNet aegis_discharge parse error: {ex.Message}");
+                AegisShieldsMod.LogWarning($"ShieldClientNet Discharge handle error: {ex.Message}");
             }
         }
 #endif
@@ -833,8 +742,7 @@ namespace AegisEnergyShields.Client
                     foreach (var p in packages)
                     {
                         if (p == null) { continue; }
-                        if (p.NameMatches(ShieldDefinitions.HomeAndHarborName) ||
-                            (p.SteamDlcAppId.ToString() ?? string.Empty).Contains("3714450", StringComparison.Ordinal))
+                        if (ShieldDefinitions.IsHomeAndHarborPackage(p))
                         {
                             _cachedDlcDir = p.Dir;
                             break;

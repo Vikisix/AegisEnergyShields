@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<contentpackage name="Aegis Energy Shields" modversion="1.0.0" corepackage="False" gameversion="1.15.34.1">
-  <Dependency identifier="luacs" ids="2559634234" names="LuaCsForBarotrauma" order="Above" />
+<contentpackage name="Aegis Energy Shields" modversion="2.0.0" corepackage="False" gameversion="1.15.34.1">
   <Dependency identifier="homeandharbor" steamappids="3714450" names="Home &amp; Harbor Expansion" isoptional="true" order="Above" />
 
   <!-- Base Content (Always Loaded — Vanilla & DLC) -->
+  <PluginInfo file="%ModDir%/Content/PluginInfo.xml" />
   <Text file="%ModDir%/Content/Texts/English.xml" />
   <Afflictions file="%ModDir%/Content/Afflictions/ShieldAfflictions.xml" />
   <Item file="%ModDir%/Content/Items/PersonalShields.xml" />

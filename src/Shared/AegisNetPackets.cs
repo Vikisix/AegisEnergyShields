@@ -1,0 +1,261 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using Barotrauma;
+using Microsoft.Xna.Framework;
+
+namespace AegisEnergyShields
+{
+    /// <summary>
+    /// Native <see cref="Barotrauma.Plugins.IGameNetwork"/> packet opcodes for Aegis Energy Shields v2.0.
+    /// Registered via <c>AegisServices.GameNetwork.RegisterNetworkHeaders&lt;AegisNetHeader&gt;()</c>.
+    /// </summary>
+    public enum AegisNetHeader : byte
+    {
+        StateBatch = 0,
+        Hit = 1,
+        Break = 2,
+        Discharge = 3,
+        Control = 4,
+        RequestSync = 5
+    }
+
+    /// <summary>
+    /// Per-shield wire telemetry record serialized inside <see cref="AegisStateBatchPacket"/>.
+    /// Uses <see cref="byte"/> for <see cref="CapPctQuant"/> (<c>255</c> = no capacitor, <c>0..100</c> = percent)
+    /// because Barotrauma's <see cref="INetSerializableStruct"/> serializer does not support <see cref="sbyte"/>.
+    /// </summary>
+    public struct AegisShieldStateRecord : INetSerializableStruct
+    {
+        public const byte NoCapacitorByte = 255;
+
+        [NetworkSerialize]
+        public ushort ItemId;
+
+        [NetworkSerialize]
+        public float Hp;
+
+        [NetworkSerialize]
+        public float MaxHp;
+
+        [NetworkSerialize]
+        public ushort Flags;
+
+        [NetworkSerialize]
+        public byte AngleQuant;
+
+        [NetworkSerialize]
+        public byte PhaseQuant;
+
+        [NetworkSerialize]
+        public ushort PowerKwQuant;
+
+        [NetworkSerialize]
+        public byte CapPctQuant;
+
+        [NetworkSerialize]
+        public byte RechargePctQuant;
+
+        public static byte EncodeCapacitorPct(float pct)
+        {
+            if (!float.IsFinite(pct) || pct < 0f) { return NoCapacitorByte; }
+            return (byte)Math.Clamp((int)Math.Round(pct), 0, 100);
+        }
+
+        public static float DecodeCapacitorPct(byte quant)
+        {
+            if (quant == NoCapacitorByte) { return -1f; }
+            return Math.Clamp((float)quant, 0f, 100f);
+        }
+    }
+
+    /// <summary>
+    /// Authoritative Server -&gt; Client batched shield state synchronization packet (max 64 entries).
+    /// <see cref="Entries"/> must never be <c>null</c> when written (<c>NetSerializableProperties.WriteArray</c> throws on null).
+    /// </summary>
+    public struct AegisStateBatchPacket : INetSerializableStruct
+    {
+        public const int MaxEntries = 64;
+
+        [NetworkSerialize(ArrayMaxSize = MaxEntries)]
+        public AegisShieldStateRecord[] Entries;
+
+        public static AegisStateBatchPacket CreateSafe(AegisShieldStateRecord[]? entries)
+        {
+            if (entries == null || entries.Length == 0)
+            {
+                return new AegisStateBatchPacket { Entries = Array.Empty<AegisShieldStateRecord>() };
+            }
+
+            if (entries.Length <= MaxEntries)
+            {
+                return new AegisStateBatchPacket { Entries = entries };
+            }
+
+            var trimmed = new AegisShieldStateRecord[MaxEntries];
+            Array.Copy(entries, trimmed, MaxEntries);
+            return new AegisStateBatchPacket { Entries = trimmed };
+        }
+    }
+
+    /// <summary>
+    /// Server -&gt; Client compact shield impact VFX/audio packet (rate-limited to 15/sec per submarine).
+    /// </summary>
+    public struct AegisHitPacket : INetSerializableStruct
+    {
+        [NetworkSerialize]
+        public ushort ItemId;
+
+        [NetworkSerialize]
+        public short RelX;
+
+        [NetworkSerialize]
+        public short RelY;
+
+        [NetworkSerialize]
+        public byte IntensityQuant;
+
+        [NetworkSerialize]
+        public byte HitFlags;
+    }
+
+    /// <summary>
+    /// Server -&gt; Client shield shatter / collapse / EMP-disruption packet.
+    /// </summary>
+    public struct AegisBreakPacket : INetSerializableStruct
+    {
+        [NetworkSerialize]
+        public ushort ItemId;
+
+        [NetworkSerialize]
+        public float WorldX;
+
+        [NetworkSerialize]
+        public float WorldY;
+
+        [NetworkSerialize]
+        public byte BreakFlags;
+
+        [NetworkSerialize]
+        public Color ShieldColor;
+    }
+
+    /// <summary>
+    /// Server -&gt; Client Vanguard Phase Discharge / Kinetic Bash radial wave packet.
+    /// </summary>
+    public struct AegisDischargePacket : INetSerializableStruct
+    {
+        [NetworkSerialize]
+        public ushort ItemId;
+
+        [NetworkSerialize]
+        public float WorldX;
+
+        [NetworkSerialize]
+        public float WorldY;
+
+        [NetworkSerialize]
+        public float RadiusPx;
+
+        [NetworkSerialize]
+        public byte IntensityQuant;
+
+        [NetworkSerialize]
+        public Color ShieldColor;
+    }
+
+    /// <summary>
+    /// Client -&gt; Server diegetic machine UI control command packet.
+    /// </summary>
+    public struct AegisControlPacket : INetSerializableStruct
+    {
+        [NetworkSerialize]
+        public ushort ItemId;
+
+        [NetworkSerialize]
+        public byte OpCode;
+
+        [NetworkSerialize]
+        public float Value;
+    }
+
+    /// <summary>
+    /// Client -&gt; Server initial full-snapshot synchronization request packet.
+    /// </summary>
+    public struct AegisRequestSyncPacket : INetSerializableStruct
+    {
+        [NetworkSerialize]
+        public byte Version;
+    }
+
+    /// <summary>
+    /// Unload hygiene helper: Barotrauma's <c>NetSerializableProperties.TryFindBehavior</c> caches
+    /// custom <see cref="INetSerializableStruct"/> and array <see cref="Type"/> keys in a static
+    /// <c>TypeBehaviors</c> dictionary that <c>NetSerializableProperties.PurgeCache()</c> does not clear.
+    /// Surgically evicting ONLY keys belonging to this plugin's assembly guarantees zero ALC root leaks
+    /// under <c>PluginUnloadVerifier</c> without disturbing vanilla or other plugins' entries.
+    /// </summary>
+    internal static class AegisNetPacketCache
+    {
+        private static readonly BindingFlags StaticAny = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+
+        internal static void PurgePluginTypesFromNetCache()
+        {
+            try
+            {
+                Assembly ownAsm = typeof(AegisNetHeader).Assembly;
+                Type nspType = typeof(NetSerializableProperties);
+
+                RemoveOwnTypesFromDictionary(nspType.GetField("CachedVariables", StaticAny)?.GetValue(null) as IDictionary, ownAsm);
+                RemoveOwnTypesFromDictionary(nspType.GetField("TypeBehaviors", StaticAny)?.GetValue(null) as IDictionary, ownAsm);
+            }
+            catch
+            {
+                // Best-effort unload hygiene; never fail shutdown or tests
+            }
+        }
+
+        private static void RemoveOwnTypesFromDictionary(IDictionary? dict, Assembly ownAsm)
+        {
+            if (dict == null || dict.Count == 0) { return; }
+
+            List<object>? toRemove = null;
+            foreach (object key in dict.Keys)
+            {
+                if (key is Type t && ReferencesAssembly(t, ownAsm))
+                {
+                    toRemove ??= new List<object>();
+                    toRemove.Add(key);
+                }
+            }
+
+            if (toRemove != null)
+            {
+                for (int i = 0; i < toRemove.Count; i++)
+                {
+                    dict.Remove(toRemove[i]);
+                }
+            }
+        }
+
+        private static bool ReferencesAssembly(Type type, Assembly target)
+        {
+            if (type.Assembly == target) { return true; }
+            if (type.HasElementType)
+            {
+                Type? elem = type.GetElementType();
+                if (elem != null && ReferencesAssembly(elem, target)) { return true; }
+            }
+            if (type.IsGenericType)
+            {
+                Type[] args = type.GetGenericArguments();
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if (ReferencesAssembly(args[i], target)) { return true; }
+                }
+            }
+            return false;
+        }
+    }
+}

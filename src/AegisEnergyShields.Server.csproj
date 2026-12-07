@@ -1,0 +1,57 @@
+<Project>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>obj/Server/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <Import Project="../BuildData.props" />
+
+  <PropertyGroup>
+    <AssemblyName>AegisEnergyShieldsServer</AssemblyName>
+    <RootNamespace>AegisEnergyShields</RootNamespace>
+    <OutputPath>$(ModBinDir)/Server/</OutputPath>
+    <DefineConstants>$(DefineConstants);SERVER</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <IgnoresAccessChecksTo Include="DedicatedServer" />
+    <IgnoresAccessChecksTo Include="BarotraumaCore" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="Shared/**/*.cs" />
+    <Compile Include="Server/**/*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Publicized compile-time server references (ZERO MonoGame.Framework.* reference for OS-independent Server DLL!) -->
+    <Reference Include="DedicatedServer">
+      <HintPath>$(PublicizedDir)/DedicatedServer.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BarotraumaCore">
+      <HintPath>$(PublicizedDir)/BarotraumaCore.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
+    <!-- Game runtime libraries (never copied into mod/bin/) -->
+    <Reference Include="0Harmony">
+      <HintPath>$(BarotraumaDir)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Farseer.NetStandard">
+      <HintPath>$(BarotraumaDir)/Farseer.NetStandard.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="XNATypes">
+      <HintPath>$(BarotraumaDir)/XNATypes.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Lidgren.NetStandard">
+      <HintPath>$(BarotraumaDir)/Lidgren.NetStandard.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+</Project>

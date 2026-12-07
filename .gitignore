@@ -8,11 +8,20 @@ Thumbs.db
 # Temporary art pipeline outputs
 art_raw/temp/
 
-# Logs, backups, and build artifacts
+# Logs, backups, and local .NET / C# build artifacts
+# (mod/bin/**/*.dll is intentionally tracked for native Barotrauma plugins)
 *.log
 *.bak
-bin/
-obj/
+.publicized/
+UserBuildData.props
+/bin/
+/obj/
+src/bin/
+src/obj/
+src/**/bin/
+src/**/obj/
+tools/**/bin/
+tools/**/obj/
 .vs/
 .vscode/
 __pycache__/

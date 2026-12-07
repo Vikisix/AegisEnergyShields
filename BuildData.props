@@ -1,0 +1,81 @@
+<Project>
+  <!-- Optional machine-local override (gitignored; copy from UserBuildData.props.example) -->
+  <Import Project="$(MSBuildThisFileDirectory)UserBuildData.props" Condition="Exists('$(MSBuildThisFileDirectory)UserBuildData.props')" />
+
+  <PropertyGroup>
+    <!-- Default Barotrauma install locations per OS (BaseBaroPlugin convention) -->
+    <BarotraumaDir Condition="'$(BarotraumaDir)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">$(HOME)/Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS</BarotraumaDir>
+    <BarotraumaDir Condition="'$(BarotraumaDir)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">C:\Program Files (x86)\Steam\steamapps\common\Barotrauma</BarotraumaDir>
+    <BarotraumaDir Condition="'$(BarotraumaDir)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">$(HOME)/.local/share/Steam/steamapps/common/Barotrauma</BarotraumaDir>
+
+    <RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
+    <PublicizedDir>$(MSBuildThisFileDirectory).publicized</PublicizedDir>
+    <ModBinDir>$(MSBuildThisFileDirectory)mod/bin</ModBinDir>
+
+    <!-- Native Barotrauma v1.15.34.1 Plugin build settings -->
+    <TargetFramework>net8.0</TargetFramework>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Deterministic>true</Deterministic>
+
+    <!-- Mandatory Barotrauma PluginLoader metadata (MissingMetadata if omitted) -->
+    <Version>2.0.0.0</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
+    <Company>AegisEnergyShields</Company>
+    <Authors>AegisEnergyShields</Authors>
+    <Product>Aegis Energy Shields</Product>
+    <RepositoryUrl>https://github.com/Vikisix/AegisEnergyShields</RepositoryUrl>
+    <GameVersion>1.15.34.1</GameVersion>
+
+    <!-- Keep mod/bin/ clean: emit ONLY the plugin .dll (no .pdb, .deps.json, ref asm, or copied game DLLs) -->
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
+    <Optimize Condition="'$(Configuration)' == 'Release'">true</Optimize>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="GameVersion" Value="$(GameVersion)" />
+    <!-- Preserve implicit global Barotrauma namespace across Shared/Client/Server source files -->
+    <Using Include="Barotrauma" />
+  </ItemGroup>
+
+  <!-- Auto-generate IgnoresAccessChecksToAttribute in obj/ so publicized Barotrauma members resolve cleanly at runtime -->
+  <Target Name="GenerateIgnoresAccessChecksTo" BeforeTargets="BeforeCompile" Condition="'@(IgnoresAccessChecksTo)' != ''">
+    <PropertyGroup>
+      <_IactFile>$(IntermediateOutputPath)IgnoresAccessChecksTo.g.cs</_IactFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <_IactLines Remove="@(_IactLines)" />
+      <_IactLines Include="// &lt;auto-generated/&gt;" />
+      <_IactLines Include="#nullable enable" />
+      <_IactLines Include="using System%3B" />
+      <_IactLines Include="using System.Runtime.CompilerServices%3B" />
+      <_IactLines Include="[assembly: IgnoresAccessChecksTo(&quot;%(IgnoresAccessChecksTo.Identity)&quot;)]" />
+      <_IactLines Include="namespace System.Runtime.CompilerServices" />
+      <_IactLines Include="{" />
+      <_IactLines Include="    [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]" />
+      <_IactLines Include="    internal sealed class IgnoresAccessChecksToAttribute : Attribute" />
+      <_IactLines Include="    {" />
+      <_IactLines Include="        public string AssemblyName { get%3B }" />
+      <_IactLines Include="        public IgnoresAccessChecksToAttribute(string assemblyName) =&gt; AssemblyName = assemblyName%3B" />
+      <_IactLines Include="    }" />
+      <_IactLines Include="}" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_IactFile)" Lines="@(_IactLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Remove="$(_IactFile)" />
+      <Compile Include="$(_IactFile)" />
+      <FileWrites Include="$(_IactFile)" />
+    </ItemGroup>
+  </Target>
+</Project>

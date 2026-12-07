@@ -1,80 +1,64 @@
 using System;
-using Barotrauma.LuaCs;
 using HarmonyLib;
 
 namespace AegisEnergyShields.Client
 {
     /// <summary>
-    /// Client-side LuaCsForBarotrauma v1.0.121 entry point (<c>AegisShieldsClient</c> assembly).
+    /// Client-side bootstrapper invoked by the unified native <see cref="AegisShieldsMod"/>
+    /// (<c>IBarotraumaPlugin</c>) inside <c>AegisEnergyShieldsClient.dll</c>.
     /// Runs in both Singleplayer (<c>GameMain.NetworkMember == null</c>) and Multiplayer Client
     /// (<c>GameMain.NetworkMember.IsClient == true</c>).
-    /// Consumes <see cref="ShieldEventHub.OnClientTick"/> driven by <see cref="AegisShieldsMod"/>
-    /// (zero extra <c>GameSession.Update</c> patches, zero double-ticking, zero duplicate VFX).
+    /// Shares the plugin's single <see cref="Barotrauma.Plugins.IHarmonyProvider"/> instance
+    /// and consumes <see cref="ShieldEventHub.OnClientTick"/> (zero double-ticking, zero duplicate VFX).
     /// </summary>
-    public class AegisClientMod : IAssemblyPlugin
+    internal static class AegisClientMod
     {
-        public const string HarmonyId = "aegis.energy.shields.client";
-
-        public static AegisClientMod? Instance { get; private set; }
         public static Harmony? HarmonyInstance { get; private set; }
         public static ShieldClientNet? Net { get; private set; }
         public static ShieldWorldRenderer? Renderer { get; private set; }
         public static ShieldSonarOverlay? SonarOverlay { get; private set; }
         public static ShieldInterfaceHud? InterfaceHud { get; private set; }
 
-        private bool _stopped;
+        private static bool _initialized;
 
-        public void PreInitPatching()
+        internal static void Init(Harmony harmony)
         {
-            Instance = this;
-            _stopped = false;
-            HarmonyInstance = new Harmony(HarmonyId);
-        }
-
-        public void Initialize()
-        {
-            Instance = this;
-            _stopped = false;
-            if (HarmonyInstance == null)
-            {
-                HarmonyInstance = new Harmony(HarmonyId);
-            }
+            if (_initialized) { return; }
+            _initialized = true;
+            HarmonyInstance = harmony;
 
             ShieldDefinitions.EnsureLoaded();
 
             Renderer = new ShieldWorldRenderer();
-            Renderer.Initialize(HarmonyInstance);
+            Renderer.Initialize(harmony);
 
             SonarOverlay = new ShieldSonarOverlay();
-            SonarOverlay.Initialize(HarmonyInstance);
+            SonarOverlay.Initialize(harmony);
 
             InterfaceHud = new ShieldInterfaceHud();
-            InterfaceHud.Initialize(HarmonyInstance);
+            InterfaceHud.Initialize(harmony);
 
             Net = new ShieldClientNet();
             Net.Initialize();
 
             string mode = GameMain.NetworkMember == null ? "Singleplayer" : "Multiplayer Client";
-            AegisShieldsMod.LogInfo($"Client assembly initialized (AegisShieldsClient, {mode}).");
+            AegisShieldsMod.LogInfo($"Client systems initialized (AegisEnergyShieldsClient, {mode}).");
         }
 
-        public void OnLoadCompleted()
+        internal static void OnContentLoaded()
         {
+            if (!_initialized) { return; }
             Renderer?.OnLoadCompleted();
             SonarOverlay?.OnLoadCompleted();
             InterfaceHud?.OnLoadCompleted();
             Net?.OnLoadCompleted();
         }
 
-        public void Dispose()
+        internal static void Stop()
         {
-            Stop();
-        }
+            if (!_initialized) { return; }
+            _initialized = false;
 
-        public void Stop()
-        {
-            if (_stopped) { return; }
-            _stopped = true;
             try { Net?.Stop(); }
             catch (Exception ex) { AegisShieldsMod.LogError($"ShieldClientNet.Stop() failed: {ex.Message}"); }
             Net = null;
@@ -91,18 +75,10 @@ namespace AegisEnergyShields.Client
             catch (Exception ex) { AegisShieldsMod.LogError($"ShieldWorldRenderer.Stop() failed: {ex.Message}"); }
             Renderer = null;
 
-            try
-            {
-                HarmonyInstance?.UnpatchSelf();
-            }
-            catch (Exception ex)
-            {
-                AegisShieldsMod.LogError($"Client Harmony.UnpatchSelf() failed: {ex.Message}");
-            }
+            // Harmony instance is owned and unpatched centrally by AegisShieldsMod / IHarmonyProvider.
             HarmonyInstance = null;
-            Instance = null;
 
-            AegisShieldsMod.LogInfo("Client assembly stopped and unpatched cleanly.");
+            AegisShieldsMod.LogInfo("Client systems stopped cleanly.");
         }
     }
 }
