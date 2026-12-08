@@ -473,9 +473,9 @@
       256
     ],
     "subshield_retrofit_large_emissive" : [
-      840,
-      832,
-      128,
+      640,
+      688,
+      320,
       112
     ],
     "subshield_retrofit_large_intact" : [
@@ -506,31 +506,31 @@
     ],
     "emitter_large_barrel" : [
       704,
-      288,
+      256,
       256,
       384
     ],
     "emitter_large_base" : [
       0,
-      288,
+      256,
       448,
       384
     ],
     "emitter_large_damaged" : [
       256,
-      688,
+      640,
       448,
-      320
+      384
     ],
     "emitter_large_emissive" : [
       0,
-      688,
+      640,
       256,
-      320
+      384
     ],
     "emitter_large_rail" : [
       448,
-      288,
+      256,
       256,
       384
     ],

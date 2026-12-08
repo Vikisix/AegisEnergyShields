@@ -32,11 +32,10 @@
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,0,64,296" origin="0.5,0.5" depth="0.55" />
     <BrokenSprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="64,0,64,296" origin="0.5,0.5" depth="0.549" maxcondition="25" fadein="true" />
     <Body height="120" radius="12" density="25" />
-    <Holdable slots="LeftHand" aimpos="50,-30" holdpos="35,-30" handle1="-10,0" handle2="-10,0" controlpose="true" blocksplayers="true" msg="ItemMsgPickUpSelect" />
-    <MeleeWeapon slots="LeftHand" aimpos="55,-25" handle1="-10,0" holdangle="0" reload="1.2" range="95" combatPriority="30" msg="ItemMsgPickUpSelect">
-      <Attack targetimpulse="180" structuredamage="0" itemdamage="5" penetration="0.1">
-        <Affliction identifier="blunttrauma" strength="12" />
-        <Affliction identifier="stun" strength="2.0" />
+    <MeleeWeapon slots="LeftHand" aimpos="55,-25" holdpos="35,-30" handle1="-10,0" handle2="-10,0" holdangle="0" controlpose="true" blocksplayers="true" DisableWhenRangedWeaponEquipped="true" reload="1.2" range="95" combatPriority="30" msg="ItemMsgPickUpSelect">
+      <Attack targetimpulse="50" structuredamage="0" itemdamage="5" penetration="0.1">
+        <Affliction identifier="blunttrauma" strength="4" />
+        <Affliction identifier="stun" strength="0.4" />
         <Sound file="Content/Items/Weapons/WEAPONS_electricalDischarge1.ogg" range="800" selectionmode="Random" />
         <Sound file="Content/Items/Weapons/StunBaton1.ogg" range="800" />
       </Attack>
@@ -49,7 +48,7 @@
       <Containable items="mobilebattery" />
     </ItemContainer>
     <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.14,0.08" minsize="220,78" maxsize="260,96" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.31" style="ItemUI" />
+      <GuiFrame relativesize="0.14,0.08" minsize="220,78" maxsize="260,96" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.31" style="ItemUI" hidedragicons="true" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -91,6 +90,7 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="1,0" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="192,0,112,56" origin="0.5,0.5" depth="0.6" />
     <Body width="100" height="45" density="18" />
+    <Holdable slots="RightHand+LeftHand" holdpos="0,-70" handle1="-5,0" handle2="10,-20" msg="ItemMsgPickUpUse" canbeselected="false" canbepicked="true" pickkey="Use" allowswappingwhenpicked="false" />
     <Wearable slots="Bag" msg="ItemMsgEquipSelect" canbeselected="false" canbepicked="true" pickkey="Select">
       <sprite name="Helios-360 Belt" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="640,0,112,56" limb="Torso" inherittexturescale="true" origin="0.5,-0.2" canbehiddenbyotherwearables="false" />
     </Wearable>
@@ -99,7 +99,7 @@
       <Containable items="mobilebattery" />
     </ItemContainer>
     <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.15,0.11" minsize="235,108" maxsize="280,130" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.18" style="ItemUI" />
+      <GuiFrame relativesize="0.15,0.11" minsize="235,108" maxsize="280,130" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.18" style="ItemUI" hidedragicons="true" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -220,7 +220,7 @@
       <Containable items="mobilebattery" />
     </ItemContainer>
     <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.15,0.11" minsize="235,108" maxsize="280,130" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" />
+      <GuiFrame relativesize="0.15,0.11" minsize="235,108" maxsize="280,130" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" hidedragicons="true" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -273,7 +273,7 @@
       <Containable items="mobilebattery" />
     </ItemContainer>
     <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.14,0.08" minsize="220,78" maxsize="260,96" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.31" style="ItemUI" />
+      <GuiFrame relativesize="0.14,0.08" minsize="220,78" maxsize="260,96" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.44" style="ItemUI" hidedragicons="true" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>

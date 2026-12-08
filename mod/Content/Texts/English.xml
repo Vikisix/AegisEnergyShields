@@ -8,7 +8,7 @@
   <entitydescription.helios_personal_shield>A Bag-slot 360° personal containment field compatible with diving suits for EVA operations. Absorbs physical, ballistic, and burn trauma until depleted; vulnerable to EMP disruption.</entitydescription.helios_personal_shield>
 
   <entityname.sanctuary_dome_projector>Sanctuary Dome Projector</entityname.sanctuary_dome_projector>
-  <entitydescription.sanctuary_dome_projector>A deployable hardlight pylon projecting a 3.2-meter one-way containment dome. Stops incoming hostile projectiles and slows hostile creatures at the perimeter while allowing friendly crew inside to fire outward. Runs on two battery cells or wired grid power for outpost defense.</entitydescription.sanctuary_dome_projector>
+  <entitydescription.sanctuary_dome_projector>A deployable hardlight pylon projecting an adjustable one-way containment dome (100–280 px, default 180 px). Stops incoming hostile projectiles and slows hostile creatures at the perimeter while allowing friendly crew inside to fire outward. Runs on two battery cells or wired grid power for outpost defense.</entitydescription.sanctuary_dome_projector>
 
   <entityname.vanguard_phase_harness>Vanguard Phase-Capacitor Harness</entityname.vanguard_phase_harness>
   <entitydescription.vanguard_phase_harness>Heavy Tier-3 OuterClothes breacher rig combining ballistic plating, a 360° alien-phase shield with boosted 180° frontal efficiency, and a 4,000-meter powered emergency pressure seal. Absorbed impacts build Phase Charge for a radial kinetic/EMP stagger discharge.</entitydescription.vanguard_phase_harness>
@@ -137,13 +137,11 @@
   <shield.hud.recharging>RECHARGING</shield.hud.recharging>
   <shield.hud.collapsed>SHIELD COLLAPSED</shield.hud.collapsed>
   <shield.hud.empdisrupted>EMP DISRUPTED</shield.hud.empdisrupted>
-  <shield.hud.interference>Field Interference: Only one 360° personal shield can operate at a time.</shield.hud.interference>
   <shield.hud.phasecharged>PHASE DISCHARGE READY</shield.hud.phasecharged>
-  <shield.hud.crushbuffer>CRUSH DEPTH BUFFER ACTIVE</shield.hud.crushbuffer>
-  <shield.hud.overcharge>OVERCHARGE ACTIVE</shield.hud.overcharge>
 
   <!-- Live Management UI Telemetry Labels (ShieldInterfaceHud) -->
   <shield.ui.status>Status</shield.ui.status>
+  <shield.ui.mode>Mode</shield.ui.mode>
   <shield.ui.status.off>Off</shield.ui.status.off>
   <shield.ui.status.online>Online</shield.ui.status.online>
   <shield.ui.status.recharging>Recharging</shield.ui.status.recharging>
@@ -158,47 +156,32 @@
   <shield.ui.nobattery>No Battery</shield.ui.nobattery>
   <shield.ui.integrity>Integrity</shield.ui.integrity>
   <shield.ui.powerload>Power Load</shield.ui.powerload>
-  <shield.ui.grid>Power Load</shield.ui.grid>
   <shield.ui.powersource>Power Source</shield.ui.powersource>
   <shield.ui.voltage>Voltage: [pct]%</shield.ui.voltage>
   <shield.ui.capacitor>Capacitor</shield.ui.capacitor>
   <shield.ui.directgrid>Direct Grid</shield.ui.directgrid>
   <shield.ui.bearing>Bearing</shield.ui.bearing>
-  <shield.ui.facing>Bearing</shield.ui.facing>
-  <shield.ui.rate>Recharge Rate</shield.ui.rate>
-  <shield.ui.console.summary>Submarine Shield Grid</shield.ui.console.summary>
-  <shield.ui.power>Power</shield.ui.power>
   <shield.ui.overcharge>Overcharge</shield.ui.overcharge>
-  <shield.ui.recharge>Recharge Rate</shield.ui.recharge>
   <shield.ui.mode.360>360° Shield</shield.ui.mode.360>
   <shield.ui.focusmode>Focus Mode (110°)</shield.ui.focusmode>
-  <shield.ui.mode.focus>Focus Mode (110°)</shield.ui.mode.focus>
   <shield.ui.steerable>Steerable</shield.ui.steerable>
-  <shield.ui.mode.steer>Steerable</shield.ui.mode.steer>
   <shield.ui.fixedlock>Fixed Lock</shield.ui.fixedlock>
-  <shield.ui.mode.fixed>Fixed Lock</shield.ui.mode.fixed>
-  <shield.ui.aim>Bearing</shield.ui.aim>
   <shield.ui.clickdragaim>Click or drag diagram to aim</shield.ui.clickdragaim>
-  <shield.ui.clicktoaim>Click or drag diagram to aim</shield.ui.clicktoaim>
   <shield.ui.crushready>Crush Buffer (+[meters] m)</shield.ui.crushready>
   <shield.ui.crush360only>Crush Buffer (360° only)</shield.ui.crush360only>
   <shield.ui.discharge>Discharge</shield.ui.discharge>
   <shield.ui.phasecharge>Phase Charge</shield.ui.phasecharge>
   <shield.ui.fleet>Connected Shields</shield.ui.fleet>
+  <shield.ui.fleetsummary>[cores]C · [arcs]A · [seals]S</shield.ui.fleetsummary>
   <shield.ui.nosubshields>No shields connected</shield.ui.nosubshields>
-  <shield.ui.nodetectedshields>No shields connected</shield.ui.nodetectedshields>
   <shield.ui.cell>Battery</shield.ui.cell>
-  <shield.ui.dome>Sanctuary Dome</shield.ui.dome>
   <shield.ui.domecoverage>Coverage: [radius] px ([scale]× power)</shield.ui.domecoverage>
   <shield.ui.domeradius>Dome Radius</shield.ui.domeradius>
   <shield.ui.domepower>Power Draw</shield.ui.domepower>
   <shield.ui.breaches>Open Breaches: [count]</shield.ui.breaches>
   <shield.ui.empresist>EMP Resistance: [pct]%</shield.ui.empresist>
-  <shield.ui.empbonus>EMP Resistance: 75%</shield.ui.empbonus>
   <shield.ui.radius>Dome Radius</shield.ui.radius>
-  <shield.ui.powerscale>Power Draw</shield.ui.powerscale>
   <shield.ui.holdrmb>Hold RMB to aim</shield.ui.holdrmb>
-  <shield.ui.aimhold>Hold RMB to aim</shield.ui.aimhold>
   <shield.tooltip.domeradius>Adjusts dome radius (100-280 px). Larger domes draw more battery or grid power.</shield.tooltip.domeradius>
 
   <!-- Tutorial Submarine Signage & Station Checklists (AEV-01 Aegis Proving Ground) -->
@@ -233,11 +216,11 @@
   <aegis.setting.outerenvelopepaddingpx.tooltip>Distance in world pixels outside the submarine hull where incoming projectiles and lasers are intercepted.</aegis.setting.outerenvelopepaddingpx.tooltip>
 
   <aegis.setting.crushdepthbuffermeters.name>Crush-Depth Buffer (m)</aegis.setting.crushdepthbuffermeters.name>
-  <aegis.setting.crushdepthbuffermeters.tooltip>Additional emergency depth protection in meters granted by active 360° hull containment cores.</aegis.setting.crushdepthbuffermeters.tooltip>
+  <aegis.setting.crushdepthbuffermeters.tooltip>Base emergency depth protection in meters granted by active 360° hull containment cores (scaled per core: 0.6× on Base Core, 1.0× on Heavy Core).</aegis.setting.crushdepthbuffermeters.tooltip>
 
   <aegis.setting.allowdouble360stacking.name>Allow Double 360° Personal Shield Stacking</aegis.setting.allowdouble360stacking.name>
   <aegis.setting.allowdouble360stacking.tooltip>When disabled, wearing two 360° personal shields (e.g., Helios-360 Belt + Vanguard Harness) triggers Field Interference on the lower-priority shield.</aegis.setting.allowdouble360stacking.tooltip>
 
   <aegis.setting.showsonaroverlay.name>Show Shield Sonar Overlay</aegis.setting.showsonaroverlay.name>
-  <aegis.setting.showsonaroverlay.tooltip>Displays active submarine 360° and directional shield sector arcs directly on sonar screens.</aegis.setting.showsonaroverlay.tooltip>
+  <aegis.setting.showsonaroverlay.tooltip>Displays active submarine 360° and directional shield sector arcs directly on sonar screens (client display preference).</aegis.setting.showsonaroverlay.tooltip>
 </infotexts>

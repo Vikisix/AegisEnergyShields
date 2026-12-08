@@ -173,10 +173,10 @@
         interactthroughwalls="true" scale="0.5" interactdistance="10" focusonselected="true" offsetonselected="800"
         linkable="true" allowedlinks="turretammosource,turretcover,periscope,shieldcapacitor,aegis_shield_console">
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="2,1" origin="0.5,0.5" />
-    <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.01" sourcerect="0,288,448,384" canflipy="false" origin="0.5,0.5" />
-    <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.009" sourcerect="256,688,448,320" canflipy="false" origin="0.5,0.5" maxcondition="50" fadein="true" />
-    <DecorativeSprite name="Bastion Heavy Gimbal" texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.011" sourcerect="448,288,256,384" origin="0.5,0.78" />
-    <DecorativeSprite name="Bastion Heavy Dish" texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.012" sourcerect="704,288,256,384" origin="0.5,0.78" />
+    <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.01" sourcerect="0,256,448,384" canflipy="false" origin="0.5,0.5" />
+    <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.009" sourcerect="256,640,448,384" canflipy="false" origin="0.5,0.5" maxcondition="50" fadein="true" />
+    <DecorativeSprite name="Bastion Heavy Gimbal" texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.011" sourcerect="448,256,256,384" origin="0.5,0.78" />
+    <DecorativeSprite name="Bastion Heavy Dish" texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.012" sourcerect="704,256,256,384" origin="0.5,0.78" />
     <MinimapIcon name="Command_Aegis_EmitterLarge" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
     <SwappableItem price="8500" replacementonuninstall="largeturrethardpoint" origin="224,371" swapidentifier="largeturret">
       <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="256,0,256,389" />
@@ -188,7 +188,7 @@
     <StaticBody width="100" radius="100" />
     <Powered powerconsumption="750" minvoltage="0.4" isactive="false" vulnerabletoemp="true" />
     <LightComponent range="340" lightcolor="126,242,255,160" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
-      <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="0,688,256,320" origin="0.5,0.78" alpha="1.0" />
+      <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="0,640,256,384" origin="0.5,0.78" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
       <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />

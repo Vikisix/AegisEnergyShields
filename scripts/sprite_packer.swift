@@ -1591,9 +1591,9 @@ blit(rSmIntact, into: &devAtlas, x: 0,   y: 832); record("SubShieldDevices.png",
 blit(rSmGlow,   into: &devAtlas, x: 256, y: 832); record("SubShieldDevices.png", "subshield_retrofit_small_emissive", 256, 832, 256, 96)
 
 let rLgIntact = trimAndFit(sRetroLarge, targetW: 320, targetH: 112, pad: 2, alignBottom: true)
-let rLgRotor  = makeEmissiveGlow(trimAndFit(sRetroLarge, targetW: 128, targetH: 112, pad: 2), accentHex: Palette.cyan)
-blit(rLgIntact, into: &devAtlas, x: 512, y: 832); record("SubShieldDevices.png", "subshield_retrofit_large_intact", 512, 832, 320, 112)
-blit(rLgRotor,  into: &devAtlas, x: 840, y: 832); record("SubShieldDevices.png", "subshield_retrofit_large_emissive", 840, 832, 128, 112)
+let rLgGlow   = makeEmissiveGlow(rLgIntact, accentHex: Palette.cyan)
+blit(rLgIntact, into: &devAtlas, x: 512, y: 832); record("SubShieldDevices.png", "subshield_retrofit_large_intact",   512, 832, 320, 112)
+blit(rLgGlow,   into: &devAtlas, x: 640, y: 688); record("SubShieldDevices.png", "subshield_retrofit_large_emissive", 640, 688, 320, 112)
 
 devAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("SubShieldDevices.png"))
 
@@ -1633,13 +1633,13 @@ blit(tChargeBar, into: &turAtlas, x: 656, y: 0); record("SubShieldTurrets.png", 
 let tLgBase    = trimAndFit(sEmitLgBase,   targetW: 448, targetH: 384, pad: 4, alignBottom: true)
 let tLgBarrel  = trimAndFit(sEmitLgBarrel, targetW: 256, targetH: 384, pad: 4)
 let tLgRail    = makeTurretRailFromBarrel(tLgBarrel)
-let tLgGlow    = makeEmissiveGlow(trimAndFit(sEmitLgBarrel, targetW: 256, targetH: 320, pad: 4), accentHex: Palette.cyan)
-let tLgBaseDmg = makeDamagedVariant(trimAndFit(sEmitLgBase, targetW: 448, targetH: 320, pad: 4, alignBottom: true), severe: true, seed: 404)
-blit(tLgBase,    into: &turAtlas, x: 0,   y: 288); record("SubShieldTurrets.png", "emitter_large_base",    0,   288, 448, 384)
-blit(tLgRail,    into: &turAtlas, x: 448, y: 288); record("SubShieldTurrets.png", "emitter_large_rail",    448, 288, 256, 384)
-blit(tLgBarrel,  into: &turAtlas, x: 704, y: 288); record("SubShieldTurrets.png", "emitter_large_barrel",  704, 288, 256, 384)
-blit(tLgGlow,    into: &turAtlas, x: 0,   y: 688); record("SubShieldTurrets.png", "emitter_large_emissive", 0,  688, 256, 320)
-blit(tLgBaseDmg, into: &turAtlas, x: 256, y: 688); record("SubShieldTurrets.png", "emitter_large_damaged", 256, 688, 448, 320)
+let tLgGlow    = makeEmissiveGlow(tLgBarrel, accentHex: Palette.cyan)
+let tLgBaseDmg = makeDamagedVariant(tLgBase, severe: true, seed: 404)
+blit(tLgBase,    into: &turAtlas, x: 0,   y: 256); record("SubShieldTurrets.png", "emitter_large_base",     0,   256, 448, 384)
+blit(tLgRail,    into: &turAtlas, x: 448, y: 256); record("SubShieldTurrets.png", "emitter_large_rail",     448, 256, 256, 384)
+blit(tLgBarrel,  into: &turAtlas, x: 704, y: 256); record("SubShieldTurrets.png", "emitter_large_barrel",   704, 256, 256, 384)
+blit(tLgGlow,    into: &turAtlas, x: 0,   y: 640); record("SubShieldTurrets.png", "emitter_large_emissive", 0,   640, 256, 384)
+blit(tLgBaseDmg, into: &turAtlas, x: 256, y: 640); record("SubShieldTurrets.png", "emitter_large_damaged",  256, 640, 448, 384)
 
 turAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("SubShieldTurrets.png"))
 

@@ -3,7 +3,8 @@
   <!-- 1. Bastion Small Exterior Hull Retrofit Kit (EVA Hull-Mountable Directional Arc Emitter) -->
   <Item name="" description="" identifier="subshield_retrofit_small" category="Machine,Weapon" subcategory="subweapons"
         tags="shieldemitter,smallshieldemitter,aegis_sub_shield,aegis_directional,aegis_exterior_mountable"
-        interactthroughwalls="true" scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.25"
+        interactthroughwalls="true" scale="0.5" focusonselected="true" offsetonselected="700"
+        damagedbyexplosions="true" explosiondamagemultiplier="0.25"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console,periscope">
     <Price baseprice="3200" sold="true" minleveldifficulty="30">
@@ -94,7 +95,8 @@
   <!-- 2. Bastion Heavy Exterior Hull Retrofit Kit (EVA Hull-Mountable Heavy Directional Emitter) -->
   <Item name="" description="" identifier="subshield_retrofit_large" category="Machine,Weapon" subcategory="subweapons"
         tags="shieldemitter,largeshieldemitter,aegis_sub_shield,aegis_directional,aegis_exterior_mountable"
-        interactthroughwalls="true" scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
+        interactthroughwalls="true" scale="0.5" focusonselected="true" offsetonselected="800"
+        damagedbyexplosions="true" explosiondamagemultiplier="0.2"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console,periscope">
     <Price baseprice="5800" sold="true" minleveldifficulty="45">
@@ -130,7 +132,7 @@
     </Holdable>
     <Powered powerconsumption="850" minvoltage="0.4" isactive="false" vulnerabletoemp="true" />
     <LightComponent range="280" lightcolor="126,242,255,160" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
-      <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.009" sourcerect="840,832,128,112" origin="0.5,0.5" alpha="1.0" />
+      <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.009" sourcerect="640,688,320,112" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
       <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />
