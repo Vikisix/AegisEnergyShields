@@ -3,7 +3,7 @@ using System;
 namespace AegisEnergyShields
 {
     /// <summary>
-    /// Wire-level operation codes for Client -&gt; Server <c>"aegis_ctrl"</c> diegetic machine UI controls
+    /// Wire-level operation codes for Client -&gt; Server <see cref="AegisNetHeader.Control"/> diegetic machine UI controls
     /// and direct Singleplayer calls.
     /// </summary>
     public enum ShieldControlOp : byte
@@ -22,8 +22,8 @@ namespace AegisEnergyShields
 
     /// <summary>
     /// Authoritative control dispatcher connecting Barotrauma-native diegetic UI widgets
-    /// (Singleplayer direct calls and Multiplayer <c>"aegis_ctrl"</c> server packets) to
-    /// <see cref="PersonalShieldManager"/> and <c>SubmarineShieldManager</c>.
+    /// (Singleplayer direct calls and Multiplayer <see cref="AegisNetHeader.Control"/> server packets) to
+    /// <see cref="PersonalShieldManager"/> and <see cref="SubmarineShieldManager"/>.
     /// </summary>
     public static class ShieldControlDispatcher
     {
@@ -54,14 +54,28 @@ namespace AegisEnergyShields
         /// <summary>
         /// Sanitizes and clamps a raw control payload value according to <paramref name="op"/>.
         /// Rejects NaN/Infinity safely, wraps angles to [0, 360), clamps recharge rates to [0.1, 1.0],
-        /// and normalizes boolean toggles to 0f / 1f.
+        /// respects configured Sanctuary Dome min/max radius bounds, and normalizes boolean toggles to 0f / 1f.
         /// </summary>
-        public static float ClampControlValue(ShieldControlOp op, float value)
+        public static float ClampControlValue(ShieldControlOp op, float value, ShieldDefinition? def = null)
         {
+            if (op == ShieldControlOp.SetDomeRadius)
+            {
+                ShieldDefinition? domeDef = def;
+                if (domeDef == null)
+                {
+                    ShieldDefinitions.TryGet(ShieldDefinitions.IdSanctuaryDome, out domeDef);
+                }
+                float minR = domeDef != null && domeDef.MinRadiusPx > 1f ? domeDef.MinRadiusPx : 100f;
+                float maxR = domeDef != null && domeDef.MaxRadiusPx >= minR ? domeDef.MaxRadiusPx : 280f;
+                float defaultR = domeDef != null && domeDef.RadiusPx > 1f
+                    ? Math.Clamp(domeDef.RadiusPx, minR, maxR)
+                    : Math.Clamp(ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx, minR, maxR);
+                return float.IsFinite(value) ? Math.Clamp(value, minR, maxR) : defaultR;
+            }
+
             if (!float.IsFinite(value))
             {
                 if (op == ShieldControlOp.SetRechargeRate) { return 0.1f; }
-                if (op == ShieldControlOp.SetDomeRadius) { return 180f; }
                 return 0f;
             }
 
@@ -72,9 +86,6 @@ namespace AegisEnergyShields
 
                 case ShieldControlOp.SetRechargeRate:
                     return Math.Clamp(value, 0.1f, 1.0f);
-
-                case ShieldControlOp.SetDomeRadius:
-                    return Math.Clamp(value, 100f, 280f);
 
                 case ShieldControlOp.SetEnabled:
                 case ShieldControlOp.SetFocusMode:
@@ -100,6 +111,7 @@ namespace AegisEnergyShields
                    !c.Removed &&
                    !c.IsDead &&
                    !c.IsIncapacitated &&
+                   !c.IsRagdolled &&
                    c.Stun <= 0f &&
                    c.IsKeyDown(InputType.Aim);
         }
@@ -115,7 +127,7 @@ namespace AegisEnergyShields
 
         /// <summary>
         /// Server-authoritative ownership &amp; interaction reach check for control requests.
-        /// Personal wearables require <see cref="Character.HasEquippedItem(Item, InvSlotType, Func{Item, bool})"/>;
+        /// Personal wearables require <see cref="Character.HasEquippedItem(Item, bool, InvSlotType)"/>;
         /// submarine shields, consoles, and deployed Sanctuary Domes require active selection or interaction reach.
         /// </summary>
         public static bool CanCharacterControlItem(Character? ch, Item? item)
@@ -165,16 +177,17 @@ namespace AegisEnergyShields
                 return false;
             }
 
-            float clamped = ClampControlValue(op, value);
             string id = item.Prefab.Identifier.Value;
+            ShieldDefinitions.TryGet(id, out var itemDef);
+            float clamped = ClampControlValue(op, value, itemDef);
             bool handled = false;
 
             if (id.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase) ||
-                (ShieldDefinitions.TryGet(id, out var subDef) && subDef.IsSubmarine))
+                (itemDef != null && itemDef.IsSubmarine))
             {
                 handled = InvokeHandlers(_subControlCache, item, op, clamped, actor);
             }
-            else if (ShieldDefinitions.TryGet(id, out var persDef) && persDef.IsPersonal)
+            else if (itemDef != null && itemDef.IsPersonal)
             {
                 handled = InvokeHandlers(_personalControlCache, item, op, clamped, actor);
             }

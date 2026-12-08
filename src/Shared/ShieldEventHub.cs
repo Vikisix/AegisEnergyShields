@@ -48,8 +48,9 @@ namespace AegisEnergyShields
     }
 
     /// <summary>
-    /// Cross-assembly event bus linking <c>AegisShieldsShared</c>, <c>AegisShieldsClient</c>,
-    /// and <c>AegisShieldsServer</c>. All events are raised safely and cleared on <c>Stop()</c>.
+    /// Shared event bus linking core shield managers, Client rendering/HUD, and Server networking
+    /// inside <c>AegisEnergyShieldsClient.dll</c> and <c>AegisEnergyShieldsServer.dll</c>.
+    /// All events are raised safely and cleared on <c>Stop()</c>.
     /// </summary>
     public static class ShieldEventHub
     {

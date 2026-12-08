@@ -215,8 +215,9 @@ namespace AegisEnergyShields.Client
                 RegisterNetworkReceivers();
             }
 
-            // Once the native multiplayer client peer is connected, request a full state snapshot
-            if (!_requestedInitialSync && GameMain.Client?.ClientPeer != null)
+            // Once the native multiplayer client peer has finished round/mid-round entity streaming, request a full snapshot
+            var gc = GameMain.Client;
+            if (!_requestedInitialSync && gc?.ClientPeer != null && gc.GameStarted && !gc.MidRoundSyncing)
             {
                 try
                 {
@@ -232,6 +233,10 @@ namespace AegisEnergyShields.Client
                     // Retry on next tick
                 }
             }
+
+            // Mirror Vanguard 4,000 m Emergency Pressure Seal locally on MP clients because
+            // Character.PressureProtection is not networked and expires 0.1 s after last set.
+            ApplyClientVanguardPressureProtection();
 #endif
 
             // Ensure newly streamed/spawned shield items on remote clients are registered in ShieldStateStore
@@ -240,6 +245,27 @@ namespace AegisEnergyShields.Client
             {
                 _lastClientScanTime = now;
                 ScanClientShieldItems();
+            }
+        }
+
+        private static void ApplyClientVanguardPressureProtection()
+        {
+            var chars = Character.CharacterList;
+            if (chars == null) { return; }
+
+            for (int i = 0; i < chars.Count; i++)
+            {
+                var ch = chars[i];
+                if (ch == null || ch.Removed || ch.IsDead || !ch.IsHuman || ch.Inventory == null) { continue; }
+
+                Item? outer = ch.Inventory.GetItemInLimbSlot(InvSlotType.OuterClothes);
+                if (outer == null || outer.Removed) { continue; }
+                if (!ShieldStateStore.TryGet(outer, out var st) || st == null) { continue; }
+
+                if (st.ShieldDef.EmergencyPressureProtectionMeters > 0f && st.IsOperational)
+                {
+                    ch.PressureProtection = Math.Max(ch.PressureProtection, st.ShieldDef.EmergencyPressureProtectionMeters);
+                }
             }
         }
 
@@ -254,9 +280,9 @@ namespace AegisEnergyShields.Client
                 if (ShieldDefinitions.TryGet(item, out _))
                 {
                     var st = ShieldStateStore.GetOrCreate(item);
-                    if (st != null && item.ParentInventory?.Owner is Character owner && !owner.Removed)
+                    if (st != null)
                     {
-                        st.OwnerCharacter = owner;
+                        st.OwnerCharacter = item.ParentInventory?.Owner is Character owner && !owner.Removed ? owner : null;
                     }
                 }
             }
@@ -306,10 +332,7 @@ namespace AegisEnergyShields.Client
                     }
                     state.LastSyncTime = now;
 
-                    if (state.Item?.ParentInventory?.Owner is Character owner && !owner.Removed)
-                    {
-                        state.OwnerCharacter = owner;
-                    }
+                    state.OwnerCharacter = state.Item?.ParentInventory?.Owner is Character owner && !owner.Removed ? owner : null;
 
                     // Play subtle toggle or full-recharge feedback on meaningful state transitions
                     if (prevEnabled != state.IsEnabled && state.Item != null)
@@ -478,10 +501,6 @@ namespace AegisEnergyShields.Client
                 args.IsEmp,
                 args.ImpactAngleDeg);
 
-            float distortionStrength = (args.IsSubmarine ? 0.65f : (args.IsDome ? 0.45f : 0.30f)) * Math.Clamp(args.Intensity, 0.3f, 1.5f);
-            float distortionRadius = args.IsSubmarine ? 190f : (args.IsDome ? 120f : 80f);
-            TryAddPositionalDistortion(args.HitWorldPos, distortionStrength, distortionRadius);
-
             string soundEvent = args.IsEmp
                 ? "EmpDisrupt"
                 : (args.IsSubmarine ? "HitHeavy" : "HitLight");
@@ -498,10 +517,6 @@ namespace AegisEnergyShields.Client
                 args.IsSubmarine,
                 args.IsDome,
                 args.IsEmp);
-
-            float distortionStrength = args.IsSubmarine ? 1.45f : (args.IsDome ? 1.0f : 0.75f);
-            float distortionRadius = args.IsSubmarine ? 380f : (args.IsDome ? 240f : 150f);
-            TryAddPositionalDistortion(args.WorldPos, distortionStrength, distortionRadius);
 
             // Crimson screen-edge flash if the local player's personal shield broke (or softer alert if inside a collapsing sub/dome)
             CheckAndTriggerLocalBreakFlash(args, renderer);
@@ -522,7 +537,6 @@ namespace AegisEnergyShields.Client
                 args.ShieldColor,
                 args.Intensity);
 
-            TryAddPositionalDistortion(args.WorldPos, 1.15f * Math.Clamp(args.Intensity, 0.5f, 1.5f), Math.Max(120f, args.RadiusPx));
             PlayShieldSound("KineticDischarge", args.WorldPos, Math.Clamp(0.8f + args.Intensity * 0.25f, 0.7f, 1.1f));
         }
 
@@ -555,19 +569,6 @@ namespace AegisEnergyShields.Client
             if (args.IsDome && Vector2.DistanceSquared(controlled.WorldPosition, args.WorldPos) <= 220f * 220f)
             {
                 renderer.TriggerScreenBreakFlash(0.55f, args.IsEmp);
-            }
-        }
-
-        private static void TryAddPositionalDistortion(Vector2 worldPos, float strength, float radius)
-        {
-            try
-            {
-                if (Screen.Selected != GameMain.GameScreen) { return; }
-                GameMain.GameScreen?.AddPositionalDistortion(worldPos, strength, radius);
-            }
-            catch
-            {
-                // Non-critical visual distortion
             }
         }
 

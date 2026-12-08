@@ -22,6 +22,7 @@ namespace AegisEnergyShields.Patches
             public bool Entered;
             public bool Scaled;
             public float OriginalMultiplier;
+            public float OriginalStun;
         }
 
         public static void Register(Harmony harmony)
@@ -114,10 +115,20 @@ namespace AegisEnergyShields.Patches
             out AttackScaleState __state)
         {
             __state = default;
-            if (!AegisShieldsMod.IsAuthoritative) { return true; }
-
             var mgr = PersonalShieldManager.Instance;
             if (mgr == null || __instance == null || attack == null) { return true; }
+
+            if (!AegisShieldsMod.IsAuthoritative)
+            {
+#if CLIENT
+                if (mgr.PredictClientAttackBlocked(__instance, attacker, worldPosition, attack, impulseDirection))
+                {
+                    __result = new AttackResult(new List<Affliction>(), targetLimb, null, 0f);
+                    return false;
+                }
+#endif
+                return true;
+            }
 
             _applyAttackDepth++;
             __state.Entered = true;
@@ -128,14 +139,13 @@ namespace AegisEnergyShields.Patches
                     attacker,
                     worldPosition,
                     attack,
-                    deltaTime,
                     impulseDirection,
                     targetLimb,
                     out float overflowRatio);
 
                 if (fullyAbsorbed)
                 {
-                    // Mandatory: set non-null Afflictions list on AttackResult when returning false (audit #14)
+                    // Mandatory: set non-null Afflictions list on AttackResult when returning false
                     __result = new AttackResult(new List<Affliction>(), targetLimb, null, 0f);
                     return false;
                 }
@@ -144,7 +154,9 @@ namespace AegisEnergyShields.Patches
                 {
                     __state.Scaled = true;
                     __state.OriginalMultiplier = attack.DamageMultiplier;
+                    __state.OriginalStun = attack.Stun;
                     attack.DamageMultiplier *= overflowRatio;
+                    attack.Stun *= overflowRatio;
                 }
 
                 return true;
@@ -166,6 +178,7 @@ namespace AegisEnergyShields.Patches
             if (__state.Scaled && attack != null)
             {
                 attack.DamageMultiplier = __state.OriginalMultiplier;
+                attack.Stun = __state.OriginalStun;
             }
 
             return __exception;
@@ -175,19 +188,31 @@ namespace AegisEnergyShields.Patches
             Character __instance,
             Vector2 worldPosition,
             Limb hitLimb,
-            IEnumerable<Affliction> afflictions,
+            ref IEnumerable<Affliction> afflictions,
             ref float stun,
+            ref bool playSound,
+            ref Vector2 attackImpulse,
             Character attacker,
             ref float damageMultiplier,
             ref AttackResult __result)
         {
-            if (!AegisShieldsMod.IsAuthoritative) { return true; }
+            var mgr = PersonalShieldManager.Instance;
+            if (mgr == null || __instance == null || afflictions == null) { return true; }
+
+            if (!AegisShieldsMod.IsAuthoritative)
+            {
+#if CLIENT
+                if (mgr.PredictClientLimbBlocked(__instance, worldPosition, afflictions, stun, attacker, damageMultiplier))
+                {
+                    __result = new AttackResult(new List<Affliction>(), hitLimb, null, 0f);
+                    return false;
+                }
+#endif
+                return true;
+            }
 
             // Avoid double-absorbing hits that already passed through ApplyAttack on this thread
             if (_applyAttackDepth > 0) { return true; }
-
-            var mgr = PersonalShieldManager.Instance;
-            if (mgr == null || __instance == null || afflictions == null) { return true; }
 
             try
             {
@@ -195,8 +220,10 @@ namespace AegisEnergyShields.Patches
                     __instance,
                     worldPosition,
                     hitLimb,
-                    afflictions,
+                    ref afflictions,
                     ref stun,
+                    ref playSound,
+                    ref attackImpulse,
                     attacker,
                     ref damageMultiplier);
 
@@ -243,17 +270,30 @@ namespace AegisEnergyShields.Patches
                 return;
             }
 
-            // Spend 15% Aegis-IV shield charge on kinetic bash impact only while the barrier is actively raised
-            if (!ShieldStateStore.TryGet(__instance.Item, out var shieldState) ||
-                !PersonalShieldManager.CanAbsorbPersonalHit(shieldState))
+            // Handle both normal ragdoll Limbs and SimplePhysicsEnabled Characters
+            Character? hitChar = null;
+            Limb? hitLimb = null;
+            Vector2 hitWorldPos = __instance.Item.WorldPosition;
+
+            if (targetFixture.Body?.UserData is Limb limb && limb.character != null)
+            {
+                hitLimb = limb;
+                hitChar = limb.character;
+                hitWorldPos = limb.WorldPosition;
+            }
+            else if (targetFixture.Body?.UserData is Character ch)
+            {
+                hitChar = ch;
+                hitLimb = ch.AnimController?.MainLimb;
+                hitWorldPos = ch.WorldPosition;
+            }
+
+            if (hitChar == null || hitChar.Removed || hitChar.IsDead || ReferenceEquals(hitChar, __instance.User))
             {
                 return;
             }
 
-            if (targetFixture.Body?.UserData is Limb hitLimb && hitLimb.character != null && !ReferenceEquals(hitLimb.character, __instance.User))
-            {
-                PersonalShieldManager.Instance?.TrySpendBashCharge(__instance.User, __instance.Item, hitLimb.WorldPosition);
-            }
+            PersonalShieldManager.Instance?.TrySpendBashCharge(__instance.User, __instance.Item, hitChar, hitLimb, hitWorldPos);
         }
 
         internal static void HandleConnectionSignal(

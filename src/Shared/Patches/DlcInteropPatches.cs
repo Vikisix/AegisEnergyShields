@@ -17,9 +17,10 @@ namespace AegisEnergyShields.Patches
     ///   <item>Appends <c>aegis_personal_shielding</c>, <c>aegis_hull_containment</c>, and <c>aegis_phase_shielding</c>
     ///         into <c>HomeAndHarbor.TechnologyTreePrefab</c>'s <c>Tiers</c> (<c>ImmutableArray&lt;TechnologyTier&gt;</c>)
     ///         without overriding <c>TechnologyTree.xml</c>.</item>
-    ///   <item>Patches <c>HomeAndHarbor.ItemCatalog..ctor</c> to register our 6 <c>blueprint_*</c> devices into
-    ///         <c>devicecatalog</c> (<c>categories</c>, <c>catalogItems</c>, <c>catalogPrefabs</c>) for seamless
-    ///         in-campaign submarine &amp; outpost placement.</item>
+    ///   <item>Injects our 6 <c>blueprint_*</c> <c>&lt;CatalogItem&gt;</c> entries directly into
+    ///         <c>devicecatalog</c>'s <c>&lt;ItemCatalog&gt;</c> XML configuration in <see cref="OnLoadCompleted"/>
+    ///         (and removes them in <see cref="Stop"/>), so both <c>ItemCatalog.CreateGUI()</c> and
+    ///         <c>ItemCatalogBlueprint.InheritCatalogProperties()</c> see all Aegis blueprints cleanly.</item>
     /// </list>
     /// </summary>
     public sealed class DlcInteropPatches : IAegisSharedModule
@@ -147,7 +148,7 @@ namespace AegisEnergyShields.Patches
                 "security",
                 ShieldDefinitions.IdSanctuaryDome,
                 "blueprint_sanctuary_dome_projector",
-                1200,
+                1250,
                 "aegis_personal_shielding",
                 maxPerSub: 6,
                 maxPerOutpost: 12,
@@ -158,10 +159,11 @@ namespace AegisEnergyShields.Patches
                 ("fpgacircuit", 2))
         };
 
-        private bool _catalogPatched;
+        private bool _catalogInjected;
         private bool _techTreeInjected;
 
-        // Rollback snapshot for clean Home & Harbor TechnologyTree restoration in Stop()
+        // Rollback snapshot for clean Home & Harbor XML / TechnologyTree restoration in Stop()
+        private readonly List<XElement> _injectedCatalogElements = new List<XElement>();
         private object? _injectedTreePrefab;
         private FieldInfo? _injectedTiersField;
         private object? _originalTiersValue;
@@ -170,12 +172,8 @@ namespace AegisEnergyShields.Patches
 
         public void Initialize(Harmony harmony)
         {
-            if (!ShieldDefinitions.IsHomeAndHarborActive())
-            {
-                return;
-            }
-
-            TryPatchItemCatalog(harmony);
+            // Both TechnologyTree and devicecatalog XML injections wait for OnLoadCompleted()
+            // so all base game, DLC, and mod prefabs are registered first.
         }
 
         public void OnLoadCompleted()
@@ -185,9 +183,9 @@ namespace AegisEnergyShields.Patches
                 return;
             }
 
-            if (!_catalogPatched && AegisShieldsMod.HarmonyInstance != null)
+            if (!_catalogInjected)
             {
-                TryPatchItemCatalog(AegisShieldsMod.HarmonyInstance);
+                InjectDeviceCatalogXml();
             }
 
             if (!_techTreeInjected)
@@ -198,9 +196,40 @@ namespace AegisEnergyShields.Patches
 
         public void Stop()
         {
+            RestoreDeviceCatalogXml();
             RestoreTechnologyTreeNodes();
-            _catalogPatched = false;
+            _catalogInjected = false;
             _techTreeInjected = false;
+        }
+
+        private void RestoreDeviceCatalogXml()
+        {
+            try
+            {
+                int removed = 0;
+                for (int i = _injectedCatalogElements.Count - 1; i >= 0; i--)
+                {
+                    XElement el = _injectedCatalogElements[i];
+                    if (el.Parent != null)
+                    {
+                        el.Remove();
+                        removed++;
+                    }
+                }
+
+                if (removed > 0)
+                {
+                    AegisShieldsMod.LogInfo($"DlcInteropPatches: removed {removed} injected Aegis <CatalogItem> XML entry(s) from devicecatalog on unload.");
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"DlcInteropPatches.RestoreDeviceCatalogXml failed: {ex.Message}");
+            }
+            finally
+            {
+                _injectedCatalogElements.Clear();
+            }
         }
 
         private void RestoreTechnologyTreeNodes()
@@ -250,7 +279,11 @@ namespace AegisEnergyShields.Patches
 
                 FieldInfo? prefabsField = AccessTools.Field(treeType, "Prefabs");
                 object? prefabsObj = prefabsField?.GetValue(null);
-                if (prefabsObj == null) { return; }
+                if (prefabsObj == null)
+                {
+                    AegisShieldsMod.LogWarning("DlcInteropPatches: TechnologyTreePrefab.Prefabs was null; skipping tech tree injection.");
+                    return;
+                }
 
                 // Locate "technologytree" singleton prefab inside PrefabCollection<TechnologyTreePrefab>
                 object? treePrefab = null;
@@ -289,6 +322,7 @@ namespace AegisEnergyShields.Patches
                 object? tiersVal = tiersField?.GetValue(treePrefab);
                 if (tiersField == null || tiersVal is not IEnumerable tiersEnum)
                 {
+                    AegisShieldsMod.LogWarning("DlcInteropPatches: TechnologyTreePrefab.Tiers field not found or not enumerable; skipping tech tree injection.");
                     return;
                 }
 
@@ -408,6 +442,10 @@ namespace AegisEnergyShields.Patches
                     tiersField.SetValue(treePrefab, newTiersImmutable);
                     AegisShieldsMod.LogInfo($"DlcInteropPatches: injected {injectedCount} Aegis research node(s) into Home & Harbor TechnologyTree.");
                 }
+                else
+                {
+                    AegisShieldsMod.LogWarning("DlcInteropPatches: injected 0 Aegis research nodes into Home & Harbor TechnologyTree (tiers missing or already present).");
+                }
 
                 _techTreeInjected = true;
             }
@@ -417,134 +455,100 @@ namespace AegisEnergyShields.Patches
             }
         }
 
-        // ---- 2. HomeAndHarbor.ItemCatalog Harmony Postfix (devicecatalog blueprints) ----
+        // ---- 2. devicecatalog ConfigElement XML Injection (blueprints + catalog GUI) ----
 
-        private void TryPatchItemCatalog(Harmony harmony)
+        private void InjectDeviceCatalogXml()
         {
             try
             {
-                Type? catalogType = AccessTools.TypeByName("HomeAndHarbor.ItemCatalog");
-                if (catalogType == null) { return; }
-
-                ConstructorInfo? ctor = AccessTools.Constructor(catalogType, new[] { typeof(Item), typeof(ContentXElement) });
-                if (ctor == null)
+                if (!ItemPrefab.Prefabs.TryGet(new Identifier("devicecatalog"), out ItemPrefab? catalogPrefab) || catalogPrefab == null)
                 {
-                    AegisShieldsMod.LogWarning("DlcInteropPatches: could not locate HomeAndHarbor.ItemCatalog(Item, ContentXElement) constructor.");
+                    AegisShieldsMod.LogWarning("DlcInteropPatches: 'devicecatalog' ItemPrefab not found; skipping blueprint catalog injection.");
                     return;
                 }
 
-                harmony.Patch(
-                    ctor,
-                    postfix: new HarmonyMethod(typeof(DlcInteropPatches), nameof(ItemCatalogCtorPostfix)));
-                _catalogPatched = true;
-                AegisShieldsMod.LogInfo("DlcInteropPatches: hooked HomeAndHarbor.ItemCatalog for Aegis devicecatalog blueprints.");
-            }
-            catch (Exception ex)
-            {
-                AegisShieldsMod.LogError($"DlcInteropPatches.TryPatchItemCatalog failed: {ex.Message}");
-            }
-        }
-
-        private static void ItemCatalogCtorPostfix(object __instance, Item item)
-        {
-            if (__instance == null || item?.Prefab == null) { return; }
-            if (!item.Prefab.Identifier.Value.Equals("devicecatalog", StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            try
-            {
-                Type catalogType = __instance.GetType();
-                FieldInfo? categoriesField = AccessTools.Field(catalogType, "categories");
-                FieldInfo? catalogItemsField = AccessTools.Field(catalogType, "catalogItems");
-                FieldInfo? catalogPrefabsField = AccessTools.Field(catalogType, "catalogPrefabs");
-
-                if (categoriesField?.GetValue(__instance) is not IList categories ||
-                    catalogItemsField?.GetValue(__instance) is not IList catalogItems ||
-                    catalogPrefabsField?.GetValue(__instance) is not HashSet<ItemPrefab> catalogPrefabs)
+                XElement? rootEl = catalogPrefab.ConfigElement?.Element;
+                XElement? catalogEl = rootEl?.Element("ItemCatalog")
+                    ?? rootEl?.Elements().FirstOrDefault(e => e.Name.LocalName.Equals("ItemCatalog", StringComparison.OrdinalIgnoreCase));
+                if (catalogEl == null)
                 {
+                    AegisShieldsMod.LogWarning("DlcInteropPatches: 'devicecatalog' ConfigElement has no <ItemCatalog> child; skipping blueprint catalog injection.");
                     return;
                 }
 
-                Type? categoryType = catalogType.GetNestedType("CatalogCategory", BindingFlags.Public | BindingFlags.NonPublic);
-                Type? catalogItemType = catalogType.GetNestedType("CatalogItem", BindingFlags.Public | BindingFlags.NonPublic);
-                if (categoryType == null || catalogItemType == null) { return; }
+                var categoryMap = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
+                XElement? firstCategory = null;
+                var existingItemIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                FieldInfo? catIdField = AccessTools.Field(categoryType, "Identifier");
-                FieldInfo? catItemsField = AccessTools.Field(categoryType, "CatalogItems");
-                ConstructorInfo? itemCtor = AccessTools.Constructor(
-                    catalogItemType,
-                    new[] { catalogType, categoryType, typeof(ContentXElement) });
-
-                if (catIdField == null || catItemsField == null || itemCtor == null) { return; }
-
-                var categoryMap = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < categories.Count; i++)
+                foreach (XElement catEl in catalogEl.Elements("Category"))
                 {
-                    object? cat = categories[i];
-                    if (cat == null) { continue; }
-                    string cid = catIdField.GetValue(cat)?.ToString() ?? string.Empty;
+                    firstCategory ??= catEl;
+                    string cid = catEl.Attribute("identifier")?.Value ?? string.Empty;
                     if (!string.IsNullOrEmpty(cid))
                     {
-                        categoryMap[cid] = cat;
+                        categoryMap[cid] = catEl;
+                    }
+
+                    foreach (XElement itemEl in catEl.Elements("CatalogItem"))
+                    {
+                        string existingId = itemEl.Attribute("identifier")?.Value ?? string.Empty;
+                        if (!string.IsNullOrEmpty(existingId))
+                        {
+                            existingItemIds.Add(existingId);
+                        }
                     }
                 }
 
-                ContentPackage? pkg = AegisShieldsMod.OwnPackage ?? ShieldDefinitions.FindOwnContentPackage();
-                var addedByCategory = new Dictionary<object, IList>();
+                if (firstCategory == null)
+                {
+                    AegisShieldsMod.LogWarning("DlcInteropPatches: 'devicecatalog' <ItemCatalog> has no <Category> elements; skipping blueprint catalog injection.");
+                    return;
+                }
+
+                int injectedCount = 0;
+                int alreadyPresentCount = 0;
 
                 for (int i = 0; i < DeviceCatalogEntries.Length; i++)
                 {
                     var spec = DeviceCatalogEntries[i];
                     if (!ItemPrefab.Prefabs.TryGet(new Identifier(spec.ItemId), out ItemPrefab? targetPrefab) || targetPrefab == null)
                     {
+                        AegisShieldsMod.LogWarning($"DlcInteropPatches: target item prefab '{spec.ItemId}' not found; skipping devicecatalog entry.");
                         continue;
                     }
 
-                    // Idempotency guard: skip if already present in devicecatalog
-                    if (catalogPrefabs.Contains(targetPrefab)) { continue; }
-
-                    if (!categoryMap.TryGetValue(spec.CategoryId, out object? targetCat))
+                    if (existingItemIds.Contains(spec.ItemId))
                     {
-                        // Fallback to first available category if a mod renamed standard categories
-                        if (categories.Count == 0 || categories[0] == null) { continue; }
-                        targetCat = categories[0]!;
+                        alreadyPresentCount++;
+                        continue;
+                    }
+
+                    if (!categoryMap.TryGetValue(spec.CategoryId, out XElement? targetCatEl))
+                    {
+                        targetCatEl = firstCategory;
                     }
 
                     XElement xmlEl = BuildCatalogItemXml(spec);
-                    var contentEl = new ContentXElement(pkg, xmlEl);
-                    object? createdCatalogItem = itemCtor.Invoke(new[] { __instance, targetCat, contentEl });
-                    if (createdCatalogItem == null) { continue; }
-
-                    catalogItems.Add(createdCatalogItem);
-                    catalogPrefabs.Add(targetPrefab);
-
-                    if (!addedByCategory.TryGetValue(targetCat, out IList? list))
-                    {
-                        list = CreateTypedList(catalogItemType);
-                        if (catItemsField.GetValue(targetCat) is IEnumerable existingCatItems)
-                        {
-                            foreach (object? existing in existingCatItems)
-                            {
-                                if (existing != null) { list.Add(existing); }
-                            }
-                        }
-                        addedByCategory[targetCat] = list;
-                    }
-                    list.Add(createdCatalogItem);
+                    targetCatEl.Add(xmlEl);
+                    _injectedCatalogElements.Add(xmlEl);
+                    existingItemIds.Add(spec.ItemId);
+                    injectedCount++;
                 }
 
-                // Commit rebuilt ImmutableArray<CatalogItem> on each modified CatalogCategory
-                foreach (var kvp in addedByCategory)
+                if (injectedCount > 0)
                 {
-                    object immutableItems = CreateImmutableArray(catalogItemType, kvp.Value);
-                    catItemsField.SetValue(kvp.Key, immutableItems);
+                    AegisShieldsMod.LogInfo($"DlcInteropPatches: injected {injectedCount} Aegis blueprint(s) into Home & Harbor 'devicecatalog' XML.");
                 }
+                else if (alreadyPresentCount == 0)
+                {
+                    AegisShieldsMod.LogWarning("DlcInteropPatches: injected 0 Aegis blueprints into 'devicecatalog' XML.");
+                }
+
+                _catalogInjected = true;
             }
             catch (Exception ex)
             {
-                AegisShieldsMod.LogError($"DlcInteropPatches.ItemCatalogCtorPostfix failed: {ex.Message}");
+                AegisShieldsMod.LogError($"DlcInteropPatches.InjectDeviceCatalogXml failed: {ex.Message}");
             }
         }
 

@@ -332,6 +332,8 @@ namespace AegisEnergyShields
         private static BooleanSetting? _settingAllowDouble360;
         private static BooleanSetting? _settingShowSonarOverlay;
 
+        private static readonly ShieldModSettings DefaultSettingsSnapshot = new ShieldModSettings();
+
         public static ShieldGlobalRules GlobalRules { get; private set; } = new ShieldGlobalRules();
         public static ShieldModSettings Settings { get; private set; } = new ShieldModSettings();
 
@@ -472,7 +474,7 @@ namespace AegisEnergyShields
                 500,
                 GetLocalizedOrFallback("aegis.setting.crushdepthbuffermeters.name", "Crush Depth Buffer (m)"))
             {
-                ToolTip = GetLocalizedOrFallback("aegis.setting.crushdepthbuffermeters.tooltip", "Extra depth protection in meters provided by an active Aegis-360 Full-Hull Shield Core in 360 mode."),
+                ToolTip = GetLocalizedOrFallback("aegis.setting.crushdepthbuffermeters.tooltip", "Base emergency depth buffer in meters in 360 mode (0.60x on Base Core, 1.00x on Heavy Core)."),
                 Range = new Point(0, 1500),
                 StepValue = 50,
                 ShowInUI = true,
@@ -496,7 +498,7 @@ namespace AegisEnergyShields
                 true,
                 GetLocalizedOrFallback("aegis.setting.showsonaroverlay.name", "Show Shield Sonar Overlay"))
             {
-                ToolTip = GetLocalizedOrFallback("aegis.setting.showsonaroverlay.tooltip", "Draws live submarine shield arcs, charge health, and breach-seal status on navigation sonar monitors."),
+                ToolTip = GetLocalizedOrFallback("aegis.setting.showsonaroverlay.tooltip", "Draws live submarine shield arcs and charge health on navigation sonar monitors."),
                 ShowInUI = true,
                 SyncMode = SettingSyncMode.ClientPermissiveDesync
             };
@@ -553,7 +555,7 @@ namespace AegisEnergyShields
 
         public static void RefreshSettings(ContentPackage? modPackage = null)
         {
-            var defaults = new ShieldModSettings();
+            var defaults = DefaultSettingsSnapshot;
 
             float personalHp = ReadNativeFloat(_settingPersonalHpScale, SettingPersonalShieldHpScale, defaults.PersonalShieldHpScale);
             float subHp = ReadNativeFloat(_settingSubHpScale, SettingSubShieldHpScale, defaults.SubShieldHpScale);
@@ -564,15 +566,15 @@ namespace AegisEnergyShields
             bool allowDouble360 = ReadNativeBool(_settingAllowDouble360, SettingAllowDouble360Stacking, defaults.AllowDouble360Stacking);
             bool showSonar = ReadNativeBool(_settingShowSonarOverlay, SettingShowSonarOverlay, defaults.ShowSonarOverlay);
 
-            Settings = BuildSanitizedSettings(
-                personalHp,
-                subHp,
-                subPower,
-                empMult,
-                outerPadding,
-                crushBuffer,
-                allowDouble360,
-                showSonar);
+            var target = Settings ?? (Settings = new ShieldModSettings());
+            target.PersonalShieldHpScale = SanitizeFloat(personalHp, 1.0f, 0.25f, 3.0f);
+            target.SubShieldHpScale = SanitizeFloat(subHp, 1.0f, 0.25f, 3.0f);
+            target.SubShieldPowerScale = SanitizeFloat(subPower, 1.0f, 0.25f, 3.0f);
+            target.EmpDamageMultiplier = SanitizeFloat(empMult, 3.5f, 1.0f, 8.0f);
+            target.OuterEnvelopePaddingPx = Math.Clamp(outerPadding, 40, 300);
+            target.CrushDepthBufferMeters = Math.Clamp(crushBuffer, 0, 1500);
+            target.AllowDouble360Stacking = allowDouble360;
+            target.ShowSonarOverlay = showSonar;
         }
 
         internal static ShieldModSettings BuildSanitizedSettings(
@@ -1537,7 +1539,8 @@ namespace AegisEnergyShields
         {
             string? raw = GetAttr(el, names);
             if (!string.IsNullOrWhiteSpace(raw) &&
-                float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
+                float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) &&
+                float.IsFinite(parsed))
             {
                 return parsed;
             }

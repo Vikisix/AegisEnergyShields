@@ -1,4 +1,5 @@
 using System;
+using FarseerPhysics;
 using Microsoft.Xna.Framework;
 
 namespace AegisEnergyShields
@@ -121,17 +122,19 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Computes the world-space outer shield ellipse surrounding a submarine or outpost hull
-        /// padded by <paramref name="paddingPx"/> (default ~140 px).
+        /// Computes the outer shield ellipse surrounding a submarine or outpost hull,
+        /// circumscribing its convex hull vertices so corner rooms/turrets stay inside the envelope
+        /// and expanding by <paramref name="paddingPx"/> (default ~140 px).
         /// </summary>
         public static bool TryGetSubmarineEnvelope(
             Submarine? sub,
             float paddingPx,
             out Vector2 centerWorld,
             out float rx,
-            out float ry)
+            out float ry,
+            bool useDrawPosition = false)
         {
-            if (sub == null || sub.Removed)
+            if (sub == null || sub.Removed || sub.SubBody == null)
             {
                 centerWorld = Vector2.Zero;
                 rx = 0f;
@@ -140,16 +143,44 @@ namespace AegisEnergyShields
             }
 
             Rectangle borders = sub.Borders;
-            // Barotrauma Submarine.Borders is in sub-local coordinates centered around sub.WorldPosition
-            // with Y pointing up (Top = maxY or Y = bottom depending on sub bounds; Center uses X + W/2, Y - H/2 or Y + H/2).
-            // In Barotrauma, Submarine.Borders has X=minX, Y=maxY (top), Width=maxX-minX, Height=maxY-minY.
+            if (borders.Width <= 0 || borders.Height <= 0)
+            {
+                centerWorld = Vector2.Zero;
+                rx = 0f;
+                ry = 0f;
+                return false;
+            }
+
+            // In Barotrauma, Submarine.Borders is in sub-local coordinates (+X right, +Y up):
+            // X = minX, Y = maxY (top), Width = maxX - minX, Height = maxY - minY.
             float localCenterX = borders.X + borders.Width * 0.5f;
             float localCenterY = borders.Y - borders.Height * 0.5f;
-            centerWorld = sub.WorldPosition + new Vector2(localCenterX, localCenterY);
+            Vector2 subOrigin = useDrawPosition ? (sub.DrawPosition + sub.HiddenSubPosition) : sub.WorldPosition;
+            centerWorld = subOrigin + new Vector2(localCenterX, localCenterY);
+
+            float halfW = Math.Max(64f, borders.Width * 0.5f);
+            float halfH = Math.Max(48f, borders.Height * 0.5f);
+
+            // Scale base ellipse minimally to circumscribe actual convex hull corners (HullVertices are in sub-local sim units)
+            float cornerScale = 1.0f;
+            var hullVerts = sub.SubBody.HullVertices;
+            if (hullVerts != null && hullVerts.Count > 0)
+            {
+                float maxR2 = 1.0f;
+                for (int i = 0; i < hullVerts.Count; i++)
+                {
+                    Vector2 disp = ConvertUnits.ToDisplayUnits(hullVerts[i]);
+                    float nx = (disp.X - localCenterX) / halfW;
+                    float ny = (disp.Y - localCenterY) / halfH;
+                    float r2 = nx * nx + ny * ny;
+                    if (r2 > maxR2) { maxR2 = r2; }
+                }
+                cornerScale = Math.Clamp(MathF.Sqrt(maxR2), 1.0f, 1.42f);
+            }
 
             float pad = Math.Max(16f, paddingPx);
-            rx = Math.Max(64f, borders.Width * 0.5f) + pad;
-            ry = Math.Max(48f, borders.Height * 0.5f) + pad;
+            rx = halfW * cornerScale + pad;
+            ry = halfH * cornerScale + pad;
             return true;
         }
 
@@ -292,9 +323,9 @@ namespace AegisEnergyShields
         {
             hitWorldPos = Vector2.Zero;
             t = 0f;
-            if (maxRange <= Epsilon) { return false; }
+            if (!float.IsFinite(maxRange) || maxRange <= Epsilon) { return false; }
             float lenSq = dir.LengthSquared();
-            if (lenSq < 1e-10f) { return false; }
+            if (!float.IsFinite(lenSq) || lenSq < 1e-10f) { return false; }
             Vector2 unitDir = dir / (float)Math.Sqrt(lenSq);
             Vector2 endPos = origin + unitDir * maxRange;
             return TryIntersectSegmentEllipse(origin, endPos, center, rx, ry, out hitWorldPos, out t);
@@ -331,8 +362,7 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Evaluates the one-way outward friendly-fire rule shared by Submarine Outer Envelopes (~140 px)
-        /// and Sanctuary Deployable Domes (~180 px).
+        /// Evaluates the one-way outward friendly-fire rule for circular barriers (e.g., Sanctuary Deployable Domes).
         /// Returns true if the shot should pass through UNBLOCKED.
         /// </summary>
         public static bool IsOutwardFriendlyShot(
@@ -343,41 +373,48 @@ namespace AegisEnergyShields
             bool isInsideOrigin,
             bool isFriendlyTeam)
         {
+            return IsOutwardFriendlyShot(launchPos, hitPos, vel, envCenter, 1f, 1f, isInsideOrigin, isFriendlyTeam);
+        }
+
+        /// <summary>
+        /// Evaluates the one-way outward friendly-fire rule for elliptical submarine envelopes and circular domes,
+        /// using the true outward ellipse normal <c>((x-cx)/rx^2, (y-cy)/ry^2)</c> so turrets firing across
+        /// elongated submarine spines are never falsely classified as inward hits.
+        /// Returns true if the shot should pass through UNBLOCKED.
+        /// </summary>
+        public static bool IsOutwardFriendlyShot(
+            Vector2 launchPos,
+            Vector2 hitPos,
+            Vector2 vel,
+            Vector2 envCenter,
+            float rx,
+            float ry,
+            bool isInsideOrigin,
+            bool isFriendlyTeam)
+        {
             if (!isFriendlyTeam) { return false; }
 
-            // Compute outward normal at boundary crossing (or from launch origin if hit == center)
-            Vector2 outward = hitPos - envCenter;
-            if (outward.LengthSquared() < Epsilon * Epsilon)
-            {
-                outward = launchPos - envCenter;
-            }
+            float invRx2 = rx > Epsilon ? 1f / (rx * rx) : 1f;
+            float invRy2 = ry > Epsilon ? 1f / (ry * ry) : 1f;
 
+            Vector2 rel = hitPos - envCenter;
+            if (rel.LengthSquared() < Epsilon * Epsilon)
+            {
+                rel = launchPos - envCenter;
+            }
+            Vector2 outward = new Vector2(rel.X * invRx2, rel.Y * invRy2);
             float dot = Vector2.Dot(vel, outward);
 
             // Friendly shots originating inside the envelope pass outward freely
-            if (isInsideOrigin && dot >= -Epsilon)
-            {
-                return true;
-            }
-
-            // Friendly shots fired from an exterior hardpoint/turret right on the envelope directed outward also pass freely
-            if (dot > Epsilon)
-            {
-                Vector2 fromLaunchToHit = hitPos - launchPos;
-                if (Vector2.Dot(fromLaunchToHit, outward) >= 0f && isInsideOrigin)
-                {
-                    return true;
-                }
-            }
-
-            // Friendly shots already traveling away from the envelope center pass outward
             if (isInsideOrigin)
             {
-                return dot >= 0f;
+                return dot >= -Epsilon;
             }
 
             // Friendly fire originating outside and traveling outward away from the envelope (grazing exit) passes
-            return dot > Epsilon && Vector2.Dot(launchPos - envCenter, vel) > 0f;
+            Vector2 launchRel = launchPos - envCenter;
+            Vector2 launchOutward = new Vector2(launchRel.X * invRx2, launchRel.Y * invRy2);
+            return dot > Epsilon && Vector2.Dot(launchOutward, vel) > 0f;
         }
 
         /// <summary>
@@ -394,44 +431,48 @@ namespace AegisEnergyShields
             bool isUnderwater,
             float frontBoostMult = 1.0f)
         {
-            if (rawDamage <= 0f)
+            float safeHp = float.IsFinite(currentHp) ? Math.Max(0f, currentHp) : 0f;
+            if (!float.IsFinite(rawDamage) || rawDamage <= 0f)
             {
-                return new AbsorptionResult(0f, Math.Max(0f, currentHp), 0f, false, 0f);
+                return new AbsorptionResult(0f, safeHp, 0f, false, 0f);
             }
 
-            if (currentHp <= Epsilon)
+            if (safeHp <= Epsilon)
             {
                 return new AbsorptionResult(0f, 0f, 1f, false, rawDamage);
             }
 
-            float mult = Math.Max(0.1f, frontBoostMult);
+            float safeFront = float.IsFinite(frontBoostMult) ? Math.Max(0.1f, frontBoostMult) : 1.0f;
+            float mult = safeFront;
             if (isEmp)
             {
-                mult *= Math.Max(1.0f, empMult);
+                float safeEmp = float.IsFinite(empMult) ? Math.Max(0.05f, empMult) : 1.0f;
+                mult *= safeEmp;
                 if (isUnderwater) { mult *= 1.25f; }
             }
             else if (isEnergy)
             {
-                mult *= Math.Max(1.0f, energyMult);
+                float safeEnergy = float.IsFinite(energyMult) ? Math.Max(0.05f, energyMult) : 1.0f;
+                mult *= safeEnergy;
                 if (isUnderwater) { mult *= 1.15f; }
             }
 
             float effectiveDamage = rawDamage * mult;
-            if (effectiveDamage <= Epsilon)
+            if (!float.IsFinite(effectiveDamage) || effectiveDamage <= Epsilon)
             {
-                return new AbsorptionResult(0f, currentHp, 0f, false, 0f);
+                return new AbsorptionResult(0f, safeHp, 0f, false, 0f);
             }
 
-            if (currentHp >= effectiveDamage)
+            if (safeHp >= effectiveDamage)
             {
-                float rem = currentHp - effectiveDamage;
+                float rem = safeHp - effectiveDamage;
                 bool brokeExact = rem <= Epsilon;
                 if (brokeExact) { rem = 0f; }
                 return new AbsorptionResult(effectiveDamage, rem, 0f, brokeExact, effectiveDamage);
             }
 
             // Partial absorption: shield breaks and proportional overflow bleeds through
-            float absorbed = currentHp;
+            float absorbed = safeHp;
             float overflowRatio = Math.Clamp((effectiveDamage - absorbed) / effectiveDamage, 0f, 1f);
             return new AbsorptionResult(absorbed, 0f, overflowRatio, true, effectiveDamage);
         }

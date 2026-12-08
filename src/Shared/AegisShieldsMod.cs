@@ -28,7 +28,15 @@ namespace AegisEnergyShields
         /// True when executing authoritatively (Singleplayer, Listen Server host, or Dedicated Server).
         /// Remote multiplayer clients return false and wait for authoritative state sync.
         /// </summary>
-        public static bool IsAuthoritative => GameMain.NetworkMember == null || !GameMain.NetworkMember.IsClient;
+        public static bool IsAuthoritative
+        {
+            get
+            {
+                // In headless CoreCLR tests where GameMain has not booted, default to authoritative.
+                if (Instance == null) { return true; }
+                return GameMain.NetworkMember == null || !GameMain.NetworkMember.IsClient;
+            }
+        }
 
         // Convenience forwarding events mirroring ShieldEventHub so Client/Server subsystems
         // can subscribe via either AegisShieldsMod.* or ShieldEventHub.*
@@ -276,21 +284,43 @@ namespace AegisEnergyShields
                 LogError("Failed to patch GameSession.Update(float)!");
             }
 
-            // Patch all StartRound/EndRound overloads so state refreshes cleanly across campaign rounds
+            // Patch only StartRound(LevelData, bool) because StartRound(string, ...) delegates to it
+            var startRoundMethod = AccessTools.Method(
+                typeof(GameSession),
+                nameof(GameSession.StartRound),
+                new[] { typeof(LevelData), typeof(bool) });
+            if (startRoundMethod != null)
+            {
+                harmony.Patch(
+                    startRoundMethod,
+                    postfix: new HarmonyMethod(typeof(AegisShieldsMod), nameof(GameSessionStartRoundPostfix)));
+            }
+            else
+            {
+                LogWarning("Failed to patch GameSession.StartRound(LevelData, bool).");
+            }
+
             foreach (var m in typeof(GameSession).GetMethods(BindingFlags.Public | BindingFlags.Instance))
             {
-                if (m.Name == nameof(GameSession.StartRound))
-                {
-                    harmony.Patch(
-                        m,
-                        postfix: new HarmonyMethod(typeof(AegisShieldsMod), nameof(GameSessionStartRoundPostfix)));
-                }
-                else if (m.Name == nameof(GameSession.EndRound))
+                if (m.Name == nameof(GameSession.EndRound))
                 {
                     harmony.Patch(
                         m,
                         postfix: new HarmonyMethod(typeof(AegisShieldsMod), nameof(GameSessionEndRoundPostfix)));
                 }
+            }
+
+            // Reset shield state only when Submarine.Unload runs (after campaign DoLevelTransition saves!)
+            var unloadSubMethod = AccessTools.Method(typeof(Submarine), nameof(Submarine.Unload), Type.EmptyTypes);
+            if (unloadSubMethod != null)
+            {
+                harmony.Patch(
+                    unloadSubMethod,
+                    postfix: new HarmonyMethod(typeof(AegisShieldsMod), nameof(SubmarineUnloadPostfix)));
+            }
+            else
+            {
+                LogWarning("Failed to patch Submarine.Unload() for post-save state reset.");
             }
         }
 
@@ -337,7 +367,17 @@ namespace AegisEnergyShields
 
         private static void GameSessionEndRoundPostfix()
         {
+            // NOTE: Campaign DoLevelTransition calls GameSession.EndRound() BEFORE creating
+            // new SubmarineInfo(Submarine) and calling SaveUtil.SaveGame(). Keep ShieldStateStore
+            // and SubmarineShieldManager's console angles intact until Submarine.Unload() so
+            // Item.Save() writes all aegis_* persistence attributes cleanly.
             ShieldEventHub.RaiseRoundEnded();
+            Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
+            ShieldStateStore.ClearTransientCombatScopes();
+        }
+
+        private static void SubmarineUnloadPostfix()
+        {
             Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
             SubmarineShieldManager.ClearRuntimeCaches();
             ShieldStateStore.ResetAll();

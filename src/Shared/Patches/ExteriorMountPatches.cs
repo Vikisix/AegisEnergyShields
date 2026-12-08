@@ -20,6 +20,13 @@ namespace AegisEnergyShields.Patches
         public static readonly Identifier ExteriorMountableTag = new Identifier("aegis_exterior_mountable");
         public const float MaxExteriorAttachDistancePx = 140f;
 
+        private struct AttachPreState
+        {
+            public bool WasAlreadyAttached;
+            public Submarine? PrevSubmarine;
+            public CharacterTeamType? PickerTeam;
+        }
+
         public static void Register(Harmony harmony)
         {
             // 1a. Holdable.CanBeAttached(Character, bool)
@@ -54,23 +61,25 @@ namespace AegisEnergyShields.Patches
                 AegisShieldsMod.LogError("ExteriorMountPatches: failed to locate Holdable.CanBeAttached(Character, ref IEnumerable<Item>, bool).");
             }
 
-            // 2. Holdable.CheckAttachTargets(Item)
-            var checkTargets = AccessTools.Method(
+            // 2. Holdable.CanBeDeattached() Postfix — allows wrenching bolted exterior retrofit kits off solid outer hulls
+            var canDetach = AccessTools.Method(
                 typeof(Holdable),
-                nameof(Holdable.CheckAttachTargets),
-                new[] { typeof(Item) });
-            if (checkTargets != null)
+                nameof(Holdable.CanBeDeattached),
+                Type.EmptyTypes);
+            if (canDetach != null)
             {
                 harmony.Patch(
-                    checkTargets,
-                    postfix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(CheckAttachTargetsPostfix)));
+                    canDetach,
+                    postfix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(CanBeDeattachedPostfix)));
             }
             else
             {
-                AegisShieldsMod.LogError("ExteriorMountPatches: failed to locate Holdable.CheckAttachTargets(Item).");
+                AegisShieldsMod.LogError("ExteriorMountPatches: failed to locate Holdable.CanBeDeattached().");
             }
 
-            // 3. Holdable.AttachToWall() Postfix — ensures immediate snap, submarine assignment & outward normal aim
+            // 3. Holdable.AttachToWall() Prefix + Postfix — captures Picker before Drop() clears it,
+            //    skips clobbering saved aim/mode on OnMapLoaded/re-attach, snaps originalBody for MP sync,
+            //    and assigns Item.Rotation so wall alignment renders accurately.
             var attachToWall = AccessTools.Method(
                 typeof(Holdable),
                 nameof(Holdable.AttachToWall),
@@ -79,7 +88,12 @@ namespace AegisEnergyShields.Patches
             {
                 harmony.Patch(
                     attachToWall,
+                    prefix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(AttachToWallPrefix)),
                     postfix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(AttachToWallPostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogError("ExteriorMountPatches: failed to locate Holdable.AttachToWall().");
             }
         }
 
@@ -104,29 +118,63 @@ namespace AegisEnergyShields.Patches
             }
         }
 
-        private static void CheckAttachTargetsPostfix(Holdable __instance, Item itemToAttach)
+        private static void CanBeDeattachedPostfix(Holdable __instance, ref bool __result)
         {
-            var targetItem = itemToAttach ?? __instance?.Item;
-            if (__instance == null || targetItem == null || targetItem.Removed) { return; }
-            if (!targetItem.HasTag(ExteriorMountableTag)) { return; }
-            if (targetItem.CurrentHull != null) { return; }
+            if (__result) { return; }
+            var item = __instance?.Item;
+            if (__instance == null || item == null || item.Removed) { return; }
+            if (!__instance.Attachable || !__instance.Attached || __instance.TemporarilyDisableDetaching) { return; }
+            if (!item.HasTag(ExteriorMountableTag)) { return; }
+            if (item.CurrentHull != null) { return; }
 
-            TrySnapAndBindExteriorMount(__instance, targetItem, __instance.Picker);
+            // Respect ConnectionPanel lock & AllowRewiring server setting (matching vanilla Holdable.CanBeDeattached)
+            var panel = item.GetComponent<ConnectionPanel>();
+            if (panel != null && !panel.AlwaysAllowRewiring)
+            {
+                if (panel.Locked || panel.TemporarilyLocked) { return; }
+                var settings = GameMain.NetworkMember?.ServerSettings;
+                if (settings != null && !settings.AllowRewiring) { return; }
+            }
+
+            if (item.Submarine != null &&
+                (__instance.AttachTargetStructure != null ||
+                 TryFindNearestOuterHullStructure(item.WorldPosition, item.Submarine.TeamID, MaxExteriorAttachDistancePx, out _, out _, out _)))
+            {
+                __result = true;
+            }
         }
 
-        private static void AttachToWallPostfix(Holdable __instance, Item __result)
+        private static void AttachToWallPrefix(Holdable __instance, out AttachPreState __state)
+        {
+            __state = default;
+            var item = __instance?.Item;
+            if (__instance == null || item == null || !item.HasTag(ExteriorMountableTag)) { return; }
+
+            __state.WasAlreadyAttached = __instance.Attached || (item.Submarine != null && __instance.AttachTargetStructure != null);
+            __state.PrevSubmarine = item.Submarine;
+            if (__instance.Picker != null && !__instance.Picker.Removed)
+            {
+                __state.PickerTeam = __instance.Picker.TeamID;
+            }
+        }
+
+        private static void AttachToWallPostfix(Holdable __instance, Item __result, AttachPreState __state)
         {
             var targetItem = __result ?? __instance?.Item;
             if (__instance == null || targetItem == null || targetItem.Removed) { return; }
             if (!targetItem.HasTag(ExteriorMountableTag)) { return; }
             if (targetItem.CurrentHull != null) { return; }
 
-            TrySnapAndBindExteriorMount(__instance, targetItem, __instance.Picker);
+            // On map load / submarine load (RefreshAttachedState -> AttachToWall), the kit is already positioned
+            // on its submarine with saved Rotation and aegis_angle/aegis_fixed: bind AttachTargetStructure without
+            // overwriting saved aim, mode, or position.
+            bool isReload = __state.WasAlreadyAttached || (__state.PickerTeam == null && __state.PrevSubmarine != null);
+            TrySnapAndBindExteriorMount(__instance, targetItem, __state.PickerTeam, isReload);
         }
 
-        private static void TrySnapAndBindExteriorMount(Holdable holdable, Item item, Character? picker)
+        private static void TrySnapAndBindExteriorMount(Holdable holdable, Item item, CharacterTeamType? pickerTeam, bool isReload)
         {
-            CharacterTeamType? requiredTeam = picker != null ? picker.TeamID : item.Submarine?.TeamID;
+            CharacterTeamType? requiredTeam = pickerTeam ?? item.Submarine?.TeamID;
             Vector2 probePos = item.WorldPosition;
 
             if (!TryFindNearestOuterHullStructure(
@@ -146,25 +194,31 @@ namespace AegisEnergyShields.Patches
             item.Submarine = targetSub;
             holdable.AttachTargetStructure = targetStructure;
 
+            // On map/save reload, preserve saved position, Rotation, FacingAngleDeg, and FixedMode
+            if (isReload)
+            {
+                Vector2 existingLocalSim = ConvertUnits.ToSimUnits(item.Position);
+                holdable.originalBody?.SetTransformIgnoreContacts(existingLocalSim, item.RotationRad, setPrevTransform: true);
+                return;
+            }
+
             // Convert world-space snap point into submarine-local SimUnits so the mounted kit moves with the sub
             Vector2 subLocalDisplayPos = snapWorldPos - targetSub.Position;
             Vector2 subLocalSimPos = ConvertUnits.ToSimUnits(subLocalDisplayPos);
             float outwardAngleDeg = ShieldMath.VectorToAngleDeg(outwardNormal);
 
-            // Align mounted housing flush along hull tangent
-            float mountRotationRad = 0f;
-            if (!targetStructure.IsHorizontal)
-            {
-                mountRotationRad = outwardNormal.X >= 0f ? (float)(Math.PI * 0.5) : (float)(-Math.PI * 0.5);
-            }
-            else if (outwardNormal.Y < 0f)
-            {
-                mountRotationRad = (float)Math.PI;
-            }
+            // Align mounted housing flush along the hull tangent (works for horizontal, vertical, and sloped walls:
+            // upright housing = 0° at dorsal 90° normal, +90° CW at bow 0° normal, 180° at ventral 270°, -90° at stern 180°).
+            float mountRotationDeg = ShieldMath.DeltaAngleDeg(90f, outwardAngleDeg);
+            float mountRotationRad = MathHelper.ToRadians(mountRotationDeg);
 
             try
             {
                 item.SetTransform(subLocalSimPos, mountRotationRad, findNewHull: false, setPrevTransform: true, forceSubmarine: targetSub);
+                // Holdable.AttachToWall sets item.body = null before returning, so Item.SetTransform ignores rotation
+                // and Holdable.ServerEventWrite sends originalBody.SimPosition! Update both explicitly.
+                item.Rotation = mountRotationDeg;
+                holdable.originalBody?.SetTransformIgnoreContacts(subLocalSimPos, mountRotationRad, setPrevTransform: true);
                 if (item.body != null)
                 {
                     item.body.LinearVelocity = Vector2.Zero;
@@ -176,7 +230,7 @@ namespace AegisEnergyShields.Patches
                 AegisShieldsMod.LogWarning($"ExteriorMountPatches.SetTransform fallback: {ex.Message}");
             }
 
-            // Initialize/update directional emitter facing angle along the outward hull normal
+            // Initialize directional emitter facing angle along the outward hull normal on fresh attach
             var state = ShieldStateStore.GetOrCreate(item);
             if (state != null)
             {
@@ -243,44 +297,43 @@ namespace AegisEnergyShields.Patches
                     continue;
                 }
 
-                // Determine outward normal from submarine envelope center toward snap point
-                Vector2 snapPt = new Vector2(clampedX, clampedY);
                 Vector2 subCenter = wall.Submarine.WorldPosition;
                 if (ShieldMath.TryGetSubmarineEnvelope(wall.Submarine, 0f, out Vector2 envCenter, out _, out _))
                 {
                     subCenter = envCenter;
                 }
 
-                Vector2 outward;
-                if (wall.IsHorizontal)
+                // Compute wall tangent & perpendicular normal respecting BodyRotation / DirectionUnit on sloped walls
+                Vector2 dir = wall.DirectionUnit;
+                Vector2 normal = dir.LengthSquared() > 0.01f
+                    ? new Vector2(-dir.Y, dir.X)
+                    : (wall.IsHorizontal ? Vector2.UnitY : Vector2.UnitX);
+                Vector2 sectionCenter = wall.SectionPosition(secIdx, world: true);
+                float halfThick = (wall.IsHorizontal ? wr.Height : wr.Width) * 0.5f;
+
+                float sign = Vector2.Dot(worldPos - sectionCenter, normal) >= 0f ? 1f : -1f;
+                Vector2 outward = normal * sign;
+
+                // Project onto the rotated wall centerline, then offset flush onto the outer face
+                float along = Vector2.Dot(worldPos - sectionCenter, dir);
+                float maxHalfLen = Math.Max(16f, (wall.IsHorizontal ? wr.Width : wr.Height) * 0.5f);
+                Vector2 baseOnWall = sectionCenter + dir * Math.Clamp(along, -maxHalfLen, maxHalfLen);
+
+                // Verify sign points outward into open water rather than into an interior hull
+                Vector2 testOut = baseOnWall + outward * (halfThick + 24f);
+                if (Hull.FindHull(testOut, null, useWorldCoordinates: true, inclusive: false) != null)
                 {
-                    float signY = (worldPos.Y >= (minY + maxY) * 0.5f) ? 1f : -1f;
-                    // Verify sign points outward from hull rather than inward
-                    Vector2 testOut = new Vector2(clampedX, (signY > 0f ? maxY : minY) + signY * 24f);
-                    if (Hull.FindHull(testOut, null, useWorldCoordinates: true, inclusive: false) != null)
-                    {
-                        signY = -signY;
-                    }
-                    outward = new Vector2(0f, signY);
-                    snapPt = new Vector2(clampedX, (signY > 0f ? maxY : minY) + signY * 14f);
-                }
-                else
-                {
-                    float signX = (worldPos.X >= (minX + maxX) * 0.5f) ? 1f : -1f;
-                    Vector2 testOut = new Vector2((signX > 0f ? maxX : minX) + signX * 24f, clampedY);
-                    if (Hull.FindHull(testOut, null, useWorldCoordinates: true, inclusive: false) != null)
-                    {
-                        signX = -signX;
-                    }
-                    outward = new Vector2(signX, 0f);
-                    snapPt = new Vector2((signX > 0f ? maxX : minX) + signX * 14f, clampedY);
+                    outward = -outward;
                 }
 
-                // Fallback outward check using submarine center if both probes were ambiguous
+                Vector2 snapPt = baseOnWall + outward * (halfThick + 14f);
+
+                // Fallback outward check using submarine center if probes were ambiguous
                 if (Vector2.Dot(outward, snapPt - subCenter) < -0.5f &&
                     Hull.FindHull(snapPt + outward * 16f, null, useWorldCoordinates: true, inclusive: false) != null)
                 {
                     outward = -outward;
+                    snapPt = baseOnWall + outward * (halfThick + 14f);
                 }
 
                 bestDistSq = distSq;

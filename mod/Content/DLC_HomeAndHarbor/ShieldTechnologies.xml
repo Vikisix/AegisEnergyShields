@@ -40,6 +40,18 @@
       <Replace tag="[item]" value="entityname.subshield_emitter_large" />
     </Unlock>
     <Unlock tag="technologyunlock.recipe">
+      <Replace tag="[item]" value="entityname.subshield_core_360" />
+    </Unlock>
+    <Unlock tag="technologyunlock.recipe">
+      <Replace tag="[item]" value="entityname.subshield_breachseal" />
+    </Unlock>
+    <Unlock tag="technologyunlock.recipe">
+      <Replace tag="[item]" value="entityname.subshield_capacitor" />
+    </Unlock>
+    <Unlock tag="technologyunlock.recipe">
+      <Replace tag="[item]" value="entityname.subshield_console" />
+    </Unlock>
+    <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.subshield_retrofit_small" />
     </Unlock>
     <Unlock tag="technologyunlock.recipe">
@@ -47,10 +59,13 @@
     </Unlock>
   </Technology>
 
-  <Technology category="science" tier="alien" identifier="aegis_phase_shielding" cost="45">
+  <Technology category="power" tier="alien" identifier="aegis_phase_shielding" cost="45">
     <Prerequisite identifiers="aegis_hull_containment,experimentalweaponry" />
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.vanguard_phase_harness" />
+    </Unlock>
+    <Unlock tag="technologyunlock.recipe">
+      <Replace tag="[item]" value="entityname.subshield_phase_emp" />
     </Unlock>
     <Unlock tag="technologyunlock.catalogitem">
       <Replace tag="[item]" value="entityname.subshield_phase_emp" />

@@ -43,8 +43,8 @@ namespace AegisEnergyShields.Server
 
         private readonly Dictionary<ushort, BroadcastSnapshot> _lastSent = new Dictionary<ushort, BroadcastSnapshot>();
         private readonly HashSet<ushort> _dirtyItemIds = new HashSet<ushort>();
-        private readonly List<ShieldRuntimeState> _scratchDirtyList = new List<ShieldRuntimeState>(32);
-        private readonly List<ShieldRuntimeState> _scratchFlushList = new List<ShieldRuntimeState>(32);
+        private readonly List<(ushort ItemId, BroadcastSnapshot Snap)> _scratchDirtyList = new List<(ushort, BroadcastSnapshot)>(32);
+        private readonly List<(ushort ItemId, BroadcastSnapshot Snap)> _scratchFlushList = new List<(ushort, BroadcastSnapshot)>(32);
         private readonly Dictionary<int, Queue<double>> _hitTimestampsByBucket = new Dictionary<int, Queue<double>>();
         private readonly Dictionary<byte, Queue<double>> _ctrlTimestampsByClient = new Dictionary<byte, Queue<double>>();
         private readonly Dictionary<byte, double> _lastSyncRequestByClient = new Dictionary<byte, double>();
@@ -131,8 +131,11 @@ namespace AegisEnergyShields.Server
             _lastSyncRequestByClient[sender.SessionId] = now;
 
             SendFullSnapshotToClient(sender);
-            _syncedClientSessions.Add(sender.SessionId);
-            _pendingClientFullSync.Remove(sender.SessionId);
+            if (sender.InGame)
+            {
+                _syncedClientSessions.Add(sender.SessionId);
+                _pendingClientFullSync.Remove(sender.SessionId);
+            }
         }
 
         private void HandleClientControl(AegisControlPacket packet, NetClient sender)
@@ -416,7 +419,7 @@ namespace AegisEnergyShields.Server
                 if (!_lastSent.TryGetValue(id, out var prev))
                 {
                     // Newly tracked shield: flush immediately so clients see initial flags/state
-                    _scratchFlushList.Add(st);
+                    _scratchFlushList.Add((id, snap));
                     _lastSent[id] = snap;
                     st.DirtyFlag = false;
                 }
@@ -433,14 +436,14 @@ namespace AegisEnergyShields.Server
 
                     if (isDiscrete)
                     {
-                        _scratchFlushList.Add(st);
+                        _scratchFlushList.Add((id, snap));
                         _lastSent[id] = snap;
                         st.DirtyFlag = false;
                     }
                     else if (flushContinuous &&
                              (HasMaterialChange(prev, snap) || (markedDirty && HasAnyChange(prev, snap))))
                     {
-                        _scratchFlushList.Add(st);
+                        _scratchFlushList.Add((id, snap));
                         _lastSent[id] = snap;
                         st.DirtyFlag = false;
                     }
@@ -459,7 +462,7 @@ namespace AegisEnergyShields.Server
             {
                 for (int i = 0; i < _scratchFlushList.Count; i++)
                 {
-                    _dirtyItemIds.Remove(_scratchFlushList[i].Item.ID);
+                    _dirtyItemIds.Remove(_scratchFlushList[i].ItemId);
                 }
             }
 
@@ -482,7 +485,7 @@ namespace AegisEnergyShields.Server
             {
                 var st = all[i];
                 if (st?.Item == null || st.Item.Removed) { continue; }
-                _scratchDirtyList.Add(st);
+                _scratchDirtyList.Add((st.Item.ID, BuildSnapshot(st)));
             }
 
             if (_scratchDirtyList.Count == 0) { return; }
@@ -494,7 +497,7 @@ namespace AegisEnergyShields.Server
             IGameNetwork net,
             IReadOnlyList<NetClient>? broadcastClients,
             NetClient? singleTarget,
-            List<ShieldRuntimeState> list)
+            List<(ushort ItemId, BroadcastSnapshot Snap)> list)
         {
             int offset = 0;
             while (offset < list.Count)
@@ -504,11 +507,10 @@ namespace AegisEnergyShields.Server
 
                 for (int i = 0; i < batchCount; i++)
                 {
-                    var st = list[offset + i];
-                    var snap = BuildSnapshot(st);
+                    var (itemId, snap) = list[offset + i];
                     entries[i] = new AegisShieldStateRecord
                     {
-                        ItemId = st.Item.ID,
+                        ItemId = itemId,
                         Hp = snap.Hp,
                         MaxHp = snap.MaxHp,
                         Flags = snap.Flags,

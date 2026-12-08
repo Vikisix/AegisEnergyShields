@@ -32,19 +32,62 @@ namespace AegisEnergyShields.Patches
         {
             public bool Scaled;
             public float OriginalMultiplier;
+            public List<(Attack Attack, float OriginalMultiplier)>? OriginalExplosionMultipliers;
+        }
+
+        private sealed class PendingExplosionOverflowEntry
+        {
+            public float Ratio;
+            public double ExpireTime;
         }
 
         private static readonly ConditionalWeakTable<Projectile, ProjectileTrack> TrackTable =
             new ConditionalWeakTable<Projectile, ProjectileTrack>();
 
+        private static readonly ConditionalWeakTable<Item, PendingExplosionOverflowEntry> PendingExplosionOverflow =
+            new ConditionalWeakTable<Item, PendingExplosionOverflowEntry>();
+
         internal static void ClearRuntimeCaches()
         {
             TrackTable.Clear();
+            PendingExplosionOverflow.Clear();
+        }
+
+        internal static bool TryGetPendingExplosionOverflow(Entity? damageSource, out float overflowRatio)
+        {
+            overflowRatio = 1.0f;
+            if (damageSource is not Item item) { return false; }
+            if (!PendingExplosionOverflow.TryGetValue(item, out var entry)) { return false; }
+            if (Timing.TotalTime > entry.ExpireTime)
+            {
+                PendingExplosionOverflow.Remove(item);
+                return false;
+            }
+            overflowRatio = Math.Clamp(entry.Ratio, 0f, 1f);
+            return overflowRatio < 0.999f;
+        }
+
+        private static void RecordPendingExplosionOverflow(Item? item, float overflowRatio)
+        {
+            if (item == null || overflowRatio >= 0.999f) { return; }
+            if (PendingExplosionOverflow.TryGetValue(item, out var existing))
+            {
+                existing.Ratio = Math.Clamp(existing.Ratio * overflowRatio, 0f, 1f);
+                existing.ExpireTime = Timing.TotalTime + 5.0;
+            }
+            else
+            {
+                PendingExplosionOverflow.Add(item, new PendingExplosionOverflowEntry
+                {
+                    Ratio = Math.Clamp(overflowRatio, 0f, 1f),
+                    ExpireTime = Timing.TotalTime + 5.0
+                });
+            }
         }
 
         public static void Register(Harmony harmony)
         {
-            // 1. Projectile.Launch Postfix: record launchWorldPos & prevWorldPos
+            // 1a. Projectile.Launch Prefix: clear prior scaled flag so Launch()'s freshly assigned DamageMultiplier is preserved
             var launchMethod = AccessTools.Method(
                 typeof(Projectile),
                 nameof(Projectile.Launch),
@@ -53,11 +96,43 @@ namespace AegisEnergyShields.Patches
             {
                 harmony.Patch(
                     launchMethod,
-                    postfix: new HarmonyMethod(typeof(ProjectileInterceptPatches), nameof(ProjectileLaunchPostfix)));
+                    prefix: new HarmonyMethod(typeof(ProjectileInterceptPatches), nameof(ProjectileLaunchPrefix)));
             }
             else
             {
                 AegisShieldsMod.LogError("ProjectileInterceptPatches: failed to locate Projectile.Launch overload.");
+            }
+
+            // 1b. Projectile.Use(Character, float) Prefix: restore overflow scaling for re-fired recoverable projectiles launched via Use()
+            var useMethod = AccessTools.Method(
+                typeof(Projectile),
+                nameof(Projectile.Use),
+                new[] { typeof(Character), typeof(float) });
+            if (useMethod != null)
+            {
+                harmony.Patch(
+                    useMethod,
+                    prefix: new HarmonyMethod(typeof(ProjectileInterceptPatches), nameof(ProjectileUsePrefix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogWarning("ProjectileInterceptPatches: failed to locate Projectile.Use(Character, float).");
+            }
+
+            // 1c. Projectile.DoLaunch(Vector2) Postfix: covers handheld Launch, turret Launch->Use, and thrown projectiles
+            var doLaunchMethod = AccessTools.Method(
+                typeof(Projectile),
+                "DoLaunch",
+                new[] { typeof(Vector2) });
+            if (doLaunchMethod != null)
+            {
+                harmony.Patch(
+                    doLaunchMethod,
+                    postfix: new HarmonyMethod(typeof(ProjectileInterceptPatches), nameof(ProjectileDoLaunchPostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogError("ProjectileInterceptPatches: failed to locate Projectile.DoLaunch(Vector2).");
             }
 
             // 2. Projectile.Update Prefix: swept-segment outer-envelope intercept for physical projectiles
@@ -94,29 +169,50 @@ namespace AegisEnergyShields.Patches
             }
         }
 
-        // ---- 1. Projectile.Launch Postfix ----
+        // ---- 1. Projectile Launch / Use / DoLaunch Hooks ----
 
-        private static void ProjectileLaunchPostfix(Projectile __instance)
+        private static void ProjectileLaunchPrefix(Projectile __instance)
         {
-            if (__instance?.Item == null || __instance.Item.Removed) { return; }
+            if (!AegisShieldsMod.IsAuthoritative || __instance == null) { return; }
+            if (__instance.Item != null) { PendingExplosionOverflow.Remove(__instance.Item); }
 
-            // Restore any partial-penetration DamageMultiplier scaling before re-firing recoverable projectiles (harpoons/spears)
+            // Launch() immediately assigns Attack.DamageMultiplier = damageMultiplier for the new shot,
+            // so clear DamageScaled here rather than clobbering it afterwards.
             if (TrackTable.TryGetValue(__instance, out var existingTrack))
+            {
+                existingTrack.DamageScaled = false;
+                existingTrack.HasOriginalAttackMultiplier = false;
+                existingTrack.OriginalExplosionMultipliers?.Clear();
+            }
+        }
+
+        private static void ProjectileUsePrefix(Projectile __instance)
+        {
+            if (!AegisShieldsMod.IsAuthoritative || __instance == null) { return; }
+            if (__instance.Item != null) { PendingExplosionOverflow.Remove(__instance.Item); }
+
+            // Recoverable projectiles re-fired directly via Use() (without Launch()) need their prior overflow scaling restored
+            if (TrackTable.TryGetValue(__instance, out var existingTrack) && existingTrack.DamageScaled)
             {
                 RestoreOriginalDamageMultipliers(__instance, existingTrack);
             }
+        }
+
+        private static void ProjectileDoLaunchPostfix(Projectile __instance)
+        {
+            if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || __instance.Item.Removed) { return; }
 
             if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0)
             {
-                if (existingTrack != null)
+                if (TrackTable.TryGetValue(__instance, out var existing))
                 {
-                    existingTrack.HasPrev = false;
-                    existingTrack.Intercepted = false;
+                    existing.HasPrev = false;
+                    existing.Intercepted = false;
                 }
                 return;
             }
 
-            var track = existingTrack ?? TrackTable.GetOrCreateValue(__instance);
+            var track = TrackTable.GetOrCreateValue(__instance);
             Vector2 worldPos = __instance.Item.WorldPosition;
             track.LaunchWorldPos = worldPos;
             track.PrevWorldPos = worldPos;
@@ -129,13 +225,22 @@ namespace AegisEnergyShields.Patches
         private static bool ProjectileUpdatePrefix(Projectile __instance, float deltaTime)
         {
             if (!AegisShieldsMod.IsAuthoritative) { return true; }
-            if (__instance == null || !__instance.ProjectileActive || __instance.Hitscan) { return true; }
+            if (__instance == null || __instance.Hitscan) { return true; }
+
+            // Farseer physics steps before Projectile.Update: OnProjectileCollision disables ProjectileActive
+            // and queues the hit into impactQueue. Keep checking when impactQueue is non-empty so fast rounds
+            // crossing a shield and hitting a target in the same tick are still intercepted.
+            if (!__instance.ProjectileActive && (__instance.impactQueue == null || __instance.impactQueue.Count == 0))
+            {
+                return true;
+            }
 
             var item = __instance.Item;
             if (item == null || item.Removed) { return true; }
 
             if (TrackTable.TryGetValue(__instance, out var existingTrack) && existingTrack.Intercepted)
             {
+                __instance.impactQueue?.Clear();
                 return false;
             }
 
@@ -175,11 +280,13 @@ namespace AegisEnergyShields.Patches
 
             if (vel.LengthSquared() < 0.01f) { return true; }
 
-            ExtractProjectileThreat(__instance, out float rawDamage, out bool isEmp, out bool isEnergy);
-            if (rawDamage <= 0.01f) { return true; }
-
             Character? attacker = __instance.User ?? __instance.Attacker;
             Submarine? launchSub = __instance.LaunchSub ?? __instance.Launcher?.Submarine;
+
+            bool threatExtracted = false;
+            float rawDamage = 0f;
+            bool isEmp = false;
+            bool isEnergy = false;
 
             // 2a. Check nearby shielded Submarines & Outposts (~140 px padded outer envelope)
             var subMgr = SubmarineShieldManager.Instance;
@@ -194,6 +301,10 @@ namespace AegisEnergyShields.Patches
                 out Submarine? hitSub,
                 out Vector2 subHitPos))
             {
+                ExtractProjectileThreat(__instance, out rawDamage, out isEmp, out isEnergy);
+                threatExtracted = true;
+                if (rawDamage <= 0.01f) { return true; }
+
                 if (hitSub != null && subMgr.TryInterceptSubmarineAttack(
                     hitSub,
                     subHitPos,
@@ -221,35 +332,62 @@ namespace AegisEnergyShields.Patches
                 }
             }
 
-            // 2b. Check Sanctuary Deployable Domes (180 px radius, one-way outward friendly fire)
+            // 2b. Check Sanctuary Deployable Domes (adjustable 100-280 px radius, one-way outward friendly fire)
             var pMgr = PersonalShieldManager.Instance;
-            if (pMgr != null && pMgr.TryInterceptDomeAttack(
-                track.LaunchWorldPos,
-                p0,
-                p1,
-                vel,
-                rawDamage,
-                isEmp,
-                isEnergy,
-                attacker,
-                launchSub,
-                out _,
-                out Vector2 domeHitPos,
-                out float domeOverflow))
+            if (pMgr != null && ShieldStateStore.ActiveDomes.Count > 0 && HasCandidateDomeIntersection(p0, p1))
             {
-                if (domeOverflow <= 0.001f)
+                if (!threatExtracted)
                 {
-                    TerminateProjectileAt(__instance, track, domeHitPos);
-                    return false;
+                    ExtractProjectileThreat(__instance, out rawDamage, out isEmp, out isEnergy);
+                    if (rawDamage <= 0.01f) { return true; }
                 }
 
-                if (domeOverflow < 0.999f)
+                if (pMgr.TryInterceptDomeAttack(
+                    track.LaunchWorldPos,
+                    p0,
+                    p1,
+                    vel,
+                    rawDamage,
+                    isEmp,
+                    isEnergy,
+                    attacker,
+                    launchSub,
+                    out _,
+                    out Vector2 domeHitPos,
+                    out float domeOverflow))
                 {
-                    ScaleProjectileRemainingDamage(__instance, track, domeOverflow);
+                    if (domeOverflow <= 0.001f)
+                    {
+                        TerminateProjectileAt(__instance, track, domeHitPos);
+                        return false;
+                    }
+
+                    if (domeOverflow < 0.999f)
+                    {
+                        ScaleProjectileRemainingDamage(__instance, track, domeOverflow);
+                    }
                 }
             }
 
             return true;
+        }
+
+        private static bool HasCandidateDomeIntersection(Vector2 p0, Vector2 p1)
+        {
+            var domes = ShieldStateStore.ActiveDomes;
+            for (int i = 0; i < domes.Count; i++)
+            {
+                var dome = domes[i];
+                if (dome?.Item == null || !dome.IsOperational || dome.Item.ParentInventory != null) { continue; }
+                float radius = dome.DomeRadiusPx > 1f
+                    ? dome.DomeRadiusPx
+                    : (dome.ShieldDef.RadiusPx > 1f ? dome.ShieldDef.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx);
+                if (ShieldMath.TryIntersectSegmentCircle(p0, p1, dome.Item.WorldPosition, radius, out _, out _))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         // ---- 3. Hitscan Outer-Envelope & Dome Interception (Pulse Laser / EMP Pulse Laser / Sarissa) ----
@@ -260,27 +398,29 @@ namespace AegisEnergyShields.Patches
             out HitscanScaleState? __state)
         {
             __state = null;
-            if (!AegisShieldsMod.IsAuthoritative) { return true; }
             if (__instance?.Item == null || __instance.Item.Removed) { return true; }
             if (dir.LengthSquared() < 1e-6f) { return true; }
             if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0) { return true; }
 
-            ExtractProjectileThreat(__instance, out float rawDamage, out bool isEmp, out bool isEnergy);
-            if (rawDamage <= 0.01f) { return true; }
+            bool isAuthoritative = AegisShieldsMod.IsAuthoritative;
+#if !CLIENT
+            if (!isAuthoritative) { return true; }
+#endif
 
             Vector2 unitDir = Vector2.Normalize(dir);
             Vector2 startWorldPos = __instance.Item.WorldPosition;
-            float maxRange = __instance.HitScanMaxRange > 10f ? __instance.HitScanMaxRange : 15000f;
+            float maxRange = Math.Clamp(__instance.HitScanMaxRange > 10f ? __instance.HitScanMaxRange : 15000f, 10f, 50000f);
             Vector2 endWorldPos = startWorldPos + unitDir * maxRange;
 
             Character? attacker = __instance.User ?? __instance.Attacker;
-            Submarine? launchSub = __instance.LaunchSub ?? __instance.Launcher?.Submarine;
+            Submarine? launchSub = __instance.LaunchSub ?? __instance.Launcher?.Submarine ?? __instance.Item.Submarine;
 
             // Find closest valid submarine shield envelope OR Sanctuary Dome hit along the hitscan ray
             float bestT = float.MaxValue;
             Submarine? bestSub = null;
             ShieldRuntimeState? bestDome = null;
             Vector2 bestHitPos = endWorldPos;
+            bool bestOriginInside = false;
 
             var subMgr = SubmarineShieldManager.Instance;
             if (subMgr != null)
@@ -301,6 +441,7 @@ namespace AegisEnergyShields.Patches
                         }
                         if (t >= bestT) { continue; }
 
+                        bool originInside = ShieldMath.IsPointInsideEllipse(startWorldPos, center, rx, ry);
                         if (IsFriendlyOutwardToSub(startWorldPos, hitPos, unitDir, center, rx, ry, sub, attacker, launchSub))
                         {
                             continue;
@@ -315,6 +456,7 @@ namespace AegisEnergyShields.Patches
                         bestSub = sub;
                         bestDome = null;
                         bestHitPos = hitPos;
+                        bestOriginInside = originInside;
                     }
                 }
             }
@@ -339,13 +481,13 @@ namespace AegisEnergyShields.Patches
                     }
                     if (t >= bestT) { continue; }
 
-                    CharacterTeamType domeTeam = dome.Item.Submarine?.TeamID ?? CharacterTeamType.Team1;
-                    bool isFriendly = (attacker != null && (attacker.TeamID == domeTeam || attacker.TeamID == CharacterTeamType.FriendlyNPC)) ||
+                    CharacterTeamType domeTeam = PersonalShieldManager.ResolveDomeOwnerTeam(dome);
+                    bool isFriendly = (attacker != null && (attacker.TeamID == domeTeam || (domeTeam == CharacterTeamType.Team1 && attacker.TeamID == CharacterTeamType.FriendlyNPC))) ||
                                       (launchSub != null && launchSub.TeamID == domeTeam);
                     bool originInside = ShieldMath.IsPointInsideCircle(startWorldPos, center, radius);
 
                     if (dome.ShieldDef.OneWayFriendlyFire &&
-                        ShieldMath.IsOutwardFriendlyShot(startWorldPos, hitPos, unitDir, center, originInside, isFriendly))
+                        ShieldMath.IsOutwardFriendlyShot(startWorldPos, hitPos, unitDir, center, radius, radius, originInside, isFriendly))
                     {
                         continue;
                     }
@@ -354,6 +496,7 @@ namespace AegisEnergyShields.Patches
                     bestSub = null;
                     bestDome = dome;
                     bestHitPos = hitPos;
+                    bestOriginInside = originInside;
                 }
             }
 
@@ -362,13 +505,58 @@ namespace AegisEnergyShields.Patches
                 return true;
             }
 
-            // Verify no solid terrain/wall occludes the ray BEFORE reaching the shield boundary
-            if (IsRayOccludedBeforeShield(__instance, startWorldPos, bestHitPos, bestSub))
+            // Verify no solid terrain/wall/character occludes the ray BEFORE reaching the shield boundary
+            if (IsRayOccludedBeforeShield(__instance, startWorldPos, bestHitPos, bestSub, bestOriginInside))
             {
                 return true;
             }
 
-            // Apply shield absorption
+            ExtractProjectileThreat(__instance, out float rawDamage, out bool isEmp, out bool isEnergy);
+            if (rawDamage <= 0.01f) { return true; }
+
+#if CLIENT
+            // Remote MP clients: read-only geometric clip so laser beams visually stop at operational synced shields
+            // without mutating authoritative HP or removing server-owned entities.
+            if (!isAuthoritative)
+            {
+                float syncedHp = 0f;
+                if (bestSub != null)
+                {
+                    var list = ShieldStateStore.ActiveSubShields;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        var st = list[i];
+                        if (st?.Item != null && !st.Item.Removed && st.IsOperational &&
+                            ReferenceEquals(st.Item.Submarine, bestSub) &&
+                            SubmarineShieldManager.DoesShieldCoverPoint(st, bestSub, bestHitPos, out _))
+                        {
+                            syncedHp += st.CurrentHp;
+                        }
+                    }
+                }
+                else if (bestDome != null)
+                {
+                    syncedHp = bestDome.CurrentHp;
+                }
+
+                if (syncedHp >= rawDamage * 0.5f)
+                {
+                    try
+                    {
+                        __instance.LaunchProjSpecific(startWorldPos, bestHitPos);
+                        if (__instance.HitScanCount <= 1 || __instance.currentHitScanIndex >= __instance.HitScanCount - 1)
+                        {
+                            __instance.HideItem();
+                        }
+                    }
+                    catch { }
+                    return false;
+                }
+                return true;
+            }
+#endif
+
+            // Apply authoritative shield absorption
             float overflow = 1.0f;
             bool engaged = false;
 
@@ -408,37 +596,71 @@ namespace AegisEnergyShields.Patches
 
             if (overflow <= 0.001f)
             {
-                // Visually terminate the hitscan beam right on the outer shield boundary (Client-only method!)
+                // Visually terminate the hitscan beam right on the outer shield boundary (world display units!)
 #if CLIENT
                 try
                 {
-                    Vector2 simStart = __instance.Item.SimPosition;
-                    Vector2 simEnd = simStart + ConvertUnits.ToSimUnits(bestHitPos - startWorldPos);
-                    __instance.LaunchProjSpecific(simStart, simEnd);
+                    __instance.LaunchProjSpecific(startWorldPos, bestHitPos);
                 }
                 catch
                 {
                     // Guard against visual-only exceptions
                 }
 #endif
-                // Remove single-use hitscan bolt item cleanly
-                __instance.DisableProjectileCollisions();
-                if (Entity.Spawner != null)
+                // Remove single-use hitscan bolt item cleanly (preserve remaining rays when HitScanCount > 1)
+                bool isLastRay = __instance.HitScanCount <= 1 || __instance.currentHitScanIndex >= __instance.HitScanCount - 1;
+                if (isLastRay)
                 {
-                    Entity.Spawner.AddItemToRemoveQueue(__instance.Item);
+                    __instance.DisableProjectileCollisions();
+                    if (Entity.Spawner != null)
+                    {
+                        Entity.Spawner.AddItemToRemoveQueue(__instance.Item);
+                    }
+                    else
+                    {
+                        __instance.Item.Remove();
+                    }
                 }
                 return false;
             }
 
-            // Shield collapsed mid-beam: scale remaining beam damage by overflowRatio and let DoHitscan proceed
-            if (overflow < 0.999f && __instance.Attack != null)
+            // Shield collapsed mid-beam: scale Attack AND OnImpact Explosion DamageMultipliers by overflowRatio
+            if (overflow < 0.999f)
             {
-                __state = new HitscanScaleState
+                var scaleState = new HitscanScaleState { Scaled = true };
+                if (__instance.Attack != null)
                 {
-                    Scaled = true,
-                    OriginalMultiplier = __instance.Attack.DamageMultiplier
-                };
-                __instance.Attack.DamageMultiplier *= overflow;
+                    scaleState.OriginalMultiplier = __instance.Attack.DamageMultiplier;
+                    __instance.Attack.DamageMultiplier *= overflow;
+                }
+
+                foreach (var se in __instance.GetStatusEffectsOfType(ActionType.OnImpact))
+                {
+                    if (se?.explosions == null) { continue; }
+                    for (int e = 0; e < se.explosions.Count; e++)
+                    {
+                        var expAtk = se.explosions[e]?.Attack;
+                        if (expAtk == null) { continue; }
+                        scaleState.OriginalExplosionMultipliers ??= new List<(Attack, float)>(2);
+                        bool dup = false;
+                        for (int k = 0; k < scaleState.OriginalExplosionMultipliers.Count; k++)
+                        {
+                            if (ReferenceEquals(scaleState.OriginalExplosionMultipliers[k].Attack, expAtk))
+                            {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (!dup)
+                        {
+                            scaleState.OriginalExplosionMultipliers.Add((expAtk, expAtk.DamageMultiplier));
+                            expAtk.DamageMultiplier *= overflow;
+                        }
+                    }
+                }
+
+                RecordPendingExplosionOverflow(__instance.Item, overflow);
+                __state = scaleState;
             }
 
             return true;
@@ -449,9 +671,20 @@ namespace AegisEnergyShields.Patches
             HitscanScaleState? __state,
             Exception? __exception)
         {
-            if (__state != null && __state.Scaled && __instance?.Attack != null)
+            if (__state != null && __state.Scaled)
             {
-                __instance.Attack.DamageMultiplier = __state.OriginalMultiplier;
+                if (__instance?.Attack != null)
+                {
+                    __instance.Attack.DamageMultiplier = __state.OriginalMultiplier;
+                }
+                if (__state.OriginalExplosionMultipliers != null)
+                {
+                    for (int i = 0; i < __state.OriginalExplosionMultipliers.Count; i++)
+                    {
+                        var (atk, orig) = __state.OriginalExplosionMultipliers[i];
+                        if (atk != null) { atk.DamageMultiplier = orig; }
+                    }
+                }
             }
             return __exception;
         }
@@ -521,12 +754,14 @@ namespace AegisEnergyShields.Patches
         {
             bool isFriendly =
                 ReferenceEquals(launchSub, sub) ||
-                (attacker != null && (attacker.TeamID == sub.TeamID || attacker.TeamID == CharacterTeamType.FriendlyNPC));
+                (attacker != null &&
+                 (attacker.TeamID == sub.TeamID ||
+                  (sub.TeamID == CharacterTeamType.Team1 && attacker.TeamID == CharacterTeamType.FriendlyNPC)));
 
             if (!isFriendly) { return false; }
 
             bool originInside = ShieldMath.IsPointInsideEllipse(launchWorldPos, envCenter, rx, ry);
-            return ShieldMath.IsOutwardFriendlyShot(launchWorldPos, hitPos, vel, envCenter, originInside, true);
+            return ShieldMath.IsOutwardFriendlyShot(launchWorldPos, hitPos, vel, envCenter, rx, ry, originInside, true);
         }
 
         private static bool AnyOperationalShieldCoversPoint(SubmarineShieldManager subMgr, Submarine sub, Vector2 hitWorldPos)
@@ -545,34 +780,52 @@ namespace AegisEnergyShields.Patches
             return false;
         }
 
-        private static bool IsRayOccludedBeforeShield(Projectile proj, Vector2 startWorldPos, Vector2 shieldHitPos, Submarine? targetSub)
+        private static bool IsRayOccludedBeforeShield(
+            Projectile proj,
+            Vector2 startWorldPos,
+            Vector2 shieldHitPos,
+            Submarine? targetSub,
+            bool originInsideEnvelope)
         {
             try
             {
-                Vector2 simStart = proj.Item.SimPosition;
-                Vector2 simEnd = simStart + ConvertUnits.ToSimUnits(shieldHitPos - startWorldPos);
-                var hits = proj.DoRayCast(simStart, simEnd, proj.Item.Submarine);
-                if (hits == null || hits.Count == 0) { return false; }
+                Vector2 worldDeltaSim = ConvertUnits.ToSimUnits(shieldHitPos - startWorldPos);
+                Vector2 worldStartSim = ConvertUnits.ToSimUnits(startWorldPos);
+                Vector2 worldEndSim = worldStartSim + worldDeltaSim;
 
-                for (int i = 0; i < hits.Count; i++)
+                // 1. Local submarine space (if fired inside a sub)
+                if (proj.Item.Submarine != null)
                 {
-                    var h = hits[i];
-                    if (h.Fraction <= 0.01f || h.Fraction >= 0.98f) { continue; }
-                    object? ud = h.Fixture?.Body?.UserData;
-                    if (ud == null) { continue; }
-
-                    // Ignore hits on the launcher item itself or the target submarine we are already intercepting
-                    if (ReferenceEquals(ud, proj.Launcher) || ReferenceEquals(ud, proj.Item)) { continue; }
-                    if (targetSub != null && ReferenceEquals(h.Submarine, targetSub)) { continue; }
-
-                    // Solid world geometry (Level / VoronoiCell / unrelated Structure) blocks the ray before the shield
-                    if (ud is Structure s && s.HasBody && (targetSub == null || !ReferenceEquals(s.Submarine, targetSub)))
+                    Vector2 localStart = proj.Item.SimPosition;
+                    Vector2 localEnd = localStart + worldDeltaSim;
+                    if (HasBlockingHit(proj, proj.DoRayCast(localStart, localEnd, proj.Item.Submarine), targetSub, originInsideEnvelope))
                     {
                         return true;
                     }
-                    if (ud is Voronoi2.VoronoiCell)
+                }
+
+                // 2. World space (terrain VoronoiCells, exterior submarine hulls, monsters in open water)
+                if (HasBlockingHit(proj, proj.DoRayCast(worldStartSim, worldEndSim, null), targetSub, originInsideEnvelope))
+                {
+                    return true;
+                }
+
+                // 3. Other loaded submarines (intervening subs/wrecks/outposts)
+                var subs = Submarine.Loaded;
+                if (subs != null)
+                {
+                    for (int s = 0; s < subs.Count; s++)
                     {
-                        return true;
+                        var otherSub = subs[s];
+                        if (otherSub == null || otherSub.Removed || ReferenceEquals(otherSub, proj.Item.Submarine)) { continue; }
+                        if (!originInsideEnvelope && targetSub != null && ReferenceEquals(otherSub, targetSub)) { continue; }
+
+                        Vector2 subStart = worldStartSim - otherSub.SimPosition;
+                        Vector2 subEnd = worldEndSim - otherSub.SimPosition;
+                        if (HasBlockingHit(proj, proj.DoRayCast(subStart, subEnd, otherSub), targetSub, originInsideEnvelope))
+                        {
+                            return true;
+                        }
                     }
                 }
             }
@@ -583,15 +836,76 @@ namespace AegisEnergyShields.Patches
             return false;
         }
 
+        private static bool HasBlockingHit(
+            Projectile proj,
+            List<Projectile.HitscanResult>? hits,
+            Submarine? targetSub,
+            bool originInsideEnvelope)
+        {
+            if (hits == null || hits.Count == 0) { return false; }
+
+            Character? shooter = proj.User ?? proj.Attacker;
+            for (int i = 0; i < hits.Count; i++)
+            {
+                var h = hits[i];
+                if (h.Fraction <= 0.01f || h.Fraction >= 0.985f) { continue; }
+
+                object? bodyUd = h.Fixture?.Body?.UserData;
+                object? fixUd = h.Fixture?.UserData;
+                if (bodyUd == null && fixUd == null) { continue; }
+
+                if (ReferenceEquals(bodyUd, proj.Launcher) || ReferenceEquals(bodyUd, proj.Item)) { continue; }
+                if (!originInsideEnvelope && targetSub != null && ReferenceEquals(h.Submarine, targetSub)) { continue; }
+
+                // Solid level terrain always occludes
+                if (bodyUd is Voronoi2.VoronoiCell) { return true; }
+
+                // Solid structures (both sub-space Body.UserData and world-space Fixture.UserData on Submarine bodies)
+                Structure? hitStruct = bodyUd as Structure ?? fixUd as Structure;
+                if (hitStruct != null && hitStruct.HasBody)
+                {
+                    if (originInsideEnvelope || targetSub == null || !ReferenceEquals(hitStruct.Submarine, targetSub))
+                    {
+                        return true;
+                    }
+                }
+
+                // Intervening submarine exterior body in world-space raycast
+                if (bodyUd is Submarine hitSub)
+                {
+                    if (originInsideEnvelope || targetSub == null || !ReferenceEquals(hitSub, targetSub))
+                    {
+                        return true;
+                    }
+                }
+
+                // When firing from inside an envelope/dome toward a target also inside, don't let the far exit wall steal the hit
+                if (originInsideEnvelope)
+                {
+                    if (bodyUd is Limb limb && limb.character != null && !ReferenceEquals(limb.character, shooter))
+                    {
+                        return true;
+                    }
+                    if (bodyUd is Character ch && !ReferenceEquals(ch, shooter))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         private static void TerminateProjectileAt(Projectile proj, ProjectileTrack track, Vector2 hitWorldPos)
         {
             track.Intercepted = true;
+            proj.impactQueue?.Clear();
             var item = proj.Item;
             if (item == null || item.Removed) { return; }
 
             try
             {
-                Vector2 simPos = ConvertUnits.ToSimUnits(hitWorldPos);
+                Vector2 localHitPos = item.Submarine != null ? (hitWorldPos - item.Submarine.Position) : hitWorldPos;
+                Vector2 simPos = ConvertUnits.ToSimUnits(localHitPos);
                 float rot = item.body?.Rotation ?? 0f;
                 item.SetTransform(simPos, rot, findNewHull: false, setPrevTransform: true, forceSubmarine: null);
                 if (item.body != null)
@@ -704,6 +1018,8 @@ namespace AegisEnergyShields.Patches
                     }
                 }
             }
+
+            RecordPendingExplosionOverflow(proj.Item, overflowRatio);
         }
 
         private static void ExtractProjectileThreat(Projectile proj, out float rawDamage, out bool isEmp, out bool isEnergy)
@@ -725,9 +1041,9 @@ namespace AegisEnergyShields.Patches
 
             if (proj.Attack != null)
             {
-                float mult = proj.Attack.DamageMultiplier;
+                // StructureDamage, ItemDamage, and GetTotalCharacterDamage() already apply Attack.DamageMultiplier
                 float charDmg = proj.Attack.GetTotalCharacterDamage();
-                rawDamage = Math.Max(proj.Attack.StructureDamage, Math.Max(proj.Attack.ItemDamage, charDmg)) * mult;
+                rawDamage = Math.Max(proj.Attack.StructureDamage, Math.Max(proj.Attack.ItemDamage, charDmg));
 
                 if (proj.Attack.Afflictions != null)
                 {
@@ -768,8 +1084,8 @@ namespace AegisEnergyShields.Patches
                         }
                         if (exp.Attack != null)
                         {
-                            float expDmg = Math.Max(exp.Attack.StructureDamage, Math.Max(exp.Attack.ItemDamage, exp.Attack.GetTotalCharacterDamage())) *
-                                           exp.Attack.DamageMultiplier;
+                            // StructureDamage, ItemDamage, and GetTotalCharacterDamage() already include exp.Attack.DamageMultiplier
+                            float expDmg = Math.Max(exp.Attack.StructureDamage, Math.Max(exp.Attack.ItemDamage, exp.Attack.GetTotalCharacterDamage()));
                             rawDamage = Math.Max(rawDamage, expDmg);
                         }
                     }

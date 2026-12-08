@@ -23,7 +23,7 @@
     name=""
     identifier="energyshield_emp_disrupted"
     description=""
-    type="emp"
+    type="shielddebuff"
     targets="human"
     isbuff="false"
     limbspecific="false"

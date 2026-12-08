@@ -29,7 +29,7 @@ namespace AegisEnergyShields
 
     /// <summary>
     /// Per-item runtime shield state attached via <see cref="ConditionalWeakTable{TKey, TValue}"/>
-    /// (zero custom XML ItemComponent required under LuaCs runtime C#, GC-safe on item removal).
+    /// (uses standard vanilla XML components for 100% save/sub compatibility and GC-safe item cleanup).
     /// </summary>
     public sealed class ShieldRuntimeState
     {
@@ -58,12 +58,19 @@ namespace AegisEnergyShields
         public bool IsInterferenceDisabled { get; set; }
         public bool DirtyFlag { get; set; } = true;
 
+        /// <summary>Persisted faction/team ownership for DeployableDome so player domes remain friendly in wrecks/beacons/pirate subs.</summary>
+        public CharacterTeamType OwnerTeam { get; set; } = CharacterTeamType.Team1;
+        public bool HasExplicitOwnerTeam { get; set; }
+
         // Auxiliary runtime & telemetry fields (not persisted)
-        public bool HasPower { get; set; } = true;
+        public bool HasPower { get; set; } = false;
+        public bool SyncedIsRecharging { get; set; }
         public bool HasFulguriumCell { get; set; }
         public bool IsUnderwater { get; set; }
         public Character? OwnerCharacter { get; set; }
         public double LastSyncTime { get; set; } = -999.0;
+        public double LastSignalEmitTime { get; set; } = -999.0;
+        public float GridBrownoutTimer { get; set; }
         public bool NotifiedInterference { get; set; }
         public bool UiInitialized { get; set; }
         public float LastSyncedHp { get; set; } = -1f;
@@ -107,6 +114,11 @@ namespace AegisEnergyShields
             EmpLockoutTimer <= 0f &&
             CurrentHp > 0.001f;
 
+        public bool IsRechargingState =>
+            AegisShieldsMod.IsAuthoritative
+                ? (IsEnabled && HasPower && LockoutTimer <= 0f && EmpLockoutTimer <= 0f && CurrentHp < MaxHp - 0.5f && RechargeDelayTimer <= 0f)
+                : SyncedIsRecharging;
+
         /// <summary>Returns the canonical UI status kind for this shield.</summary>
         public ShieldStatusKind GetStatusKind()
         {
@@ -126,12 +138,12 @@ namespace AegisEnergyShields
             if (ShieldDef != null && ShieldDef.Category == ShieldCategory.SubmarineBreachSeal)
             {
                 if (ActiveSealedBreachCount > 0) { return ShieldStatusKind.Sealing; }
-                if (CurrentHp < MaxHp - 0.5f && RechargeDelayTimer <= 0f) { return ShieldStatusKind.Recharging; }
+                if (IsRechargingState) { return ShieldStatusKind.Recharging; }
                 return ShieldStatusKind.ArmedStandby;
             }
 
             if (OverchargeMode && CurrentHp > 0.001f) { return ShieldStatusKind.Overcharged; }
-            if (CurrentHp < MaxHp - 0.5f && RechargeDelayTimer <= 0f) { return ShieldStatusKind.Recharging; }
+            if (IsRechargingState) { return ShieldStatusKind.Recharging; }
             return ShieldStatusKind.Online;
         }
 
@@ -196,7 +208,7 @@ namespace AegisEnergyShields
         /// Packs boolean mode &amp; status flags into a 16-bit bitmask
         /// (bit 0 IsEnabled, bit 1 reserved, bit 2 FixedMode, bit 3 reserved, bit 4 OverchargeMode,
         /// bit 5 IsInterferenceDisabled, bit 6 EmpLockout, bit 7 Collapsed, bit 8 FocusMode,
-        /// bit 9 IsAimProjecting, bit 10 NoPower, bits 11..15 reserved).
+        /// bit 9 IsAimProjecting, bit 10 NoPower, bit 11 IsRecharging, bits 12..15 reserved).
         /// </summary>
         public ushort PackStateFlags()
         {
@@ -212,6 +224,11 @@ namespace AegisEnergyShields
             if (FocusMode) { f |= 1 << 8; }
             if (IsAimProjecting) { f |= 1 << 9; }
             if (!HasPower) { f |= 1 << 10; }
+            if (IsEnabled && HasPower && LockoutTimer <= 0f && EmpLockoutTimer <= 0f &&
+                CurrentHp < MaxHp - 0.5f && RechargeDelayTimer <= 0f)
+            {
+                f |= 1 << 11;
+            }
             return f;
         }
 
@@ -259,6 +276,7 @@ namespace AegisEnergyShields
             FocusMode = (flags & (1 << 8)) != 0;
             IsAimProjecting = (flags & (1 << 9)) != 0;
             bool noPowerFlag = (flags & (1 << 10)) != 0;
+            SyncedIsRecharging = (flags & (1 << 11)) != 0;
 
             bool empActive = (flags & (1 << 6)) != 0;
             bool collapsed = (flags & (1 << 7)) != 0;
@@ -271,8 +289,7 @@ namespace AegisEnergyShields
             LivePowerDemandKw = IsEnabled ? Math.Max(0f, livePowerKw) : 0f;
             LinkedCapacitorChargePct = linkedCapPct < 0f ? -1f : Math.Clamp(linkedCapPct, 0f, 100f);
             RechargeRatePct = Math.Clamp(rechargeRatePct, 0.1f, 1.0f);
-            HasPower = IsEnabled && !noPowerFlag &&
-                       (LivePowerDemandKw > 0f || CurrentHp > 0f || collapsed || empActive || (ShieldDef != null && ShieldDef.IsPersonal));
+            HasPower = IsEnabled && !noPowerFlag;
         }
 
         public void MarkDirty()
@@ -295,10 +312,13 @@ namespace AegisEnergyShields
         public Character? Attacker { get; }
 
         public HashSet<Submarine> AbsorbedSubmarines { get; } = new HashSet<Submarine>();
+        public HashSet<Submarine> EvaluatedSubmarines { get; } = new HashSet<Submarine>();
         public Dictionary<Submarine, float> SubOverflowRatios { get; } = new Dictionary<Submarine, float>();
         public HashSet<ushort> AbsorbedDomeIds { get; } = new HashSet<ushort>();
-        public HashSet<ushort> DedupEmpItemIds { get; } = new HashSet<ushort>();
         public HashSet<ushort> DedupEmpCharacterIds { get; } = new HashSet<ushort>();
+        public List<(ShieldRuntimeState State, float LockoutSec)> PendingEmpLockouts { get; } =
+            new List<(ShieldRuntimeState, float)>();
+        public float ProjectileOverflowScale { get; set; } = 1.0f;
 
         public ExplosionContextScope(
             Vector2 worldPosition,
@@ -321,15 +341,40 @@ namespace AegisEnergyShields
 
         public float GetSubmarineOverflowRatio(Submarine? sub)
         {
-            if (sub == null) { return 1f; }
+            if (sub == null) { return ProjectileOverflowScale; }
             if (AbsorbedSubmarines.Contains(sub)) { return 0f; }
-            return SubOverflowRatios.TryGetValue(sub, out float ratio) ? ratio : 1f;
+            return SubOverflowRatios.TryGetValue(sub, out float ratio) ? ratio : ProjectileOverflowScale;
         }
 
-        public bool TryClaimEmpOnItem(Item? item)
+        public void DeferEmpLockout(ShieldRuntimeState state, float lockoutSec)
         {
-            if (item == null) { return false; }
-            return DedupEmpItemIds.Add(item.ID);
+            if (state == null || lockoutSec <= 0f) { return; }
+            for (int i = 0; i < PendingEmpLockouts.Count; i++)
+            {
+                if (ReferenceEquals(PendingEmpLockouts[i].State, state))
+                {
+                    if (lockoutSec > PendingEmpLockouts[i].LockoutSec)
+                    {
+                        PendingEmpLockouts[i] = (state, lockoutSec);
+                    }
+                    return;
+                }
+            }
+            PendingEmpLockouts.Add((state, lockoutSec));
+        }
+
+        public void FlushPendingEmpLockouts()
+        {
+            for (int i = 0; i < PendingEmpLockouts.Count; i++)
+            {
+                var (st, sec) = PendingEmpLockouts[i];
+                if (st?.Item != null && !st.Item.Removed)
+                {
+                    st.EmpLockoutTimer = Math.Max(st.EmpLockoutTimer, sec);
+                    st.MarkDirty();
+                }
+            }
+            PendingEmpLockouts.Clear();
         }
 
         public bool TryClaimEmpOnCharacter(Character? character)
@@ -485,6 +530,16 @@ namespace AegisEnergyShields
                 {
                     list.RemoveAt(i);
                 }
+            }
+        }
+
+        /// <summary>Clears transient per-frame/per-explosion scopes without wiping persistent shield states.</summary>
+        public static void ClearTransientCombatScopes()
+        {
+            lock (SyncLock)
+            {
+                ExplosionStack.Clear();
+                CharacterOverflowTable.Clear();
             }
         }
 
@@ -688,6 +743,90 @@ namespace AegisEnergyShields
             }
         }
 
+        internal static void SaveStateToXml(ShieldRuntimeState state, XElement target)
+        {
+            if (state == null || target == null) { return; }
+
+            target.SetAttributeValue("aegis_angle", state.FacingAngleDeg.ToString("F1", CultureInfo.InvariantCulture));
+            target.SetAttributeValue("aegis_fixed", state.FixedMode ? "true" : "false");
+            target.SetAttributeValue("aegis_recharge", ClampPersistedRechargeRate(state.RechargeRatePct).ToString("F3", CultureInfo.InvariantCulture));
+            target.SetAttributeValue("aegis_enabled", state.IsEnabled ? "true" : "false");
+            target.SetAttributeValue("aegis_focus", state.FocusMode ? "true" : "false");
+            target.SetAttributeValue("aegis_hp", state.CurrentHp.ToString("F1", CultureInfo.InvariantCulture));
+            target.SetAttributeValue("aegis_maxhp", state.MaxHp.ToString("F1", CultureInfo.InvariantCulture));
+            if (state.ShieldDef.PhaseDischargeRadiusPx > 0f)
+            {
+                target.SetAttributeValue("aegis_phasecharge", state.PhaseCharge.ToString("F1", CultureInfo.InvariantCulture));
+            }
+            if (state.ShieldDef.Category == ShieldCategory.DeployableDome)
+            {
+                target.SetAttributeValue("aegis_domeradius", state.DomeRadiusPx.ToString("F0", CultureInfo.InvariantCulture));
+                if (state.HasExplicitOwnerTeam)
+                {
+                    target.SetAttributeValue("aegis_owner_team", state.OwnerTeam.ToString());
+                }
+            }
+        }
+
+        internal static void LoadStateFromXml(ShieldRuntimeState state, XElement xel)
+        {
+            if (state == null || xel == null) { return; }
+
+            if (TryReadFloat(xel, "aegis_angle", out float angle))
+            {
+                state.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(angle);
+            }
+            if (TryReadBool(xel, "aegis_fixed", out bool fixedMode))
+            {
+                state.FixedMode = fixedMode;
+            }
+            if (TryReadFloat(xel, "aegis_recharge", out float rechargePct))
+            {
+                state.RechargeRatePct = ClampPersistedRechargeRate(rechargePct);
+            }
+            if (TryReadBool(xel, "aegis_enabled", out bool enabled))
+            {
+                state.IsEnabled = enabled;
+            }
+            // Legacy aegis_silent & aegis_phase attributes from pre-stealth-removal saves are intentionally ignored.
+            if (TryReadBool(xel, "aegis_focus", out bool focus))
+            {
+                state.FocusMode = focus && state.ShieldDef.SupportsFocusMode;
+            }
+
+            bool hasSavedMaxHp = TryReadFloat(xel, "aegis_maxhp", out float savedMaxHp);
+            if (TryReadFloat(xel, "aegis_hp", out float savedHp))
+            {
+                ApplyPersistedHpAndMaxHp(state, savedHp, hasSavedMaxHp, savedMaxHp);
+            }
+            else if (hasSavedMaxHp && savedMaxHp >= 10f)
+            {
+                ApplyPersistedHpAndMaxHp(state, state.CurrentHp, true, savedMaxHp);
+            }
+
+            if (state.ShieldDef.PhaseDischargeRadiusPx > 0f &&
+                TryReadFloat(xel, "aegis_phasecharge", out float savedPhaseCharge))
+            {
+                state.PhaseCharge = Math.Clamp(savedPhaseCharge, 0f, Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold));
+            }
+
+            if (TryReadFloat(xel, "aegis_domeradius", out float domeRadius))
+            {
+                float minR = state.ShieldDef.MinRadiusPx > 1f ? state.ShieldDef.MinRadiusPx : 100f;
+                float maxR = state.ShieldDef.MaxRadiusPx >= minR ? state.ShieldDef.MaxRadiusPx : 280f;
+                state.DomeRadiusPx = Math.Clamp(domeRadius, minR, maxR);
+            }
+
+            string? rawTeam = xel.Attribute("aegis_owner_team")?.Value;
+            if (!string.IsNullOrWhiteSpace(rawTeam) &&
+                Enum.TryParse<CharacterTeamType>(rawTeam, true, out var parsedTeam) &&
+                (parsedTeam == CharacterTeamType.Team1 || parsedTeam == CharacterTeamType.Team2 || parsedTeam == CharacterTeamType.FriendlyNPC))
+            {
+                state.OwnerTeam = parsedTeam;
+                state.HasExplicitOwnerTeam = true;
+            }
+        }
+
         private static void ItemSavePostfix(Item __instance, XElement __result)
         {
             if (__instance == null || __result == null) { return; }
@@ -715,21 +854,7 @@ namespace AegisEnergyShields
 
             try
             {
-                __result.SetAttributeValue("aegis_angle", state.FacingAngleDeg.ToString("F1", CultureInfo.InvariantCulture));
-                __result.SetAttributeValue("aegis_fixed", state.FixedMode ? "true" : "false");
-                __result.SetAttributeValue("aegis_recharge", ClampPersistedRechargeRate(state.RechargeRatePct).ToString("F3", CultureInfo.InvariantCulture));
-                __result.SetAttributeValue("aegis_enabled", state.IsEnabled ? "true" : "false");
-                __result.SetAttributeValue("aegis_focus", state.FocusMode ? "true" : "false");
-                __result.SetAttributeValue("aegis_hp", state.CurrentHp.ToString("F1", CultureInfo.InvariantCulture));
-                __result.SetAttributeValue("aegis_maxhp", state.MaxHp.ToString("F1", CultureInfo.InvariantCulture));
-                if (state.ShieldDef.PhaseDischargeRadiusPx > 0f)
-                {
-                    __result.SetAttributeValue("aegis_phasecharge", state.PhaseCharge.ToString("F1", CultureInfo.InvariantCulture));
-                }
-                if (state.ShieldDef.Category == ShieldCategory.DeployableDome)
-                {
-                    __result.SetAttributeValue("aegis_domeradius", state.DomeRadiusPx.ToString("F0", CultureInfo.InvariantCulture));
-                }
+                SaveStateToXml(state, __result);
             }
             catch (Exception ex)
             {
@@ -770,56 +895,19 @@ namespace AegisEnergyShields
                 XElement? xel = element.Element;
                 if (xel == null) { return; }
 
-                if (TryReadFloat(xel, "aegis_angle", out float angle))
-                {
-                    state.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(angle);
-                }
-                if (TryReadBool(xel, "aegis_fixed", out bool fixedMode))
-                {
-                    state.FixedMode = fixedMode;
-                }
-                if (TryReadFloat(xel, "aegis_recharge", out float rechargePct))
-                {
-                    state.RechargeRatePct = ClampPersistedRechargeRate(rechargePct);
-                }
-                if (TryReadBool(xel, "aegis_enabled", out bool enabled))
-                {
-                    state.IsEnabled = enabled;
-                }
-                // Legacy aegis_silent & aegis_phase attributes from pre-stealth-removal saves are intentionally ignored.
-                if (TryReadBool(xel, "aegis_focus", out bool focus))
-                {
-                    state.FocusMode = focus && state.ShieldDef.SupportsFocusMode;
-                }
+                LoadStateFromXml(state, xel);
 
-                bool hasSavedMaxHp = TryReadFloat(xel, "aegis_maxhp", out float savedMaxHp);
-                if (TryReadFloat(xel, "aegis_hp", out float savedHp))
-                {
-                    ApplyPersistedHpAndMaxHp(state, savedHp, hasSavedMaxHp, savedMaxHp);
-                }
-                else if (hasSavedMaxHp && savedMaxHp >= 10f)
-                {
-                    ApplyPersistedHpAndMaxHp(state, state.CurrentHp, true, savedMaxHp);
-                }
-
-                if (state.ShieldDef.PhaseDischargeRadiusPx > 0f &&
-                    TryReadFloat(xel, "aegis_phasecharge", out float savedPhaseCharge))
-                {
-                    state.PhaseCharge = Math.Clamp(savedPhaseCharge, 0f, Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold));
-                }
-
-                if (TryReadFloat(xel, "aegis_domeradius", out float domeRadius))
-                {
-                    float minR = state.ShieldDef.MinRadiusPx > 1f ? state.ShieldDef.MinRadiusPx : 100f;
-                    float maxR = state.ShieldDef.MaxRadiusPx >= minR ? state.ShieldDef.MaxRadiusPx : 280f;
-                    state.DomeRadiusPx = Math.Clamp(domeRadius, minR, maxR);
-                }
                 if (state.ShieldDef.Category == ShieldCategory.DeployableDome)
                 {
                     var trig = __result.GetComponent<TriggerComponent>();
                     if (trig != null)
                     {
                         trig.Radius = state.DomeRadiusPx / Math.Max(0.05f, __result.Scale);
+                        if (trig.PhysicsBody != null)
+                        {
+                            trig.PhysicsBody.Submarine = __result.Submarine;
+                            trig.SetPhysicsBodyPosition();
+                        }
                     }
                 }
                 state.MarkDirty();

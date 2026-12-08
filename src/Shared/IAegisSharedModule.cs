@@ -10,13 +10,13 @@ namespace AegisEnergyShields
     public interface IAegisSharedModule
     {
         /// <summary>
-        /// Called during <see cref="AegisShieldsMod.Initialize"/> with the mod's dedicated Harmony instance.
+        /// Called during <see cref="AegisShieldsMod.Init"/> with the mod's dedicated Harmony instance.
         /// Register Harmony patches and subscribe to <see cref="ShieldEventHub"/> events here.
         /// </summary>
         void Initialize(Harmony harmony);
 
         /// <summary>
-        /// Called during <see cref="AegisShieldsMod.OnLoadCompleted"/> after all packages and assemblies finish loading.
+        /// Called during <see cref="AegisShieldsMod.OnContentLoaded"/> after all packages and assemblies finish loading.
         /// </summary>
         void OnLoadCompleted();
 
