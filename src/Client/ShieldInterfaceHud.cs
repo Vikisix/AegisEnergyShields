@@ -71,12 +71,17 @@ namespace AegisEnergyShields.Client
             public Submarine? CachedSub;
             public int CachedDockCount = -1;
             public Point CachedMiniMapHostSize;
+            public bool MiniMapBuildAttempted;
             public Vector2 DiagramCenterUi;
+            public bool HiddenForBagStow;
 
             // Interactive drag & anti-snapback guards
             public bool SuppressCallbacks;
             public bool IsDraggingAim;
+            public double LastDiagramUpdateTime;
             public float LocalAimAngleDeg;
+            public float LastSentAimDeg = float.NaN;
+            public float LastSentSliderVal = float.NaN;
             public double AimLockUntil;
             public double SliderLockUntil;
             public double PowerLockUntil;
@@ -123,7 +128,7 @@ namespace AegisEnergyShields.Client
             public GUITextBlock? ExtraBadgeText;
             public GUITextBlock? AimValueText;
 
-            // String caches to avoid per-frame RichString/layout allocations
+            // String & integer key caches to avoid per-frame string/RichString/layout allocations
             public string CacheStatus = string.Empty;
             public string CacheIntegrity = string.Empty;
             public string CacheSecondary = string.Empty;
@@ -133,7 +138,26 @@ namespace AegisEnergyShields.Client
             public string CacheAim = string.Empty;
             public string CacheSlider = string.Empty;
             public string CacheCrush = string.Empty;
+
+            public int CacheHpInt = int.MinValue;
+            public int CacheMaxHpInt = int.MinValue;
+            public int CachePctInt = int.MinValue;
+            public int CacheGridInt = int.MinValue;
+            public int CacheCapInt = int.MinValue;
+            public int CacheExtraInt = int.MinValue;
+            public int CacheAimDeg = int.MinValue;
+            public bool CacheAimFixed;
+            public int CacheSliderInt = int.MinValue;
+            public int CachePhasePct = int.MinValue;
+            public int CacheCellPct = int.MinValue;
+            public int CacheFleetCores = int.MinValue;
+            public int CacheFleetArcs = int.MinValue;
+            public int CacheFleetSeals = int.MinValue;
+            public int CacheEmpResistPct = int.MinValue;
         }
+
+        private static readonly List<ShieldRuntimeState> ConsoleTargetScratch = new List<ShieldRuntimeState>(8);
+        private static readonly Dictionary<string, string> LocCache = new Dictionary<string, string>(64, StringComparer.Ordinal);
 
         private readonly ConditionalWeakTable<CustomInterface, DiegeticPanel> _panels =
             new ConditionalWeakTable<CustomInterface, DiegeticPanel>();
@@ -154,6 +178,7 @@ namespace AegisEnergyShields.Client
 
         public void OnLoadCompleted()
         {
+            LocCache.Clear();
         }
 
         public void Stop()
@@ -169,6 +194,11 @@ namespace AegisEnergyShields.Client
                 {
                     if (_panels.TryGetValue(ci, out var panel))
                     {
+                        if (panel.HiddenForBagStow && ci.GuiFrame != null)
+                        {
+                            try { ci.GuiFrame.Visible = true; } catch { }
+                            panel.HiddenForBagStow = false;
+                        }
                         ClearPanelDelegatesAndChildren(panel);
                     }
                     try
@@ -203,6 +233,8 @@ namespace AegisEnergyShields.Client
             _trackedRoots.Clear();
             _trackedHosts.Clear();
             _panels.Clear();
+            ConsoleTargetScratch.Clear();
+            LocCache.Clear();
 
             if (ReferenceEquals(Instance, this))
             {
@@ -544,6 +576,8 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = false
             };
 
+            var normalizePairs = new List<(GUITextBlock A, GUITextBlock B)>(4);
+
             // Row 0: Standard Item Title Header (SubHeadingFont) + 2px HorizontalLine
             BuildDeviceTitleHeader(deckLayout, panel.Item.Name);
 
@@ -559,7 +593,8 @@ namespace AegisEnergyShields.Client
                 deckLayout,
                 panel.Archetype == PanelArchetype.SubConsole ? 0.13f : 0.14f,
                 GetLoc("shield.ui.powerload", "Power Load"),
-                rightTelemetryTitle);
+                rightTelemetryTitle,
+                normalizePairs);
 
             // Row 3: Unobstructed PowerContainer-style Integrity progress block
             BuildStandardProgressBlock(
@@ -592,9 +627,10 @@ namespace AegisEnergyShields.Client
                         "IndicatorLightRed",
                         out panel.OverchargeSwitch,
                         out panel.OverchargeLed,
-                        () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetOvercharge, ref panel.OverchargeLockUntil));
+                        () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetOvercharge, ref panel.OverchargeLockUntil),
+                        normalizePairs);
 
-                    BuildConsoleBearingAndModeRow(panel, deckLayout, 0.14f);
+                    BuildConsoleBearingAndModeRow(panel, deckLayout, 0.14f, normalizePairs);
 
                     BuildRechargeSliderRow(panel, deckLayout, 0.15f);
                     break;
@@ -612,7 +648,8 @@ namespace AegisEnergyShields.Client
                         "IndicatorLightRed",
                         out panel.OverchargeSwitch,
                         out panel.OverchargeLed,
-                        () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetOvercharge, ref panel.OverchargeLockUntil));
+                        () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetOvercharge, ref panel.OverchargeLockUntil),
+                        normalizePairs);
 
                     BuildCrushStatusRow(panel, deckLayout, 0.11f);
                     BuildRechargeSliderRow(panel, deckLayout, 0.17f);
@@ -631,7 +668,8 @@ namespace AegisEnergyShields.Client
                         "IndicatorLightRed",
                         out panel.OverchargeSwitch,
                         out panel.OverchargeLed,
-                        () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetOvercharge, ref panel.OverchargeLockUntil));
+                        () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetOvercharge, ref panel.OverchargeLockUntil),
+                        normalizePairs);
 
                     BuildHeavyCoreStatusRow(panel, deckLayout, 0.11f);
                     BuildRechargeSliderRow(panel, deckLayout, 0.17f);
@@ -650,7 +688,8 @@ namespace AegisEnergyShields.Client
                         "IndicatorLightRed",
                         out panel.OverchargeSwitch,
                         out panel.OverchargeLed,
-                        () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetOvercharge, ref panel.OverchargeLockUntil));
+                        () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetOvercharge, ref panel.OverchargeLockUntil),
+                        normalizePairs);
 
                     BuildBearingReadoutRow(panel, deckLayout, 0.11f);
                     BuildRechargeSliderRow(panel, deckLayout, 0.17f);
@@ -668,6 +707,12 @@ namespace AegisEnergyShields.Client
 
             deckLayout.Recalculate();
             splitLayout.Recalculate();
+
+            // Normalize paired header font scales AFTER parent layouts have computed final child Rects
+            for (int i = 0; i < normalizePairs.Count; i++)
+            {
+                GUITextBlock.AutoScaleAndNormalize(normalizePairs[i].A, normalizePairs[i].B);
+            }
         }
 
         // ---- Standard Barotrauma Sanctuary Dome Projector Machine Panel (500x300..620x380) ----
@@ -719,6 +764,8 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = false
             };
 
+            var normalizePairs = new List<(GUITextBlock A, GUITextBlock B)>(2);
+
             // Row 0: Title + HorizontalLine
             BuildDeviceTitleHeader(deckLayout, panel.Item.Name);
 
@@ -731,7 +778,8 @@ namespace AegisEnergyShields.Client
                 deckLayout,
                 0.15f,
                 GetLoc("shield.ui.powersource", "Power Source"),
-                GetLoc("shield.ui.domepower", "Power Draw"));
+                GetLoc("shield.ui.domepower", "Power Draw"),
+                normalizePairs);
 
             // Row 3: Unobstructed Integrity progress block
             BuildStandardProgressBlock(
@@ -754,6 +802,11 @@ namespace AegisEnergyShields.Client
 
             deckLayout.Recalculate();
             splitLayout.Recalculate();
+
+            for (int i = 0; i < normalizePairs.Count; i++)
+            {
+                GUITextBlock.AutoScaleAndNormalize(normalizePairs[i].A, normalizePairs[i].B);
+            }
         }
 
         // ---- Shared Barotrauma Standard Widget Builders ----
@@ -811,7 +864,7 @@ namespace AegisEnergyShields.Client
 
             string powerLabel = GetLoc("PowerLabel", "Power");
             var pwrBtn = new GUIButton(
-                new RectTransform(new Vector2(0.38f, 0.92f), pwrInner.RectTransform, scaleBasis: ScaleBasis.Smallest),
+                new RectTransform(new Vector2(0.88f, 0.88f), pwrInner.RectTransform, scaleBasis: ScaleBasis.Smallest),
                 string.Empty,
                 style: "PowerButton")
             {
@@ -836,7 +889,7 @@ namespace AegisEnergyShields.Client
             if (pwrLed.Box != null) { pwrLed.Box.CanBeFocused = false; }
             if (pwrLed.TextBlock != null)
             {
-                pwrLed.TextBlock.TextColor = UiTextNormal;
+                pwrLed.TextBlock.OverrideTextColor(UiTextNormal);
                 pwrLed.TextBlock.AutoScaleHorizontal = true;
                 pwrLed.TextBlock.CanBeFocused = false;
             }
@@ -855,7 +908,7 @@ namespace AegisEnergyShields.Client
             var statusCol = new GUILayoutGroup(
                 new RectTransform(new Vector2(0.92f, 0.88f), statusFrame.RectTransform, Anchor.Center),
                 isHorizontal: false,
-                childAnchor: Anchor.Center)
+                childAnchor: Anchor.TopCenter)
             {
                 Stretch = true,
                 AbsoluteSpacing = 1,
@@ -894,7 +947,8 @@ namespace AegisEnergyShields.Client
             GUILayoutGroup parent,
             float heightFrac,
             string leftTitle,
-            string rightTitle)
+            string rightTitle,
+            List<(GUITextBlock A, GUITextBlock B)> normalizePairs)
         {
             var row = new GUILayoutGroup(
                 new RectTransform(new Vector2(1.0f, heightFrac), parent.RectTransform),
@@ -908,7 +962,7 @@ namespace AegisEnergyShields.Client
 
             var leftLabel = BuildTelemetryTile(row, 0.50f, leftTitle, out panel.GridValueText);
             var rightLabel = BuildTelemetryTile(row, 0.50f, rightTitle, out panel.CapValueText);
-            GUITextBlock.AutoScaleAndNormalize(leftLabel, rightLabel);
+            normalizePairs.Add((leftLabel, rightLabel));
 
             row.Recalculate();
         }
@@ -929,7 +983,7 @@ namespace AegisEnergyShields.Client
             var col = new GUILayoutGroup(
                 new RectTransform(new Vector2(0.92f, 0.88f), box.RectTransform, Anchor.Center),
                 isHorizontal: false,
-                childAnchor: Anchor.Center)
+                childAnchor: Anchor.TopCenter)
             {
                 Stretch = true,
                 AbsoluteSpacing = 1,
@@ -1038,6 +1092,7 @@ namespace AegisEnergyShields.Client
             out GUIButton rightSwitch,
             out GUITickBox rightLed,
             Action onRightClick,
+            List<(GUITextBlock A, GUITextBlock B)> normalizePairs,
             string? leftToolTip = null,
             string? rightToolTip = null)
         {
@@ -1053,7 +1108,7 @@ namespace AegisEnergyShields.Client
 
             var leftText = BuildSingleSwitchTile(row, 0.5f, leftLabel, leftLedStyle, out leftSwitch, out leftLed, onLeftClick, leftToolTip);
             var rightText = BuildSingleSwitchTile(row, 0.5f, rightLabel, rightLedStyle, out rightSwitch, out rightLed, onRightClick, rightToolTip);
-            GUITextBlock.AutoScaleAndNormalize(leftText, rightText);
+            normalizePairs.Add((leftText, rightText));
 
             row.Recalculate();
         }
@@ -1099,15 +1154,15 @@ namespace AegisEnergyShields.Client
             var ctrlRow = new GUILayoutGroup(
                 new RectTransform(new Vector2(1.0f, 0.56f), col.RectTransform),
                 isHorizontal: true,
-                childAnchor: Anchor.Center)
+                childAnchor: Anchor.CenterLeft)
             {
-                Stretch = false,
+                Stretch = true,
                 AbsoluteSpacing = 6,
                 CanBeFocused = false
             };
 
             led = CreateIndicatorLed(
-                new RectTransform(new Vector2(0.26f, 0.82f), ctrlRow.RectTransform, scaleBasis: ScaleBasis.Smallest),
+                new RectTransform(new Vector2(0.78f, 0.78f), ctrlRow.RectTransform, scaleBasis: ScaleBasis.Smallest),
                 ledStyle);
 
             switchBtn = new GUIButton(
@@ -1129,7 +1184,11 @@ namespace AegisEnergyShields.Client
             return lbl;
         }
 
-        private static void BuildConsoleBearingAndModeRow(DiegeticPanel panel, GUILayoutGroup parent, float heightFrac)
+        private static void BuildConsoleBearingAndModeRow(
+            DiegeticPanel panel,
+            GUILayoutGroup parent,
+            float heightFrac,
+            List<(GUITextBlock A, GUITextBlock B)> normalizePairs)
         {
             var row = new GUILayoutGroup(
                 new RectTransform(new Vector2(1.0f, heightFrac), parent.RectTransform),
@@ -1151,7 +1210,7 @@ namespace AegisEnergyShields.Client
             var aimCol = new GUILayoutGroup(
                 new RectTransform(new Vector2(0.92f, 0.88f), aimTile.RectTransform, Anchor.Center),
                 isHorizontal: false,
-                childAnchor: Anchor.Center)
+                childAnchor: Anchor.TopCenter)
             {
                 Stretch = true,
                 AbsoluteSpacing = 1,
@@ -1190,7 +1249,7 @@ namespace AegisEnergyShields.Client
             var modeCol = new GUILayoutGroup(
                 new RectTransform(new Vector2(0.92f, 0.88f), modeTile.RectTransform, Anchor.Center),
                 isHorizontal: false,
-                childAnchor: Anchor.Center)
+                childAnchor: Anchor.TopCenter)
             {
                 Stretch = true,
                 AbsoluteSpacing = 1,
@@ -1199,7 +1258,7 @@ namespace AegisEnergyShields.Client
 
             var modeTitle = new GUITextBlock(
                 new RectTransform(new Vector2(1.0f, 0.46f), modeCol.RectTransform),
-                GetLoc("shield.ui.status", "Status"),
+                GetLoc("shield.ui.mode", "Mode"),
                 textColor: UiTextNormal,
                 font: GUIStyle.SubHeadingFont,
                 textAlignment: Alignment.Center)
@@ -1210,7 +1269,7 @@ namespace AegisEnergyShields.Client
 
             panel.ExtraBadgeText = new GUITextBlock(
                 new RectTransform(new Vector2(1.0f, 0.54f), modeCol.RectTransform),
-                GetLoc("shield.ui.mode.360", "360° Bubble"),
+                GetLoc("shield.ui.mode.360", "360° Shield"),
                 textColor: UiMutedWarm,
                 font: GUIStyle.Font,
                 textAlignment: Alignment.Center)
@@ -1219,7 +1278,7 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = false
             };
 
-            GUITextBlock.AutoScaleAndNormalize(bearingTitle, modeTitle);
+            normalizePairs.Add((bearingTitle, modeTitle));
 
             aimCol.Recalculate();
             modeCol.Recalculate();
@@ -1256,7 +1315,7 @@ namespace AegisEnergyShields.Client
             };
 
             panel.CrushLed = CreateIndicatorLed(
-                new RectTransform(new Vector2(0.16f, 0.80f), crushRow.RectTransform, scaleBasis: ScaleBasis.Smallest),
+                new RectTransform(new Vector2(0.80f, 0.80f), crushRow.RectTransform, scaleBasis: ScaleBasis.Smallest),
                 "IndicatorLightGreen");
 
             panel.CrushText = new GUITextBlock(
@@ -1312,7 +1371,7 @@ namespace AegisEnergyShields.Client
             };
 
             panel.CrushLed = CreateIndicatorLed(
-                new RectTransform(new Vector2(0.14f, 0.82f), row.RectTransform, scaleBasis: ScaleBasis.Smallest),
+                new RectTransform(new Vector2(0.82f, 0.82f), row.RectTransform, scaleBasis: ScaleBasis.Smallest),
                 "IndicatorLightGreen");
 
             panel.CrushText = new GUITextBlock(
@@ -1462,7 +1521,7 @@ namespace AegisEnergyShields.Client
                 isHorizontal: true)
             {
                 Range = new Vector2(0.10f, 1.00f),
-                Step = 0.05f,
+                StepValue = 0.05f,
                 BarScrollValue = 1.0f
             };
 
@@ -1472,6 +1531,11 @@ namespace AegisEnergyShields.Client
                 float rate = Math.Clamp(sb.BarScrollValue, 0.10f, 1.00f);
                 panel.SliderLockUntil = Timing.TotalTime + SliderPostDragGuardSec;
                 UpdateSliderTrackVisual(panel, rate);
+                if (!float.IsNaN(panel.LastSentSliderVal) && Math.Abs(panel.LastSentSliderVal - rate) < 0.005f)
+                {
+                    return true;
+                }
+                panel.LastSentSliderVal = rate;
                 ShieldClientNet.SendOrApplyControl(
                     panel.Item,
                     ShieldControlOp.SetRechargeRate,
@@ -1486,6 +1550,7 @@ namespace AegisEnergyShields.Client
                 if (panel.SuppressCallbacks) { return false; }
                 float rate = Math.Clamp(sb.BarScrollValue, 0.10f, 1.00f);
                 panel.SliderLockUntil = Timing.TotalTime + SliderPostDragGuardSec;
+                panel.LastSentSliderVal = rate;
                 UpdateSliderTrackVisual(panel, rate);
                 ShieldClientNet.SendOrApplyControl(
                     panel.Item,
@@ -1591,6 +1656,11 @@ namespace AegisEnergyShields.Client
                 panel.LocalDomeRadiusPx = snapped;
                 panel.SliderLockUntil = Timing.TotalTime + SliderPostDragGuardSec;
                 UpdateDomeRadiusTrackVisual(panel, snapped, minR, maxR);
+                if (!float.IsNaN(panel.LastSentSliderVal) && Math.Abs(panel.LastSentSliderVal - snapped) < 0.5f)
+                {
+                    return true;
+                }
+                panel.LastSentSliderVal = snapped;
                 ShieldClientNet.SendOrApplyControl(
                     panel.Item,
                     ShieldControlOp.SetDomeRadius,
@@ -1606,6 +1676,7 @@ namespace AegisEnergyShields.Client
                 float snapped = Math.Clamp(MathF.Round(sb.BarScrollValue / 10f) * 10f, minR, maxR);
                 panel.LocalDomeRadiusPx = snapped;
                 panel.SliderLockUntil = Timing.TotalTime + SliderPostDragGuardSec;
+                panel.LastSentSliderVal = snapped;
                 UpdateDomeRadiusTrackVisual(panel, snapped, minR, maxR);
                 ShieldClientNet.SendOrApplyControl(
                     panel.Item,
@@ -1666,7 +1737,7 @@ namespace AegisEnergyShields.Client
             };
 
             var pwrBtn = new GUIButton(
-                new RectTransform(new Vector2(0.18f, 0.94f), row.RectTransform, scaleBasis: ScaleBasis.Smallest),
+                new RectTransform(new Vector2(0.92f, 0.92f), row.RectTransform, scaleBasis: ScaleBasis.Smallest),
                 string.Empty,
                 style: "PowerButton")
             {
@@ -1681,7 +1752,7 @@ namespace AegisEnergyShields.Client
             };
 
             var pwrLed = CreateIndicatorLed(
-                new RectTransform(new Vector2(0.10f, 0.68f), row.RectTransform, scaleBasis: ScaleBasis.Smallest),
+                new RectTransform(new Vector2(0.68f, 0.68f), row.RectTransform, scaleBasis: ScaleBasis.Smallest),
                 "IndicatorLightPower");
 
             panel.PowerButton = pwrBtn;
@@ -1786,7 +1857,6 @@ namespace AegisEnergyShields.Client
             if (dischargeBtn.TextBlock != null)
             {
                 dischargeBtn.TextBlock.Font = GUIStyle.SmallFont;
-                dischargeBtn.TextBlock.TextColor = UiTextNormal;
                 dischargeBtn.TextBlock.AutoScaleHorizontal = true;
             }
             dischargeBtn.OnClicked = (_, _) =>
@@ -1836,10 +1906,17 @@ namespace AegisEnergyShields.Client
                 // Hide Aegis-IV directional buckler HUD whenever stowed in Bag (only show when held in hand / prosthetic)
                 if (panel.Archetype == PanelArchetype.PersonalDirectional && IsDirectionalShieldStowedInBag(panel.Item))
                 {
+                    panel.HiddenForBagStow = true;
                     panel.RootFrame.Visible = false;
                     if (__instance.GuiFrame != null) { __instance.GuiFrame.Visible = false; }
                     panel.IsDraggingAim = false;
                     return;
+                }
+
+                if (panel.HiddenForBagStow)
+                {
+                    panel.HiddenForBagStow = false;
+                    if (__instance.GuiFrame != null) { __instance.GuiFrame.Visible = true; }
                 }
 
                 if (__instance.GuiFrame != null)
@@ -1899,12 +1976,13 @@ namespace AegisEnergyShields.Client
             Submarine? sub = panel.Item.Submarine;
             if (sub == null || sub.Removed)
             {
-                if (panel.MiniMapFrame != null)
+                if (panel.MiniMapFrame != null || panel.MiniMapBuildAttempted)
                 {
                     panel.MiniMapHost.ClearChildren();
                     panel.MiniMapFrame = null;
                     panel.CachedSub = null;
                     panel.CachedDockCount = -1;
+                    panel.MiniMapBuildAttempted = false;
                 }
                 return;
             }
@@ -1913,16 +1991,19 @@ namespace AegisEnergyShields.Client
             if (hostSize.X < 24 || hostSize.Y < 24) { return; }
 
             int dockCount = CountDockedSubmarines(sub);
-            bool needsRebuild =
-                panel.MiniMapFrame == null ||
+            bool contextChanged =
                 !ReferenceEquals(panel.CachedSub, sub) ||
                 panel.CachedDockCount != dockCount ||
                 panel.CachedMiniMapHostSize != hostSize;
 
-            if (!needsRebuild) { return; }
+            if (!contextChanged && (panel.MiniMapFrame != null || panel.MiniMapBuildAttempted))
+            {
+                return;
+            }
 
             panel.MiniMapHost.ClearChildren();
             panel.MiniMapFrame = null;
+            panel.MiniMapBuildAttempted = true;
 
             try
             {
@@ -1988,20 +2069,36 @@ namespace AegisEnergyShields.Client
             // Telemetry Row: Power Load (kW) + Capacitor % / Voltage warning
             float kw = ResolveDisplayPowerKw(panel.Item, state);
             int voltPct = ResolveDisplayVoltagePct(panel.Item, state);
-            string kwUnit = GetLoc("kilowatt", "kW");
-            string gridLine = status == ShieldStatusKind.LowVoltage
-                ? GetLocWithVar("shield.ui.voltage", "[pct]", voltPct.ToString(CultureInfo.InvariantCulture), $"Voltage: {voltPct}%")
-                : $"{kw.ToString("N0", CultureInfo.InvariantCulture)} {kwUnit}";
+            int gridKey = status == ShieldStatusKind.LowVoltage ? -(voltPct + 1) : (int)Math.Round(kw);
             Color gridCol = status == ShieldStatusKind.LowVoltage ? UiOrange : (state.IsEnabled ? UiTextBright : UiMutedWarm);
-            SetTextIfChanged(panel.GridValueText, ref panel.CacheGrid, gridLine, gridCol);
+            if (gridKey != panel.CacheGridInt)
+            {
+                panel.CacheGridInt = gridKey;
+                string kwUnit = GetLoc("kilowatt", "kW");
+                string gridLine = status == ShieldStatusKind.LowVoltage
+                    ? GetLocWithVar("shield.ui.voltage", "[pct]", voltPct.ToString(CultureInfo.InvariantCulture), $"Voltage: {voltPct}%")
+                    : $"{((int)Math.Round(kw)).ToString("N0", CultureInfo.InvariantCulture)} {kwUnit}";
+                SetTextIfChanged(panel.GridValueText, ref panel.CacheGrid, gridLine, gridCol);
+            }
+            else if (panel.GridValueText != null && panel.GridValueText.TextColor != gridCol)
+            {
+                panel.GridValueText.TextColor = gridCol;
+            }
 
-            string capLine = state.LinkedCapacitorChargePct >= 0f
-                ? $"{(int)Math.Round(state.LinkedCapacitorChargePct)}%"
-                : GetLoc("shield.ui.directgrid", "Direct Grid");
-            Color capCol = state.LinkedCapacitorChargePct >= 0f
-                ? (state.LinkedCapacitorChargePct < 20f ? UiOrange : UiBlue)
-                : UiMutedWarm;
-            SetTextIfChanged(panel.CapValueText, ref panel.CacheCap, capLine, capCol);
+            int capKey = state.LinkedCapacitorChargePct >= 0f ? (int)Math.Round(state.LinkedCapacitorChargePct) : -1;
+            Color capCol = capKey >= 0 ? (capKey < 20 ? UiOrange : UiBlue) : UiMutedWarm;
+            if (capKey != panel.CacheCapInt)
+            {
+                panel.CacheCapInt = capKey;
+                string capLine = capKey >= 0
+                    ? $"{capKey}%"
+                    : GetLoc("shield.ui.directgrid", "Direct Grid");
+                SetTextIfChanged(panel.CapValueText, ref panel.CacheCap, capLine, capCol);
+            }
+            else if (panel.CapValueText != null && panel.CapValueText.TextColor != capCol)
+            {
+                panel.CapValueText.TextColor = capCol;
+            }
 
             // Integrity block (value text in header row above unobstructed bar)
             float pct = state.NormalizedCharge;
@@ -2010,8 +2107,17 @@ namespace AegisEnergyShields.Client
                 panel.IntegrityBar.BarSize = pct;
                 panel.IntegrityBar.Color = GetIntegrityBarColor(state, status);
             }
-            string integrityLine = $"{(int)Math.Round(state.CurrentHp):N0} / {(int)Math.Round(state.MaxHp):N0} ({(int)Math.Round(pct * 100f)}%)";
-            SetTextIfChanged(panel.IntegrityValueText, ref panel.CacheIntegrity, integrityLine, UiTextNormal);
+            int hpInt = (int)Math.Round(state.CurrentHp);
+            int maxHpInt = (int)Math.Round(state.MaxHp);
+            int pctInt = (int)Math.Round(pct * 100f);
+            if (hpInt != panel.CacheHpInt || maxHpInt != panel.CacheMaxHpInt || pctInt != panel.CachePctInt)
+            {
+                panel.CacheHpInt = hpInt;
+                panel.CacheMaxHpInt = maxHpInt;
+                panel.CachePctInt = pctInt;
+                string integrityLine = $"{hpInt:N0} / {maxHpInt:N0} ({pctInt}%)";
+                SetTextIfChanged(panel.IntegrityValueText, ref panel.CacheIntegrity, integrityLine, UiTextNormal);
+            }
 
             // Mode switches
             if (panel.FocusSwitch != null && now >= panel.FocusLockUntil)
@@ -2062,18 +2168,35 @@ namespace AegisEnergyShields.Client
                     ? panel.LocalAimAngleDeg
                     : state.FacingAngleDeg;
                 int deg = ((int)Math.Round(ShieldMath.NormalizeAngleDeg(dispAngle))) % 360;
-                string modeStr = state.FixedMode
-                    ? GetLoc("shield.ui.fixedlock", "Fixed Lock")
-                    : GetLoc("shield.ui.steerable", "Steerable");
-                string aimLine = $"{deg:D3}° ({modeStr})";
-                SetTextIfChanged(panel.AimValueText, ref panel.CacheAim, aimLine, state.FixedMode ? UiOrange : UiBlue);
+                Color aimCol = state.FixedMode ? UiOrange : UiBlue;
+                if (deg != panel.CacheAimDeg || state.FixedMode != panel.CacheAimFixed)
+                {
+                    panel.CacheAimDeg = deg;
+                    panel.CacheAimFixed = state.FixedMode;
+                    string modeStr = state.FixedMode
+                        ? GetLoc("shield.ui.fixedlock", "Fixed Lock")
+                        : GetLoc("shield.ui.steerable", "Steerable");
+                    string aimLine = $"{deg:D3}° ({modeStr})";
+                    SetTextIfChanged(panel.AimValueText, ref panel.CacheAim, aimLine, aimCol);
+                }
+                else if (panel.AimValueText.TextColor != aimCol)
+                {
+                    panel.AimValueText.TextColor = aimCol;
+                }
             }
 
-            // Heavy Core EMP resistance badge
+            // Heavy Core EMP resistance badge (computed dynamically from effective EMP multiplier)
             if (panel.Archetype == PanelArchetype.SubPhaseEmp && panel.ExtraBadgeText != null)
             {
-                string empTag = GetLocWithVar("shield.ui.empresist", "[pct]", "75", "EMP Resistance: 75%");
-                SetTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, empTag, UiViolet);
+                float effEmp = ShieldDefinitions.GetEffectiveEmpMultiplier(state.ShieldDef);
+                int resistPct = (int)Math.Round(Math.Clamp((1f - effEmp) * 100f, 0f, 100f));
+                if (resistPct != panel.CacheEmpResistPct)
+                {
+                    panel.CacheEmpResistPct = resistPct;
+                    string pctStr = resistPct.ToString(CultureInfo.InvariantCulture);
+                    string empTag = GetLocWithVar("shield.ui.empresist", "[pct]", pctStr, $"EMP Resistance: {pctStr}%");
+                    SetTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, empTag, UiViolet);
+                }
             }
 
             // Breach-Seal open breaches counter
@@ -2081,9 +2204,17 @@ namespace AegisEnergyShields.Client
             {
                 int openInRadius = CountOpenExteriorGapsNear(panel.Item, state);
                 int displayCount = Math.Max(state.ActiveSealedBreachCount, openInRadius);
-                string breachLine = GetLocWithVar("shield.ui.breaches", "[count]", displayCount.ToString(CultureInfo.InvariantCulture), $"Open Breaches: {displayCount}");
                 Color breachCol = displayCount > 0 ? (state.IsOperational ? UiGreen : UiRed) : UiMutedWarm;
-                SetTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, breachLine, breachCol);
+                if (displayCount != panel.CacheExtraInt)
+                {
+                    panel.CacheExtraInt = displayCount;
+                    string breachLine = GetLocWithVar("shield.ui.breaches", "[count]", displayCount.ToString(CultureInfo.InvariantCulture), $"Open Breaches: {displayCount}");
+                    SetTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, breachLine, breachCol);
+                }
+                else if (panel.ExtraBadgeText.TextColor != breachCol)
+                {
+                    panel.ExtraBadgeText.TextColor = breachCol;
+                }
             }
 
             // Recharge Rate slider
@@ -2097,6 +2228,7 @@ namespace AegisEnergyShields.Client
 
             int totalCount = 0;
             int onlineCount = 0;
+            int collapsedOrEmpCount = 0;
             int enabledPrimaryCount = 0;
             int enabledAnyCount = 0;
             int coreCount = 0;
@@ -2115,62 +2247,58 @@ namespace AegisEnergyShields.Client
             int rateCount = 0;
             float firstAimAngle = panel.LocalAimAngleDeg;
             bool foundAimAngle = false;
+            float fallbackCoreAngle = panel.LocalAimAngleDeg;
+            bool foundFallbackCoreAngle = false;
 
             if (sub != null && !sub.Removed)
             {
-                var subShields = ShieldStateStore.ActiveSubShields;
-                for (int i = 0; i < subShields.Count; i++)
+                SubmarineShieldManager.GetConsoleTargetShields(panel.Item, ConsoleTargetScratch);
+                for (int i = 0; i < ConsoleTargetScratch.Count; i++)
                 {
-                    var st = subShields[i];
-                    if (st?.Item == null || st.Item.Removed || st.Item.Submarine != sub) { continue; }
+                    var st = ConsoleTargetScratch[i];
+                    if (st?.Item == null || st.Item.Removed || st.Item.ParentInventory != null) { continue; }
+                    if (IsDetachedAttachable(st.Item)) { continue; }
 
                     totalCount++;
                     if (st.IsOperational) { onlineCount++; }
-                    if (st.IsEnabled) { enabledPrimaryCount++; enabledAnyCount++; }
-
-                    if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional) { arcCount++; }
-                    else { coreCount++; }
-
-                    if (st.ShieldDef.SupportsFocusMode)
-                    {
-                        hasFocusCapable = true;
-                        if (st.FocusMode) { anyFocus = true; }
-                    }
-                    if (st.ShieldDef.SupportsOvercharge)
-                    {
-                        hasOverchargeCapable = true;
-                        if (st.OverchargeMode) { anyOvercharge = true; }
-                    }
-
-                    if (!foundAimAngle && (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional || st.FocusMode))
-                    {
-                        firstAimAngle = st.FacingAngleDeg;
-                        foundAimAngle = true;
-                    }
-
-                    totalHp += st.CurrentHp;
-                    totalMaxHp += st.MaxHp;
-                    totalKw += ResolveDisplayPowerKw(st.Item, st);
-                    rateSum += Math.Clamp(st.RechargeRatePct, 0.1f, 1.0f);
-                    rateCount++;
-
-                    if (st.LinkedCapacitorChargePct >= 0f)
-                    {
-                        capSum += st.LinkedCapacitorChargePct;
-                        capCount++;
-                    }
-                }
-
-                var seals = ShieldStateStore.ActiveBreachSeals;
-                for (int i = 0; i < seals.Count; i++)
-                {
-                    var st = seals[i];
-                    if (st?.Item == null || st.Item.Removed || st.Item.Submarine != sub) { continue; }
-
-                    totalCount++;
-                    sealCount++;
-                    if (st.IsOperational) { onlineCount++; }
+                    else if (st.IsCollapsed || st.IsEmpDisrupted) { collapsedOrEmpCount++; }
                     if (st.IsEnabled) { enabledAnyCount++; }
+
+                    if (st.ShieldDef.Category == ShieldCategory.SubmarineBreachSeal)
+                    {
+                        sealCount++;
+                    }
+                    else
+                    {
+                        if (st.IsEnabled) { enabledPrimaryCount++; }
+                        if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional) { arcCount++; }
+                        else { coreCount++; }
+
+                        if (st.ShieldDef.SupportsFocusMode)
+                        {
+                            hasFocusCapable = true;
+                            if (st.FocusMode) { anyFocus = true; }
+                            if (!foundFallbackCoreAngle)
+                            {
+                                fallbackCoreAngle = st.FacingAngleDeg;
+                                foundFallbackCoreAngle = true;
+                            }
+                        }
+                        if (st.ShieldDef.SupportsOvercharge)
+                        {
+                            hasOverchargeCapable = true;
+                            if (st.OverchargeMode) { anyOvercharge = true; }
+                        }
+
+                        if (!foundAimAngle && (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional || st.FocusMode))
+                        {
+                            firstAimAngle = st.FacingAngleDeg;
+                            foundAimAngle = true;
+                        }
+
+                        rateSum += Math.Clamp(st.RechargeRatePct, 0.1f, 1.0f);
+                        rateCount++;
+                    }
 
                     totalHp += st.CurrentHp;
                     totalMaxHp += st.MaxHp;
@@ -2204,6 +2332,11 @@ namespace AegisEnergyShields.Client
                 statusLine = $"{onlineCount}/{totalCount} {GetLoc("shield.ui.status.online", "Online")}";
                 statusCol = anyOvercharge ? UiTextBright : UiGreen;
             }
+            else if (masterOn)
+            {
+                statusLine = $"0/{totalCount} {GetLoc("shield.ui.status.online", "Online")}";
+                statusCol = collapsedOrEmpCount > 0 ? UiRed : UiOrange;
+            }
             else
             {
                 statusLine = GetLoc("shield.ui.status.off", "Off");
@@ -2212,14 +2345,34 @@ namespace AegisEnergyShields.Client
             SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, statusLine, statusCol);
 
             // Power Load & Fleet telemetry tiles
-            string kwUnit = GetLoc("kilowatt", "kW");
-            string gridLine = $"{totalKw.ToString("N0", CultureInfo.InvariantCulture)} {kwUnit}";
-            SetTextIfChanged(panel.GridValueText, ref panel.CacheGrid, gridLine, totalKw > 1f ? UiTextBright : UiMutedWarm);
+            int kwInt = (int)Math.Round(totalKw);
+            Color kwCol = totalKw > 1f ? UiTextBright : UiMutedWarm;
+            if (kwInt != panel.CacheGridInt)
+            {
+                panel.CacheGridInt = kwInt;
+                string kwUnit = GetLoc("kilowatt", "kW");
+                SetTextIfChanged(panel.GridValueText, ref panel.CacheGrid, $"{kwInt.ToString("N0", CultureInfo.InvariantCulture)} {kwUnit}", kwCol);
+            }
+            else if (panel.GridValueText != null && panel.GridValueText.TextColor != kwCol)
+            {
+                panel.GridValueText.TextColor = kwCol;
+            }
 
-            string fleetStr = totalCount > 0
-                ? $"{coreCount}C · {arcCount}A · {sealCount}S"
-                : "--";
-            SetTextIfChanged(panel.CapValueText, ref panel.CacheCap, fleetStr, UiTextNormal);
+            if (coreCount != panel.CacheFleetCores || arcCount != panel.CacheFleetArcs || sealCount != panel.CacheFleetSeals)
+            {
+                panel.CacheFleetCores = coreCount;
+                panel.CacheFleetArcs = arcCount;
+                panel.CacheFleetSeals = sealCount;
+                string fleetStr = totalCount > 0
+                    ? GetLocWithVars3(
+                        "shield.ui.fleetsummary",
+                        "[cores]", coreCount.ToString(CultureInfo.InvariantCulture),
+                        "[arcs]", arcCount.ToString(CultureInfo.InvariantCulture),
+                        "[seals]", sealCount.ToString(CultureInfo.InvariantCulture),
+                        $"{coreCount}C · {arcCount}A · {sealCount}S")
+                    : "--";
+                SetTextIfChanged(panel.CapValueText, ref panel.CacheCap, fleetStr, UiTextNormal);
+            }
 
             // Aggregate Integrity block
             float avgPct = totalMaxHp > 1f ? Math.Clamp(totalHp / totalMaxHp, 0f, 1f) : 0f;
@@ -2230,10 +2383,17 @@ namespace AegisEnergyShields.Client
                     ? UiMutedWarm
                     : (avgPct < 0.15f ? UiRed : (avgPct < 0.40f ? UiOrange : UiBlue));
             }
-            string integrityLine = totalCount > 0
-                ? $"{(int)Math.Round(totalHp):N0} / {(int)Math.Round(totalMaxHp):N0} ({(int)Math.Round(avgPct * 100f)}%)"
-                : "--";
-            SetTextIfChanged(panel.IntegrityValueText, ref panel.CacheIntegrity, integrityLine, UiTextNormal);
+            int hpInt = totalCount > 0 ? (int)Math.Round(totalHp) : -1;
+            int maxHpInt = totalCount > 0 ? (int)Math.Round(totalMaxHp) : -1;
+            int pctInt = (int)Math.Round(avgPct * 100f);
+            if (hpInt != panel.CacheHpInt || maxHpInt != panel.CacheMaxHpInt || pctInt != panel.CachePctInt)
+            {
+                panel.CacheHpInt = hpInt;
+                panel.CacheMaxHpInt = maxHpInt;
+                panel.CachePctInt = pctInt;
+                string integrityLine = totalCount > 0 ? $"{hpInt:N0} / {maxHpInt:N0} ({pctInt}%)" : "--";
+                SetTextIfChanged(panel.IntegrityValueText, ref panel.CacheIntegrity, integrityLine, UiTextNormal);
+            }
 
             // Aggregate Capacitor block
             float capAvgPct = capCount > 0 ? Math.Clamp(capSum / capCount, 0f, 100f) : -1f;
@@ -2244,10 +2404,20 @@ namespace AegisEnergyShields.Client
                     ? UiMutedWarm
                     : (capAvgPct < 20f ? UiOrange : UiGreen);
             }
-            string capBarLine = capAvgPct >= 0f
-                ? $"{(int)Math.Round(capAvgPct)}%"
-                : GetLoc("shield.ui.directgrid", "Direct Grid");
-            SetTextIfChanged(panel.SecondaryValueText, ref panel.CacheSecondary, capBarLine, capAvgPct >= 0f ? UiTextNormal : UiMutedWarm);
+            int capAvgInt = capAvgPct >= 0f ? (int)Math.Round(capAvgPct) : -1;
+            Color capBarCol = capAvgInt >= 0 ? UiTextNormal : UiMutedWarm;
+            if (capAvgInt != panel.CacheCapInt)
+            {
+                panel.CacheCapInt = capAvgInt;
+                string capBarLine = capAvgInt >= 0
+                    ? $"{capAvgInt}%"
+                    : GetLoc("shield.ui.directgrid", "Direct Grid");
+                SetTextIfChanged(panel.SecondaryValueText, ref panel.CacheSecondary, capBarLine, capBarCol);
+            }
+            else if (panel.SecondaryValueText != null && panel.SecondaryValueText.TextColor != capBarCol)
+            {
+                panel.SecondaryValueText.TextColor = capBarCol;
+            }
 
             // Switches
             if (panel.FocusSwitch != null && now >= panel.FocusLockUntil)
@@ -2264,10 +2434,16 @@ namespace AegisEnergyShields.Client
             }
 
             // Bearing + mode summary
-            if (!foundAimAngle &&
-                SubmarineShieldManager.TryGetConsoleState(panel.Item, out _, out _, out _, out float consoleFacing, out _))
+            if (!foundAimAngle)
             {
-                firstAimAngle = consoleFacing;
+                if (SubmarineShieldManager.TryGetConsoleState(panel.Item, out _, out _, out _, out float consoleFacing, out _))
+                {
+                    firstAimAngle = consoleFacing;
+                }
+                else if (foundFallbackCoreAngle)
+                {
+                    firstAimAngle = fallbackCoreAngle;
+                }
             }
             if (!panel.IsDraggingAim && now >= panel.AimLockUntil)
             {
@@ -2277,11 +2453,15 @@ namespace AegisEnergyShields.Client
                 ? panel.LocalAimAngleDeg
                 : firstAimAngle;
             int deg = ((int)Math.Round(ShieldMath.NormalizeAngleDeg(dispAngle))) % 360;
-            SetTextIfChanged(panel.AimValueText, ref panel.CacheAim, $"{deg:D3}°", UiBlue);
+            if (deg != panel.CacheAimDeg)
+            {
+                panel.CacheAimDeg = deg;
+                SetTextIfChanged(panel.AimValueText, ref panel.CacheAim, $"{deg:D3}°", UiBlue);
+            }
 
             string modeBadge = anyOvercharge
                 ? GetLoc("shield.ui.overcharge", "Overcharge")
-                : (anyFocus ? GetLoc("shield.ui.focusmode", "Focus Mode (110°)") : GetLoc("shield.ui.mode.360", "360° Bubble"));
+                : (anyFocus ? GetLoc("shield.ui.focusmode", "Focus Mode (110°)") : GetLoc("shield.ui.mode.360", "360° Shield"));
             SetTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, modeBadge, anyOvercharge ? UiTextBright : (anyFocus ? UiBlue : UiMutedWarm));
 
             float avgRate = rateCount > 0 ? Math.Clamp(rateSum / rateCount, 0.1f, 1.0f) : 1.0f;
@@ -2398,17 +2578,26 @@ namespace AegisEnergyShields.Client
                 panel.IntegrityBar.BarSize = pct;
                 panel.IntegrityBar.Color = GetIntegrityBarColor(state, status);
             }
-            string hpLine = $"{(int)Math.Round(state.CurrentHp)} / {(int)Math.Round(state.MaxHp)} ({(int)Math.Round(pct * 100f)}%)";
-            SetTextIfChanged(panel.IntegrityValueText, ref panel.CacheIntegrity, hpLine, UiTextBright);
+            int hpInt = (int)Math.Round(state.CurrentHp);
+            int maxHpInt = (int)Math.Round(state.MaxHp);
+            int pctInt = (int)Math.Round(pct * 100f);
+            if (hpInt != panel.CacheHpInt || maxHpInt != panel.CacheMaxHpInt || pctInt != panel.CachePctInt)
+            {
+                panel.CacheHpInt = hpInt;
+                panel.CacheMaxHpInt = maxHpInt;
+                panel.CachePctInt = pctInt;
+                string hpLine = $"{hpInt} / {maxHpInt} ({pctInt}%)";
+                SetTextIfChanged(panel.IntegrityValueText, ref panel.CacheIntegrity, hpLine, UiTextBright);
+            }
 
             float cellPct = GetContainedBatteryPct(panel.Item);
-            string lblBattery = GetLoc("shield.ui.cell", "Battery");
-            string cellStr = cellPct >= 0f ? $"{lblBattery} {(int)Math.Round(cellPct)}%" : $"{lblBattery} --";
+            int cellInt = cellPct >= 0f ? (int)Math.Round(cellPct) : -1;
             string statusShort = FormatShortPersonalStatus(state, status, out Color statusCol);
 
             switch (panel.Archetype)
             {
                 case PanelArchetype.PersonalDirectional:
+                {
                     bool aiming = ShieldControlDispatcher.IsCharacterAiming(Character.Controlled) || state.IsAimProjecting;
                     string dirStatus = statusShort;
                     Color dirCol = statusCol;
@@ -2419,14 +2608,40 @@ namespace AegisEnergyShields.Client
                         dirStatus = GetLoc("shield.ui.holdrmb", "Hold RMB to aim");
                         dirCol = UiTextNormal;
                     }
-                    SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, $"{dirStatus} | {cellStr}", dirCol);
+                    int combinedKey = ((int)status << 12) | ((aiming ? 1 : 0) << 11) | (cellInt + 2);
+                    if (combinedKey != panel.CacheCellPct)
+                    {
+                        panel.CacheCellPct = combinedKey;
+                        string lblBattery = GetLoc("shield.ui.cell", "Battery");
+                        string cellStr = cellInt >= 0 ? $"{lblBattery} {cellInt}%" : $"{lblBattery} --";
+                        SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, $"{dirStatus} | {cellStr}", dirCol);
+                    }
+                    else if (panel.StatusValueText != null && panel.StatusValueText.TextColor != dirCol)
+                    {
+                        panel.StatusValueText.TextColor = dirCol;
+                    }
                     break;
+                }
 
                 case PanelArchetype.PersonalHelios:
-                    SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, $"{statusShort} | {cellStr}", statusCol);
+                {
+                    int combinedKey = ((int)status << 12) | (cellInt + 2);
+                    if (combinedKey != panel.CacheCellPct)
+                    {
+                        panel.CacheCellPct = combinedKey;
+                        string lblBattery = GetLoc("shield.ui.cell", "Battery");
+                        string cellStr = cellInt >= 0 ? $"{lblBattery} {cellInt}%" : $"{lblBattery} --";
+                        SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, $"{statusShort} | {cellStr}", statusCol);
+                    }
+                    else if (panel.StatusValueText != null && panel.StatusValueText.TextColor != statusCol)
+                    {
+                        panel.StatusValueText.TextColor = statusCol;
+                    }
                     break;
+                }
 
                 case PanelArchetype.PersonalVanguard:
+                {
                     float maxPhase = Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold);
                     float phaseNorm = Math.Clamp(state.PhaseCharge / maxPhase, 0f, 1f);
                     if (panel.SecondaryBar != null)
@@ -2434,8 +2649,13 @@ namespace AegisEnergyShields.Client
                         panel.SecondaryBar.BarSize = phaseNorm;
                         panel.SecondaryBar.Color = state.PhaseCharge >= 35f ? UiViolet : new Color(138, 102, 174, 255);
                     }
-                    string phaseStr = $"{GetLoc("shield.ui.phasecharge", "Phase Charge")}: {(int)Math.Round(phaseNorm * 100f)}%";
-                    SetTextIfChanged(panel.SecondaryValueText, ref panel.CacheSecondary, phaseStr, UiTextBright);
+                    int phasePctInt = (int)Math.Round(phaseNorm * 100f);
+                    if (phasePctInt != panel.CachePhasePct)
+                    {
+                        panel.CachePhasePct = phasePctInt;
+                        string phaseStr = $"{GetLoc("shield.ui.phasecharge", "Phase Charge")}: {phasePctInt}%";
+                        SetTextIfChanged(panel.SecondaryValueText, ref panel.CacheSecondary, phaseStr, UiTextBright);
+                    }
 
                     bool canDischarge = state.IsEnabled && state.HasPower && !state.IsEmpDisrupted && !state.IsInterferenceDisabled && state.PhaseCharge >= 35f;
                     if (panel.DischargeButton != null)
@@ -2443,14 +2663,27 @@ namespace AegisEnergyShields.Client
                         panel.DischargeButton.Enabled = canDischarge;
                         panel.DischargeButton.Selected = canDischarge;
                     }
-                    string vanguardFooter = (status == ShieldStatusKind.NoBattery || status == ShieldStatusKind.Interference || status == ShieldStatusKind.EmpDisrupted)
-                        ? statusShort
-                        : cellStr;
-                    Color vanguardFooterCol = (status == ShieldStatusKind.NoBattery || status == ShieldStatusKind.Interference)
+                    bool useStatusFooter = status == ShieldStatusKind.NoBattery ||
+                                           status == ShieldStatusKind.Interference ||
+                                           status == ShieldStatusKind.EmpDisrupted;
+                    Color vanguardFooterCol = useStatusFooter
                         ? statusCol
-                        : (cellPct >= 0f && cellPct < 15f ? UiOrange : UiTextNormal);
-                    SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, vanguardFooter, vanguardFooterCol);
+                        : (cellInt >= 0 && cellInt < 15 ? UiOrange : UiTextNormal);
+                    int footerKey = ((int)status << 12) | (cellInt + 2);
+                    if (footerKey != panel.CacheCellPct)
+                    {
+                        panel.CacheCellPct = footerKey;
+                        string lblBattery = GetLoc("shield.ui.cell", "Battery");
+                        string cellStr = cellInt >= 0 ? $"{lblBattery} {cellInt}%" : $"{lblBattery} --";
+                        string vanguardFooter = useStatusFooter ? statusShort : cellStr;
+                        SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, vanguardFooter, vanguardFooterCol);
+                    }
+                    else if (panel.StatusValueText != null && panel.StatusValueText.TextColor != vanguardFooterCol)
+                    {
+                        panel.StatusValueText.TextColor = vanguardFooterCol;
+                    }
                     break;
+                }
             }
         }
 
@@ -2474,6 +2707,14 @@ namespace AegisEnergyShields.Client
 
         private static void UpdateDiagramInteraction(DiegeticPanel panel, GUICustomComponent comp)
         {
+            double now = Timing.TotalTime;
+            if (panel.IsDraggingAim && panel.LastDiagramUpdateTime > 0.0 && (now - panel.LastDiagramUpdateTime) > 0.25)
+            {
+                // Auto-cancel stale drag if the HUD was closed/suspended while mouse button was held
+                panel.IsDraggingAim = false;
+            }
+            panel.LastDiagramUpdateTime = now;
+
             if (panel.Item == null || panel.Item.Removed || !panel.RootFrame.Visible)
             {
                 panel.IsDraggingAim = false;
@@ -2500,6 +2741,7 @@ namespace AegisEnergyShields.Client
                     comp.Rect.Contains(mousePos))
                 {
                     panel.IsDraggingAim = true;
+                    panel.LastSentAimDeg = float.NaN;
                     ApplyDiagramAimFromMouse(panel, center, mousePos, isDragEnd: false);
                 }
             }
@@ -2526,6 +2768,13 @@ namespace AegisEnergyShields.Client
             }
             panel.AimLockUntil = Timing.TotalTime + 0.45;
 
+            if (!isDragEnd && !float.IsNaN(panel.LastSentAimDeg) &&
+                Math.Abs(ShieldMath.DeltaAngleDeg(panel.LocalAimAngleDeg, panel.LastSentAimDeg)) < 0.5f)
+            {
+                return;
+            }
+
+            panel.LastSentAimDeg = panel.LocalAimAngleDeg;
             ShieldClientNet.SendOrApplyControl(
                 panel.Item,
                 ShieldControlOp.SetFacingAngle,
@@ -2769,34 +3018,41 @@ namespace AegisEnergyShields.Client
             double now,
             Rectangle clipRect)
         {
-            int drawnCount = 0;
-            var subShields = ShieldStateStore.ActiveSubShields;
-            int dirIndex = 0;
+            SubmarineShieldManager.GetConsoleTargetShields(panel.Item, ConsoleTargetScratch);
 
-            for (int i = 0; i < subShields.Count; i++)
+            int drawnCount = 0;
+            int dirIndex = 0;
+            bool hasAnyBreachSeal = false;
+
+            // Pass 1: Draw cores, directional emitters, and breach-seal coverage rings
+            for (int i = 0; i < ConsoleTargetScratch.Count; i++)
             {
-                var st = subShields[i];
-                if (st?.Item == null || st.Item.Removed || st.Item.Submarine != sub) { continue; }
+                var st = ConsoleTargetScratch[i];
+                if (st?.Item == null || st.Item.Removed || st.Item.ParentInventory != null) { continue; }
+                if (IsDetachedAttachable(st.Item)) { continue; }
                 drawnCount++;
 
-                if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
+                if (st.ShieldDef.Category == ShieldCategory.SubmarineBreachSeal)
+                {
+                    hasAnyBreachSeal = true;
+                    DrawBreachSealCoverageRingOnDiagram(sb, st, parentUiRect, worldBorders, uiAvgScale);
+                }
+                else if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
                 {
                     DrawDirectionalOverlayOnDiagram(sb, st, parentUiRect, worldBorders, envCenterUi, uiRx, uiRy, dirIndex++, now, overrideAngleDeg: null);
+                    DrawRecentHitTick(sb, st, envCenterUi, uiRx, uiRy, now);
                 }
                 else
                 {
                     DrawCoreOverlayOnDiagram(sb, st, envCenterUi, uiRx, uiRy, now, overrideAngleDeg: null);
+                    DrawRecentHitTick(sb, st, envCenterUi, uiRx, uiRy, now);
                 }
-                DrawRecentHitTick(sb, st, envCenterUi, uiRx, uiRy, now);
             }
 
-            var seals = ShieldStateStore.ActiveBreachSeals;
-            for (int i = 0; i < seals.Count; i++)
+            // Pass 2: Draw open exterior breach markers ONCE across all linked breach seals so sealed gaps aren't overdrawn red
+            if (hasAnyBreachSeal)
             {
-                var st = seals[i];
-                if (st?.Item == null || st.Item.Removed || st.Item.Submarine != sub) { continue; }
-                drawnCount++;
-                DrawBreachSealOverlayOnDiagram(sb, sub, st, parentUiRect, worldBorders, uiAvgScale, now);
+                DrawConsoleBreachGapMarkers(sb, sub, ConsoleTargetScratch, parentUiRect, worldBorders, now);
             }
 
             if (drawnCount == 0)
@@ -2963,14 +3219,12 @@ namespace AegisEnergyShields.Client
             DrawUiEllipticalSectorEndTicks(sb, envCenterUi, innerRx - 1.5f, innerRy - 1.5f, outerRx + 3.5f, outerRy + 3.5f, facingDeg, arcDeg, col * alpha);
         }
 
-        private static void DrawBreachSealOverlayOnDiagram(
+        private static void DrawBreachSealCoverageRingOnDiagram(
             SpriteBatch sb,
-            Submarine sub,
             ShieldRuntimeState state,
             RectangleF parentUiRect,
             RectangleF worldBorders,
-            float uiAvgScale,
-            double now)
+            float uiAvgScale)
         {
             if (state.Item == null || state.Item.Removed) { return; }
 
@@ -2984,13 +3238,73 @@ namespace AegisEnergyShields.Client
             float ringAlpha = state.IsOperational ? 0.72f : 0.30f;
 
             DrawGlowDot(sb, emitterUi, 7f, sealCol * (state.IsEnabled ? 0.95f : 0.40f));
-            ShapeExtensions.DrawCircle(sb, emitterUi, radiusUi, 36, sealCol * ringAlpha, 1.8f);
-            ShapeExtensions.DrawCircle(sb, emitterUi, Math.Max(4f, radiusUi - 3f), 36, sealCol * (ringAlpha * 0.28f), 4.0f);
+            DrawUiEllipseOutline(sb, emitterUi, radiusUi, radiusUi, 36, sealCol * ringAlpha, 1.8f, dashed: false);
+            float innerRingR = Math.Max(4f, radiusUi - 3f);
+            DrawUiEllipseOutline(sb, emitterUi, innerRingR, innerRingR, 36, sealCol * (ringAlpha * 0.28f), 4.0f, dashed: false);
+        }
+
+        private static void DrawConsoleBreachGapMarkers(
+            SpriteBatch sb,
+            Submarine sub,
+            List<ShieldRuntimeState> targets,
+            RectangleF parentUiRect,
+            RectangleF worldBorders,
+            double now)
+        {
+            var gaps = Gap.GapList;
+            if (gaps == null) { return; }
+
+            float pulse = 0.55f + 0.45f * (0.5f + 0.5f * (float)Math.Sin(now * 8.0));
+
+            for (int i = 0; i < gaps.Count; i++)
+            {
+                var gap = gaps[i];
+                if (gap == null || gap.Removed || gap.Submarine != sub) { continue; }
+                if (gap.IsRoomToRoom || gap.ConnectedDoor != null || gap.IsHidden || gap.Open <= 0.05f) { continue; }
+
+                bool sealedByAny = false;
+                Vector2 gapWorld = gap.WorldPosition;
+                for (int s = 0; s < targets.Count; s++)
+                {
+                    var st = targets[s];
+                    if (st?.Item == null || st.Item.Removed || !st.IsOperational) { continue; }
+                    if (st.ShieldDef.Category != ShieldCategory.SubmarineBreachSeal) { continue; }
+                    float r = st.ShieldDef.RadiusPx > 1f ? st.ShieldDef.RadiusPx : ShieldDefinitions.GlobalRules.BreachSealRadiusPx;
+                    if (Vector2.DistanceSquared(st.Item.WorldPosition, gapWorld) <= r * r)
+                    {
+                        sealedByAny = true;
+                        break;
+                    }
+                }
+
+                Vector2 gapUi = parentUiRect.Location + MiniMap.ScaleRectToUI(gap, parentUiRect, worldBorders).Center;
+                Color gapCol = sealedByAny ? UiGreen : UiRed;
+                DrawGlowDot(sb, gapUi, 6.5f + pulse * 3f, gapCol * pulse);
+                float markerR = 6f + pulse * 4f;
+                DrawUiEllipseOutline(sb, gapUi, markerR, markerR, 16, gapCol * (0.85f * pulse), 1.6f, dashed: false);
+            }
+        }
+
+        private static void DrawBreachSealOverlayOnDiagram(
+            SpriteBatch sb,
+            Submarine sub,
+            ShieldRuntimeState state,
+            RectangleF parentUiRect,
+            RectangleF worldBorders,
+            float uiAvgScale,
+            double now)
+        {
+            if (state.Item == null || state.Item.Removed) { return; }
+
+            DrawBreachSealCoverageRingOnDiagram(sb, state, parentUiRect, worldBorders, uiAvgScale);
 
             var gaps = Gap.GapList;
             if (gaps == null) { return; }
 
             float pulse = 0.55f + 0.45f * (0.5f + 0.5f * (float)Math.Sin(now * 8.0));
+            float radiusWorld = state.ShieldDef.RadiusPx > 1f
+                ? state.ShieldDef.RadiusPx
+                : ShieldDefinitions.GlobalRules.BreachSealRadiusPx;
             float radiusSq = radiusWorld * radiusWorld;
             Vector2 emitterWorld = state.Item.WorldPosition;
 
@@ -3006,7 +3320,8 @@ namespace AegisEnergyShields.Client
 
                 Color gapCol = sealedNow ? UiGreen : UiRed;
                 DrawGlowDot(sb, gapUi, 6.5f + pulse * 3f, gapCol * pulse);
-                ShapeExtensions.DrawCircle(sb, gapUi, 6f + pulse * 4f, 16, gapCol * (0.85f * pulse), 1.6f);
+                float markerR = 6f + pulse * 4f;
+                DrawUiEllipseOutline(sb, gapUi, markerR, markerR, 16, gapCol * (0.85f * pulse), 1.6f, dashed: false);
             }
         }
 
@@ -3168,8 +3483,9 @@ namespace AegisEnergyShields.Client
             if (tex == null || arcWidthDeg <= 0.1f) { return; }
 
             int segs = Math.Clamp(segments, 4, MaxDiagramArcSegments);
-            float startDeg = facingDegWorld - arcWidthDeg * 0.5f;
-            float stepDeg = arcWidthDeg / segs;
+            // Sweep world bearing DECREASING so draw-space (+Y down) angle increases CW (front-facing under GameMain.ScissorTestEnable / CullCounterClockwiseFace)
+            float startDeg = facingDegWorld + arcWidthDeg * 0.5f;
+            float stepDeg = -arcWidthDeg / segs;
 
             Vector2 out0 = SampleUiEllipsePoint(center, outerRx, outerRy, startDeg);
             Vector2 in0 = SampleUiEllipsePoint(center, innerRx, innerRy, startDeg);
@@ -3259,7 +3575,7 @@ namespace AegisEnergyShields.Client
             }
             else
             {
-                ShapeExtensions.DrawCircle(sb, pos, radius, 12, color, 2.0f);
+                DrawUiEllipseOutline(sb, pos, radius, radius, 12, color, 2.0f, dashed: false);
             }
         }
 
@@ -3280,9 +3596,20 @@ namespace AegisEnergyShields.Client
         {
             if (panel.Item == null || panel.Item.Removed) { return; }
 
-            bool currentVal = ReadCurrentToggleState(panel, op);
+            double now = Timing.TotalTime;
+            bool currentVal;
+            if (now < lockUntil && TryGetOptimisticButtonState(panel, op, out bool optimisticVal))
+            {
+                // During the MP round-trip guard window, toggle from the optimistic UI button state so rapid double-clicks work
+                currentVal = optimisticVal;
+            }
+            else
+            {
+                currentVal = ReadCurrentToggleState(panel, op);
+            }
+
             bool nextVal = !currentVal;
-            lockUntil = Timing.TotalTime + SwitchPostClickGuardSec;
+            lockUntil = now + SwitchPostClickGuardSec;
 
             ApplyOptimisticToggleVisual(panel, op, nextVal);
 
@@ -3294,21 +3621,66 @@ namespace AegisEnergyShields.Client
                 isDragEnd: false);
         }
 
+        private static bool TryGetOptimisticButtonState(DiegeticPanel panel, ShieldControlOp op, out bool selected)
+        {
+            GUIButton? btn = op switch
+            {
+                ShieldControlOp.SetEnabled => panel.PowerButton,
+                ShieldControlOp.SetFocusMode => panel.FocusSwitch,
+                ShieldControlOp.SetOvercharge => panel.OverchargeSwitch,
+                ShieldControlOp.SetFixedMode => panel.FixedSwitch,
+                _ => null
+            };
+            if (btn != null)
+            {
+                selected = btn.Selected;
+                return true;
+            }
+            selected = false;
+            return false;
+        }
+
         private static bool ReadCurrentToggleState(DiegeticPanel panel, ShieldControlOp op)
         {
             if (panel.Archetype == PanelArchetype.SubConsole)
             {
-                Submarine? sub = panel.Item.Submarine;
-                if (sub == null || sub.Removed) { return false; }
+                SubmarineShieldManager.GetConsoleTargetShields(panel.Item, ConsoleTargetScratch);
+                if (ConsoleTargetScratch.Count == 0) { return false; }
 
                 switch (op)
                 {
                     case ShieldControlOp.SetEnabled:
-                        return HasAnySubShieldMatching(sub, s => s.IsEnabled, preferNonBreachSeal: true);
+                    {
+                        bool hasPrimary = false;
+                        bool anyPrimaryEnabled = false;
+                        bool anyEnabled = false;
+                        for (int i = 0; i < ConsoleTargetScratch.Count; i++)
+                        {
+                            var st = ConsoleTargetScratch[i];
+                            if (st?.Item == null || st.Item.Removed) { continue; }
+                            if (st.IsEnabled) { anyEnabled = true; }
+                            if (st.ShieldDef.Category != ShieldCategory.SubmarineBreachSeal)
+                            {
+                                hasPrimary = true;
+                                if (st.IsEnabled) { anyPrimaryEnabled = true; }
+                            }
+                        }
+                        return hasPrimary ? anyPrimaryEnabled : anyEnabled;
+                    }
                     case ShieldControlOp.SetFocusMode:
-                        return HasAnySubShieldMatching(sub, s => s.ShieldDef.SupportsFocusMode && s.FocusMode, preferNonBreachSeal: false);
+                        for (int i = 0; i < ConsoleTargetScratch.Count; i++)
+                        {
+                            var st = ConsoleTargetScratch[i];
+                            if (st != null && st.ShieldDef.SupportsFocusMode && st.FocusMode) { return true; }
+                        }
+                        return false;
                     case ShieldControlOp.SetOvercharge:
-                        return HasAnySubShieldMatching(sub, s => s.ShieldDef.SupportsOvercharge && s.OverchargeMode, preferNonBreachSeal: false);
+                        for (int i = 0; i < ConsoleTargetScratch.Count; i++)
+                        {
+                            var st = ConsoleTargetScratch[i];
+                            if (st != null && st.ShieldDef.SupportsOvercharge && st.OverchargeMode) { return true; }
+                        }
+                        return false;
                     default:
                         return false;
                 }
@@ -3381,7 +3753,11 @@ namespace AegisEnergyShields.Client
         private static void UpdateSliderTrackVisual(DiegeticPanel panel, float rate)
         {
             int pct = (int)Math.Round(Math.Clamp(rate, 0.10f, 1.00f) * 100f);
-            SetTextIfChanged(panel.RechargePctText, ref panel.CacheSlider, $"{pct}%", UiBlue);
+            if (pct != panel.CacheSliderInt)
+            {
+                panel.CacheSliderInt = pct;
+                SetTextIfChanged(panel.RechargePctText, ref panel.CacheSlider, $"{pct}%", UiBlue);
+            }
 
             if (panel.RechargeSliderTrackFill != null)
             {
@@ -3392,9 +3768,14 @@ namespace AegisEnergyShields.Client
 
         private static void UpdateDomeRadiusTrackVisual(DiegeticPanel panel, float radiusPx, float minR, float maxR)
         {
-            float pwrScale = ShieldMath.ComputeDomeRadiusPowerScale(radiusPx);
-            string radTxt = $"{(int)Math.Round(radiusPx)} px ({pwrScale.ToString("F2", CultureInfo.InvariantCulture)}×)";
-            SetTextIfChanged(panel.DomeRadiusText, ref panel.CacheSlider, radTxt, pwrScale > 1.35f ? UiOrange : UiGreen);
+            int radInt = (int)Math.Round(radiusPx);
+            if (radInt != panel.CacheSliderInt)
+            {
+                panel.CacheSliderInt = radInt;
+                float pwrScale = ShieldMath.ComputeDomeRadiusPowerScale(radiusPx);
+                string radTxt = $"{radInt} px ({pwrScale.ToString("F2", CultureInfo.InvariantCulture)}×)";
+                SetTextIfChanged(panel.DomeRadiusText, ref panel.CacheSlider, radTxt, pwrScale > 1.35f ? UiOrange : UiGreen);
+            }
 
             if (panel.DomeRadiusTrackFill != null)
             {
@@ -3428,28 +3809,10 @@ namespace AegisEnergyShields.Client
             return count;
         }
 
-        private static bool HasAnySubShieldMatching(Submarine sub, Func<ShieldRuntimeState, bool> predicate, bool preferNonBreachSeal)
+        private static bool IsDetachedAttachable(Item item)
         {
-            bool foundPrimary = false;
-            var subs = ShieldStateStore.ActiveSubShields;
-            for (int i = 0; i < subs.Count; i++)
-            {
-                var st = subs[i];
-                if (st?.Item == null || st.Item.Removed || st.Item.Submarine != sub) { continue; }
-                foundPrimary = true;
-                if (predicate(st)) { return true; }
-            }
-
-            if (foundPrimary && preferNonBreachSeal) { return false; }
-
-            var seals = ShieldStateStore.ActiveBreachSeals;
-            for (int i = 0; i < seals.Count; i++)
-            {
-                var st = seals[i];
-                if (st?.Item == null || st.Item.Removed || st.Item.Submarine != sub) { continue; }
-                if (predicate(st)) { return true; }
-            }
-            return false;
+            var holdable = item.GetComponent<Holdable>();
+            return holdable != null && holdable.Attachable && !holdable.Attached;
         }
 
         private static float GetContainedBatteryPct(Item item)
@@ -3462,8 +3825,10 @@ namespace AegisEnergyShields.Client
 
                 float sum = 0f;
                 int count = 0;
-                foreach (var contained in inv.AllItems)
+                int capacity = inv.Capacity;
+                for (int i = 0; i < capacity; i++)
                 {
+                    var contained = inv.GetItemAt(i);
                     if (contained == null || contained.Removed) { continue; }
                     sum += Math.Clamp(contained.ConditionPercentage, 0f, 100f);
                     count++;
@@ -3709,13 +4074,24 @@ namespace AegisEnergyShields.Client
 
         private static string GetLoc(string tag, string fallback)
         {
+            if (LocCache.TryGetValue(tag, out string? cached))
+            {
+                return cached;
+            }
+
+            string resolved = fallback;
             try
             {
                 string val = TextManager.Get(tag).Fallback(fallback).Value;
-                if (!string.IsNullOrWhiteSpace(val)) { return val; }
+                if (!string.IsNullOrWhiteSpace(val))
+                {
+                    resolved = val;
+                }
             }
             catch { }
-            return fallback;
+
+            LocCache[tag] = resolved;
+            return resolved;
         }
 
         private static string GetLocWithVar(string tag, string varName, string varValue, string fallback)
@@ -3734,6 +4110,22 @@ namespace AegisEnergyShields.Client
             try
             {
                 string val = TextManager.GetWithVariables(tag, (var1, val1), (var2, val2)).Fallback(fallback).Value;
+                if (!string.IsNullOrWhiteSpace(val)) { return val; }
+            }
+            catch { }
+            return fallback;
+        }
+
+        private static string GetLocWithVars3(
+            string tag,
+            string var1, string val1,
+            string var2, string val2,
+            string var3, string val3,
+            string fallback)
+        {
+            try
+            {
+                string val = TextManager.GetWithVariables(tag, (var1, val1), (var2, val2), (var3, val3)).Fallback(fallback).Value;
                 if (!string.IsNullOrWhiteSpace(val)) { return val; }
             }
             catch { }

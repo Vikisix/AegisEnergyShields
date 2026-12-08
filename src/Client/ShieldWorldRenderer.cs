@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using Barotrauma.Items.Components;
+using Barotrauma.Lights;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -10,14 +10,16 @@ using Microsoft.Xna.Framework.Graphics;
 namespace AegisEnergyShields.Client
 {
     /// <summary>
-    /// Additive world-space renderer for all Aegis Energy Shield archetypes:
+    /// Post-lighting additive world-space renderer for all Aegis Energy Shield archetypes,
+    /// hooked via a Harmony Postfix on <see cref="LightManager.DebugDrawVertices"/> (inside
+    /// <c>GameScreen.DrawMap</c> after <c>LightMap</c> multiplication and before <c>LosEffect</c>):
     /// <list type="bullet">
     ///   <item><description>Submarine &amp; Outpost Base (Aegis-360) &amp; Heavy (Aegis-720) conformal elliptical hex-grid containment shells.</description></item>
-    ///   <item><description>Bastion &amp; Exterior Retrofit directional arcs via <see cref="GUI.DrawDonutSection"/> + rim highlights.</description></item>
+    ///   <item><description>Bastion, Exterior Retrofit &amp; Focus Mode conformal elliptical directional arcs + rim highlights.</description></item>
     ///   <item><description>Hardlight Breach-Seal emerald lattice bars across actively sealed exterior <see cref="Gap"/>s.</description></item>
-    ///   <item><description>Sanctuary Deployable Dome 180 px translucent hex dome + animated pulse ring.</description></item>
+    ///   <item><description>Sanctuary Deployable Dome adjustable translucent hex dome + animated pulse ring.</description></item>
     ///   <item><description>Personal Directional hardlight arcs &amp; Personal 360-deg contour auras.</description></item>
-    ///   <item><description>Localized impact ripples, spark glow flares, collapse shatter bursts, Vanguard discharge waves, and crimson screen-edge flash.</description></item>
+    ///   <item><description>Localized impact ripples, spark glow flares, collapse shatter bursts, Vanguard discharge waves, positional distortion pulses, and crimson screen-edge flash.</description></item>
     /// </list>
     /// </summary>
     public sealed class ShieldWorldRenderer
@@ -63,35 +65,14 @@ namespace AegisEnergyShields.Client
             public float Intensity;
         }
 
-        private struct SavedSpriteBatchState
-        {
-            public bool WasBegun;
-            public SpriteSortMode SortMode;
-            public BlendState? BlendState;
-            public SamplerState? SamplerState;
-            public DepthStencilState? DepthStencilState;
-            public RasterizerState? RasterizerState;
-            public Effect? Effect;
-            public Matrix? TransformMatrix;
-        }
-
-        // Cached reflection accessors for MonoGame SpriteBatch internal state so we ALWAYS restore exact caller state
-        private static FieldInfo? _sbBeginCalledField;
-        private static FieldInfo? _sbSortModeField;
-        private static FieldInfo? _sbBlendStateField;
-        private static FieldInfo? _sbSamplerStateField;
-        private static FieldInfo? _sbDepthStencilField;
-        private static FieldInfo? _sbRasterizerField;
-        private static FieldInfo? _sbMatrixField;
-        private static bool _sbFieldsResolved;
-
         private readonly List<ActiveRipple> _ripples = new List<ActiveRipple>(MaxRipples);
         private readonly List<ActiveDischargeRing> _dischargeRings = new List<ActiveDischargeRing>(MaxDischargeRings);
         private readonly VertexPositionColorTexture[] _meshVerts = new VertexPositionColorTexture[MaxMeshQuads * 4];
+        private readonly HashSet<ushort> _projectingSealIds = new HashSet<ushort>();
 
         private Texture2D? _hexGridTexture;
         private Texture2D? _uiAtlasTexture;
-        private bool _texturesAttempted;
+        private double _nextTextureRetryTime;
 
         private float _screenBreakFlashTimer;
         private float _screenBreakFlashDuration = 0.75f;
@@ -106,16 +87,17 @@ namespace AegisEnergyShields.Client
             _initialized = true;
             Instance = this;
 
-            ResolveSpriteBatchFields();
             RegisterPatches(harmony);
 
             ShieldEventHub.OnClientTick += TickClient;
-            ShieldEventHub.OnRoundEnded += HandleRoundEnded;
+            ShieldEventHub.OnRoundStarted += ClearTransientVfx;
+            ShieldEventHub.OnRoundEnded += ClearTransientVfx;
         }
 
         public void OnLoadCompleted()
         {
-            // Textures load lazily on the main render thread on first frame
+            // Allow an immediate texture load retry once all content packages are ready
+            _nextTextureRetryTime = 0.0;
         }
 
         public void Stop()
@@ -124,15 +106,10 @@ namespace AegisEnergyShields.Client
             _initialized = false;
 
             ShieldEventHub.OnClientTick -= TickClient;
-            ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
+            ShieldEventHub.OnRoundStarted -= ClearTransientVfx;
+            ShieldEventHub.OnRoundEnded -= ClearTransientVfx;
 
-            _ripples.Clear();
-            _dischargeRings.Clear();
-            _screenBreakFlashTimer = 0f;
-            _screenBreakFlashStrength = 0f;
-            _screenBreakFlashIsEmp = false;
-            _lightSyncAccum = 0f;
-
+            ClearTransientVfx();
             DisposeTextures();
 
             if (ReferenceEquals(Instance, this))
@@ -141,10 +118,11 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        private void HandleRoundEnded()
+        private void ClearTransientVfx()
         {
             _ripples.Clear();
             _dischargeRings.Clear();
+            _projectingSealIds.Clear();
             _screenBreakFlashTimer = 0f;
             _screenBreakFlashStrength = 0f;
             _screenBreakFlashIsEmp = false;
@@ -311,12 +289,25 @@ namespace AegisEnergyShields.Client
                 if (shouldBeOn && state.ShieldDef.AutoActivateOnAim)
                 {
                     Character? owner = state.OwnerCharacter ?? item.ParentInventory?.Owner as Character;
-                    shouldBeOn = owner != null && !owner.Removed && IsDirectionalShieldAimProjecting(owner, state);
+                    shouldBeOn = owner != null && !owner.Removed && !owner.IsDead && IsDirectionalShieldAimProjecting(owner, state);
+                }
+
+                if (shouldBeOn && state.ShieldDef.Category == ShieldCategory.Personal360)
+                {
+                    shouldBeOn = IsEquippedPersonal360OnLivingHuman(item);
                 }
 
                 if (shouldBeOn && state.ShieldDef.Category == ShieldCategory.DeployableDome && item.ParentInventory != null)
                 {
                     shouldBeOn = false;
+                }
+
+                if (shouldBeOn && state.ShieldDef.IsSubmarine)
+                {
+                    if (item.ParentInventory != null || IsDetachedAttachable(item))
+                    {
+                        shouldBeOn = false;
+                    }
                 }
 
                 light.IsOn = shouldBeOn;
@@ -358,38 +349,37 @@ namespace AegisEnergyShields.Client
             }
         }
 
+        private static bool IsDetachedAttachable(Item item)
+        {
+            var holdable = item.GetComponent<Holdable>();
+            return holdable != null && holdable.Attachable && !holdable.Attached;
+        }
+
+        private static bool IsEquippedPersonal360OnLivingHuman(Item item)
+        {
+            if (item.ParentInventory?.Owner is not Character owner) { return false; }
+            if (owner.Removed || owner.IsDead || !owner.IsHuman || owner.Inventory == null) { return false; }
+            return ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.OuterClothes), item) ||
+                   ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.Bag), item);
+        }
+
         // ---- Harmony Patch Registration ----
 
         private static void RegisterPatches(Harmony harmony)
         {
-            var subDrawFront = AccessTools.Method(
-                typeof(Submarine),
-                nameof(Submarine.DrawFront),
-                new[] { typeof(SpriteBatch), typeof(bool), typeof(Predicate<MapEntity>) });
-            if (subDrawFront != null)
+            var debugDrawVertices = AccessTools.Method(
+                typeof(LightManager),
+                nameof(LightManager.DebugDrawVertices),
+                new[] { typeof(SpriteBatch) });
+            if (debugDrawVertices != null)
             {
                 harmony.Patch(
-                    subDrawFront,
-                    postfix: new HarmonyMethod(typeof(ShieldWorldRenderer), nameof(SubmarineDrawFrontPostfix)));
+                    debugDrawVertices,
+                    postfix: new HarmonyMethod(typeof(ShieldWorldRenderer), nameof(LightManagerDebugDrawVerticesPostfix)));
             }
             else
             {
-                AegisShieldsMod.LogError("ShieldWorldRenderer: Failed to locate Submarine.DrawFront!");
-            }
-
-            var charDraw = AccessTools.Method(
-                typeof(Character),
-                nameof(Character.Draw),
-                new[] { typeof(SpriteBatch), typeof(Camera) });
-            if (charDraw != null)
-            {
-                harmony.Patch(
-                    charDraw,
-                    postfix: new HarmonyMethod(typeof(ShieldWorldRenderer), nameof(CharacterDrawPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogError("ShieldWorldRenderer: Failed to locate Character.Draw!");
+                AegisShieldsMod.LogError("ShieldWorldRenderer: Failed to locate LightManager.DebugDrawVertices(SpriteBatch)!");
             }
 
             var hudDraw = AccessTools.Method(
@@ -408,40 +398,40 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        // ---- Harmony Postfix: Submarine.DrawFront ----
+        // ---- Harmony Postfix: LightManager.DebugDrawVertices (Post-Lighting, Pre-LOS World Shield Pass) ----
 
-        private static void SubmarineDrawFrontPostfix(SpriteBatch spriteBatch, bool editing)
+        private static void LightManagerDebugDrawVerticesPostfix(SpriteBatch spriteBatch)
         {
-            if (editing || spriteBatch == null) { return; }
             var inst = Instance;
-            if (inst == null) { return; }
+            if (inst == null || spriteBatch == null) { return; }
             if (Screen.Selected != GameMain.GameScreen) { return; }
 
             Camera? cam = GameMain.GameScreen?.Cam;
             if (cam == null) { return; }
 
-            bool hasAnySubWork =
-                ShieldStateStore.ActiveSubShields.Count > 0 ||
-                ShieldStateStore.ActiveBreachSeals.Count > 0 ||
-                ShieldStateStore.ActiveDomes.Count > 0 ||
-                inst._ripples.Count > 0 ||
-                inst._dischargeRings.Count > 0;
-            if (!hasAnySubWork) { return; }
+            if (ShieldStateStore.AllTrackedStates.Count == 0 &&
+                inst._ripples.Count == 0 &&
+                inst._dischargeRings.Count == 0)
+            {
+                return;
+            }
 
             inst.EnsureTexturesLoaded();
 
-            var saved = CaptureSpriteBatchState(spriteBatch, SpriteSortMode.BackToFront, cam.Transform);
-            if (!saved.WasBegun) { return; }
-
+            // Inside GameScreen.DrawMap:167 the active batch is guaranteed to be:
+            // Deferred, NonPremultiplied, LinearWrap, DepthStencilState.None, null, null, cam.Transform
+            bool endedOuter = false;
             try
             {
                 spriteBatch.End();
+                endedOuter = true;
+
                 spriteBatch.Begin(
                     SpriteSortMode.Deferred,
                     BlendState.Additive,
                     SamplerState.LinearWrap,
                     DepthStencilState.None,
-                    null,
+                    RasterizerState.CullNone,
                     null,
                     cam.Transform);
 
@@ -449,76 +439,39 @@ namespace AegisEnergyShields.Client
                 inst.DrawSubmarineShields(spriteBatch, cam, now);
                 inst.DrawBreachSeals(spriteBatch, cam, now);
                 inst.DrawSanctuaryDomes(spriteBatch, cam, now);
+                inst.DrawPersonalShields(spriteBatch, cam, now);
                 inst.DrawRipplesAndDischarges(spriteBatch, cam, now);
 
                 spriteBatch.End();
             }
             catch (Exception ex)
             {
-                AegisShieldsMod.LogError($"ShieldWorldRenderer.SubmarineDrawFront error: {ex.Message}");
-                try { spriteBatch.End(); } catch { }
+                AegisShieldsMod.LogError($"ShieldWorldRenderer.PostLightingPass error: {ex.Message}");
+                if (endedOuter)
+                {
+                    try { spriteBatch.End(); } catch { }
+                }
             }
             finally
             {
-                RestoreSpriteBatchState(spriteBatch, saved);
-            }
-        }
-
-        // ---- Harmony Postfix: Character.Draw ----
-
-        private static void CharacterDrawPostfix(Character __instance, SpriteBatch spriteBatch, Camera cam)
-        {
-            var inst = Instance;
-            if (inst == null || __instance == null || spriteBatch == null || cam == null) { return; }
-            if (__instance.Removed || __instance.IsDead || !__instance.IsHuman) { return; }
-            if (Screen.Selected != GameMain.GameScreen) { return; }
-
-            var dirShield = GetRenderableDirectionalShield(__instance);
-            var fullShield = PersonalShieldManager.GetActive360Shield(__instance);
-
-            if (dirShield == null && fullShield == null) { return; }
-
-            double now = Timing.TotalTime;
-            bool drawFull = fullShield != null && ShouldRenderPersonal360(fullShield);
-            bool drawDir = dirShield != null;
-            if (!drawDir && !drawFull) { return; }
-
-            inst.EnsureTexturesLoaded();
-
-            var saved = CaptureSpriteBatchState(spriteBatch, SpriteSortMode.Deferred, cam.Transform);
-            if (!saved.WasBegun) { return; }
-
-            try
-            {
-                spriteBatch.End();
-                spriteBatch.Begin(
-                    SpriteSortMode.Deferred,
-                    BlendState.Additive,
-                    SamplerState.LinearWrap,
-                    DepthStencilState.None,
-                    null,
-                    null,
-                    cam.Transform);
-
-                if (drawFull && fullShield != null)
+                if (endedOuter)
                 {
-                    inst.DrawPersonal360Shield(spriteBatch, __instance, fullShield, now);
+                    try
+                    {
+                        spriteBatch.Begin(
+                            SpriteSortMode.Deferred,
+                            BlendState.NonPremultiplied,
+                            SamplerState.LinearWrap,
+                            DepthStencilState.None,
+                            null,
+                            null,
+                            cam.Transform);
+                    }
+                    catch (Exception ex)
+                    {
+                        AegisShieldsMod.LogError($"ShieldWorldRenderer failed to restore SpriteBatch: {ex.Message}");
+                    }
                 }
-                if (drawDir && dirShield != null)
-                {
-                    inst.DrawPersonalDirectionalShield(spriteBatch, __instance, dirShield, now);
-                }
-
-                spriteBatch.End();
-            }
-            catch (Exception ex)
-            {
-                AegisShieldsMod.LogError($"ShieldWorldRenderer.CharacterDraw error: {ex.Message}");
-                try { spriteBatch.End(); } catch { }
-            }
-            finally
-            {
-                RestoreSpriteBatchState(spriteBatch, saved);
             }
         }
 
@@ -571,12 +524,12 @@ namespace AegisEnergyShields.Client
             {
                 var state = subShields[i];
                 var item = state?.Item;
-                if (state == null || item == null || item.Removed) { continue; }
-                if (!state.IsEnabled || state.IsInterferenceDisabled) { continue; }
+                if (state == null || item == null || item.Removed || item.ParentInventory != null) { continue; }
+                if (!state.IsEnabled || state.IsInterferenceDisabled || IsDetachedAttachable(item)) { continue; }
 
                 Submarine? sub = item.Submarine;
                 if (sub == null || sub.Removed) { continue; }
-                if (!ShieldMath.TryGetSubmarineEnvelope(sub, padPx, out Vector2 centerWorld, out float rx, out float ry))
+                if (!ShieldMath.TryGetSubmarineEnvelope(sub, padPx, out Vector2 centerWorld, out float rx, out float ry, useDrawPosition: true))
                 {
                     continue;
                 }
@@ -627,20 +580,20 @@ namespace AegisEnergyShields.Client
 
             // 1. Conformal hex-grid band along the outer hull envelope
             float shellBand = Math.Clamp(Math.Min(rx, ry) * 0.14f, 36f, 78f);
-            if (_hexGridTexture != null)
+            if (_hexGridTexture is { IsDisposed: false } hexTex)
             {
                 float uvScroll = (float)(now * 0.045);
                 DrawEllipticalHexBand(
                     sb,
-                    _hexGridTexture,
+                    hexTex,
                     centerDraw,
                     rx - shellBand,
                     ry - shellBand,
                     rx,
                     ry,
                     EllipseSegments,
-                    tint * (hexAlpha * 0.12f),
-                    tint * hexAlpha,
+                    WithAdditiveAlpha(tint, hexAlpha * 0.14f),
+                    WithAdditiveAlpha(tint, hexAlpha * 0.85f),
                     uvScroll,
                     0.06f);
             }
@@ -716,19 +669,19 @@ namespace AegisEnergyShields.Client
                     facingDeg,
                     effectiveArcDeg,
                     arcSegments,
-                    tint * (bandAlpha * 0.16f),
-                    tint * (bandAlpha * 0.82f),
+                    WithAdditiveAlpha(tint, bandAlpha * 0.14f),
+                    WithAdditiveAlpha(tint, bandAlpha * 0.55f),
                     0f,
                     0f,
                     0.06f);
             }
 
             // 2. Layered tiled scrolled hex-grid texture along the conformal elliptical arc
-            if (_hexGridTexture != null)
+            if (_hexGridTexture is { IsDisposed: false } hexTex)
             {
                 DrawEllipticalArcQuadStrip(
                     sb,
-                    _hexGridTexture,
+                    hexTex,
                     centerDraw,
                     innerRx,
                     innerRy,
@@ -737,8 +690,8 @@ namespace AegisEnergyShields.Client
                     facingDeg,
                     effectiveArcDeg,
                     arcSegments,
-                    tint * (bandAlpha * 0.22f),
-                    tint * (bandAlpha * (isFocusedCore ? 1.32f : 1.15f)),
+                    WithAdditiveAlpha(tint, bandAlpha * 0.22f),
+                    WithAdditiveAlpha(tint, bandAlpha * (isFocusedCore ? 0.95f : 0.85f)),
                     (float)(now * 0.08),
                     1f / 150f,
                     0.055f);
@@ -795,13 +748,13 @@ namespace AegisEnergyShields.Client
             // 5. Emitter focal glow at the mounted hardware item itself (skip for interior Focused 360° cores)
             if (!isFocusedCore && state.Item != null && !state.Item.Removed)
             {
-                Vector2 emitterDraw = WorldToDraw(state.Item.WorldPosition);
-                ShapeExtensions.DrawCircle(sb, emitterDraw, 14f, 16, tint * (rimAlpha * 0.7f), 2.0f);
-                if (_uiAtlasTexture != null)
+                Vector2 emitterDraw = WorldToDraw(state.Item.DrawPosition);
+                DrawEllipseOutline(sb, emitterDraw, 14f, 14f, 16, tint * (rimAlpha * 0.7f), 2.0f);
+                if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
                 {
                     float flareScale = 0.38f + 0.08f * (float)Math.Sin(now * 4.5);
                     sb.Draw(
-                        _uiAtlasTexture,
+                        atlasTex,
                         emitterDraw,
                         RectGlowFlare,
                         tint * (rimAlpha * 0.65f),
@@ -825,51 +778,68 @@ namespace AegisEnergyShields.Client
             if (gaps == null || gaps.Count == 0) { return; }
 
             Rectangle worldView = cam.WorldView;
+            float pulse = 0.72f + 0.28f * (0.5f + 0.5f * (float)Math.Sin(now * 6.5));
+            _projectingSealIds.Clear();
 
-            for (int i = 0; i < seals.Count; i++)
+            // Outer loop over exterior gaps so overlapping projectors never double-draw lattice bars
+            for (int g = 0; g < gaps.Count; g++)
             {
-                var state = seals[i];
-                var item = state?.Item;
-                if (state == null || item == null || item.Removed || !state.IsOperational) { continue; }
-                Submarine? sub = item.Submarine;
-                if (sub == null || sub.Removed) { continue; }
+                var gap = gaps[g];
+                if (gap == null || gap.Removed || gap.Submarine == null || gap.Submarine.Removed) { continue; }
+                if (gap.IsRoomToRoom || gap.ConnectedDoor != null || gap.Open <= 0.05f) { continue; }
 
-                float sealRadius = state.ShieldDef.RadiusPx > 1f
-                    ? state.ShieldDef.RadiusPx
-                    : ShieldDefinitions.GlobalRules.BreachSealRadiusPx;
-                float sealRadiusSq = sealRadius * sealRadius;
-                Vector2 emitterWorld = item.WorldPosition;
-                Vector2 emitterDraw = WorldToDraw(emitterWorld);
-
-                if (!IsBoundsNearWorldView(emitterWorld, sealRadius + 64f, sealRadius + 64f, worldView))
+                Vector2 gapWorld = gap.DrawPosition;
+                if (!IsBoundsNearWorldView(gapWorld, Math.Max(32f, gap.Rect.Width), Math.Max(32f, gap.Rect.Height), worldView))
                 {
                     continue;
                 }
 
-                Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
-                float pulse = 0.72f + 0.28f * (0.5f + 0.5f * (float)Math.Sin(now * 6.5));
+                ShieldRuntimeState? closestSeal = null;
+                float closestDistSq = float.MaxValue;
+
+                for (int i = 0; i < seals.Count; i++)
+                {
+                    var state = seals[i];
+                    var item = state?.Item;
+                    if (state == null || item == null || item.Removed || item.ParentInventory != null) { continue; }
+                    if (!state.IsOperational || item.Submarine != gap.Submarine || IsDetachedAttachable(item)) { continue; }
+
+                    float sealRadius = state.ShieldDef.RadiusPx > 1f
+                        ? state.ShieldDef.RadiusPx
+                        : ShieldDefinitions.GlobalRules.BreachSealRadiusPx;
+                    float distSq = Vector2.DistanceSquared(item.DrawPosition, gapWorld);
+                    if (distSq <= sealRadius * sealRadius && distSq < closestDistSq)
+                    {
+                        closestDistSq = distSq;
+                        closestSeal = state;
+                    }
+                }
+
+                if (closestSeal?.Item == null) { continue; }
+
+                Color tint = GetShieldDisplayColor(closestSeal, now, out float alphaMult, out float hitBoost);
                 float alpha = Math.Clamp((0.68f + hitBoost * 0.25f) * pulse * alphaMult, 0.2f, 1.0f);
+                Vector2 emitterDraw = WorldToDraw(closestSeal.Item.DrawPosition);
 
-                bool anySealed = false;
+                DrawBreachLattice(sb, emitterDraw, gap, tint, alpha, now);
+                _projectingSealIds.Add(closestSeal.Item.ID);
+            }
 
-                for (int g = 0; g < gaps.Count; g++)
-                {
-                    var gap = gaps[g];
-                    if (gap == null || gap.Removed || gap.Submarine != sub) { continue; }
-                    if (gap.IsRoomToRoom || gap.ConnectedDoor != null || gap.Open <= 0.05f) { continue; }
+            if (_projectingSealIds.Count == 0) { return; }
 
-                    Vector2 gapWorld = gap.WorldPosition;
-                    if (Vector2.DistanceSquared(emitterWorld, gapWorld) > sealRadiusSq) { continue; }
+            // Draw subtle projector emitter ring once per actively projecting breach seal
+            for (int i = 0; i < seals.Count; i++)
+            {
+                var state = seals[i];
+                var item = state?.Item;
+                if (state == null || item == null || item.Removed || !_projectingSealIds.Contains(item.ID)) { continue; }
 
-                    anySealed = true;
-                    DrawBreachLattice(sb, emitterDraw, gap, tint, alpha, now);
-                }
+                Vector2 emitterWorld = item.DrawPosition;
+                if (!IsBoundsNearWorldView(emitterWorld, 48f, 48f, worldView)) { continue; }
 
-                if (anySealed)
-                {
-                    // Subtle projector emitter ring when actively projecting breach patches
-                    ShapeExtensions.DrawCircle(sb, emitterDraw, 16f + 3f * pulse, 18, tint * (alpha * 0.7f), 2.0f);
-                }
+                Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
+                float alpha = Math.Clamp((0.68f + hitBoost * 0.25f) * pulse * alphaMult, 0.2f, 1.0f);
+                DrawEllipseOutline(sb, WorldToDraw(emitterWorld), 16f + 3f * pulse, 16f + 3f * pulse, 18, tint * (alpha * 0.7f), 2.0f);
             }
         }
 
@@ -877,18 +847,18 @@ namespace AegisEnergyShields.Client
         {
             float w = Math.Max(18f, gap.Rect.Width);
             float h = Math.Max(18f, gap.Rect.Height);
-            Vector2 centerDraw = WorldToDraw(gap.WorldPosition);
+            Vector2 centerDraw = WorldToDraw(gap.DrawPosition);
             Vector2 tl = new Vector2(centerDraw.X - w * 0.5f, centerDraw.Y - h * 0.5f);
             Vector2 tr = new Vector2(centerDraw.X + w * 0.5f, centerDraw.Y - h * 0.5f);
             Vector2 bl = new Vector2(centerDraw.X - w * 0.5f, centerDraw.Y + h * 0.5f);
             Vector2 br = new Vector2(centerDraw.X + w * 0.5f, centerDraw.Y + h * 0.5f);
 
             // Translucent hex-grid fill over the breach opening
-            Texture2D fillTex = _hexGridTexture ?? GUI.WhiteTexture;
+            Texture2D? fillTex = (_hexGridTexture is { IsDisposed: false } ht) ? ht : GUI.WhiteTexture;
             if (fillTex != null)
             {
                 Rectangle dest = new Rectangle((int)Math.Round(tl.X), (int)Math.Round(tl.Y), (int)Math.Round(w), (int)Math.Round(h));
-                sb.Draw(fillTex, dest, new Rectangle(0, 0, (int)Math.Max(16, w), (int)Math.Max(16, h)), tint * (alpha * 0.35f));
+                sb.Draw(fillTex, dest, new Rectangle(0, 0, (int)Math.Max(16, w), (int)Math.Max(16, h)), WithAdditiveAlpha(tint, alpha * 0.30f));
             }
 
             // Perimeter glowing hardlight frame
@@ -948,7 +918,7 @@ namespace AegisEnergyShields.Client
                     : (state.ShieldDef.RadiusPx > 1f
                         ? state.ShieldDef.RadiusPx
                         : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx);
-                Vector2 centerWorld = item.WorldPosition;
+                Vector2 centerWorld = item.DrawPosition;
 
                 if (!IsBoundsNearWorldView(centerWorld, radius + 40f, radius + 40f, worldView))
                 {
@@ -959,10 +929,10 @@ namespace AegisEnergyShields.Client
                 Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
 
                 // 1. Translucent hex-textured dome disc
-                if (_hexGridTexture != null)
+                if (_hexGridTexture is { IsDisposed: false } hexTex)
                 {
-                    float fillAlpha = Math.Clamp((0.18f + hitBoost * 0.26f) * alphaMult, 0.06f, 0.60f);
-                    DrawHexDisc(sb, _hexGridTexture, centerDraw, radius, 40, tint * (fillAlpha * 0.35f), tint * fillAlpha, (float)(now * 0.06), 0.06f);
+                    float fillAlpha = Math.Clamp((0.18f + hitBoost * 0.26f) * alphaMult, 0.06f, 0.55f);
+                    DrawHexDisc(sb, hexTex, centerDraw, radius, 40, WithAdditiveAlpha(tint, fillAlpha * 0.26f), WithAdditiveAlpha(tint, fillAlpha * 0.85f), (float)(now * 0.06), 0.06f);
                 }
 
                 // 2. Glowing outer containment rim via GUI.DrawDonutSection
@@ -970,24 +940,75 @@ namespace AegisEnergyShields.Client
                 float domeOuterR = Math.Max(14f, radius);
                 float domeInnerR = Math.Max(2f, domeOuterR - 11f);
                 GUI.DrawDonutSection(sb, centerDraw, new Barotrauma.Range<float>(domeInnerR, domeOuterR), MathHelper.TwoPi, tint * (rimAlpha * 0.45f), 0.055f, 0f);
-                ShapeExtensions.DrawCircle(sb, centerDraw, radius, 48, tint * rimAlpha, 3.0f);
+                DrawEllipseOutline(sb, centerDraw, radius, radius, 48, tint * rimAlpha, 3.0f);
 
                 // 3. Animated outward pulse ring
                 float pulseT = (float)((now * 0.55) % 1.0);
                 float pulseR = radius * (0.28f + 0.72f * pulseT);
                 float pulseA = (1.0f - pulseT) * 0.52f * alphaMult;
-                ShapeExtensions.DrawCircle(sb, centerDraw, pulseR, 40, tint * pulseA, 2.2f);
+                DrawEllipseOutline(sb, centerDraw, pulseR, pulseR, 40, tint * pulseA, 2.2f);
 
                 // 4. Pylon core glow flare
-                if (_uiAtlasTexture != null)
+                if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
                 {
                     float s = 0.55f + 0.08f * (float)Math.Sin(now * 4.0);
-                    sb.Draw(_uiAtlasTexture, centerDraw, RectGlowFlare, tint * (rimAlpha * 0.7f), 0f, AtlasFxOrigin, s, SpriteEffects.None, 0.045f);
+                    sb.Draw(atlasTex, centerDraw, RectGlowFlare, tint * (rimAlpha * 0.7f), 0f, AtlasFxOrigin, s, SpriteEffects.None, 0.045f);
                 }
             }
         }
 
         // ---- Personal Shields (Directional Frontal Arc & 360 Contour) ----
+
+        private void DrawPersonalShields(SpriteBatch sb, Camera cam, double now)
+        {
+            var chars = Character.CharacterList;
+            if (chars == null || chars.Count == 0) { return; }
+
+            Rectangle worldView = cam.WorldView;
+            bool allowDouble360 = ShieldDefinitions.Settings.AllowDouble360Stacking;
+
+            for (int i = 0; i < chars.Count; i++)
+            {
+                Character? c = chars[i];
+                if (c == null || c.Removed || c.IsDead || !c.Enabled || !c.IsHuman || c.InvisibleTimer > 0f) { continue; }
+                var inv = c.Inventory;
+                if (inv == null) { continue; }
+
+                if (!IsBoundsNearWorldView(c.DrawPosition, 120f, 120f, worldView)) { continue; }
+
+                // Check OuterClothes & Bag 360° personal shields (read-only TryGet)
+                ShieldRuntimeState? outer360 = TryGetRenderable360Slot(inv.GetItemInLimbSlot(InvSlotType.OuterClothes));
+                ShieldRuntimeState? bag360 = TryGetRenderable360Slot(inv.GetItemInLimbSlot(InvSlotType.Bag));
+                if (bag360 != null && ReferenceEquals(bag360, outer360))
+                {
+                    bag360 = null;
+                }
+
+                if (outer360 != null)
+                {
+                    DrawPersonal360Shield(sb, c, outer360, now, radiusOffsetPx: 0f);
+                }
+                if (bag360 != null && (outer360 == null || allowDouble360))
+                {
+                    DrawPersonal360Shield(sb, c, bag360, now, radiusOffsetPx: outer360 != null ? -5f : 0f);
+                }
+
+                // Check Directional buckler / prosthetic arm shield
+                ShieldRuntimeState? dirShield = GetRenderableDirectionalShield(c);
+                if (dirShield != null)
+                {
+                    DrawPersonalDirectionalShield(sb, c, dirShield, now);
+                }
+            }
+        }
+
+        private static ShieldRuntimeState? TryGetRenderable360Slot(Item? item)
+        {
+            if (item == null || item.Removed) { return null; }
+            if (!ShieldStateStore.TryGet(item, out var st) || st == null) { return null; }
+            if (st.ShieldDef.Category != ShieldCategory.Personal360 || !st.IsOperational) { return null; }
+            return st;
+        }
 
         private static bool IsDirectionalShieldAimProjecting(Character character, ShieldRuntimeState state)
         {
@@ -1019,8 +1040,8 @@ namespace AegisEnergyShields.Client
         {
             state = null!;
             if (item == null || item.Removed) { return false; }
-            var st = ShieldStateStore.GetOrCreate(item);
-            if (st == null || st.ShieldDef.Category != ShieldCategory.PersonalDirectional || !st.IsOperational)
+            if (!ShieldStateStore.TryGet(item, out var st) || st == null) { return false; }
+            if (st.ShieldDef.Category != ShieldCategory.PersonalDirectional || !st.IsOperational)
             {
                 return false;
             }
@@ -1032,14 +1053,9 @@ namespace AegisEnergyShields.Client
             return true;
         }
 
-        private static bool ShouldRenderPersonal360(ShieldRuntimeState state)
-        {
-            return state.IsOperational;
-        }
-
         private void DrawPersonalDirectionalShield(SpriteBatch sb, Character character, ShieldRuntimeState state, double now)
         {
-            Vector2 centerDraw = WorldToDraw(character.WorldPosition);
+            Vector2 centerDraw = WorldToDraw(character.DrawPosition);
             float facingDeg = ResolveCharacterFacingDeg(character, state);
             float arcDeg = Math.Clamp(state.ShieldDef.ArcWidthDegrees, 30f, 240f);
             float arcRad = arcDeg * ShieldMath.DegToRad;
@@ -1056,19 +1072,19 @@ namespace AegisEnergyShields.Client
             // Swept directional hardlight buckler arc via GUI.DrawDonutSection
             GUI.DrawDonutSection(sb, centerDraw, new Barotrauma.Range<float>(innerR, outerR), arcRad, tint * bandAlpha, 0.05f, rotRad);
 
-            if (_hexGridTexture != null)
+            if (_hexGridTexture is { IsDisposed: false } hexTex)
             {
                 DrawCircularArcHexBand(
                     sb,
-                    _hexGridTexture,
+                    hexTex,
                     centerDraw,
                     innerR,
                     outerR,
                     facingDeg,
                     arcDeg,
                     14,
-                    tint * (bandAlpha * 0.35f),
-                    tint * (bandAlpha * 1.1f),
+                    WithAdditiveAlpha(tint, bandAlpha * 0.30f),
+                    WithAdditiveAlpha(tint, bandAlpha * 0.90f),
                     (float)(now * 0.12),
                     0.048f);
             }
@@ -1077,17 +1093,17 @@ namespace AegisEnergyShields.Client
             DrawArcRimAndCaps(sb, centerDraw, innerR, outerR, facingDeg, arcDeg, 16, tint * rimAlpha, 2.2f);
 
             // Apex glint along center of aimed arc
-            if (_uiAtlasTexture != null)
+            if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
             {
                 Vector2 aimDir = ShieldMath.AngleDegToVector(facingDeg);
                 Vector2 apexDraw = centerDraw + new Vector2(aimDir.X, -aimDir.Y) * outerR;
-                sb.Draw(_uiAtlasTexture, apexDraw, RectGlowFlare, tint * (rimAlpha * 0.55f), 0f, AtlasFxOrigin, 0.26f, SpriteEffects.None, 0.04f);
+                sb.Draw(atlasTex, apexDraw, RectGlowFlare, tint * (rimAlpha * 0.55f), 0f, AtlasFxOrigin, 0.26f, SpriteEffects.None, 0.04f);
             }
         }
 
-        private void DrawPersonal360Shield(SpriteBatch sb, Character character, ShieldRuntimeState state, double now)
+        private void DrawPersonal360Shield(SpriteBatch sb, Character character, ShieldRuntimeState state, double now, float radiusOffsetPx = 0f)
         {
-            Vector2 centerDraw = WorldToDraw(character.WorldPosition);
+            Vector2 centerDraw = WorldToDraw(character.DrawPosition);
             Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
 
             float pct = state.NormalizedCharge;
@@ -1108,23 +1124,23 @@ namespace AegisEnergyShields.Client
             visibility *= alphaMult;
             if (visibility <= 0.02f) { return; }
 
-            float rx = 38f;
-            float ry = 60f;
+            float rx = Math.Max(20f, 38f + radiusOffsetPx);
+            float ry = Math.Max(30f, 60f + radiusOffsetPx * 1.25f);
 
             // 1. Subtle hex-grid body contour band
-            if (_hexGridTexture != null && visibility > 0.12f)
+            if (_hexGridTexture is { IsDisposed: false } hexTex && visibility > 0.12f)
             {
                 DrawEllipticalHexBand(
                     sb,
-                    _hexGridTexture,
+                    hexTex,
                     centerDraw,
-                    rx - 14f,
-                    ry - 18f,
+                    Math.Max(8f, rx - 14f),
+                    Math.Max(12f, ry - 18f),
                     rx,
                     ry,
                     28,
-                    tint * (visibility * 0.14f),
-                    tint * (visibility * 0.50f),
+                    WithAdditiveAlpha(tint, visibility * 0.14f),
+                    WithAdditiveAlpha(tint, visibility * 0.48f),
                     (float)(now * 0.09),
                     0.055f);
             }
@@ -1137,14 +1153,16 @@ namespace AegisEnergyShields.Client
             if (state.ShieldDef.Identifier.Equals(ShieldDefinitions.IdVanguardHarness, StringComparison.OrdinalIgnoreCase))
             {
                 float frontFacing = (character.AnimController != null && character.AnimController.Dir < 0f) ? 180f : 0f;
-                float frontArcRad = Math.Clamp(state.ShieldDef.FrontArcDegrees, 60f, 240f) * ShieldMath.DegToRad;
-                float frontRot = WorldArcToDonutRotation(frontFacing, state.ShieldDef.FrontArcDegrees);
+                float frontArcDeg = Math.Clamp(state.ShieldDef.FrontArcDegrees, 60f, 240f);
+                float frontArcRad = frontArcDeg * ShieldMath.DegToRad;
+                float frontRot = WorldArcToDonutRotation(frontFacing, frontArcDeg);
                 GUI.DrawDonutSection(sb, centerDraw, new Barotrauma.Range<float>(44f, 49f), frontArcRad, tint * (visibility * 0.55f), 0.05f, frontRot);
 
                 if (state.PhaseCharge >= 35f)
                 {
                     float readyPulse = 0.45f + 0.55f * (0.5f + 0.5f * (float)Math.Sin(now * 8.0));
-                    ShapeExtensions.DrawCircle(sb, centerDraw, 48f + 4f * readyPulse, 28, new Color(255, 165, 255, 255) * (0.50f * readyPulse), 2.2f);
+                    float readyR = 48f + 4f * readyPulse;
+                    DrawEllipseOutline(sb, centerDraw, readyR, readyR, 28, new Color(255, 165, 255, 255) * (0.50f * readyPulse), 2.2f);
                 }
             }
         }
@@ -1166,11 +1184,11 @@ namespace AegisEnergyShields.Client
                 float alpha = (1f - t) * (1f - t * 0.5f);
                 Vector2 posDraw = WorldToDraw(r.WorldPos);
 
-                if (_uiAtlasTexture != null)
+                if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
                 {
                     float rippleScale = (radius * 2f) / 128f;
                     sb.Draw(
-                        _uiAtlasTexture,
+                        atlasTex,
                         posDraw,
                         RectHitRipple,
                         r.Color * (alpha * 0.92f),
@@ -1186,7 +1204,7 @@ namespace AegisEnergyShields.Client
                         float flashAlpha = (1f - t / 0.45f);
                         float flareScale = ((radius * 1.15f) / 128f) * (0.8f + 0.4f * r.Intensity);
                         sb.Draw(
-                            _uiAtlasTexture,
+                            atlasTex,
                             posDraw,
                             RectGlowFlare,
                             Color.Lerp(r.Color, Color.White, 0.65f) * flashAlpha,
@@ -1199,14 +1217,25 @@ namespace AegisEnergyShields.Client
                 }
                 else
                 {
-                    ShapeExtensions.DrawCircle(sb, posDraw, radius, 28, r.Color * alpha, 2.5f);
+                    DrawEllipseOutline(sb, posDraw, radius, radius, 28, r.Color * alpha, 2.5f);
+                }
+
+                // Per-frame decaying positional screen distortion pulse (GameScreen consumes & clears after DrawMap)
+                if (r.Kind == RippleKind.BreakBurst && t < 0.80f)
+                {
+                    SubmitPositionalDistortion(cam, r.WorldPos, (1f - t / 0.80f) * 0.075f * r.Intensity, radius);
+                }
+                else if (r.Kind == RippleKind.Hit && t < 0.45f && r.Intensity >= 0.45f)
+                {
+                    SubmitPositionalDistortion(cam, r.WorldPos, (1f - t / 0.45f) * 0.035f * r.Intensity, radius * 0.85f);
                 }
 
                 // Directional spark streaks / shatter shards
                 if (r.Kind == RippleKind.BreakBurst)
                 {
                     // Multi-ring shatter burst
-                    ShapeExtensions.DrawCircle(sb, posDraw, radius * 0.72f, 32, r.Color * (alpha * 0.7f), 3.0f);
+                    float innerBurstR = radius * 0.72f;
+                    DrawEllipseOutline(sb, posDraw, innerBurstR, innerBurstR, 32, r.Color * (alpha * 0.7f), 3.0f);
                     for (int k = 0; k < 10; k++)
                     {
                         float ang = k * (MathHelper.TwoPi / 10f) + t * 0.8f;
@@ -1244,12 +1273,17 @@ namespace AegisEnergyShields.Client
                 Vector2 posDraw = WorldToDraw(d.WorldPos);
 
                 GUI.DrawDonutSection(sb, posDraw, new Barotrauma.Range<float>(innerR, outerR), MathHelper.TwoPi, d.Color * (alpha * 0.55f), 0.03f, 0f);
-                ShapeExtensions.DrawCircle(sb, posDraw, outerR, 40, Color.Lerp(d.Color, Color.White, 0.5f) * alpha, 3.0f);
+                DrawEllipseOutline(sb, posDraw, outerR, outerR, 40, Color.Lerp(d.Color, Color.White, 0.5f) * alpha, 3.0f);
 
-                if (_uiAtlasTexture != null)
+                if (t < 0.85f)
+                {
+                    SubmitPositionalDistortion(cam, d.WorldPos, (1f - t / 0.85f) * 0.085f * d.Intensity, outerR);
+                }
+
+                if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
                 {
                     sb.Draw(
-                        _uiAtlasTexture,
+                        atlasTex,
                         posDraw,
                         RectHitRipple,
                         d.Color * (alpha * 0.85f),
@@ -1260,6 +1294,26 @@ namespace AegisEnergyShields.Client
                         0.025f);
                 }
             }
+        }
+
+        private static void SubmitPositionalDistortion(Camera cam, Vector2 worldPos, float strength, float radiusPx)
+        {
+            if (strength <= 0.002f || radiusPx <= 4f) { return; }
+            int w = GameMain.GraphicsWidth;
+            int h = GameMain.GraphicsHeight;
+            if (w <= 0 || h <= 0) { return; }
+
+            var gs = GameMain.GameScreen;
+            if (gs == null) { return; }
+
+            Vector2 screenPx = cam.WorldToScreen(worldPos);
+            Vector2 uv = new Vector2(screenPx.X / w, screenPx.Y / h);
+            gs.AddPositionalDistortion(uv, Math.Clamp(strength, 0f, 0.14f), Math.Clamp(radiusPx, 16f, 450f));
+        }
+
+        private static Color WithAdditiveAlpha(Color rgb, float alpha)
+        {
+            return new Color(rgb, Math.Clamp(alpha, 0f, 1f));
         }
 
         // ---- Procedural Mesh & Geometry Helpers (Zero-Allocation) ----
@@ -1322,8 +1376,9 @@ namespace AegisEnergyShields.Client
             float layerDepth)
         {
             int segs = Math.Clamp(segments, 4, MaxMeshQuads);
-            float startWorldDeg = facingDegWorld - arcWidthDeg * 0.5f;
-            float stepDeg = arcWidthDeg / segs;
+            // Sweep world bearing DECREASING so draw-space (+Y down) angle increases CW (front-facing under CullCounterClockwiseFace)
+            float startWorldDeg = facingDegWorld + arcWidthDeg * 0.5f;
+            float stepDeg = -arcWidthDeg / segs;
 
             float deg0 = startWorldDeg;
             Vector2 out0 = SampleDrawEllipsePoint(centerDraw, outerRx, outerRy, deg0);
@@ -1633,7 +1688,7 @@ namespace AegisEnergyShields.Client
         {
             if (ReferenceEquals(character, Character.Controlled))
             {
-                Vector2 delta = character.CursorWorldPosition - character.WorldPosition;
+                Vector2 delta = character.CursorWorldPosition - character.DrawPosition;
                 if (delta.LengthSquared() > 4f)
                 {
                     return ShieldMath.VectorToAngleDeg(delta);
@@ -1665,8 +1720,13 @@ namespace AegisEnergyShields.Client
 
         private void EnsureTexturesLoaded()
         {
-            if (_texturesAttempted) { return; }
-            _texturesAttempted = true;
+            bool hexReady = _hexGridTexture is { IsDisposed: false };
+            bool atlasReady = _uiAtlasTexture is { IsDisposed: false };
+            if (hexReady && atlasReady) { return; }
+
+            double now = Timing.TotalTime;
+            if (now < _nextTextureRetryTime) { return; }
+            _nextTextureRetryTime = now + 3.0;
 
             try
             {
@@ -1674,28 +1734,34 @@ namespace AegisEnergyShields.Client
                 string? modDir = pkg?.Dir;
                 if (string.IsNullOrEmpty(modDir))
                 {
-                    AegisShieldsMod.LogWarning("ShieldWorldRenderer: OwnPackage.Dir unavailable; using geometric fallback visuals.");
+                    AegisShieldsMod.LogWarning("ShieldWorldRenderer: OwnPackage.Dir unavailable; retrying texture load later.");
                     return;
                 }
 
-                string hexPath = Path.Combine(modDir, "Content", "Textures", "hex_grid.png");
-                if (File.Exists(hexPath))
+                if (!hexReady)
                 {
-                    _hexGridTexture = TextureLoader.FromFile(hexPath, compress: false, mipmap: false);
-                }
-                else
-                {
-                    AegisShieldsMod.LogWarning($"ShieldWorldRenderer: Missing texture at {hexPath}");
+                    string hexPath = Path.Combine(modDir, "Content", "Textures", "hex_grid.png");
+                    if (File.Exists(hexPath))
+                    {
+                        _hexGridTexture = TextureLoader.FromFile(hexPath, compress: false, mipmap: false);
+                    }
+                    else
+                    {
+                        AegisShieldsMod.LogWarning($"ShieldWorldRenderer: Missing texture at {hexPath}");
+                    }
                 }
 
-                string atlasPath = Path.Combine(modDir, "Content", "Textures", "AegisUIAtlas.png");
-                if (File.Exists(atlasPath))
+                if (!atlasReady)
                 {
-                    _uiAtlasTexture = TextureLoader.FromFile(atlasPath, compress: false, mipmap: false);
-                }
-                else
-                {
-                    AegisShieldsMod.LogWarning($"ShieldWorldRenderer: Missing texture at {atlasPath}");
+                    string atlasPath = Path.Combine(modDir, "Content", "Textures", "AegisUIAtlas.png");
+                    if (File.Exists(atlasPath))
+                    {
+                        _uiAtlasTexture = TextureLoader.FromFile(atlasPath, compress: false, mipmap: false);
+                    }
+                    else
+                    {
+                        AegisShieldsMod.LogWarning($"ShieldWorldRenderer: Missing texture at {atlasPath}");
+                    }
                 }
             }
             catch (Exception ex)
@@ -1725,99 +1791,7 @@ namespace AegisEnergyShields.Client
             }
             catch { }
             _uiAtlasTexture = null;
-            _texturesAttempted = false;
-        }
-
-        // ---- SpriteBatch State Capture & Restore ----
-
-        private static void ResolveSpriteBatchFields()
-        {
-            if (_sbFieldsResolved) { return; }
-            _sbFieldsResolved = true;
-
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-            Type sbType = typeof(SpriteBatch);
-            _sbBeginCalledField = sbType.GetField("_beginCalled", flags);
-            _sbSortModeField = sbType.GetField("_sortMode", flags);
-            _sbBlendStateField = sbType.GetField("_blendState", flags);
-            _sbSamplerStateField = sbType.GetField("_samplerState", flags);
-            _sbDepthStencilField = sbType.GetField("_depthStencilState", flags);
-            _sbRasterizerField = sbType.GetField("_rasterizerState", flags);
-            _sbMatrixField = sbType.GetField("_matrix", flags);
-        }
-
-        private static SavedSpriteBatchState CaptureSpriteBatchState(SpriteBatch sb, SpriteSortMode fallbackSort, Matrix fallbackTransform)
-        {
-            var s = new SavedSpriteBatchState
-            {
-                WasBegun = true,
-                SortMode = fallbackSort,
-                BlendState = BlendState.NonPremultiplied,
-                SamplerState = null,
-                DepthStencilState = DepthStencilState.None,
-                RasterizerState = null,
-                Effect = null,
-                TransformMatrix = fallbackTransform
-            };
-
-            try
-            {
-                if (_sbBeginCalledField != null && _sbBeginCalledField.GetValue(sb) is bool begun)
-                {
-                    s.WasBegun = begun;
-                }
-                if (_sbSortModeField != null && _sbSortModeField.GetValue(sb) is SpriteSortMode sm)
-                {
-                    s.SortMode = sm;
-                }
-                if (_sbBlendStateField != null)
-                {
-                    s.BlendState = _sbBlendStateField.GetValue(sb) as BlendState ?? BlendState.NonPremultiplied;
-                }
-                if (_sbSamplerStateField != null)
-                {
-                    s.SamplerState = _sbSamplerStateField.GetValue(sb) as SamplerState;
-                }
-                if (_sbDepthStencilField != null)
-                {
-                    s.DepthStencilState = _sbDepthStencilField.GetValue(sb) as DepthStencilState ?? DepthStencilState.None;
-                }
-                if (_sbRasterizerField != null)
-                {
-                    s.RasterizerState = _sbRasterizerField.GetValue(sb) as RasterizerState;
-                }
-                if (_sbMatrixField != null)
-                {
-                    s.TransformMatrix = _sbMatrixField.GetValue(sb) as Matrix? ?? fallbackTransform;
-                }
-                s.Effect = sb.GetCurrentEffect();
-            }
-            catch
-            {
-                // Fall back to verified Barotrauma GameScreen defaults
-            }
-
-            return s;
-        }
-
-        private static void RestoreSpriteBatchState(SpriteBatch sb, SavedSpriteBatchState saved)
-        {
-            if (!saved.WasBegun) { return; }
-            try
-            {
-                sb.Begin(
-                    saved.SortMode,
-                    saved.BlendState,
-                    saved.SamplerState,
-                    saved.DepthStencilState,
-                    saved.RasterizerState,
-                    saved.Effect,
-                    saved.TransformMatrix);
-            }
-            catch (Exception ex)
-            {
-                AegisShieldsMod.LogError($"ShieldWorldRenderer failed to restore SpriteBatch: {ex.Message}");
-            }
+            _nextTextureRetryTime = 0.0;
         }
     }
 }

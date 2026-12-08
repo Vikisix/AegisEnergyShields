@@ -97,12 +97,20 @@ namespace AegisEnergyShields
             RunCase("EventHub_CachedInvocationDispatch_And_UnsubscribeSafety", TestEventHubCachedDispatchAndUnsubscribeSafety);
             RunCase("NetSync_RequiresReliableStateSync_DiscreteVsContinuous", TestRequiresReliableStateSync);
 
-            // Native Barotrauma v1.15+ IBarotraumaPlugin migration regression tests — total 38 tests
+            // Native Barotrauma v1.15+ IBarotraumaPlugin migration regression tests
             RunCase("NativePlugin_Lifecycle_Init_OnContentLoaded_Dispose_Idempotent", TestNativePluginLifecycleIdempotent);
             RunCase("NativeSettings_All8Settings_Schema_Bounds_And_NonFiniteClamp", TestNativeSettingsSchemaAndClamp);
             RunCase("NativeNet_PacketPayload_RoundTrip_And_BoundsRejection", TestNativeNetPacketRoundTripAndBounds);
             RunCase("NativeUnload_StaticRootsCleared_AfterDispose", TestNativeUnloadStaticRootsCleared);
             RunCase("NativeCompat_V1SaveAttributes_RoundTrip", TestNativeCompatV1SaveAttributesRoundTrip);
+
+            // Audit regression tests — total 44 tests
+            RunCase("Audit_ElongatedEllipse_OutwardFriendlyShot", TestAuditElongatedEllipseOutwardFriendlyShot);
+            RunCase("Audit_ComputeAbsorption_HardenedMultipliers_And_NaN", TestAuditComputeAbsorptionHardenedAndNaN);
+            RunCase("Audit_PeriscopeAngle_ClockwiseToWorldCCW", TestAuditPeriscopeAngleConversion);
+            RunCase("Audit_SyncFlags_IsRechargingBit11_And_HasPower", TestAuditSyncFlagsBit11AndHasPower);
+            RunCase("Audit_EnergyAfflictions_ExcludesEmp", TestAuditEnergyAfflictionsExcludesEmp);
+            RunCase("Audit_DlcTechTree_NoGridCollision", TestAuditDlcTechTreeNoGridCollision);
 
             return new TestSummary(passed, failed, logs);
         }
@@ -574,18 +582,34 @@ namespace AegisEnergyShields
 
         private static void TestBug2A2BCapacitorMath()
         {
-            // 1,800 kW*min shield capacitor bank sustaining 2,200 kW Aegis-360 core => ~49.09 seconds
-            float sustainSec = ShieldMath.ComputeCapacitorSustainSeconds(1800f, 2200f);
-            Assert(sustainSec >= 45f && sustainSec <= 55f, $"Expected ~49.1s sustain for 1800 kW-min @ 2200 kW, got {sustainSec:F2}s");
-            AssertNear(sustainSec, 49.0909f, 0.05f, "Exact 1800 kW-min @ 2200 kW sustain");
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var baseCore), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var heavyCore), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var bastionSmall), "Missing subshield_emitter_small");
 
-            // Linear charging at 600 kW * 0.80 efficiency => +480 kW net (vs old clamped 10 kW bug)
-            float netChargeKw = 600f * 0.80f;
-            AssertNear(netChargeKw, 480f, 0.01f, "Net capacitor charge rate");
-            Assert(netChargeKw > 100f, "Net charge rate must be robustly positive");
+            // Base Core (1,200 kW sustain) on 1,800 kW*min Shield Capacitor Bank => 90s sustain
+            float baseSustainKw = ShieldMath.ComputeSubmarinePowerDemandKw(
+                baseCore, isEnabled: true, isOperational: true, isRecharging: false, isCollapsed: false,
+                isEmpDisrupted: false, overchargeMode: false, rechargeRatePct: 1f, sealedBreachCount: 0,
+                globalPowerScale: 1f, efficiencyUpgradeLevel: 0);
+            AssertNear(baseSustainKw, 1200f, 0.5f, "Base Core sustain kW");
+            AssertNear(ShieldMath.ComputeCapacitorSustainSeconds(1800f, baseSustainKw), 90f, 0.05f, "1800 kW-min @ Base Core sustain");
 
-            // 900 kW*min loader bank sustaining 450 kW Bastion Small => 120 seconds
-            AssertNear(ShieldMath.ComputeCapacitorSustainSeconds(900f, 450f), 120f, 0.01f, "Loader sustain @ 450 kW");
+            // Heavy Core (2,400 kW sustain) on 1,800 kW*min Shield Capacitor Bank => 45s sustain
+            float heavySustainKw = ShieldMath.ComputeSubmarinePowerDemandKw(
+                heavyCore, isEnabled: true, isOperational: true, isRecharging: false, isCollapsed: false,
+                isEmpDisrupted: false, overchargeMode: false, rechargeRatePct: 1f, sealedBreachCount: 0,
+                globalPowerScale: 1f, efficiencyUpgradeLevel: 0);
+            AssertNear(heavySustainKw, 2400f, 0.5f, "Heavy Core sustain kW");
+            AssertNear(ShieldMath.ComputeCapacitorSustainSeconds(1800f, heavySustainKw), 45f, 0.05f, "1800 kW-min @ Heavy Core sustain");
+
+            // Bastion Small (450 kW sustain) on 900 kW*min loader bank => 120s sustain
+            float bastionSustainKw = ShieldMath.ComputeSubmarinePowerDemandKw(
+                bastionSmall, isEnabled: true, isOperational: true, isRecharging: false, isCollapsed: false,
+                isEmpDisrupted: false, overchargeMode: false, rechargeRatePct: 1f, sealedBreachCount: 0,
+                globalPowerScale: 1f, efficiencyUpgradeLevel: 0);
+            AssertNear(bastionSustainKw, 450f, 0.5f, "Bastion Small sustain kW");
+            AssertNear(ShieldMath.ComputeCapacitorSustainSeconds(900f, bastionSustainKw), 120f, 0.05f, "900 kW-min loader @ Bastion Small sustain");
         }
 
         private static void TestBug2CPrimaryPoweredGuard()
@@ -1651,7 +1675,7 @@ namespace AegisEnergyShields
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSanctuaryDome, out var domeDef), "Missing sanctuary_dome_projector");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdVanguardHarness, out var vanguardDef), "Missing vanguard_phase_harness");
 
-            // 1. v1.0 submarine shield core save XML attributes round-trip cleanly under v2.0;
+            // 1. v1.0 submarine shield core save XML loaded & re-saved via real ShieldStateStore.LoadStateFromXml / SaveStateToXml;
             // legacy aegis_silent & aegis_phase attributes are safely ignored without poisoning Flags bits 1 or 3.
             var v1CoreXml = new XElement("Item",
                 new XAttribute("identifier", ShieldDefinitions.IdSubCore360),
@@ -1666,20 +1690,7 @@ namespace AegisEnergyShields
                 new XAttribute("aegis_maxhp", "1305.0"));
 
             var coreState = new ShieldRuntimeState(null!, coreDef);
-            Assert(ShieldStateStore.TryReadFiniteFloat(v1CoreXml.Attribute("aegis_angle")?.Value, out float angle), "Read aegis_angle");
-            coreState.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(angle);
-            Assert(bool.TryParse(v1CoreXml.Attribute("aegis_fixed")?.Value, out bool fixedMode), "Read aegis_fixed");
-            coreState.FixedMode = fixedMode;
-            Assert(ShieldStateStore.TryReadFiniteFloat(v1CoreXml.Attribute("aegis_recharge")?.Value, out float rech), "Read aegis_recharge");
-            coreState.RechargeRatePct = ShieldStateStore.ClampPersistedRechargeRate(rech);
-            Assert(bool.TryParse(v1CoreXml.Attribute("aegis_enabled")?.Value, out bool enabled), "Read aegis_enabled");
-            coreState.IsEnabled = enabled;
-            Assert(bool.TryParse(v1CoreXml.Attribute("aegis_focus")?.Value, out bool focus), "Read aegis_focus");
-            ShieldControlDispatcher.ApplyFocusMode(coreState, focus);
-
-            bool hasMax = ShieldStateStore.TryReadFiniteFloat(v1CoreXml.Attribute("aegis_maxhp")?.Value, out float maxHp);
-            Assert(ShieldStateStore.TryReadFiniteFloat(v1CoreXml.Attribute("aegis_hp")?.Value, out float hp), "Read aegis_hp");
-            ShieldStateStore.ApplyPersistedHpAndMaxHp(coreState, hp, hasMax, maxHp);
+            ShieldStateStore.LoadStateFromXml(coreState, v1CoreXml);
 
             AssertNear(coreState.FacingAngleDeg, 45.5f, 0.01f, "v1 aegis_angle normalized");
             Assert(coreState.FixedMode && coreState.IsEnabled && coreState.FocusMode, "v1 discrete flags preserved");
@@ -1695,23 +1706,217 @@ namespace AegisEnergyShields
             AssertNear(coreState.MaxHp, 1305f, 0.01f, "v1 upgraded aegis_maxhp preserved");
             AssertNear(coreState.CurrentHp, 1000f, 0.01f, "v1 aegis_hp preserved");
 
-            // 2. v1.0 Sanctuary Dome radius + NaN/high bounds check
+            // Full Save -> Load round-trip via production helpers
+            var savedCoreXml = new XElement("Item", new XAttribute("identifier", ShieldDefinitions.IdSubCore360));
+            ShieldStateStore.SaveStateToXml(coreState, savedCoreXml);
+            var reloadedCore = new ShieldRuntimeState(null!, coreDef);
+            ShieldStateStore.LoadStateFromXml(reloadedCore, savedCoreXml);
+            AssertNear(reloadedCore.FacingAngleDeg, 45.5f, 0.1f, "Round-tripped aegis_angle");
+            Assert(reloadedCore.FixedMode && reloadedCore.IsEnabled && reloadedCore.FocusMode, "Round-tripped discrete flags");
+            AssertNear(reloadedCore.RechargeRatePct, 0.65f, 0.001f, "Round-tripped aegis_recharge");
+            AssertNear(reloadedCore.MaxHp, 1305f, 0.1f, "Round-tripped aegis_maxhp");
+            AssertNear(reloadedCore.CurrentHp, 1000f, 0.1f, "Round-tripped aegis_hp");
+
+            // 2. Sanctuary Dome radius + OwnerTeam persistence + NaN rejection
             var v1DomeXml = new XElement("Item",
                 new XAttribute("identifier", ShieldDefinitions.IdSanctuaryDome),
-                new XAttribute("aegis_domeradius", "240"));
+                new XAttribute("aegis_domeradius", "240"),
+                new XAttribute("aegis_owner_team", ((int)CharacterTeamType.Team2).ToString()));
             var domeState = new ShieldRuntimeState(null!, domeDef);
-            Assert(ShieldStateStore.TryReadFiniteFloat(v1DomeXml.Attribute("aegis_domeradius")?.Value, out float domeRad), "Read aegis_domeradius");
-            domeState.DomeRadiusPx = Math.Clamp(domeRad, domeDef.MinRadiusPx, domeDef.MaxRadiusPx);
+            ShieldStateStore.LoadStateFromXml(domeState, v1DomeXml);
             AssertNear(domeState.DomeRadiusPx, 240f, 0.01f, "v1 aegis_domeradius preserved");
+            Assert(domeState.HasExplicitOwnerTeam && domeState.OwnerTeam == CharacterTeamType.Team2, "aegis_owner_team preserved");
+
+            var savedDomeXml = new XElement("Item", new XAttribute("identifier", ShieldDefinitions.IdSanctuaryDome));
+            ShieldStateStore.SaveStateToXml(domeState, savedDomeXml);
+            var reloadedDome = new ShieldRuntimeState(null!, domeDef);
+            ShieldStateStore.LoadStateFromXml(reloadedDome, savedDomeXml);
+            AssertNear(reloadedDome.DomeRadiusPx, 240f, 0.1f, "Round-tripped aegis_domeradius");
+            Assert(reloadedDome.HasExplicitOwnerTeam && reloadedDome.OwnerTeam == CharacterTeamType.Team2, "Round-tripped aegis_owner_team");
             Assert(!ShieldStateStore.TryReadFiniteFloat("NaN", out _), "v1 corrupted NaN domeradius rejected");
 
-            // 3. v1.0 Vanguard phase charge + bridge console angle
-            Assert(ShieldStateStore.TryReadFiniteFloat("72.5", out float phaseCharge), "Read aegis_phasecharge");
-            float clampedPhase = Math.Clamp(phaseCharge, 0f, vanguardDef.PhaseDischargeThreshold);
-            AssertNear(clampedPhase, 72.5f, 0.01f, "v1 aegis_phasecharge preserved");
+            // 3. Vanguard phase charge + bridge console angle
+            var v1VangXml = new XElement("Item",
+                new XAttribute("identifier", ShieldDefinitions.IdVanguardHarness),
+                new XAttribute("aegis_phasecharge", "72.5"));
+            var vangState = new ShieldRuntimeState(null!, vanguardDef);
+            ShieldStateStore.LoadStateFromXml(vangState, v1VangXml);
+            AssertNear(vangState.PhaseCharge, 72.5f, 0.1f, "v1 aegis_phasecharge preserved via LoadStateFromXml");
+
+            var savedVangXml = new XElement("Item", new XAttribute("identifier", ShieldDefinitions.IdVanguardHarness));
+            ShieldStateStore.SaveStateToXml(vangState, savedVangXml);
+            var reloadedVang = new ShieldRuntimeState(null!, vanguardDef);
+            ShieldStateStore.LoadStateFromXml(reloadedVang, savedVangXml);
+            AssertNear(reloadedVang.PhaseCharge, 72.5f, 0.1f, "Round-tripped aegis_phasecharge");
 
             Assert(ShieldStateStore.TryReadFiniteFloat("-45.0", out float consoleRaw), "Read aegis_console_angle");
             AssertNear(ShieldMath.NormalizeAngleDeg(consoleRaw), 315.0f, 0.01f, "v1 aegis_console_angle normalized");
+        }
+
+        private static void TestAuditElongatedEllipseOutwardFriendlyShot()
+        {
+            // Elongated submarine envelope: rx = 1400, ry = 450 (aspect ~3.1:1)
+            Vector2 center = new Vector2(0f, 0f);
+            float rx = 1400f;
+            float ry = 450f;
+
+            // Bow-dorsal turret inside the envelope firing upward-sternward (-220, +480)
+            Vector2 launch = new Vector2(900f, 260f);
+            Vector2 vel = new Vector2(-220f, 480f);
+            Vector2 dir = Vector2.Normalize(vel);
+            Assert(ShieldMath.TryIntersectRayEllipse(launch, dir, 2000f, center, rx, ry, out Vector2 hitPos, out _),
+                "Upward-sternward bow-dorsal shot intersects top of elongated ellipse");
+
+            // Note: Radial vector (hitPos - center) has large +X, so dot(vel, hitPos - center) could be negative,
+            // whereas the TRUE outward ellipse normal (dx/rx^2, dy/ry^2) points mostly +Y so dot(vel, normal) > 0!
+            bool passes = ShieldMath.IsOutwardFriendlyShot(launch, hitPos, vel, center, rx, ry, isInsideOrigin: true, isFriendlyTeam: true);
+            Assert(passes, "Bow-dorsal turret firing upward-sternward must pass cleanly through elongated ellipse");
+
+            // Hostile shot from outside heading inward at the exact same point must be blocked
+            Vector2 outsideOrigin = hitPos + dir * 300f;
+            bool blockedInward = ShieldMath.IsOutwardFriendlyShot(outsideOrigin, hitPos, -vel, center, rx, ry, isInsideOrigin: false, isFriendlyTeam: true);
+            Assert(!blockedInward, "Inward shot from outside must be blocked on elongated ellipse");
+
+            // Hostile team firing from inside outward must NOT pass
+            bool blockedHostile = ShieldMath.IsOutwardFriendlyShot(launch, hitPos, vel, center, rx, ry, isInsideOrigin: true, isFriendlyTeam: false);
+            Assert(!blockedHostile, "Hostile shot from inside must not receive friendly pass-through");
+        }
+
+        private static void TestAuditComputeAbsorptionHardenedAndNaN()
+        {
+            // Heavy Core hardened multipliers (< 1.0) must NOT be clamped up to 1.0!
+            var empRes = ShieldMath.ComputeAbsorption(1800f, 100f, isEmp: true, isEnergy: false, empMult: 0.25f, energyMult: 0.30f, isUnderwater: false, frontBoostMult: 1.0f);
+            AssertNear(empRes.EffectiveDamage, 25f, 0.01f, "EMP hardened 0.25x multiplier preserved");
+            AssertNear(empRes.RemainingHp, 1775f, 0.01f, "EMP hardened remaining HP");
+
+            var energyRes = ShieldMath.ComputeAbsorption(1800f, 100f, isEmp: false, isEnergy: true, empMult: 0.25f, energyMult: 0.30f, isUnderwater: false, frontBoostMult: 1.0f);
+            AssertNear(energyRes.EffectiveDamage, 30f, 0.01f, "Energy hardened 0.30x multiplier preserved");
+            AssertNear(energyRes.RemainingHp, 1770f, 0.01f, "Energy hardened remaining HP");
+
+            // Non-finite inputs must never poison RemainingHp or OverflowRatio with NaN/Infinity
+            var nanDmg = ShieldMath.ComputeAbsorption(500f, float.NaN, false, false, 3.5f, 1.5f, false, 1.0f);
+            Assert(float.IsFinite(nanDmg.RemainingHp) && float.IsFinite(nanDmg.OverflowRatio), "NaN rawDamage produces finite result");
+            AssertNear(nanDmg.RemainingHp, 500f, 0.01f, "NaN rawDamage leaves HP untouched");
+
+            var infDmg = ShieldMath.ComputeAbsorption(500f, float.PositiveInfinity, false, false, 3.5f, 1.5f, false, 1.0f);
+            Assert(float.IsFinite(infDmg.RemainingHp) && float.IsFinite(infDmg.OverflowRatio), "+Inf rawDamage produces finite result");
+
+            var nanHp = ShieldMath.ComputeAbsorption(float.NaN, 50f, false, false, 3.5f, 1.5f, false, 1.0f);
+            Assert(float.IsFinite(nanHp.RemainingHp) && float.IsFinite(nanHp.OverflowRatio), "NaN currentHp produces finite result");
+            AssertNear(nanHp.RemainingHp, 0f, 0.01f, "NaN currentHp treated as 0");
+            AssertNear(nanHp.OverflowRatio, 1f, 0.01f, "NaN currentHp overflows 100%");
+        }
+
+        private static void TestAuditPeriscopeAngleConversion()
+        {
+            AssertNear(SubmarineShieldManager.ConvertPeriscopeAngleToWorldDeg(0f), 0f, 1e-3f, "Periscope 0 -> World 0");
+            AssertNear(SubmarineShieldManager.ConvertPeriscopeAngleToWorldDeg(90f), 270f, 1e-3f, "Periscope 90 (down) -> World 270");
+            AssertNear(SubmarineShieldManager.ConvertPeriscopeAngleToWorldDeg(180f), 180f, 1e-3f, "Periscope 180 -> World 180");
+            AssertNear(SubmarineShieldManager.ConvertPeriscopeAngleToWorldDeg(270f), 90f, 1e-3f, "Periscope 270 (up) -> World 90");
+            AssertNear(SubmarineShieldManager.ConvertPeriscopeAngleToWorldDeg(-90f), 90f, 1e-3f, "Periscope -90 (up) -> World 90");
+            AssertNear(SubmarineShieldManager.ConvertPeriscopeAngleToWorldDeg(45f), 315f, 1e-3f, "Periscope 45 -> World 315");
+        }
+
+        private static void TestAuditSyncFlagsBit11AndHasPower()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
+
+            var auth = new ShieldRuntimeState(null!, heliosDef)
+            {
+                IsEnabled = true,
+                HasPower = true,
+                CurrentHp = 80f,
+                RechargeDelayTimer = 3.0f
+            };
+            // During recharge delay, bit 11 (IsRecharging) MUST be 0
+            ushort flagsDelay = auth.PackStateFlags();
+            Assert((flagsDelay & (1 << 11)) == 0, "Bit 11 must be 0 during recharge delay");
+
+            // Once recharge delay expires with power & HP < MaxHp, bit 11 MUST be 1
+            auth.RechargeDelayTimer = 0f;
+            ushort flagsRech = auth.PackStateFlags();
+            Assert((flagsRech & (1 << 11)) != 0, "Bit 11 must be 1 while actively recharging");
+
+            // Client applies synced state -> SyncedIsRecharging reflects bit 11, HasPower reflects IsEnabled && !noPower
+            var client = new ShieldRuntimeState(null!, heliosDef);
+            client.ApplySyncedState(80f, 150f, flagsDelay, 0f, 0f);
+            Assert(client.HasPower && !client.SyncedIsRecharging, "Client sees HasPower=true and SyncedIsRecharging=false during delay");
+
+            client.ApplySyncedState(80f, 150f, flagsRech, 0f, 0f);
+            Assert(client.HasPower && client.SyncedIsRecharging, "Client sees SyncedIsRecharging=true when bit 11 is set");
+
+            // Disabled shield (bit 0 = 0, bit 10 = 0) must NOT falsely report HasPower=true
+            client.ApplySyncedState(80f, 150f, 0, 0f, 0f);
+            Assert(!client.IsEnabled && !client.HasPower && !client.SyncedIsRecharging, "Disabled shield sync must keep HasPower=false");
+
+            // Enabled shield with bit 10 (NoPower) set must report HasPower=false
+            client.ApplySyncedState(80f, 150f, (ushort)((1 << 0) | (1 << 10)), 0f, 0f);
+            Assert(client.IsEnabled && !client.HasPower, "NoPower bit 10 must clear HasPower");
+        }
+
+        private static void TestAuditEnergyAfflictionsExcludesEmp()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.IsEmpAffliction("emp"), "emp must be classified as EMP");
+            Assert(!ShieldDefinitions.IsEnergyAffliction("emp"), "emp must NOT be classified as generic energy (avoids 1.5x vs 3.5x misclassification)");
+            Assert(ShieldDefinitions.IsEnergyAffliction("burn"), "burn classified as energy");
+            Assert(ShieldDefinitions.IsEnergyAffliction("electricshock"), "electricshock classified as energy");
+            Assert(ShieldDefinitions.IsEnergyAffliction("electricalburn"), "electricalburn classified as energy");
+        }
+
+        private static void TestAuditDlcTechTreeNoGridCollision()
+        {
+            // Verify DlcInteropPatches.TechTreeInjections matches expected rows and never collides with
+            // vanilla Home & Harbor's advancedguidancesystems at (tier="alien", category="science", row=3).
+            FieldInfo? field = typeof(Patches.DlcInteropPatches).GetField(
+                "TechTreeInjections",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            Assert(field != null, "DlcInteropPatches.TechTreeInjections field exists");
+            var injections = field!.GetValue(null) as (string TierId, int RowIndex, string TechId)[];
+            Assert(injections != null && injections.Length == 3, "Expected 3 DLC TechTreeInjections");
+
+            var expectedCategories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["aegis_personal_shielding"] = "security",
+                ["aegis_hull_containment"] = "power",
+                ["aegis_phase_shielding"] = "power"
+            };
+
+            // If ShieldTechnologies.xml is accessible via OwnPackage, cross-check live XML categories too
+            string? modDir = AegisShieldsMod.OwnPackage?.Dir;
+            if (!string.IsNullOrEmpty(modDir))
+            {
+                string techXmlPath = System.IO.Path.Combine(modDir, "Content", "DLC_HomeAndHarbor", "ShieldTechnologies.xml");
+                if (System.IO.File.Exists(techXmlPath))
+                {
+                    var doc = XDocument.Load(techXmlPath);
+                    foreach (var el in doc.Descendants("Technology"))
+                    {
+                        string id = el.Attribute("identifier")?.Value ?? string.Empty;
+                        string cat = el.Attribute("category")?.Value ?? string.Empty;
+                        if (!string.IsNullOrEmpty(id))
+                        {
+                            expectedCategories[id] = cat;
+                        }
+                    }
+                }
+            }
+
+            var occupiedSlots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                // Vanilla Home & Harbor TechnologyTree.xml row-3 alien science node
+                "alien:science:3"
+            };
+
+            for (int i = 0; i < injections!.Length; i++)
+            {
+                var (tierId, rowIdx, techId) = injections[i];
+                Assert(expectedCategories.TryGetValue(techId, out string? cat) && !string.IsNullOrEmpty(cat),
+                    $"Missing category for DLC tech '{techId}'");
+                string slotKey = $"{tierId}:{cat}:{rowIdx}";
+                Assert(occupiedSlots.Add(slotKey), $"DLC tech '{techId}' collides on TechTree grid slot '{slotKey}'!");
+            }
         }
     }
 }

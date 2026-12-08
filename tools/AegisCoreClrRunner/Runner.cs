@@ -28,7 +28,7 @@ namespace AegisCoreClrRunner
 
     public static class Runner
     {
-        private const int DefaultMinSelfTests = 38;
+        private const int DefaultMinSelfTests = 44;
         private const int MaxUnloadGcPasses = 10;
 
         public static int RunFromNative(IntPtr modePtr, IntPtr pluginDllPtr, IntPtr repoRootPtr, IntPtr baroDirPtr)
