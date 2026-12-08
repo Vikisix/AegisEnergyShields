@@ -16,6 +16,7 @@ import base64
 import glob
 import gzip
 import math
+import os
 import struct
 import sys
 import xml.etree.ElementTree as ET
@@ -23,12 +24,30 @@ import zlib
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
-BARO_ROOT = Path(
-    "/Users/VittorioSelo/Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS"
-)
-DLC_ROOT = Path(
-    "/Users/VittorioSelo/Library/Application Support/Steam/steamapps/common/Barotrauma/DLC/Home & Harbor"
-)
+
+def resolve_baro_paths() -> Tuple[Path, Path]:
+    env_baro = os.environ.get("BARO_DIR")
+    if env_baro:
+        baro_root = Path(env_baro)
+    elif sys.platform == "darwin":
+        baro_root = Path.home() / "Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS"
+    elif sys.platform == "win32":
+        baro_root = Path("C:/Program Files (x86)/Steam/steamapps/common/Barotrauma")
+    else:
+        baro_root = Path.home() / ".local/share/Steam/steamapps/common/Barotrauma"
+
+    env_dlc = os.environ.get("BARO_DLC_DIR")
+    if env_dlc:
+        dlc_root = Path(env_dlc)
+    elif baro_root.name == "MacOS" and baro_root.parent.name == "Contents":
+        dlc_root = baro_root.parent.parent.parent / "DLC/Home & Harbor"
+    else:
+        dlc_root = baro_root / "DLC/Home & Harbor"
+
+    return baro_root, dlc_root
+
+
+BARO_ROOT, DLC_ROOT = resolve_baro_paths()
 
 ALL_15_BASE_AEGIS_ITEMS = {
     "aegis_directional_shield",
@@ -49,18 +68,22 @@ ALL_15_BASE_AEGIS_ITEMS = {
 }
 
 
-def load_known_prefabs(mod_dir: Path) -> Tuple[Set[str], Dict[str, Set[str]], Set[str], Set[str]]:
+def load_known_prefabs(mod_dir: Path) -> Tuple[Set[str], Dict[str, Set[str]], Set[str], Set[str], bool, bool]:
     """
     Returns:
         structure_ids: valid Vanilla Structure identifiers
         item_pins: dict[item_identifier -> set[pin_name]] across Vanilla + Aegis base Items
         dlc_ids: Home & Harbor item/structure identifiers (forbidden in DLC-free tutorial sub)
         text_keys: valid localization keys from English.xml + EnglishVanilla.xml
+        loaded_vanilla_items: whether Vanilla Barotrauma item prefabs were found and loaded
+        loaded_vanilla_texts: whether Vanilla EnglishVanilla.xml was found and loaded
     """
     structure_ids: Set[str] = set()
     item_pins: Dict[str, Set[str]] = {}
     dlc_ids: Set[str] = set()
     text_keys: Set[str] = set()
+    loaded_vanilla_items = False
+    loaded_vanilla_texts = False
 
     # 1. Vanilla Structures
     struct_xml = BARO_ROOT / "Content" / "Map" / "StructurePrefabs.xml"
@@ -85,6 +108,7 @@ def load_known_prefabs(mod_dir: Path) -> Tuple[Set[str], Dict[str, Set[str]], Se
                 if it.tag.lower() == "item" and "identifier" in it.attrib:
                     ident = it.attrib["identifier"]
                     pins = item_pins.setdefault(ident, set())
+                    loaded_vanilla_items = True
                     cp = it.find("ConnectionPanel")
                     if cp is not None:
                         for c in cp:
@@ -130,19 +154,24 @@ def load_known_prefabs(mod_dir: Path) -> Tuple[Set[str], Dict[str, Set[str]], Se
                 pass
 
     # 5. Localization keys (Mod English.xml + Vanilla EnglishVanilla.xml)
-    for txt_path in [
-        mod_dir / "Content" / "Texts" / "English.xml",
-        BARO_ROOT / "Content" / "Texts" / "English" / "EnglishVanilla.xml",
-    ]:
-        if txt_path.is_file():
-            try:
-                r = ET.parse(txt_path).getroot()
-                for el in r:
-                    text_keys.add(el.tag.lower())
-            except Exception:
-                pass
+    mod_txt = mod_dir / "Content" / "Texts" / "English.xml"
+    if mod_txt.is_file():
+        try:
+            for el in ET.parse(mod_txt).getroot():
+                text_keys.add(el.tag.lower())
+        except Exception:
+            pass
 
-    return structure_ids, item_pins, dlc_ids, text_keys
+    vanilla_txt = BARO_ROOT / "Content" / "Texts" / "English" / "EnglishVanilla.xml"
+    if vanilla_txt.is_file():
+        try:
+            for el in ET.parse(vanilla_txt).getroot():
+                text_keys.add(el.tag.lower())
+            loaded_vanilla_texts = True
+        except Exception:
+            pass
+
+    return structure_ids, item_pins, dlc_ids, text_keys, loaded_vanilla_items, loaded_vanilla_texts
 
 
 def parse_rect(raw: str) -> Tuple[int, int, int, int]:
@@ -233,7 +262,11 @@ def main() -> int:
     prev_w, prev_h = validate_png_base64(root.attrib.get("previewimage", ""), errors)
 
     # Load known prefabs
-    struct_ids, item_pins, dlc_ids, text_keys = load_known_prefabs(mod_dir)
+    struct_ids, item_pins, dlc_ids, text_keys, loaded_vanilla_items, loaded_vanilla_texts = load_known_prefabs(mod_dir)
+    if not BARO_ROOT.is_dir() or not loaded_vanilla_items:
+        warnings.append(
+            f"Barotrauma installation not found at {BARO_ROOT}; skipping vanilla structure/item/text cross-checks (set BARO_DIR to enable)."
+        )
 
     # 2. Entity ID uniqueness & prefab existence
     all_ids: Dict[int, str] = {}
@@ -269,7 +302,7 @@ def main() -> int:
             x, y, w, h = parse_rect(child.attrib["rect"])
             rn = child.attrib.get("RoomName", "")
             hulls[eid] = (x, y, w, h, rn)
-            if text_keys and rn and rn.lower() not in text_keys:
+            if loaded_vanilla_texts and text_keys and rn and rn.lower() not in text_keys:
                 errors.append(f"Unknown Hull RoomName key '{rn}' (ID={eid})")
             o2 = float(child.attrib.get("Oxygen", "0"))
             if abs(o2 - (w * h)) > 10:
@@ -287,7 +320,7 @@ def main() -> int:
             ident = child.attrib.get("identifier", "")
             used_item_idents.add(ident)
             items[eid] = child
-            if item_pins and ident not in item_pins:
+            if loaded_vanilla_items and item_pins and ident not in item_pins:
                 errors.append(f"Unknown Item identifier '{ident}' (ID={eid})")
             if ident in dlc_ids:
                 errors.append(f"Forbidden DLC Item identifier '{ident}' (ID={eid})")
@@ -426,12 +459,12 @@ def main() -> int:
         term = it.find("Terminal")
         if term is not None:
             wm = term.attrib.get("WelcomeMessage", "")
-            if wm and text_keys and wm.lower() not in text_keys:
+            if wm and text_keys and (loaded_vanilla_texts or wm.lower().startswith("aegis.")) and wm.lower() not in text_keys:
                 errors.append(f"Terminal ID={iid} WelcomeMessage key '{wm}' not found in English.xml/EnglishVanilla.xml")
         lbl = it.find("ItemLabel")
         if lbl is not None and lbl.attrib.get("IgnoreLocalization", "False").lower() != "true":
             txt = lbl.attrib.get("Text", "")
-            if txt and text_keys and txt.lower() not in text_keys:
+            if txt and text_keys and (loaded_vanilla_texts or txt.lower().startswith("aegis.")) and txt.lower() not in text_keys:
                 errors.append(f"ItemLabel ID={iid} Text key '{txt}' not found in English.xml/EnglishVanilla.xml")
 
     # Every wire placed in sub must have exactly 2 endpoints with i='0' and i='1' (unless stored loose inside a locker!)

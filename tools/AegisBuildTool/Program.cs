@@ -40,12 +40,16 @@ namespace AegisBuildTool
                         return PublicizeAssemblies(args[1], args[2]);
 
                     case "retarget-client":
-                        if (args.Length != 4)
+                        if (args.Length == 4)
                         {
-                            Console.Error.WriteLine("Usage: AegisBuildTool retarget-client <MacClientDll> <WinOutDll> <LinOutDll>");
-                            return 2;
+                            return RetargetClientAssembly(args[1], macOutDll: null, winOutDll: args[2], linOutDll: args[3]);
                         }
-                        return RetargetClientAssembly(args[1], args[2], args[3]);
+                        if (args.Length == 5)
+                        {
+                            return RetargetClientAssembly(args[1], macOutDll: args[2], winOutDll: args[3], linOutDll: args[4]);
+                        }
+                        Console.Error.WriteLine("Usage: AegisBuildTool retarget-client <SrcClientDll> [<MacOutDll>] <WinOutDll> <LinOutDll>");
+                        return 2;
 
                     case "verify-dlls":
                         if (args.Length != 3)
@@ -73,7 +77,7 @@ namespace AegisBuildTool
         {
             Console.Error.WriteLine("AegisBuildTool — Mono.Cecil build utility for Aegis Energy Shields v2.0");
             Console.Error.WriteLine("  publicize <BaroDir> <OutDir>");
-            Console.Error.WriteLine("  retarget-client <MacClientDll> <WinOutDll> <LinOutDll>");
+            Console.Error.WriteLine("  retarget-client <SrcClientDll> [<MacOutDll>] <WinOutDll> <LinOutDll>");
             Console.Error.WriteLine("  verify-dlls <ModBinDir> <ExpectedGameVersion>");
         }
 
@@ -243,18 +247,29 @@ namespace AegisBuildTool
             return false;
         }
 
-        // ---- 2. retarget-client <MacClientDll> <WinOutDll> <LinOutDll> ----
+        // ---- 2. retarget-client <SrcClientDll> [<MacOutDll>] <WinOutDll> <LinOutDll> ----
 
-        private static int RetargetClientAssembly(string macClientDll, string winOutDll, string linOutDll)
+        private static readonly string[] AllMonoGameNames =
         {
-            if (!File.Exists(macClientDll))
+            MonoGameMac,
+            MonoGameWin,
+            MonoGameLin
+        };
+
+        private static int RetargetClientAssembly(string srcClientDll, string? macOutDll, string winOutDll, string linOutDll)
+        {
+            if (!File.Exists(srcClientDll))
             {
-                Console.Error.WriteLine($"[retarget-client] ERROR: Mac client DLL not found: {macClientDll}");
+                Console.Error.WriteLine($"[retarget-client] ERROR: Source client DLL not found: {srcClientDll}");
                 return 1;
             }
 
-            RetargetSingleClient(macClientDll, winOutDll, MonoGameWin);
-            RetargetSingleClient(macClientDll, linOutDll, MonoGameLin);
+            if (!string.IsNullOrWhiteSpace(macOutDll))
+            {
+                RetargetSingleClient(srcClientDll, macOutDll, MonoGameMac);
+            }
+            RetargetSingleClient(srcClientDll, winOutDll, MonoGameWin);
+            RetargetSingleClient(srcClientDll, linOutDll, MonoGameLin);
             return 0;
         }
 
@@ -267,29 +282,40 @@ namespace AegisBuildTool
             };
 
             using var asm = AssemblyDefinition.ReadAssembly(srcDll, readerParams);
-            int replaced = 0;
+            int matched = 0;
+            bool alreadyTarget = false;
 
             foreach (var module in asm.Modules)
             {
                 foreach (var asmRef in module.AssemblyReferences)
                 {
-                    if (string.Equals(asmRef.Name, MonoGameMac, StringComparison.Ordinal))
+                    if (AllMonoGameNames.Contains(asmRef.Name, StringComparer.Ordinal))
                     {
+                        alreadyTarget = string.Equals(asmRef.Name, targetMonoGameName, StringComparison.Ordinal) &&
+                                        asmRef.Version == new Version(3, 7, 0, 0);
                         asmRef.Name = targetMonoGameName;
                         asmRef.Version = new Version(3, 7, 0, 0);
                         asmRef.PublicKeyToken = Array.Empty<byte>();
-                        replaced++;
+                        matched++;
                     }
                 }
             }
 
-            if (replaced != 1)
+            if (matched != 1)
             {
                 throw new InvalidOperationException(
-                    $"Expected exactly 1 reference to '{MonoGameMac}' in {srcDll}, found {replaced}.");
+                    $"Expected exactly 1 MonoGame.Framework.*.NetStandard reference in {srcDll}, found {matched}.");
             }
 
-            string? dstDir = Path.GetDirectoryName(Path.GetFullPath(dstDll));
+            string fullSrc = Path.GetFullPath(srcDll);
+            string fullDst = Path.GetFullPath(dstDll);
+            if (alreadyTarget && string.Equals(fullSrc, fullDst, StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine($"[retarget-client] OK (native): {targetMonoGameName} (3.7.0.0) -> {dstDll}");
+                return;
+            }
+
+            string? dstDir = Path.GetDirectoryName(fullDst);
             if (!string.IsNullOrEmpty(dstDir))
             {
                 Directory.CreateDirectory(dstDir);

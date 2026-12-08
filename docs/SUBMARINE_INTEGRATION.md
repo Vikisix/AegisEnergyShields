@@ -8,9 +8,9 @@ This handbook covers everything submarine builders, captains, and campaign engin
 
 ## 0. Interactive Tutorial & Testing Submarine (`AEV-01 Aegis Proving Ground`)
 
-Before wiring your own submarine, load the included guided tutorial & testing vessel **`AEV-01 Aegis Proving Ground`** (`mod/Content/Submarines/AegisProvingGround.sub` — **Tier 1 / `1,000 mk` Scout**, 100% Vanilla structures + all **15 base Aegis items**, zero DLC requirement):
+Before wiring your own submarine, load the included guided tutorial & testing vessel **`AEV-01 Aegis Proving Ground`** (`mod/Content/Submarines/AegisProvingGround.sub` — **Tier 1 / `1,000 mk` Scout**, Vanilla structures + all **15 base Aegis items**, no DLC required):
 
-- **Quick Launch (Native v2.0 Plugin — Zero `LuaCsForBarotrauma` Required):** Enable **Aegis Energy Shields** in Barotrauma → **Mods** (approve the one-time community native plugin prompt and restart), then open `AEV-01 Aegis Proving Ground` in **Sub Editor → Test Mode** to inspect live wires and run risk-free tests, or launch directly in **Singleplayer Sandbox / Mission**, **Multiplayer**, or **Campaign** (`1,000 mk` starter-friendly price) to test monsters, crush depth, and Shipyard swaps/upgrades. All v1.0 custom submarines, wired circuits, and `aegis_*` save attributes remain **100% compatible** in v2.0.
+- **Quick Launch (Native v2.0 Plugin — No `LuaCsForBarotrauma` Required):** Enable **Aegis Energy Shields** in Barotrauma → **Mods** (approve the one-time community native plugin prompt and restart), then open `AEV-01 Aegis Proving Ground` in **Sub Editor → Test Mode** to inspect live wires and run risk-free tests, or launch directly in **Singleplayer Sandbox / Mission**, **Multiplayer**, or **Campaign** (`1,000 mk` starter-friendly price) to test monsters, crush depth, and Shipyard swaps/upgrades. v1.0 custom submarines, wired circuits, and `aegis_*` save attributes remain compatible in v2.0.
 - Every compartment has a wall sign (`label`) and a read-only **Tutorial Terminal** (`terminal`) with step-by-step checklists:
 
 | Station | Key Hardware Installed | Hands-On Tests |
@@ -39,7 +39,7 @@ The mod ships a ready-to-use Sub Editor `ItemAssembly` named **`Aegis-360 Shield
 4. **Run just 2 power wires** from any submarine **Junction Box (`power`)**:
    - `Junction Box [power]` → `subshield_capacitor [power_in]`
    - `Junction Box [power]` → `subshield_console [power_in]`
-5. *(Optional)* Move `subshield_console` up to the Command Bridge—its telemetry and control wires remain attached, and the console also auto-discovers all shields aboard the same submarine.
+5. *(Optional)* Move `subshield_console` up to the Command Bridge—its telemetry and control wires remain attached. If you link (`Space`) the console to specific shield items, it scopes its display and controls strictly to those linked shields; if left unlinked, it controls all shields aboard the same submarine.
 
 ---
 
@@ -99,20 +99,23 @@ Bastion emitters (`subshield_emitter_small` / `subshield_emitter_large`) mount o
                              └──────────────────────────────┘
 ```
 
-- **Hardpoint Link:** In Sub Editor, link (`Space`) `subshield_emitter_*` to its `subshield_capacitor_loader` (and any `turretcover`). During a campaign, swapping a turret at a Shipyard automatically swaps its linked ammo loader into `subshield_capacitor_loader`!
+- **Hardpoint Link:** In Sub Editor, link (`Space`) `subshield_emitter_*` to its `subshield_capacitor_loader` (and any `turretcover`). During a campaign, swapping a turret at a Shipyard automatically swaps its linked ammo loader into `subshield_capacitor_loader`.
 - **Layering:** Directional Bastion emitters absorb incoming hits **before** interior 360° cores, protecting your high-wattage core from routine monster bites.
 
 ---
 
 ### Diagram 3 — Automated Reactive Auto-Focusing Shield Circuit
 
-Wire `impact_angle_out` straight into `set_angle` so an Aegis-360 Core (or Bastion emitter) automatically snaps its 110° reinforced arc toward whatever just hit the submarine—and optionally use `hit_detected_out` with a `Delay` + `Signal Check` to engage Focus Mode automatically for 12 seconds after impact!
+Route `impact_angle_out` through an intermediate **`RelayComponent`** (or `MemoryComponent` / `SignalCheckComponent`) into `set_angle` so an Aegis-360 Core or Bastion emitter automatically swings its 110° reinforced arc toward the last impact bearing. Barotrauma drops direct item-to-self signals, so an intermediate circuit component is required (this matches the Station 2 Auto-Track Demo on `AEV-01 Aegis Proving Ground`). Optionally combine `hit_detected_out` with a `Delay` + `Signal Check` to engage Focus Mode automatically for 12 seconds after impact:
 
 ```text
   ┌─────────────────────────────────────────────────────────────────────┐
   │                        subshield_core_360                           │
   │                                                                     │
-  │  impact_angle_out ──────────────────────────────────► set_angle     │
+  │  impact_angle_out ──► [RelayComponent (signal_in1 -> signal_out1)]  │
+  │                                                      │              │
+  │                                                      ▼              │
+  │                                                  set_angle          │
   │                                                                     │
   │  hit_detected_out ──► [Delay Component: 12s, ResetWhenSignalRecvd]  │
   │         │                             │                             │
@@ -123,7 +126,7 @@ Wire `impact_angle_out` straight into `set_angle` so an Aegis-360 Core (or Basti
   └─────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Simpler Variant (Always Focused, Auto-Tracking):** Just run a single wire from `impact_angle_out` → `set_angle` on `subshield_core_360` (set to **FOCUS 110°**) or on any `subshield_emitter_*` / `subshield_retrofit_*` (set to **STEER**). Every incoming hit instantly swings the barrier toward the threat bearing!
+- **Simpler Variant (Always Focused, Auto-Tracking):** Wire `impact_angle_out` → `RelayComponent [signal_in1]` and `RelayComponent [signal_out1]` → `set_angle` on `subshield_core_360` (in **Focus Mode 110°**) or on any `subshield_emitter_*` / `subshield_retrofit_*` (in **Steerable** mode). Adding a lever to `RelayComponent [set_state]` lets the crew toggle auto-tracking on and off.
 
 ---
 
@@ -134,7 +137,7 @@ Give the Captain a one-click emergency shield button directly on the `navtermina
 ```text
   [Navigation Terminal]
    ├── signal_out1 ("RAISE SHIELDS") ──► subshield_core_360 [toggle]
-   │                                     (or subshield_console / emitter [toggle])
+   │                                     (or subshield_emitter_* / subshield_retrofit_* [toggle])
    │
   [subshield_core_360]
    ├── state_out    ──► [Cyan Indicator Light]   (lit when shields are online)
@@ -145,7 +148,7 @@ Give the Captain a one-click emergency shield button directly on the `navtermina
 
 ### Diagram 5 — Home & Harbor Player Outpost Defense Setup
 
-All submarine shield emitters and cores seamlessly protect **player-owned outposts** against hostile attack submarines and monster waves:
+All submarine shield emitters and cores also protect **player-owned outposts** against hostile attack submarines and monster waves:
 
 ```text
   [Outpost Reactor / Junction Grid]
@@ -155,7 +158,7 @@ All submarine shield emitters and cores seamlessly protect **player-owned outpos
     └──► [sanctuary_dome_projector] (power_in)               (Docking airlock chokepoint)
 ```
 
-- Research **`Aegis Hull Containment`** (`aegis_hull_containment`) at a Descendant Research Station to unlock `blueprint_*` placement entries in the **Device Catalog** (`devicecatalog`) and outpost turret swaps (`OutpostSwappableInfos`).
+- Research **`Hull Containment Engineering`** (`aegis_hull_containment`) at a Descendant Research Station to unlock `blueprint_*` placement entries in the **Device Catalog** (`devicecatalog`), fabricator recipes, and outpost turret swaps (`OutpostSwappableInfos`).
 - Wire `sanctuary_dome_projector` (`power_in`) to an outpost junction box near the docking bay so defenders can shoot outward through a continuously powered 450 HP hardlight barrier during boarding attacks.
 
 ---
@@ -276,12 +279,12 @@ You do **not** have to edit `.sub` files to add energy shields during an ongoing
    - Linked turret loaders automatically convert into **`subshield_capacitor_loader`** (`900 kW·min`, `2,800 kW` max output), and existing periscopes work immediately.
 2. **EVA Exterior Hull Retrofit Kits (Vanilla & DLC):**
    - Fabricate **`subshield_retrofit_small`** or **`subshield_retrofit_large`**.
-   - Swim outside on EVA (with a Wrench/equipping the kit) and **attach directly onto any solid exterior submarine or outpost hull wall** (`Holdable attachable="true"`).
-   - Connect `power_in` (and optional signal wires) with a Screwdriver + Wire to an interior junction box or shield capacitor—**through-hull wiring** is supported automatically, and mounted retrofits persist across campaign saves and level transitions!
+   - Swim outside on EVA and **attach directly onto any solid exterior submarine or outpost hull wall** (`Holdable attachable="true"`; use a Wrench to detach and relocate later).
+   - Connect `power_in` (and optional signal wires) with a Screwdriver + Wire to an interior junction box or shield capacitor—**through-hull wiring** is supported automatically, and mounted retrofits persist across campaign saves and level transitions.
 3. **3-Tier Shipyard Upgrades (`UpgradeCategory="shieldgenerators"`):**
-   - Visit any Shipyard → **Upgrades** tab under **Shield Generators**:
-     - **Aegis Containment Capacitors** (`aegis_shield_capacity`, `2,500 mk` base): `+15%` max shield HP & `+10%` physical durability per level (Attack class gets `+1` max level).
-     - **Rapid Field Inductors** (`aegis_shield_recharge`, `2,200 mk` base): `+15%` shield recharge rate & `-10%` low-skill repair duration per level (Scout class gets `+1` max level).
-     - **Superconducting Coils** (`aegis_shield_efficiency`, `2,000 mk` base): `-10%` power consumption per level (Transport class gets `+1` max level).
+   - Visit any Shipyard → **Upgrades** tab under **Energy Shields**:
+     - **Containment Field Capacity** (`aegis_shield_capacity`, `2,500 mk` base): `+15%` max shield HP & `+10%` physical durability per level (Attack class gets `+1` max level).
+     - **Capacitor Recovery Rate** (`aegis_shield_recharge`, `2,200 mk` base): `+15%` shield recharge rate & `-10%` low-skill repair duration per level (Scout class gets `+1` max level).
+     - **Harmonic Power Efficiency** (`aegis_shield_efficiency`, `2,000 mk` base): `-10%` power consumption per level (Transport class gets `+1` max level).
 4. **Home & Harbor `devicecatalog` Blueprints (DLC Active):**
    - Once researched, purchase and place `blueprint_subshield_core_360`, `blueprint_subshield_breachseal`, `blueprint_subshield_phase_emp`, `blueprint_subshield_capacitor`, `blueprint_subshield_console`, and `blueprint_sanctuary_dome_projector` directly inside **both your submarine and player-owned outposts** using the **Device Catalog**.

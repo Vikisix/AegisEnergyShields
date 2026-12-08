@@ -11,7 +11,7 @@ Technical reference for modders and contributors working on **Aegis Energy Shiel
 ```text
 AegisEnergyShields/
 ├── README.md                                # Landing hub & quick start
-├── AegisEnergyShields.sln                   # .NET solution (Client + Server plugins)
+├── AegisEnergyShields.sln                   # .NET solution (Client, Server, AegisBuildTool, AegisCoreClrRunner)
 ├── BuildData.props                          # Shared MSBuild config, Barotrauma paths & IgnoresAccessChecksTo
 ├── UserBuildData.props.example              # Optional local BarotraumaDir override template (gitignored copy)
 ├── docs/                                    # Player, sub-builder & developer documentation
@@ -34,19 +34,19 @@ AegisEnergyShields/
 │   │   ├── ShieldControlDispatcher.cs       # Authoritative control routing, InputType.Aim & reach checks
 │   │   ├── PersonalShieldManager.cs         # Personal shield & Sanctuary Dome runtime state machine
 │   │   ├── SubmarineShieldManager.cs        # Submarine/outpost shield, Focus Mode, wiring & crush depth
-│   │   ├── SelfTests.cs                     # 38 built-in unit tests (F3: aegis_selftest & CLI CoreCLR runner)
+│   │   ├── SelfTests.cs                     # 44 built-in unit tests (F3: aegis_selftest & CLI CoreCLR runner)
 │   │   └── Patches/                         # PersonalDamage, SubmarineDamage, ProjectileIntercept, ExteriorMount, DlcInterop
 │   ├── Client/                              # Compiled only into AegisEnergyShieldsClient.dll
 │   │   ├── AegisClientMod.cs                # Internal static Client bootstrapper (Init / OnContentLoaded / Stop)
 │   │   ├── ShieldClientNet.cs               # IGameNetwork client handler & throttled Control/RequestSync sender
-│   │   ├── ShieldWorldRenderer.cs           # Submarine.DrawFront / Character.Draw hex-grid & hit ripples
-│   │   ├── ShieldSonarOverlay.cs            # Sonar.DrawSonar active sector & bubble arcs
+│   │   ├── ShieldWorldRenderer.cs           # LightManager.DebugDrawVertices post-lighting hex-grid, arcs & hit ripples
+│   │   ├── ShieldSonarOverlay.cs            # Sonar.DrawSonar active sector & bubble arcs + world-space HUD bars
 │   │   └── ShieldInterfaceHud.cs            # Barotrauma-native diegetic machine UI + MiniMap hull diagram
 │   └── Server/                              # Compiled only into AegisEnergyShieldsServer.dll
 │       ├── AegisServerMod.cs                # Internal static Server bootstrapper (Init / OnContentLoaded / Stop)
 │       └── ShieldServerNet.cs               # Authoritative IGameNetwork sync, VFX broadcast & Control handler
 ├── tools/                                   # Local build, Cecil publicizer/retargeter & real CoreCLR test runner
-│   ├── AegisBuildTool/                      # Offline Mono.Cecil CLI (publicize, retarget-client, verify-dlls)
+│   ├── AegisBuildTool/                      # Offline Mono.Cecil CLI (net8.0 w/ RollForward=Major: publicize, retarget-client, verify-dlls)
 │   └── AegisCoreClrRunner/                  # x86_64 libcoreclr.dylib C host (host.c) + net8.0 Runner.cs
 ├── scripts/
 │   ├── build_and_test.sh                    # Full v2.0 build, MonoGame retarget, Cecil verify, CoreCLR JIT/SelfTests/ALC unload
@@ -85,7 +85,7 @@ Key engineering constraints verified directly against local Barotrauma `v1.15.34
 
 1. **Cross-Platform Prebuilt DLLs (`Content/PluginInfo.xml` & `Mono.Cecil` Retargeting):**
    - Barotrauma's native `PluginLoader` reads `<PluginInfo file="%ModDir%/Content/PluginInfo.xml" />` with `notsyncedinmultiplayer="false"` (enforcing multiplayer Client/Server hash parity; native code plugins set `CanBeDownloadedFromServer = false`, so clients subscribe directly on Steam Workshop).
-   - **Per-OS Client DLLs are mandatory:** Client builds reference OS-named MonoGame assemblies (`MonoGame.Framework.{MacOS,Windows,Linux}.NetStandard`, `Version=3.7.0.0`, `PublicKeyToken=null`), which `PluginLoadContext` does **not** remap across operating systems. Because the MonoGame API surface is identical across OSes, `tools/AegisBuildTool retarget-client` clones our Mac-compiled Client DLL and swaps its single MonoGame `AssemblyNameReference` via `Mono.Cecil` to emit valid Windows and Linux Client DLLs from one machine.
+   - **Per-OS Client DLLs are mandatory:** Client builds reference OS-named MonoGame assemblies (`MonoGame.Framework.{MacOS,Windows,Linux}.NetStandard`, `Version=3.7.0.0`, `PublicKeyToken=null`), which `PluginLoadContext` does **not** remap across operating systems. Because the MonoGame API surface is identical across OSes, `tools/AegisBuildTool retarget-client` takes any host-compiled Client DLL (Mac, Windows, or Linux) and swaps its single MonoGame `AssemblyNameReference` via `Mono.Cecil` to emit all 3 OS Client DLLs from one machine.
    - **Single OS-Independent Server DLL:** `AegisEnergyShieldsServer.dll` has **zero** `MonoGame.Framework.*` references and ships once with `platforms="Any" targets="Server"`.
    - **Mandatory Assembly Metadata (`PluginLoader.TryLoadPlugin`):** All 4 DLLs target standard `net8.0` (referencing cross-platform `System.Runtime 8.0.0.0`, never `System.Private.CoreLib`) and embed `Version=2.0.0.0`, `[assembly: AssemblyCompany(...)]`, and `[assembly: AssemblyMetadata("GameVersion", "1.15.34.1")]`. Community mods **must omit `assemblies.sig`** (reserved for FakeFish's private RSA key; missing signature shows the normal one-time approval prompt, while an invalid signature hard-blocks loading).
    - **Build-Time Publicizer + `IgnoresAccessChecksTo`:** `tools/AegisBuildTool publicize` generates gitignored build-time reference DLLs in `.publicized/` (skipping compiler-generated and event backing fields to prevent `CS0229`), and MSBuild emits `[assembly: IgnoresAccessChecksTo("Barotrauma" | "DedicatedServer" | "BarotraumaCore")]` so direct access to Barotrauma internals (`CustomInterface.uiElementContainer`, `Sonar`, `MiniMap`, `Projectile.HitscanResult`, `StatusEffect.explosions`, `Holdable`, `MeleeWeapon`) JITs cleanly against real unpublicized game DLLs.
@@ -100,7 +100,7 @@ Key engineering constraints verified directly against local Barotrauma `v1.15.34
 3. **Native `ISettingsService` & v1.0 Save/Sub Backwards Compatibility:**
    - All 8 settings (`PersonalShieldHpScale`, `SubShieldHpScale`, `SubShieldPowerScale`, `EmpDamageMultiplier`, `OuterEnvelopePaddingPx`, `CrushDepthBufferMeters`, `AllowDouble360Stacking`, `ShowSonarOverlay`) register in `Init()` using the 16 `aegis.setting.<name>.{name,tooltip}` keys in `English.xml`.
    - Four Barotrauma `ISettingsService` traps handled explicitly in `ShieldDefinitions.cs`: (a) `ShowInUI = true` (defaults `false`), (b) `UseSlider = true` on `FloatSetting` (defaults `false`), (c) `IsAllowedToSet = (_, client) => client == null || client.HasPermission(ClientPermissions.ManageSettings)` on all 7 `ServerAuthority` settings (default blocks remote Dedicated Server admins), and (d) explicit `float.IsFinite` + exact `[min, max]` clamping in `RefreshSettings()` (`FloatSetting`/`IntSetting` perform no clamping on `Load`/`ReadMessage`). `ShowSonarOverlay` uses `SettingSyncMode.ClientPermissiveDesync`.
-   - **100% v1.0 Save & Sub Compatibility:** Items continue using standard Vanilla XML components (`Powered`, `PowerContainer`, `ConnectionPanel`, `CustomInterface`, `ItemContainer`, `Holdable`, `Wearable`, `Turret`, `LightComponent`, `TriggerComponent`), strongly-typed `ConditionalWeakTable<Item, ShieldRuntimeState>` in `ShieldStateStore.cs` (zero-boxing and standalone unit-testable), and Harmony Postfixes on `Item.Save(XElement)` / `Item.Load(...)` persisting `aegis_angle`, `aegis_fixed`, `aegis_recharge`, `aegis_enabled`, `aegis_focus`, `aegis_hp`, `aegis_maxhp`, `aegis_phasecharge` (Vanguard Phase Discharge), `aegis_domeradius`, and `aegis_console_angle` (on `subshield_console`), with `TryReadFiniteFloat` (`NaN`/`Infinity` rejection), `[0.1, 1.0]` recharge-rate clamping, `ApplyPersistedHpAndMaxHp`, and immediate `TriggerComponent.Radius` sync on load for `DeployableDome`. Legacy `aegis_phase` / `aegis_silent` save attributes from older saves are safely ignored on load.
+   - **v1.0 Save & Sub Compatibility:** Items continue using standard Vanilla XML components (`Powered`, `PowerContainer`, `ConnectionPanel`, `CustomInterface`, `ItemContainer`, `Holdable`, `Wearable`, `MeleeWeapon`, `LightComponent`, `TriggerComponent`), strongly-typed `ConditionalWeakTable<Item, ShieldRuntimeState>` in `ShieldStateStore.cs` (zero-boxing and standalone unit-testable), and Harmony Postfixes on `Item.Save(XElement)` / `Item.Load(...)` persisting `aegis_angle`, `aegis_fixed`, `aegis_recharge`, `aegis_enabled`, `aegis_focus`, `aegis_hp`, `aegis_maxhp`, `aegis_phasecharge` (Vanguard Phase Discharge), `aegis_domeradius`, `aegis_owner_team` (Sanctuary Dome team affinity), and `aegis_console_angle` (on `subshield_console`), with `TryReadFiniteFloat` (`NaN`/`Infinity` rejection), `[0.1, 1.0]` recharge-rate clamping, `ApplyPersistedHpAndMaxHp`, and immediate `TriggerComponent.Radius` + physics-body sync on load for `DeployableDome`. Legacy `aegis_phase` / `aegis_silent` save attributes from older saves are safely ignored on load.
 4. **Barotrauma XML & Input Pitfalls (`<CustomInterface>`, `<PowerContainer>`, `InputType.Aim`):**
    - Vanilla `CustomInterface.UpdateHUDComponentSpecific` hides `GuiFrame` if `uiElements` is empty. Keep existing `<TickBox>` / `<Button>` children with `<StatusEffect type="OnUse" target="This" />` inside `<CustomInterface>`, then let `ShieldInterfaceHud.cs` hide `ci.uiElementContainer` (`Visible = false`, `IgnoreLayoutGroups = true`) and mount Barotrauma-native controls (`PowerButton`, `SwitchHorizontal`, `DeviceSliderSeeThrough`, `DeviceProgressBar`, `IndicatorLight*`, `MiniMap.CreateMiniMap(...)`) as sibling children of `ci.GuiFrame.RectTransform`. For machines that also expose an `<ItemContainer>` (e.g., `sanctuary_dome_projector`), set `allowuioverlap="false"` on BOTH components so `Item.SetHUDLayout()` docks them side-by-side cleanly.
    - Never check `HumanoidAnimController.aiming` for hold-to-aim logic—`UpdateAnim()` resets `aiming = false` before `OnServerTick` and `Character.Draw` run! Use server-authoritative `Character.IsKeyDown(InputType.Aim)` via `ShieldControlDispatcher.IsCharacterAiming(...)`.
@@ -110,7 +110,7 @@ Key engineering constraints verified directly against local Barotrauma `v1.15.34
    - In `filelist.xml`, standalone negative dependency checks **must** use `<Conditional dependencies="neq homeandharbor" />` (never `!homeandharbor`), and the optional Home & Harbor `<Dependency>` uses `steamappids="3714450"` with `order="Above"`.
 5. **Zero-Dependency Reflection Interop for Home & Harbor DLC:**
    - Never add `using HomeAndHarbor;` anywhere in C#.
-   - `DlcInteropPatches.cs` guards everything behind `ShieldDefinitions.IsHomeAndHarborActive()` and uses `AccessTools.TypeByName(...)` + reflection to append our 3 research nodes into `HomeAndHarbor.TechnologyTreePrefab.Tiers` (`ImmutableArray<TechnologyTier>`) and register our 6 `blueprint_*` items inside `HomeAndHarbor.ItemCatalog..ctor`, rolling back all mutated rows cleanly in `Stop()`.
+   - `DlcInteropPatches.cs` guards everything behind `ShieldDefinitions.IsHomeAndHarborActive()`. During `OnLoadCompleted()`, it appends our 3 research nodes into `HomeAndHarbor.TechnologyTreePrefab.Tiers` (`ImmutableArray<TechnologyTier>`) via `AccessTools.TypeByName(...)` reflection and injects our 6 `<CatalogItem>` XML elements directly into `devicecatalog`'s `<ItemCatalog>` `ConfigElement` (so both `ItemCatalog.CreateGUI()` and `ItemCatalogBlueprint.InheritCatalogProperties()` see all Aegis blueprints without crashing). `Stop()` removes the injected XML elements and rolls back all mutated tier rows.
 
 ---
 
@@ -139,8 +139,8 @@ Both compiled targets (`AegisEnergyShieldsClient.dll` with `#if CLIENT` and `Aeg
 
 ### Client (`src/Client/`) & Server (`src/Server/`)
 - **`AegisClientMod` & `AegisServerMod`:** `internal static class` target bootstrappers invoked by `AegisShieldsMod` (`Init(Harmony)` / `OnContentLoaded()` / `Stop()`).
-- **`ShieldWorldRenderer.cs`:** Harmony hooks on `Submarine.DrawFront` and `Character.Draw` drawing conformal elliptical `hex_grid.png` quad-strip shells & `110°` Focus/directional outer-ellipse arcs (hugging elongated hulls cleanly), dynamic-radius Sanctuary domes, Breach-Seal patches, hit-ripple rings (`AegisUIAtlas.png`), and positional water distortion (`GameScreen.AddPositionalDistortion`).
-- **`ShieldSonarOverlay.cs`:** Harmony hook on `Sonar.DrawSonar` drawing conformal elliptical shield shells & directional/Focus sector arcs, plus floating HUD progress bars (gated by `HasPower`, `ShowSonarOverlay`, and local sub-relative coordinates).
+- **`ShieldWorldRenderer.cs`:** Single post-lighting Harmony postfix on `LightManager.DebugDrawVertices` (inside `GameScreen.DrawMap` after `LightMap` multiplication and before `LosEffect`) drawing conformal elliptical `hex_grid.png` quad-strip shells & `110°` Focus/directional outer-ellipse arcs, dynamic-radius Sanctuary domes, Breach-Seal patches, personal shields, hit-ripple rings (`AegisUIAtlas.png`), and per-frame decaying positional water distortion (`GameScreen.AddPositionalDistortion`).
+- **`ShieldSonarOverlay.cs`:** Harmony hook on `Sonar.DrawSonar` drawing disc-clipped conformal elliptical shield shells & directional/Focus sector arcs, plus floating `HUDProgressBar` overlays (gated by `HasPower`, `ShowSonarOverlay`, and world-space interpolated `DrawPosition`).
 - **`ShieldInterfaceHud.cs`:** Replaces generic `<CustomInterface>` tickboxes with Barotrauma-native diegetic panels, lazy `MiniMap.CreateMiniMap` hull diagrams with conformal elliptical arcs & click/drag aiming, the docked Sanctuary Dome radius machine panel, vertically stacked personal HUD strips, and thorough `PluginUnloadVerifier`-safe delegate/child teardown in `Stop()`.
 - **`ShieldServerNet.cs` & `ShieldClientNet.cs`:** Native `IGameNetwork` authoritative state sync, VFX broadcast, and client control transport.
 
@@ -152,7 +152,7 @@ All multiplayer traffic uses Barotrauma's native `IGameNetwork` (`ClientPacketHe
 
 | Header (`AegisNetHeader`) | Direction | Cadence & Guardrails | `[NetworkSerialize]` Struct Payload |
 |---|---|---|---|
-| `StateBatch = 0` | Server → Client | Discrete deltas (`RequiresReliableStateSync`: flags/modes/power, recharge rate, or `DeployableDome` radius) flush immediately; continuous HP/angle/power telemetry throttled to `~8 Hz` (`0.12 s`); full snapshot on join/sync (client caps `count <= 64` & verifies `float.IsFinite`) | `AegisStateBatchPacket` (`[NetworkSerialize(ArrayMaxSize = 64)] AegisShieldStateRecord[] Entries`): `ItemId` (`ushort`), `Hp` (`float`), `MaxHp` (`float`), `Flags` (`ushort` — bits `0,2,4..7` state/modes, **bits `1` & `3` reserved `0`**, **bit 8 = `FocusMode`**, **bit 9 = `IsAimProjecting`**, **bit 10 = `!HasPower`**), `AngleQuant` (`byte` — stores quantized `DomeRadiusPx` `100..280` for `DeployableDome`), `PhaseQuant` (`byte` — Vanguard Phase Charge), `PowerKwQuant` (`ushort`), `CapPctQuant` (`byte`, `255` = none, `0..100` = %), `RechargePctQuant` (`byte`, `10..100`) |
+| `StateBatch = 0` | Server → Client | Discrete deltas (`RequiresReliableStateSync`: flags/modes/power, recharge rate, or `DeployableDome` radius) flush immediately; continuous HP/angle/power telemetry throttled to `~8 Hz` (`0.12 s`); full snapshot on join/sync (client caps `count <= 64` & verifies `float.IsFinite`) | `AegisStateBatchPacket` (`[NetworkSerialize(ArrayMaxSize = 64)] AegisShieldStateRecord[] Entries`): `ItemId` (`ushort`), `Hp` (`float`), `MaxHp` (`float`), `Flags` (`ushort` — bits `0,2,4..7` state/modes, **bits `1` & `3` reserved `0`**, **bit 8 = `FocusMode`**, **bit 9 = `IsAimProjecting`**, **bit 10 = `!HasPower`**, **bit 11 = `IsRecharging`**), `AngleQuant` (`byte` — stores quantized `DomeRadiusPx` `100..280` for `DeployableDome`), `PhaseQuant` (`byte` — Vanguard Phase Charge), `PowerKwQuant` (`ushort`), `CapPctQuant` (`byte`, `255` = none, `0..100` = %), `RechargePctQuant` (`byte`, `10..100`) |
 | `Hit = 1` | Server → Client | Throttled to `<= 15/s` per submarine | `AegisHitPacket`: `ItemId` (`ushort`), `RelX` (`short`), `RelY` (`short`), `IntensityQuant` (`byte`), `HitFlags` (`byte` — `bit 0 = IsEmp`, `bit 1 = Broke`, `bit 2 = IsSubmarine`, `bit 3 = IsDome`, `bits 4..7 = 16-sector impact angle`) |
 | `Break = 2` | Server → Client | Immediate on collapse/EMP break (client verifies `float.IsFinite` coords) | `AegisBreakPacket`: `ItemId` (`ushort`), `WorldX` (`float`), `WorldY` (`float`), `BreakFlags` (`byte` — `bit 0 = IsEmp`, `bit 1 = IsSubmarine`, `bit 2 = IsDome`), `ShieldColor` (`Color`) |
 | `Discharge = 3` | Server → Client | Immediate on Vanguard Phase Discharge (client verifies `float.IsFinite` coords & radius) | `AegisDischargePacket`: `ItemId` (`ushort`), `WorldX` (`float`), `WorldY` (`float`), `RadiusPx` (`float`), `IntensityQuant` (`byte`), `ShieldColor` (`Color`) |
@@ -195,9 +195,9 @@ All 7 power-of-two RGBA8 PNG atlases in `mod/Content/Textures/` are built reprod
 Run the full native v2.0 build, real CoreCLR verification, and validator suite before every commit:
 
 ```bash
-# 1. Publicize refs, build net8.0 Client+Server DLLs, retarget Windows/Linux Client DLLs,
-#    verify Cecil metadata, and run real x86_64 Barotrauma CoreCLR JIT + 38/38 SelfTests +
-#    SubmarineInfo + collectible AssemblyLoadContext unload gate (mirrors PluginUnloadVerifier)
+# 1. Publicize refs, build net8.0 Client+Server DLLs, retarget Mac/Windows/Linux Client DLLs,
+#    verify Cecil metadata, and run x86_64 Barotrauma CoreCLR JIT + 44/44 SelfTests +
+#    SubmarineInfo + collectible AssemblyLoadContext unload gate (macOS) + static validators
 ./scripts/build_and_test.sh
 
 # 2. XML schema, PluginInfo.xml, pin, dependency, upgrade, stray-manifest & localization checks
@@ -216,4 +216,4 @@ python3 scripts/validate_sub.py
 ./scripts/deploy_local.sh
 ```
 
-After deploying, launch Barotrauma (or fully restart it if files or DLLs were added/renamed/rebuilt in `LocalMods/`), approve the one-time community plugin prompt if shown, press `F3`, and run `aegis_selftest` to confirm all **38 unit tests** pass with zero F3 errors.
+After deploying, launch Barotrauma (or fully restart it if files or DLLs were added/renamed/rebuilt in `LocalMods/`), approve the one-time community plugin prompt if shown, press `F3`, and run `aegis_selftest` to confirm all **44 unit tests** pass with zero F3 errors.

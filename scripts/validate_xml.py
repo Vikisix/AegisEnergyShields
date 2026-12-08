@@ -66,6 +66,7 @@ FORBIDDEN_STEALTH_SILENT_TOKENS = (
 
 REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.status",
+    "shield.ui.mode",
     "shield.ui.status.off",
     "shield.ui.status.online",
     "shield.ui.status.recharging",
@@ -80,47 +81,32 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.nobattery",
     "shield.ui.integrity",
     "shield.ui.powerload",
-    "shield.ui.grid",
     "shield.ui.powersource",
     "shield.ui.voltage",
     "shield.ui.capacitor",
     "shield.ui.directgrid",
     "shield.ui.bearing",
-    "shield.ui.facing",
-    "shield.ui.rate",
-    "shield.ui.console.summary",
-    "shield.ui.power",
     "shield.ui.overcharge",
-    "shield.ui.recharge",
     "shield.ui.mode.360",
     "shield.ui.focusmode",
-    "shield.ui.mode.focus",
     "shield.ui.steerable",
-    "shield.ui.mode.steer",
     "shield.ui.fixedlock",
-    "shield.ui.mode.fixed",
-    "shield.ui.aim",
     "shield.ui.clickdragaim",
-    "shield.ui.clicktoaim",
     "shield.ui.crushready",
     "shield.ui.crush360only",
     "shield.ui.discharge",
     "shield.ui.phasecharge",
     "shield.ui.fleet",
+    "shield.ui.fleetsummary",
     "shield.ui.nosubshields",
-    "shield.ui.nodetectedshields",
     "shield.ui.cell",
-    "shield.ui.dome",
     "shield.ui.domecoverage",
     "shield.ui.domeradius",
     "shield.ui.domepower",
     "shield.ui.breaches",
     "shield.ui.empresist",
-    "shield.ui.empbonus",
     "shield.ui.radius",
-    "shield.ui.powerscale",
     "shield.ui.holdrmb",
-    "shield.ui.aimhold",
     "shield.tooltip.domeradius",
 }
 
@@ -139,12 +125,29 @@ REQUIRED_TUTORIAL_KEYS = {
     "aegis.nav.togglephase",
 }
 
-BARO_ROOT = Path(
-    "/Users/VittorioSelo/Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS"
-)
-DLC_ROOT = Path(
-    "/Users/VittorioSelo/Library/Application Support/Steam/steamapps/common/Barotrauma/DLC/Home & Harbor"
-)
+def resolve_baro_paths() -> tuple[Path, Path]:
+    env_baro = os.environ.get("BARO_DIR")
+    if env_baro:
+        baro_root = Path(env_baro)
+    elif sys.platform == "darwin":
+        baro_root = Path.home() / "Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS"
+    elif sys.platform == "win32":
+        baro_root = Path("C:/Program Files (x86)/Steam/steamapps/common/Barotrauma")
+    else:
+        baro_root = Path.home() / ".local/share/Steam/steamapps/common/Barotrauma"
+
+    env_dlc = os.environ.get("BARO_DLC_DIR")
+    if env_dlc:
+        dlc_root = Path(env_dlc)
+    elif baro_root.name == "MacOS" and baro_root.parent.name == "Contents":
+        dlc_root = baro_root.parent.parent.parent / "DLC/Home & Harbor"
+    else:
+        dlc_root = baro_root / "DLC/Home & Harbor"
+
+    return baro_root, dlc_root
+
+
+BARO_ROOT, DLC_ROOT = resolve_baro_paths()
 
 
 def case_sensitive_exists(base: Path, rel_path: str) -> bool:
@@ -193,6 +196,8 @@ def main() -> int:
     xml_files = sorted(mod_dir.rglob("*.xml"))
     if not xml_files:
         err(f"No XML files found under {mod_dir}")
+        for e in errors:
+            print(f"  [ERROR] {e}", file=sys.stderr)
         return 1
 
     parsed: dict[Path, ET.Element] = {}
@@ -772,23 +777,26 @@ def main() -> int:
 
         # Verify sound file paths if Barotrauma installation exists locally
         sounds_grp = sdef_root.find("Sounds")
-        if sounds_grp is not None and BARO_ROOT.is_dir():
-            for snd in sounds_grp.findall("Sound"):
-                for attr_name in ("vanilla", "dlc"):
-                    raw_paths = snd.attrib.get(attr_name, "").strip()
-                    if not raw_paths:
-                        continue
-                    for sp in raw_paths.split(";"):
-                        sp = sp.strip()
-                        if not sp:
+        if sounds_grp is not None:
+            if not BARO_ROOT.is_dir():
+                warn(f"Barotrauma directory not found at {BARO_ROOT}; skipping vanilla/DLC sound file checks (set BARO_DIR to enable).")
+            else:
+                for snd in sounds_grp.findall("Sound"):
+                    for attr_name in ("vanilla", "dlc"):
+                        raw_paths = snd.attrib.get(attr_name, "").strip()
+                        if not raw_paths:
                             continue
-                        if sp.startswith("%ModDir:homeandharbor%/"):
-                            rel = sp[len("%ModDir:homeandharbor%/") :]
-                            if DLC_ROOT.is_dir() and not case_sensitive_exists(DLC_ROOT, rel):
-                                err(f"ShieldDefinitions.xml missing DLC sound: {sp}")
-                        else:
-                            if not case_sensitive_exists(BARO_ROOT, sp):
-                                err(f"ShieldDefinitions.xml missing Vanilla sound: {sp}")
+                        for sp in raw_paths.split(";"):
+                            sp = sp.strip()
+                            if not sp:
+                                continue
+                            if sp.startswith("%ModDir:homeandharbor%/"):
+                                rel = sp[len("%ModDir:homeandharbor%/") :]
+                                if DLC_ROOT.is_dir() and not case_sensitive_exists(DLC_ROOT, rel):
+                                    err(f"ShieldDefinitions.xml missing DLC sound: {sp}")
+                            else:
+                                if not case_sensitive_exists(BARO_ROOT, sp):
+                                    err(f"ShieldDefinitions.xml missing Vanilla sound: {sp}")
 
     # 8. Cross-reference DLC files
     ru_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldRecipeUnlocks.xml"

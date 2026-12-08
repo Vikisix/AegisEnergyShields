@@ -12,6 +12,7 @@ art_raw/temp/
 # (mod/bin/**/*.dll is intentionally tracked for native Barotrauma plugins)
 *.log
 *.bak
+*.pdb
 .publicized/
 UserBuildData.props
 /bin/

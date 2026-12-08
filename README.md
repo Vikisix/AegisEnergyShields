@@ -1,8 +1,8 @@
 # Aegis Energy Shields
 
-**Aegis Energy Shields v2.0.0** is a unified **Personal, Submarine, and Outpost Energy Shield** mod for **Barotrauma v1.15.34.1+**, powered by Barotrauma's **Native Plugin System (`IBarotraumaPlugin` on `.NET 8.0`)** with **ZERO `LuaCsForBarotrauma` dependency**, prebuilt cross-platform Windows/Linux/macOS assemblies, modular XML, 100% v1.0 save & submarine compatibility, and seamless optional **Home & Harbor Expansion** DLC integration.
+**Aegis Energy Shields v2.0.0** is a Personal, Submarine, and Outpost Energy Shield mod for **Barotrauma v1.15.34.1+**, built on Barotrauma's native plugin system (`IBarotraumaPlugin` on `.NET 8.0`) with no `LuaCsForBarotrauma` dependency, prebuilt Windows/Linux/macOS assemblies, modular XML, backwards compatibility with v1.0 saves and submarines, and optional **Home & Harbor Expansion** DLC integration.
 
-Designed around the Descendants' "NASA-punk" electromagnetic containment aesthetic, every shield balances true HP pools, post-hit recharge delays, collapse lockouts, electrical grid and battery logistics, overflow bleed-through, and EMP/Pentalith counterplay—enhancing tactical depth without trivializing Barotrauma's core survival loop.
+Designed around the Descendants' electromagnetic containment aesthetic, each shield balances HP pools, post-hit recharge delays, collapse lockouts, electrical grid and battery logistics, overflow bleed-through, and EMP/Pentalith counterplay without bypassing Barotrauma's survival mechanics.
 
 ---
 
@@ -12,7 +12,7 @@ Designed around the Descendants' "NASA-punk" electromagnetic containment aesthet
 |---|---|---|
 | **[Submarine & Outpost Integration Guide](docs/SUBMARINE_INTEGRATION.md)** | Sub builders, captains, engineers | **`AEV-01 Aegis Proving Ground`** tutorial sub, pre-wired `ItemAssembly`, 5 ASCII wiring diagrams, full `ConnectionPanel` pin tables, Barotrauma-native UI guide, EVA retrofits, Shipyard upgrades, and outpost defense |
 | **[Shield Catalog & Balance Reference](docs/SHIELD_CATALOG_AND_BALANCE.md)** | Players & campaign hosts | Complete stat tables for all 5 personal and 7 submarine/outpost shields, **360° Bubble vs. 110° Focus Mode**, crafting recipes, Standalone vs. Home & Harbor progression, EMP/underwater/stacking rules |
-| **[Architecture & Contributing Guide](docs/ARCHITECTURE_AND_CONTRIBUTING.md)** | Developers & modders | Repo layout (`src/`, `tools/`, `mod/bin/`), native `IBarotraumaPlugin` rules, cross-platform `.NET 8.0` build & MonoGame retargeting, `IGameNetwork` / `ISettingsService`, `PluginUnloadVerifier` hygiene, sprite packer pipeline, and `38` automated tests |
+| **[Architecture & Contributing Guide](docs/ARCHITECTURE_AND_CONTRIBUTING.md)** | Developers & modders | Repo layout (`src/`, `tools/`, `mod/bin/`), native `IBarotraumaPlugin` rules, cross-platform `.NET 8.0` build & MonoGame retargeting, `IGameNetwork` / `ISettingsService`, `PluginUnloadVerifier` hygiene, sprite packer pipeline, and `44` automated tests |
 
 ---
 
@@ -26,15 +26,15 @@ Designed around the Descendants' "NASA-punk" electromagnetic containment aesthet
 - **Aegis-Link Cybernetic Shield Arm** (`aegis_prosthetic_arm`) — `LeftHandProsthetic` emitter (works in both Vanilla v1.15+ and Home & Harbor) projecting a 110° mouse-aimed frontal arc while holding **Right-Click** (zero idle drain when retracted) while keeping both hands free for 2H weapons.
 
 ### Submarine & Outpost Energy Shields
-- **Aegis-360 Shield Core — Base Core** (`subshield_core_360`) — Accessible mid-tier conformal 360° outer-hull bubble (`900 HP`, `75 HP/s`, `1,200 kW` sustain / `2,800 kW` peak, `0.10%/s` wear) with **~140 px outer-envelope projectile & hitscan interception**, a **+300 m Emergency Crush-Depth Buffer**, and live **360° Bubble ↔ conformal 110° outer-ellipse Focus Mode** switching (`~1,636` eff. HP focused at `960 kW` sustain, hugging elongated hulls cleanly outside the outer walls).
+- **Aegis-360 Shield Core — Base Core** (`subshield_core_360`) — Mid-tier conformal 360° outer-hull shield (`900 HP`, `75 HP/s`, `1,200 kW` sustain / `2,800 kW` peak, `0.10%/s` wear) with **~140 px outer-envelope projectile & hitscan interception**, a **+300 m Emergency Crush-Depth Buffer**, and live **360° Shield ↔ conformal 110° outer-ellipse Focus Mode** switching (`~1,636` eff. HP focused at `960 kW` sustain).
 - **Bastion Directional Arc Emitters** (`subshield_emitter_small` / `subshield_emitter_large`) — Low-power (`450–750 kW`), zero-idle-wear directional barriers installed via Shipyard hardpoint swaps (`basicturret` / `largeturret`) with periscope aiming, fixed-sector mode, and auto-swapped `subshield_capacitor_loader`.
 - **Bastion Exterior Hull Retrofit Kits** (`subshield_retrofit_small` / `subshield_retrofit_large`) — EVA hull-mountable directional shield kits that clamp onto exterior submarine or outpost hulls and wire through the hull in-campaign.
 - **Hardlight Breach-Seal Projector** (`subshield_breachseal`) — Interior bulkhead projector that seals nearby hull breaches (~400 px radius) with localized emerald hardlight patches, cutting flooding by 85% while mechanics weld.
-- **Aegis-720 Heavy Shield Core — Heavy EMP-Hardened Core** (`subshield_phase_emp`) — High-power Tier-3 fortress core (`1,800 HP`, `130 HP/s`, `2,400 kW` sustain / `5,200 kW` peak, `0.18%/s` wear) featuring a **+500 m Emergency Crush-Depth Buffer**, EMP/energy hardening (`0.25×` EMP damage converting 35% of EMP energy into shield charge; `0.30×` energy damage = `6,000` eff. anti-energy HP), and **110° Focus Mode** (`~3,273` eff. kinetic HP / `~10,909` eff. anti-energy HP at `1,920 kW` sustain).
-- **Standard Barotrauma-Native Machine UI** — Built with vanilla `PowerButton`s, `SwitchHorizontal` toggles, smooth `Recharge Rate` / `Dome Radius` levers, `SubHeadingFont`/`Font` Title Case typography, glowing LEDs, and a **live interactive Submarine Hull Diagram** (`MiniMap`) on `subshield_console` and shield cores where you click or drag to aim shields in real time.
+- **Aegis-720 Heavy Shield Core — Heavy EMP-Hardened Core** (`subshield_phase_emp`) — Tier-3 heavy hull containment core (`1,800 HP`, `130 HP/s`, `2,400 kW` sustain / `5,200 kW` peak, `0.18%/s` wear) featuring a **+500 m Emergency Crush-Depth Buffer**, EMP/energy hardening (`0.25×` EMP damage converting 35% of EMP energy into shield charge; `0.30×` energy damage = `6,000` eff. anti-energy HP), and **110° Focus Mode** (`~3,273` eff. kinetic HP / `~10,909` eff. anti-energy HP at `1,920 kW` sustain).
+- **Standard Barotrauma-Native Machine UI** — Built with vanilla `PowerButton`s, `SwitchHorizontal` toggles, smooth `Recharge Rate` / `Dome Radius` levers, `SubHeadingFont`/`Font` typography, status LEDs, and an **interactive Submarine Hull Diagram** (`MiniMap`) on `subshield_console` and shield cores where you click or drag to aim shields.
 
 ### Tutorial & Testing Submarine: `AEV-01 Aegis Proving Ground`
-- Shipped directly in Base Content (`mod/Content/Submarines/AegisProvingGround.sub`) as a **Tier 1 / `1,000 mk` Scout Tutorial & Testing Vessel** built with **100% Vanilla structures + all 15 base Aegis items** (works with or without **Home & Harbor Expansion**!).
+- Shipped directly in Base Content (`mod/Content/Submarines/AegisProvingGround.sub`) as a **Tier 1 / `1,000 mk` Scout Tutorial & Testing Vessel** built with Vanilla structures and all 15 base Aegis items (works with or without **Home & Harbor Expansion**).
 - **Launch immediately in any mode:**
   - **Sub Editor → Open `AEV-01 Aegis Proving Ground` → Test Mode** (instant offline sandbox + wiring inspection)
   - **Singleplayer Sandbox / Mission / Multiplayer** (select `AEV-01 Aegis Proving Ground` to test combat, monsters, and crush depth)
@@ -58,23 +58,23 @@ Designed around the Descendants' "NASA-punk" electromagnetic containment aesthet
 ## Quick Start Installation
 
 ### Requirements
-- **Barotrauma v1.15.34.1+** — runs natively via Barotrauma's built-in **Plugin System (`IBarotraumaPlugin`)**. **No `LuaCsForBarotrauma` required!**
+- **Barotrauma v1.15.34.1+** — runs natively via Barotrauma's built-in **Plugin System (`IBarotraumaPlugin`)**. No `LuaCsForBarotrauma` required.
 - **Optional:** *Barotrauma: Home & Harbor Expansion* (Steam App ID `3714450`)
 
 ### Setup & Enabling the Native Plugin
-1. **Build & deploy locally** *(if developing from this repo on macOS; Steam Workshop subscribers skip to step 2)*:
+1. **Build & deploy locally** *(if developing from source; Steam Workshop subscribers skip to step 2)*:
    ```bash
    ./scripts/build_and_test.sh
    ./scripts/deploy_local.sh
    ```
-   `build_and_test.sh` compiles the `net8.0` Client & Server plugins, generates cross-platform macOS/Windows/Linux Client DLLs under `mod/bin/`, and runs the real Barotrauma CoreCLR JIT + `38/38` `SelfTests` + collectible ALC unload gate. `deploy_local.sh` mirrors `mod/` cleanly into `Barotrauma.app/Contents/MacOS/LocalMods/AegisEnergyShields/`.
-2. **Mod Load Order:** Open Barotrauma → **Mods** and enable **ONLY Aegis Energy Shields** (plus **Home & Harbor Expansion** if owned, placing **Aegis Energy Shields** **above** **Home & Harbor Expansion** per `order="Above"` in [`mod/filelist.xml`](mod/filelist.xml)). You do **not** need `LuaCsForBarotrauma` installed or enabled.
-3. **Approve Native Community Plugin & Restart:** On first enable, Barotrauma displays a one-time security prompt for unsigned community native plugins (`AegisEnergyShieldsClient.dll` / `AegisEnergyShieldsServer.dll`, since `assemblies.sig` is reserved for official FakeFish DLC). Accept the prompt and **restart Barotrauma** so the plugin assemblies load cleanly.
+   `build_and_test.sh` compiles the `net8.0` Client & Server plugins, generates cross-platform macOS/Windows/Linux Client DLLs under `mod/bin/`, and runs the Barotrauma CoreCLR JIT + `44/44` `SelfTests` + collectible ALC unload gate (on macOS) and static validators. `deploy_local.sh` mirrors `mod/` into `<BarotraumaDir>/LocalMods/AegisEnergyShields/`.
+2. **Mod Load Order:** Open Barotrauma → **Mods** and enable **Aegis Energy Shields** (plus **Home & Harbor Expansion** if owned, placing **Aegis Energy Shields** above **Home & Harbor Expansion** per `order="Above"` in [`mod/filelist.xml`](mod/filelist.xml)). `LuaCsForBarotrauma` does not need to be installed or enabled.
+3. **Approve Native Community Plugin & Restart:** On first enable, Barotrauma displays a one-time security prompt for unsigned community native plugins (`AegisEnergyShieldsClient.dll` / `AegisEnergyShieldsServer.dll`, since `assemblies.sig` is reserved for official FakeFish DLC). Accept the prompt and **restart Barotrauma** so the plugin assemblies load.
 4. **Verify in-game (`aegis_selftest`):** Press `F3` and run:
    ```text
    aegis_selftest
    ```
-   All **38 built-in unit tests** should pass (covering ~140 px outer-envelope swept/hitscan interception, conformal outer-ellipse 110° Focus arcs on elongated hulls, Sanctuary Dome `100–280 px` radius & `(r/180)^1.5` power scaling, right-click mouse-aim directional shields & `IsAimProjecting` bit 9, 0°/360° wrapping, outward friendly-fire filtering, 360° vs. 110° Focus Mode rules, two-tier Base `1,200 kW`/`+300 m` vs. Heavy `2,400 kW`/`+500 m` core power & EMP absorption, Vanguard Phase Discharge, EMP/underwater/overflow math, `NoBattery`/`Interference` status handling, 16-bit flag + recharge quantization, diagram bearing conversion, finite-float & clamped save/load persistence incl. legacy attribute tolerance, unload/reset cleanup, cached event dispatch, reliable state-sync classification, and v2.0 native plugin lifecycle, `ISettingsService` bounds, `IGameNetwork` serialization, static root cleanup, and v1.0 save attribute compatibility).
+   All **44 built-in unit tests** should pass (covering ~140 px outer-envelope swept/hitscan interception, elongated-ellipse outward friendly-fire filtering, conformal outer-ellipse 110° Focus arcs, Sanctuary Dome `100–280 px` radius & `(r/180)^1.5` power scaling, periscope clockwise-to-world angle conversion, right-click mouse-aim directional shields, `IsRecharging` bit 11 & `HasPower` sync, hardened `< 1.0` EMP/energy multipliers & `NaN` safety, EMP vs. energy affliction classification, 360° vs. 110° Focus Mode rules, two-tier Base vs. Heavy core power & capacitor sustain math, Vanguard Phase Discharge, XML save/load round-trips, DLC tech-tree grid uniqueness, native plugin lifecycle, `ISettingsService` bounds, `IGameNetwork` serialization, and unload cleanup).
 
 ---
 
@@ -98,16 +98,16 @@ All 8 settings are registered natively via `Barotrauma.Plugins.ISettingsService`
 ## Troubleshooting & Steam Workshop Publishing
 
 ### Local Development, Migration & Load-Order Notes
-- **Upgrading from v1.0 (`LuaCsForBarotrauma`):** v2.0.0 is a clean runtime swap to native `IBarotraumaPlugin`. You can disable or remove `LuaCsForBarotrauma` (unless another mod requires it); all v1.0 campaign saves, custom submarines, `AEV-01 Aegis Proving Ground`, and `aegis_*` save attributes remain **100% backwards-compatible**.
+- **Upgrading from v1.0 (`LuaCsForBarotrauma`):** v2.0.0 switches to native `IBarotraumaPlugin`. You can disable or remove `LuaCsForBarotrauma` (unless another mod requires it); v1.0 campaign saves, custom submarines, `AEV-01 Aegis Proving Ground`, and `aegis_*` save attributes remain backwards-compatible.
 - **Full Game Restart After Adding, Renaming, or Rebuilding Files in `LocalMods/`:** Barotrauma caches `LocalMods/` file manifests and native plugin paths at launch. Whenever `./scripts/deploy_local.sh` adds, moves, renames files, or updates compiled DLLs under `mod/bin/`, **fully quit and relaunch Barotrauma**—toggling the mod in the in-game Mods menu alone will not discover new file paths.
 - **Standalone Talent Load Order (Without Home & Harbor):** When **Home & Harbor Expansion** is not active, [`mod/Content/Standalone/ShieldTalents_Standalone.xml`](mod/Content/Standalone/ShieldTalents_Standalone.xml) uses `<Override><Talent>` entries on 5 vanilla Security, Engineer, and Mechanic talents (`weaponsmith`, `pacificationkit`, `submarineofthings`, `lightningwizard`, `retrofit`) to unlock Aegis recipes while preserving all vanilla effects. If you run another vanilla-talent overhaul mod in Standalone mode, place the mod whose talent definitions should take precedence **above** the other in Barotrauma's Mods list (overrides apply bottom-to-top; with **Home & Harbor** enabled, `ShieldTalents_Standalone.xml` is skipped automatically in favor of the Research Tree).
-- **One-Time Native Plugin Security Prompt:** Barotrauma's native plugin loader flags unsigned community DLLs (packages without FakeFish's `assemblies.sig`) with a one-time approval prompt. Accept it and restart Barotrauma once; verify `aegis_selftest` reports `38/38` passing in the `F3` console.
+- **One-Time Native Plugin Security Prompt:** Barotrauma's native plugin loader flags unsigned community DLLs (packages without FakeFish's `assemblies.sig`) with a one-time approval prompt. Accept it and restart Barotrauma once; verify `aegis_selftest` reports `44/44` passing in the `F3` console.
 
 ### Steam Workshop Publishing Checklist
 Before uploading from Barotrauma's **Workshop → Publish** tab:
 1. **Build, Verify & Clean Package:** Run `./scripts/build_and_test.sh`, `./scripts/deploy_local.sh`, and confirm all commands in [Local Build and Validation Commands](#local-build-and-validation-commands) pass with zero errors — verifying all **4 cross-platform DLLs** exist under `mod/bin/` (`Client/Mac`, `Client/Windows`, `Client/Linux`, `Server`), [`mod/Content/PluginInfo.xml`](mod/Content/PluginInfo.xml) has `notsyncedinmultiplayer="false"`, **no `assemblies.sig`** is shipped, and no stray dev files (`sprite_manifest.json`, `.publicized/`, `src/`, `tools/`) exist inside `mod/`.
 2. **Preview Thumbnail & Tags:** Attach a preview thumbnail (16:9 PNG/JPG under 2 MB) in the **Publish** tab and select appropriate Steam Workshop tags (e.g., *Items*, *Equipment*, *Submarine*, *Plugin*).
-3. **Zero Required Dependencies & Optional DLC Note:** **Do NOT add `LuaCsForBarotrauma` as a Workshop dependency** (v2.0.0 is 100% standalone native C#). Note in the description that *Barotrauma: Home & Harbor Expansion* (`3714450`) is **optional** (auto-detected via conditional `<FileGroup>`).
+3. **No Required Dependencies & Optional DLC Note:** Do not add `LuaCsForBarotrauma` as a Workshop dependency (v2.0.0 is standalone native C#). Note in the description that *Barotrauma: Home & Harbor Expansion* (`3714450`) is **optional** (auto-detected via conditional `<FileGroup>`).
 4. **Multiplayer Client Subscription (`CanBeDownloadedFromServer = false`):** Barotrauma never auto-downloads native code plugins from multiplayer servers (`CanBeDownloadedFromServer = false` on plugin packages) and enforces Client/Server hash parity (`notsyncedinmultiplayer="false"`). Clearly note on the Workshop page that **every multiplayer client must subscribe to Aegis Energy Shields on Steam Workshop, enable it, approve the one-time native plugin prompt, and restart Barotrauma** before joining a modded server.
 
 ---
