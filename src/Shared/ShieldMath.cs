@@ -483,9 +483,9 @@ namespace AegisEnergyShields
 
         /// <summary>
         /// Computes exact dynamic submarine/outpost shield electrical load in kW.
-        /// Guarantees 0 kW when disabled, models heavy Aegis-360 sustain + combat recharge + Overcharge (+25%),
-        /// Focus Mode sustain scaling (0.80x when focused &amp; not in Phase Stealth), Phase-Null stealth idle drop,
-        /// Breach-Seal standby vs active breach burst, and Shipyard efficiency upgrades.
+        /// Guarantees 0 kW when disabled, models two-tier 360° Core sustain + combat recharge + Overcharge (+25%),
+        /// Focus Mode sustain scaling (0.80x when focused), Breach-Seal standby vs active breach burst,
+        /// and Shipyard efficiency upgrades.
         /// </summary>
         public static float ComputeSubmarinePowerDemandKw(
             ShieldDefinition def,
@@ -495,7 +495,6 @@ namespace AegisEnergyShields
             bool isCollapsed,
             bool isEmpDisrupted,
             bool overchargeMode,
-            bool phaseMode,
             float rechargeRatePct,
             int sealedBreachCount,
             float globalPowerScale,
@@ -534,12 +533,11 @@ namespace AegisEnergyShields
                 return rawKw * scale;
             }
 
-            // Standard 360, Directional Arc, and Phase-Null cores
+            // Base 360, Heavy 360 (EMP-hardened), and Directional Arc emitters
             if (isCollapsed && !isRecharging) { return 0f; }
 
-            bool inStealth = phaseMode && def.SupportsPhaseMode && def.PhaseStealthIdlePowerKw > 0f;
-            float sustainKw = inStealth ? def.PhaseStealthIdlePowerKw : def.IdlePowerConsumptionKw;
-            if (!inStealth && focusMode && def.SupportsFocusMode)
+            float sustainKw = def.IdlePowerConsumptionKw;
+            if (focusMode && def.SupportsFocusMode)
             {
                 sustainKw *= Math.Max(0.1f, def.FocusPowerMultiplier);
             }
@@ -569,7 +567,7 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Returns incoming damage drain multiplier for Focus Mode (e.g. 0.55x on Aegis-360, 0.60x on Phase-Null).
+        /// Returns incoming damage drain multiplier for Focus Mode (0.55x on Base and Heavy 360° cores).
         /// </summary>
         public static float ComputeFocusDamageMultiplier(ShieldDefinition def, bool focusMode)
         {
@@ -578,7 +576,7 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Returns melee repulsion knockback multiplier for Focus Mode (e.g. 1.30x on Aegis-360, 1.20x on Phase-Null).
+        /// Returns melee repulsion knockback multiplier for Focus Mode (1.30x on Base and Heavy 360° cores).
         /// </summary>
         public static float ComputeFocusKnockbackMultiplier(ShieldDefinition def, bool focusMode)
         {

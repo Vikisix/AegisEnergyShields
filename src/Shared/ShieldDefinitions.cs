@@ -93,7 +93,6 @@ namespace AegisEnergyShields
         public float MaxRechargePowerKw { get; set; } = 0f;
         public float ActiveBurstPowerMinKw { get; set; } = 0f;
         public float ActiveBurstPowerMaxKw { get; set; } = 0f;
-        public float PhaseStealthIdlePowerKw { get; set; } = 0f;
         public float EfficiencyMultiplier { get; set; } = 1.0f;
 
         // Damage multipliers & resistances
@@ -107,14 +106,13 @@ namespace AegisEnergyShields
         public float FulguriumHpBonus { get; set; } = 1.20f;
         public float FulguriumRechargeBonus { get; set; } = 1.15f;
 
-        // Depth / pressure / breach-seal / phase stealth
+        // Depth / pressure / breach-seal
         public bool BufferCrushDepth { get; set; }
         public float CrushDepthBufferMeters { get; set; } = 0f;
+        public float CrushDepthBufferScale { get; set; } = 1.0f;
         public float CrushDrainPerSecAtMaxDepth { get; set; } = 0f;
         public float EmergencyPressureProtectionMeters { get; set; } = 0f;
         public float FloodReduction { get; set; } = 0f;
-        public float PhaseStealthKineticHpScale { get; set; } = 1.0f;
-        public float PhaseStealthNoiseReduction { get; set; } = 0f;
 
         // Personal special mechanics
         public float BashChargeCostFraction { get; set; } = 0f;
@@ -126,7 +124,6 @@ namespace AegisEnergyShields
         public float CreatureSlowFactor { get; set; } = 0.55f;
         public float CreaturePushForce { get; set; } = 18.0f;
         public bool AutoActivateOnAim { get; set; }
-        public bool SupportsSilentMode { get; set; }
         public int InterferencePriority { get; set; }
 
         // Submarine capabilities & deterioration
@@ -135,7 +132,6 @@ namespace AegisEnergyShields
         public bool SupportsSteering { get; set; }
         public bool SupportsFixedMode { get; set; }
         public bool SupportsOvercharge { get; set; }
-        public bool SupportsPhaseMode { get; set; }
         public bool SupportsFocusMode { get; set; }
         public float FocusArcWidthDeg { get; set; } = 110f;
         public float FocusDamageMultiplier { get; set; } = 1.0f;
@@ -143,6 +139,20 @@ namespace AegisEnergyShields
         public float FocusKnockbackBonus { get; set; } = 0f;
         public float ConditionWearPer100Dmg { get; set; } = 0f;
         public float ConditionWearPerSecActive { get; set; } = 0f;
+
+        /// <summary>
+        /// Computes this shield's effective Crush-Depth Buffer in meters by scaling the configured
+        /// <paramref name="settingMeters"/> by <see cref="CrushDepthBufferScale"/> (e.g. 0.60x on
+        /// Base Core = +300 m, 1.00x on Heavy Core = +500 m at the default 500 m setting).
+        /// Returns 0 when <see cref="BufferCrushDepth"/> is false.
+        /// </summary>
+        public float GetEffectiveCrushDepthBufferMeters(float settingMeters)
+        {
+            if (!BufferCrushDepth) { return 0f; }
+            float baseMeters = float.IsFinite(settingMeters) ? Math.Max(0f, settingMeters) : 0f;
+            float scale = float.IsFinite(CrushDepthBufferScale) ? Math.Clamp(CrushDepthBufferScale, 0f, 2f) : 1.0f;
+            return baseMeters * scale;
+        }
 
         // Palette
         public string ShieldColorHex { get; set; } = "#7EF2FF";
@@ -979,7 +989,6 @@ namespace AegisEnergyShields
                 EnergyMultiplier = 1.5f,
                 BashChargeCostFraction = 0.15f,
                 AutoActivateOnAim = true,
-                SupportsSilentMode = false,
                 InterferencePriority = 0,
                 ShieldColorHex = "#7EF2FF",
                 ShieldColor = new Color(126, 242, 255, 255)
@@ -1000,7 +1009,6 @@ namespace AegisEnergyShields
                 RechargeBatteryCostPerHp = 0.25f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
-                SupportsSilentMode = true,
                 InterferencePriority = 1,
                 ShieldColorHex = "#7EF2FF",
                 ShieldColor = new Color(126, 242, 255, 255)
@@ -1085,27 +1093,29 @@ namespace AegisEnergyShields
             });
 
             // ---- SUBMARINE / OUTPOST SHIELDS (7) ----
+            // Base 360° Shield Core (Tier 2: lower power draw, balanced hull protection)
             AddDef(new ShieldDefinition
             {
                 Identifier = IdSubCore360,
                 Category = ShieldCategory.Submarine360,
                 Mount = "Interior",
                 DefaultEnabled = false,
-                ActiveWearPerSec = 0.18f,
-                MaxHp = 1200f,
+                ActiveWearPerSec = 0.10f,
+                MaxHp = 900f,
                 ArcWidthDegrees = 360f,
                 RechargeDelay = 5.0f,
                 CollapseLockout = 12.0f,
                 EmpLockoutDuration = 10.0f,
-                RechargeRate = 95f,
-                IdlePowerConsumptionKw = 2200f,
-                MaxRechargePowerKw = 2600f,
+                RechargeRate = 75f,
+                IdlePowerConsumptionKw = 1200f,
+                MaxRechargePowerKw = 1600f,
                 EfficiencyMultiplier = 1.0f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
                 BufferCrushDepth = true,
-                CrushDepthBufferMeters = 500f,
-                CrushDrainPerSecAtMaxDepth = 90f,
+                CrushDepthBufferMeters = 300f,
+                CrushDepthBufferScale = 0.60f,
+                CrushDrainPerSecAtMaxDepth = 75f,
                 SupportsOvercharge = true,
                 SupportsFocusMode = true,
                 FocusArcWidthDeg = 110f,
@@ -1247,35 +1257,36 @@ namespace AegisEnergyShields
                 ShieldColor = new Color(79, 224, 176, 255)
             });
 
+            // Heavy EMP-Hardened 360° Shield Core (Tier 3: higher power draw, 2x HP, EMP absorption & +500m crush buffer)
             AddDef(new ShieldDefinition
             {
                 Identifier = IdSubPhaseEmp,
                 Category = ShieldCategory.SubmarinePhaseEmp,
                 Mount = "Interior",
                 DefaultEnabled = false,
-                ActiveWearPerSec = 0.0f,
-                MaxHp = 900f,
-                EnergyEffectiveHp = 3000f,
+                ActiveWearPerSec = 0.18f,
+                MaxHp = 1800f,
+                EnergyEffectiveHp = 6000f,
                 ArcWidthDegrees = 360f,
                 RechargeDelay = 4.5f,
                 CollapseLockout = 10.0f,
                 EmpLockoutDuration = 3.0f,
-                RechargeRate = 110f,
-                IdlePowerConsumptionKw = 1100f,
-                PhaseStealthIdlePowerKw = 300f,
-                MaxRechargePowerKw = 1800f,
+                RechargeRate = 130f,
+                IdlePowerConsumptionKw = 2400f,
+                MaxRechargePowerKw = 2800f,
                 EmpMultiplier = 0.25f,
                 EmpChargeConversionRatio = 0.35f,
                 EnergyMultiplier = 0.30f,
-                PhaseStealthKineticHpScale = 0.40f,
-                PhaseStealthNoiseReduction = 0.40f,
+                BufferCrushDepth = true,
+                CrushDepthBufferMeters = 500f,
+                CrushDepthBufferScale = 1.00f,
+                CrushDrainPerSecAtMaxDepth = 90f,
                 SupportsOvercharge = true,
-                SupportsPhaseMode = true,
                 SupportsFocusMode = true,
                 FocusArcWidthDeg = 110f,
-                FocusDamageMultiplier = 0.60f,
+                FocusDamageMultiplier = 0.55f,
                 FocusPowerMultiplier = 0.80f,
-                FocusKnockbackBonus = 0.20f,
+                FocusKnockbackBonus = 0.30f,
                 ConditionWearPer100Dmg = 0.5f,
                 ShieldColorHex = "#FFA5FF",
                 ShieldColor = new Color(255, 165, 255, 255)
@@ -1401,7 +1412,6 @@ namespace AegisEnergyShields
                     def.MaxRechargePowerKw = GetFloatAttr(el, def.MaxRechargePowerKw, "maxRechargePowerKw", "wiredRechargePowerKw");
                     def.ActiveBurstPowerMinKw = GetFloatAttr(el, def.ActiveBurstPowerMinKw, "activeBurstPowerMinKw");
                     def.ActiveBurstPowerMaxKw = GetFloatAttr(el, def.ActiveBurstPowerMaxKw, "activeBurstPowerMaxKw");
-                    def.PhaseStealthIdlePowerKw = GetFloatAttr(el, def.PhaseStealthIdlePowerKw, "phaseStealthIdlePowerKw");
                     def.EfficiencyMultiplier = GetFloatAttr(el, def.EfficiencyMultiplier, "efficiencyMultiplier");
 
                     def.EmpMultiplier = GetFloatAttr(el, def.EmpMultiplier, "empMultiplier");
@@ -1412,11 +1422,10 @@ namespace AegisEnergyShields
 
                     def.BufferCrushDepth = GetBoolAttr(el, def.BufferCrushDepth, "bufferCrushDepth");
                     def.CrushDepthBufferMeters = GetFloatAttr(el, def.CrushDepthBufferMeters, "crushDepthBufferMeters");
-                    def.CrushDrainPerSecAtMaxDepth = GetFloatAttr(el, def.CrushDrainPerSecAtMaxDepth, "crushDrainPerSecAtMaxDepth");
+                    def.CrushDepthBufferScale = GetFloatAttr(el, def.CrushDepthBufferScale, "crushDepthBufferScale");
+                    def.CrushDrainPerSecAtMaxDepth = GetFloatAttr(el, def.CrushDrainPerSecAtMaxDepth, "crushDrainPerSecAtMaxDepth", "crushDepthDrainPerSec");
                     def.EmergencyPressureProtectionMeters = GetFloatAttr(el, def.EmergencyPressureProtectionMeters, "emergencyPressureDepthMeters");
                     def.FloodReduction = GetFloatAttr(el, def.FloodReduction, "floodReduction");
-                    def.PhaseStealthKineticHpScale = GetFloatAttr(el, def.PhaseStealthKineticHpScale, "phaseStealthKineticHpScale");
-                    def.PhaseStealthNoiseReduction = GetFloatAttr(el, def.PhaseStealthNoiseReduction, "phaseStealthNoiseReduction");
 
                     float bashPct = GetFloatAttr(el, def.BashChargeCostFraction * 100f, "bashChargeCostPct");
                     def.BashChargeCostFraction = Math.Clamp(bashPct * 0.01f, 0f, 1f);
@@ -1428,7 +1437,6 @@ namespace AegisEnergyShields
                     def.CreatureSlowFactor = GetFloatAttr(el, def.CreatureSlowFactor, "creatureSlowFactor");
                     def.CreaturePushForce = GetFloatAttr(el, def.CreaturePushForce, "creaturePushForce");
                     def.AutoActivateOnAim = GetBoolAttr(el, def.AutoActivateOnAim, "autoActivateOnAim");
-                    def.SupportsSilentMode = GetBoolAttr(el, def.SupportsSilentMode, "supportsSilentMode");
                     def.InterferencePriority = (int)Math.Round(GetFloatAttr(el, def.InterferencePriority, "interferencePriority"));
 
                     def.DefaultEnabled = GetBoolAttr(el, def.DefaultEnabled, "defaultEnabled");
@@ -1436,7 +1444,6 @@ namespace AegisEnergyShields
                     def.SupportsSteering = GetBoolAttr(el, def.SupportsSteering, "supportsSteering");
                     def.SupportsFixedMode = GetBoolAttr(el, def.SupportsFixedMode, "supportsFixedMode");
                     def.SupportsOvercharge = GetBoolAttr(el, def.SupportsOvercharge, "supportsOvercharge");
-                    def.SupportsPhaseMode = GetBoolAttr(el, def.SupportsPhaseMode, "supportsPhaseMode");
                     def.SupportsFocusMode = GetBoolAttr(el, def.SupportsFocusMode, "supportsFocusMode");
                     def.FocusArcWidthDeg = GetFloatAttr(el, def.FocusArcWidthDeg, "focusArcWidthDeg", "focusArcWidthDegrees");
                     def.FocusDamageMultiplier = GetFloatAttr(el, def.FocusDamageMultiplier, "focusDamageMultiplier");

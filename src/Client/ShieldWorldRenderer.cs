@@ -12,11 +12,11 @@ namespace AegisEnergyShields.Client
     /// <summary>
     /// Additive world-space renderer for all Aegis Energy Shield archetypes:
     /// <list type="bullet">
-    ///   <item><description>Submarine &amp; Outpost 360-deg &amp; Phase-Null conformal elliptical hex-grid containment shells.</description></item>
+    ///   <item><description>Submarine &amp; Outpost Base (Aegis-360) &amp; Heavy (Aegis-720) conformal elliptical hex-grid containment shells.</description></item>
     ///   <item><description>Bastion &amp; Exterior Retrofit directional arcs via <see cref="GUI.DrawDonutSection"/> + rim highlights.</description></item>
     ///   <item><description>Hardlight Breach-Seal emerald lattice bars across actively sealed exterior <see cref="Gap"/>s.</description></item>
     ///   <item><description>Sanctuary Deployable Dome 180 px translucent hex dome + animated pulse ring.</description></item>
-    ///   <item><description>Personal Directional hardlight arcs &amp; Personal 360-deg contour auras (respecting Silent Mode).</description></item>
+    ///   <item><description>Personal Directional hardlight arcs &amp; Personal 360-deg contour auras.</description></item>
     ///   <item><description>Localized impact ripples, spark glow flares, collapse shatter bursts, Vanguard discharge waves, and crimson screen-edge flash.</description></item>
     /// </list>
     /// </summary>
@@ -306,7 +306,7 @@ namespace AegisEnergyShields.Client
                 if (light == null) { continue; }
 
                 bool operational = state.IsOperational;
-                bool shouldBeOn = operational && !state.SilentMode && !state.IsCollapsed && !state.IsEmpDisrupted;
+                bool shouldBeOn = operational && !state.IsCollapsed && !state.IsEmpDisrupted;
 
                 if (shouldBeOn && state.ShieldDef.AutoActivateOnAim)
                 {
@@ -342,12 +342,6 @@ namespace AegisEnergyShields.Client
                     light.LightColor = state.ShieldDef.LowColor;
                     light.PulseFrequency = 3.2f;
                     light.PulseAmount = 0.45f;
-                }
-                else if (state.PhaseMode)
-                {
-                    light.LightColor = new Color(163, 73, 164, 255);
-                    light.PulseFrequency = 0.35f;
-                    light.PulseAmount = 0.12f;
                 }
                 else if (state.OverchargeMode)
                 {
@@ -485,7 +479,7 @@ namespace AegisEnergyShields.Client
             if (dirShield == null && fullShield == null) { return; }
 
             double now = Timing.TotalTime;
-            bool drawFull = fullShield != null && ShouldRenderPersonal360(fullShield, now);
+            bool drawFull = fullShield != null && ShouldRenderPersonal360(fullShield);
             bool drawDir = dirShield != null;
             if (!drawDir && !drawFull) { return; }
 
@@ -563,7 +557,7 @@ namespace AegisEnergyShields.Client
             sb.Draw(tex, new Rectangle(w - thickness, thickness, thickness, Math.Max(0, h - thickness * 2)), color);
         }
 
-        // ---- Submarine 360 / Phase-Null & Directional Arc Rendering ----
+        // ---- Submarine 360 (Base & Heavy) & Directional Arc Rendering ----
 
         private void DrawSubmarineShields(SpriteBatch sb, Camera cam, double now)
         {
@@ -658,15 +652,6 @@ namespace AegisEnergyShields.Client
             // 3. Subtle inner harmonic contour line
             float breath = 1.0f + 0.004f * (float)Math.Sin(now * 2.4);
             DrawEllipseOutline(sb, centerDraw, (rx - 14f) * breath, (ry - 14f) * breath, EllipseSegments, tint * (baseRimAlpha * 0.32f), 1.5f);
-
-            // 4. Phase-Null stealth ripple ring
-            if (state.PhaseMode)
-            {
-                float phaseWave = (float)((now * 0.35) % 1.0);
-                float prx = rx * (0.88f + 0.12f * phaseWave);
-                float pry = ry * (0.88f + 0.12f * phaseWave);
-                DrawEllipseOutline(sb, centerDraw, prx, pry, 48, new Color(255, 165, 255, 255) * ((1f - phaseWave) * 0.35f), 2.0f);
-            }
         }
 
         private void DrawSubmarineDirectionalArc(
@@ -1047,15 +1032,9 @@ namespace AegisEnergyShields.Client
             return true;
         }
 
-        private static bool ShouldRenderPersonal360(ShieldRuntimeState state, double now)
+        private static bool ShouldRenderPersonal360(ShieldRuntimeState state)
         {
-            if (!state.IsOperational) { return false; }
-            if (state.SilentMode)
-            {
-                // Silent Mode suppresses idle contour glow; briefly flash only when taking a hit
-                return (now - state.LastHitTime) < 0.45;
-            }
-            return true;
+            return state.IsOperational;
         }
 
         private void DrawPersonalDirectionalShield(SpriteBatch sb, Character character, ShieldRuntimeState state, double now)
@@ -1114,13 +1093,9 @@ namespace AegisEnergyShields.Client
             float pct = state.NormalizedCharge;
             double hitAge = now - state.LastHitTime;
 
-            // Clearly visible idle contour at 100% + bright flare-on-hit (Silent Mode suppresses idle to 0%)
+            // Clearly visible idle contour at 100% + bright flare-on-hit
             float visibility;
-            if (state.SilentMode)
-            {
-                visibility = (float)Math.Clamp(1.0 - hitAge / 0.45, 0.0, 1.0) * 0.78f;
-            }
-            else if (pct >= 0.995f && hitAge > 2.2)
+            if (pct >= 0.995f && hitAge > 2.2)
             {
                 visibility = 0.36f + 0.05f * (float)Math.Sin(now * 2.4);
             }
@@ -1638,12 +1613,7 @@ namespace AegisEnergyShields.Client
                 result = nominal;
             }
 
-            if (state.PhaseMode)
-            {
-                result = Color.Lerp(result, new Color(200, 120, 255, 255), 0.45f);
-                alphaMult *= 0.52f;
-            }
-            else if (state.OverchargeMode)
+            if (state.OverchargeMode)
             {
                 result = Color.Lerp(result, new Color(232, 253, 255, 255), 0.30f);
                 alphaMult *= 1.18f;

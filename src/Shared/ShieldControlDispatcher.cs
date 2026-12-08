@@ -11,9 +11,9 @@ namespace AegisEnergyShields
         SetEnabled = 0,
         SetFocusMode = 1,
         SetOvercharge = 2,
-        SetPhaseMode = 3,
+        // 3 reserved (removed Phase Stealth)
         SetFixedMode = 4,
-        SetSilentMode = 5,
+        // 5 reserved (removed Silent Mode)
         SetFacingAngle = 6,
         SetRechargeRate = 7,
         TriggerPhaseDischarge = 8,
@@ -79,9 +79,7 @@ namespace AegisEnergyShields
                 case ShieldControlOp.SetEnabled:
                 case ShieldControlOp.SetFocusMode:
                 case ShieldControlOp.SetOvercharge:
-                case ShieldControlOp.SetPhaseMode:
                 case ShieldControlOp.SetFixedMode:
-                case ShieldControlOp.SetSilentMode:
                 case ShieldControlOp.TriggerPhaseDischarge:
                     return value >= 0.5f ? 1f : 0f;
 
@@ -107,29 +105,12 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Enforces mutual exclusion between Focus Directional Mode and Acoustic Phase Stealth on
-        /// shields that support both (e.g., <c>subshield_phase_emp</c>).
+        /// Applies Focus Directional Mode on shields that support it (e.g. Base and Heavy 360° cores).
         /// </summary>
-        public static void ApplyPhaseFocusExclusivity(ShieldRuntimeState? state, bool settingFocus, bool enabledValue)
+        public static void ApplyFocusMode(ShieldRuntimeState? state, bool enabled)
         {
             if (state == null || state.ShieldDef == null) { return; }
-
-            if (settingFocus)
-            {
-                state.FocusMode = enabledValue && state.ShieldDef.SupportsFocusMode;
-                if (state.FocusMode)
-                {
-                    state.PhaseMode = false;
-                }
-            }
-            else
-            {
-                state.PhaseMode = enabledValue && state.ShieldDef.SupportsPhaseMode;
-                if (state.PhaseMode)
-                {
-                    state.FocusMode = false;
-                }
-            }
+            state.FocusMode = enabled && state.ShieldDef.SupportsFocusMode;
         }
 
         /// <summary>

@@ -138,7 +138,7 @@ namespace AegisEnergyShields
 
         /// <summary>
         /// Computes live per-second idle battery drain for an equipped personal shield.
-        /// Guarantees 0 drain when unpowered, disabled, silent, EMP-locked, or retracted
+        /// Guarantees 0 drain when unpowered, disabled, interference-disabled, EMP-locked, or retracted
         /// (<c>AutoActivateOnAim &amp;&amp; !IsAimProjecting</c>).
         /// </summary>
         public static float ComputePersonalIdleDrainPerSec(ShieldRuntimeState? state)
@@ -148,7 +148,6 @@ namespace AegisEnergyShields
             if (!state.HasPower ||
                 !state.IsEnabled ||
                 state.IsInterferenceDisabled ||
-                state.SilentMode ||
                 state.EmpLockoutTimer > 0f)
             {
                 return 0f;
@@ -329,7 +328,7 @@ namespace AegisEnergyShields
                     state.FacingAngleDeg = character.AnimController != null && character.AnimController.Dir < 0f ? 180f : 0f;
                 }
 
-                // Drain idle battery ONLY when active, not silent, and (for AutoActivateOnAim) actively aiming
+                // Drain idle battery ONLY when active and (for AutoActivateOnAim) actively aiming
                 float idleDrainPerSec = ComputePersonalIdleDrainPerSec(state);
                 if (idleDrainPerSec > 0f && totalBatteryCondition > 0.01f)
                 {
@@ -390,7 +389,7 @@ namespace AegisEnergyShields
                 }
 
                 // Update LightComponent visual feedback (retracted AutoActivateOnAim shields keep LightComponent OFF)
-                UpdateShieldLight(state, state.IsOperational && !state.SilentMode && (!def.AutoActivateOnAim || state.IsAimProjecting));
+                UpdateShieldLight(state, state.IsOperational && (!def.AutoActivateOnAim || state.IsAimProjecting));
 
                 // Mirror Aegis-IV physical riotshield condition to Shield HP so vanilla Holdable body never breaks prematurely
                 if (def.Identifier.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase))
@@ -1237,17 +1236,9 @@ namespace AegisEnergyShields
             if (state == null || !state.ShieldDef.IsPersonal) { return; }
 
             string key = $"{element.Signal} {element.Label}".ToLowerInvariant();
-            if (key.Contains("silent"))
-            {
-                state.SilentMode = newState;
-            }
-            else if (key.Contains("active") || key.Contains("toggle") || key.Contains("power") || key.Contains("enable") || key.Contains("shield") || elementIndex == 0)
+            if (key.Contains("active") || key.Contains("toggle") || key.Contains("power") || key.Contains("enable") || key.Contains("shield") || elementIndex == 0)
             {
                 state.IsEnabled = newState;
-            }
-            else if (state.ShieldDef.SupportsSilentMode && elementIndex == 1)
-            {
-                state.SilentMode = newState;
             }
 
             state.MarkDirty();
@@ -1292,12 +1283,6 @@ namespace AegisEnergyShields
                     SyncCustomInterfaceElementStates(state);
                     return true;
 
-                case ShieldControlOp.SetSilentMode:
-                    if (!state.ShieldDef.SupportsSilentMode) { return false; }
-                    state.SilentMode = value >= 0.5f;
-                    SyncCustomInterfaceElementStates(state);
-                    return true;
-
                 case ShieldControlOp.TriggerPhaseDischarge:
                     return TryTriggerVanguardDischarge(actor ?? state.OwnerCharacter, state);
 
@@ -1325,11 +1310,7 @@ namespace AegisEnergyShields
                 var elem = ci.customInterfaceElementList[i];
                 if (elem == null) { continue; }
                 string key = $"{elem.Signal} {elem.Label}".ToLowerInvariant();
-                if (key.Contains("silent"))
-                {
-                    elem.State = state.SilentMode;
-                }
-                else if (i == 0 || key.Contains("toggle") || key.Contains("active"))
+                if (i == 0 || key.Contains("toggle") || key.Contains("active"))
                 {
                     elem.State = state.IsEnabled;
                 }
@@ -1385,11 +1366,7 @@ namespace AegisEnergyShields
                 var elem = ci.customInterfaceElementList[i];
                 if (elem == null) { continue; }
                 string key = $"{elem.Signal} {elem.Label}".ToLowerInvariant();
-                if (key.Contains("silent"))
-                {
-                    elem.State = state.SilentMode;
-                }
-                else if (i == 0 || key.Contains("toggle") || key.Contains("active"))
+                if (i == 0 || key.Contains("toggle") || key.Contains("active"))
                 {
                     elem.State = state.IsEnabled;
                 }

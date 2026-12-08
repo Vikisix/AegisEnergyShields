@@ -233,7 +233,7 @@ namespace AegisEnergyShields.Client
                 }
                 else
                 {
-                    // 360-deg conformal elliptical Hull Containment Core or Phase-Null Core
+                    // 360-deg conformal elliptical Base (Aegis-360) or Heavy (Aegis-720) Shield Core
                     float innerRx = Math.Max(8f, sonarRx - 4.5f);
                     float innerRy = Math.Max(6f, sonarRy - 4.5f);
 

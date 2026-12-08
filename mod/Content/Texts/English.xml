@@ -5,7 +5,7 @@
   <entitydescription.aegis_directional_shield>A left-hand directional hardlight buckler projecting a 140° containment arc while keeping your right hand free for sidearms or tools. Left-click performs a Kinetic Repulse Bash that spends 15% shield charge to stun and push back attackers. Powered by a standard or Fulgurium battery cell.</entitydescription.aegis_directional_shield>
 
   <entityname.helios_personal_shield>Helios-360 Containment Belt</entityname.helios_personal_shield>
-  <entitydescription.helios_personal_shield>A Bag-slot 360° personal containment field compatible with diving suits for EVA operations. Absorbs physical, ballistic, and burn trauma until depleted; vulnerable to EMP disruption. Includes a Silent Mode toggle to suppress glow and hum near abyssal fauna.</entitydescription.helios_personal_shield>
+  <entitydescription.helios_personal_shield>A Bag-slot 360° personal containment field compatible with diving suits for EVA operations. Absorbs physical, ballistic, and burn trauma until depleted; vulnerable to EMP disruption.</entitydescription.helios_personal_shield>
 
   <entityname.sanctuary_dome_projector>Sanctuary Dome Projector</entityname.sanctuary_dome_projector>
   <entitydescription.sanctuary_dome_projector>A deployable hardlight pylon projecting a 3.2-meter one-way containment dome. Stops incoming hostile projectiles and slows hostile creatures at the perimeter while allowing friendly crew inside to fire outward. Runs on two battery cells or wired grid power for outpost defense.</entitydescription.sanctuary_dome_projector>
@@ -17,8 +17,8 @@
   <entitydescription.aegis_prosthetic_arm>An augmented left forearm prosthetic fitted with a miniaturized 110° hardlight arc emitter. Activates automatically while aiming so operators keep both hands free for two-handed weapons. Vulnerable to EMP limb disruption.</entitydescription.aegis_prosthetic_arm>
 
   <!-- Submarine & Outpost Energy Shields -->
-  <entityname.subshield_core_360>Aegis-360 Hull Containment Core</entityname.subshield_core_360>
-  <entitydescription.subshield_core_360>Interior Descendant containment core projecting a conformal 360° hull shield that intercepts incoming projectiles and impacts ~140 px outside the hull. Starts OFF by default; draws 2,200 kW sustain and up to 4,800 kW during combat recharge, plus gentle active emitter heat wear, making it a high-tension battle shield best paired with charged Shield Capacitor Banks. Provides an Emergency Crush-Depth Buffer (+500 m).</entitydescription.subshield_core_360>
+  <entityname.subshield_core_360>Aegis-360 Shield Core</entityname.subshield_core_360>
+  <entitydescription.subshield_core_360>Base Tier-2 interior hull containment core projecting a conformal 360° shield (900 HP, 75 HP/s regen) that intercepts incoming projectiles and impacts ~140 px outside the hull. Starts OFF by default; draws 1,200 kW sustain (960 kW in 110° Focus Mode) and up to 2,800 kW during combat recharge, with light active emitter heat wear. Provides an Emergency Crush-Depth Buffer (+300 m in 360° mode).</entitydescription.subshield_core_360>
 
   <entityname.subshield_emitter_small>Bastion Directional Arc Emitter</entityname.subshield_emitter_small>
   <entitydescription.subshield_emitter_small>Hardpoint-mounted 110° directional shield emitter swapping into any small turret slot. Delivers 2.5× absorption efficiency per kilowatt compared to 360° cores, supporting both periscope/signal steering and fixed quadrant lock.</entitydescription.subshield_emitter_small>
@@ -35,31 +35,31 @@
   <entityname.subshield_breachseal>Hardlight Breach-Seal Projector</entityname.subshield_breachseal>
   <entitydescription.subshield_breachseal>Interior bulkhead projector that deploys localized emerald hardlight patches across hull breaches within 400 px, cutting flooding by 85% and holding back crawlers while mechanics weld. Draws heavy burst power and wears rapidly under deep-water pressure.</entitydescription.subshield_breachseal>
 
-  <entityname.subshield_phase_emp>Phase-Null Stealth / EMP Core</entityname.subshield_phase_emp>
-  <entitydescription.subshield_phase_emp>Tier-3 alien-tech containment core hardened against EMP and energy weapons (0.25× EMP damage with partial capacitor charge conversion). Toggleable Acoustic Phase Mode reduces kinetic shield strength in exchange for a 40% reduction in submarine noise signature.</entitydescription.subshield_phase_emp>
+  <entityname.subshield_phase_emp>Aegis-720 Heavy Shield Core</entityname.subshield_phase_emp>
+  <entitydescription.subshield_phase_emp>Tier-3 heavy alien-tech hull containment core projecting a high-capacity 360° shield (1,800 HP, 130 HP/s regen) hardened against EMP and energy weapons (0.25× EMP damage with 35% charge absorption, 0.30× energy damage). Starts OFF by default; draws 2,400 kW sustain (1,920 kW in 110° Focus Mode) and up to 5,200 kW during combat recharge — best paired with charged Shield Capacitor Banks. Provides a full Emergency Crush-Depth Buffer (+500 m in 360° mode).</entitydescription.subshield_phase_emp>
 
   <entityname.subshield_capacitor>Shield Capacitor Bank</entityname.subshield_capacitor>
-  <entitydescription.subshield_capacitor>High-capacity shield-buffer bank (1,800 kW·min, 4,500 kW max output, 80% charge efficiency) engineered to sustain Aegis hull cores for ~49 seconds off-grid and absorb peak combat recharge surges without tripping submarine reactors.</entitydescription.subshield_capacitor>
+  <entitydescription.subshield_capacitor>High-capacity shield-buffer bank (1,800 kW·min, 4,500 kW max output, 80% charge efficiency) engineered to sustain Aegis shield cores off-grid and absorb peak combat recharge surges without tripping submarine reactors.</entitydescription.subshield_capacitor>
 
   <entityname.subshield_capacitor_loader>Hardpoint Shield Capacitor</entityname.subshield_capacitor_loader>
   <entitydescription.subshield_capacitor_loader>Automatically installed inside the hull when a turret hardpoint is converted to a Bastion Directional Arc Emitter. Supplies buffered burst charge directly to the exterior shield dish.</entitydescription.subshield_capacitor_loader>
 
   <entityname.subshield_console>Aegis Shield Control Console</entityname.subshield_console>
-  <entitydescription.subshield_console>Tactical containment control station providing master shield power, overcharge, phase stealth, and sector-angle controls alongside full circuit signal I/O.</entitydescription.subshield_console>
+  <entitydescription.subshield_console>Tactical containment control station providing master shield power, Focus Mode, overcharge, and sector-angle controls alongside full circuit signal I/O.</entitydescription.subshield_console>
 
   <!-- Item Assemblies -->
   <entityname.aegis_360_shield_bay>Aegis-360 Shield Bay</entityname.aegis_360_shield_bay>
-  <entitydescription.aegis_360_shield_bay>A pre-wired Aegis-360 Hull Containment Core paired with a Shield Capacitor Bank and Aegis Control Console.</entitydescription.aegis_360_shield_bay>
+  <entitydescription.aegis_360_shield_bay>A pre-wired Aegis-360 Shield Core paired with a Shield Capacitor Bank and Aegis Control Console.</entitydescription.aegis_360_shield_bay>
 
   <!-- Home & Harbor Blueprints & Data Storage -->
-  <entityname.blueprint_subshield_core_360>Aegis-360 Core (Blueprint)</entityname.blueprint_subshield_core_360>
-  <entitydescription.blueprint_subshield_core_360>Outpost and submarine construction blueprint for installing an Aegis-360 Hull Containment Core.</entitydescription.blueprint_subshield_core_360>
+  <entityname.blueprint_subshield_core_360>Aegis-360 Shield Core (Blueprint)</entityname.blueprint_subshield_core_360>
+  <entitydescription.blueprint_subshield_core_360>Outpost and submarine construction blueprint for installing an Aegis-360 Shield Core.</entitydescription.blueprint_subshield_core_360>
 
   <entityname.blueprint_subshield_breachseal>Hardlight Breach-Seal Projector (Blueprint)</entityname.blueprint_subshield_breachseal>
   <entitydescription.blueprint_subshield_breachseal>Outpost and submarine construction blueprint for installing a Hardlight Breach-Seal Projector.</entitydescription.blueprint_subshield_breachseal>
 
-  <entityname.blueprint_subshield_phase_emp>Phase-Null Stealth / EMP Core (Blueprint)</entityname.blueprint_subshield_phase_emp>
-  <entitydescription.blueprint_subshield_phase_emp>Outpost and submarine construction blueprint for installing a Phase-Null Stealth / EMP Barrier Core.</entitydescription.blueprint_subshield_phase_emp>
+  <entityname.blueprint_subshield_phase_emp>Aegis-720 Heavy Shield Core (Blueprint)</entityname.blueprint_subshield_phase_emp>
+  <entitydescription.blueprint_subshield_phase_emp>Outpost and submarine construction blueprint for installing an Aegis-720 Heavy Shield Core.</entitydescription.blueprint_subshield_phase_emp>
 
   <entityname.blueprint_subshield_capacitor>Shield Capacitor Bank (Blueprint)</entityname.blueprint_subshield_capacitor>
   <entitydescription.blueprint_subshield_capacitor>Outpost and submarine construction blueprint for installing a Shield Capacitor Bank.</entitydescription.blueprint_subshield_capacitor>
@@ -84,7 +84,6 @@
   <connection.shieldsetangle>set_angle</connection.shieldsetangle>
   <connection.shieldsetrecharge>set_recharge_rate</connection.shieldsetrecharge>
   <connection.shieldoverchargein>overcharge_in</connection.shieldoverchargein>
-  <connection.shieldphasemodein>phase_mode_in</connection.shieldphasemodein>
   <connection.shieldfocusmodein>Focus Mode In (0=360, 1=Focus)</connection.shieldfocusmodein>
   <connection.shieldfocusmodeout>Focus Mode Out</connection.shieldfocusmodeout>
   <connection.shieldhpout>shield_hp_out</connection.shieldhpout>
@@ -97,7 +96,6 @@
   <connection.shieldhitin>hit_detected_in</connection.shieldhitin>
   <connection.shieldsetstateout>set_state_out</connection.shieldsetstateout>
   <connection.shieldoverchargeout>overcharge_out</connection.shieldoverchargeout>
-  <connection.shieldphasemodeout>phase_mode_out</connection.shieldphasemodeout>
   <connection.shieldangleout>angle_out</connection.shieldangleout>
 
   <!-- Shipyard Upgrades -->
@@ -117,17 +115,15 @@
   <technologydescription.aegis_personal_shielding>Unlocks miniaturized electromagnetic containment gear for crew and security forces, including the Aegis-IV Hardlight Buckler, Helios-360 Belt, Sanctuary Dome Projector, and Aegis-Link Cybernetic Shield Arm.</technologydescription.aegis_personal_shielding>
 
   <technologyname.aegis_hull_containment>Hull Containment Engineering</technologyname.aegis_hull_containment>
-  <technologydescription.aegis_hull_containment>Adapts Descendant singularity stabilization into full-scale submarine and outpost defenses, unlocking the Aegis-360 Hull Core, Bastion Directional Emitters, Exterior Retrofit Kits, Hardlight Breach-Seals, Shield Capacitors, and Control Console.</technologydescription.aegis_hull_containment>
+  <technologydescription.aegis_hull_containment>Adapts Descendant singularity stabilization into full-scale submarine and outpost defenses, unlocking the Aegis-360 Shield Core, Bastion Directional Emitters, Exterior Retrofit Kits, Hardlight Breach-Seals, Shield Capacitors, and Control Console.</technologydescription.aegis_hull_containment>
 
-  <technologyname.aegis_phase_shielding>Phase-Null Containment</technologyname.aegis_phase_shielding>
-  <technologydescription.aegis_phase_shielding>Unlocks Tier-3 alien-derived phase barriers hardened against EMP disruption, including the Vanguard Phase-Capacitor Harness and the Phase-Null Stealth / EMP Core.</technologydescription.aegis_phase_shielding>
+  <technologyname.aegis_phase_shielding>Heavy EMP-Hardened Shielding</technologyname.aegis_phase_shielding>
+  <technologydescription.aegis_phase_shielding>Unlocks Tier-3 alien-derived heavy containment systems hardened against EMP disruption, including the Vanguard Phase-Capacitor Harness and the Aegis-720 Heavy Shield Core.</technologydescription.aegis_phase_shielding>
 
   <!-- CustomInterface Controls & HUD Labels -->
   <shield.toggleactive>Shield Active</shield.toggleactive>
-  <shield.silentmode>Silent Mode</shield.silentmode>
   <shield.phasedischarge>Phase Discharge</shield.phasedischarge>
   <shield.overcharge>Overcharge (+35%)</shield.overcharge>
-  <shield.phasemode>Acoustic Phase Mode</shield.phasemode>
   <shield.fixedmode>Fixed Quadrant Lock</shield.fixedmode>
   <shield.angleminus15>Rotate -15°</shield.angleminus15>
   <shield.angleplus15>Rotate +15°</shield.angleplus15>
@@ -136,7 +132,6 @@
 
   <shield.console.masterenable>Master Shield Grid</shield.console.masterenable>
   <shield.console.overchargeall>Grid Overcharge</shield.console.overchargeall>
-  <shield.console.phasestealth>Phase Stealth Mode</shield.console.phasestealth>
 
   <shield.hud.active>SHIELD ONLINE</shield.hud.active>
   <shield.hud.recharging>RECHARGING</shield.hud.recharging>
@@ -178,8 +173,6 @@
   <shield.ui.mode.360>360° Shield</shield.ui.mode.360>
   <shield.ui.focusmode>Focus Mode (110°)</shield.ui.focusmode>
   <shield.ui.mode.focus>Focus Mode (110°)</shield.ui.mode.focus>
-  <shield.ui.phasestealth>Phase Stealth</shield.ui.phasestealth>
-  <shield.ui.mode.stealth>Phase Stealth</shield.ui.mode.stealth>
   <shield.ui.steerable>Steerable</shield.ui.steerable>
   <shield.ui.mode.steer>Steerable</shield.ui.mode.steer>
   <shield.ui.fixedlock>Fixed Lock</shield.ui.fixedlock>
@@ -187,9 +180,8 @@
   <shield.ui.aim>Bearing</shield.ui.aim>
   <shield.ui.clickdragaim>Click or drag diagram to aim</shield.ui.clickdragaim>
   <shield.ui.clicktoaim>Click or drag diagram to aim</shield.ui.clicktoaim>
-  <shield.ui.crushready>Crush Buffer (+500 m)</shield.ui.crushready>
+  <shield.ui.crushready>Crush Buffer (+[meters] m)</shield.ui.crushready>
   <shield.ui.crush360only>Crush Buffer (360° only)</shield.ui.crush360only>
-  <shield.ui.silent>Silent</shield.ui.silent>
   <shield.ui.discharge>Discharge</shield.ui.discharge>
   <shield.ui.phasecharge>Phase Charge</shield.ui.phasecharge>
   <shield.ui.fleet>Connected Shields</shield.ui.fleet>
@@ -207,8 +199,6 @@
   <shield.ui.powerscale>Power Draw</shield.ui.powerscale>
   <shield.ui.holdrmb>Hold RMB to aim</shield.ui.holdrmb>
   <shield.ui.aimhold>Hold RMB to aim</shield.ui.aimhold>
-  <shield.tooltip.silentmode>Hides shield glow and hum so divers stay quiet near monsters. Shield still blocks damage.</shield.tooltip.silentmode>
-  <shield.tooltip.phasestealth>Drops idle draw to 300 kW and lowers submarine sonar/AI noise by 40%, at -60% kinetic HP (turns off Focus Mode).</shield.tooltip.phasestealth>
   <shield.tooltip.domeradius>Adjusts dome radius (100-280 px). Larger domes draw more battery or grid power.</shield.tooltip.domeradius>
 
   <!-- Tutorial Submarine Signage & Station Checklists (AEV-01 Aegis Proving Ground) -->
@@ -218,12 +208,12 @@
   <aegis.tutorial.header.4>STATION 4: BREACH-SEAL, DOME &amp; EVA</aegis.tutorial.header.4>
   <aegis.tutorial.header.autotrack>AUTO-TRACK DEMO</aegis.tutorial.header.autotrack>
   <aegis.tutorial.header.evapad>EVA RETROFIT TEST PAD</aegis.tutorial.header.evapad>
-  <aegis.nav.toggle360>Toggle Aegis-360</aegis.nav.toggle360>
-  <aegis.nav.togglephase>Toggle Phase-Null</aegis.nav.togglephase>
+  <aegis.nav.toggle360>Toggle Base Shield</aegis.nav.toggle360>
+  <aegis.nav.togglephase>Toggle Heavy Shield</aegis.nav.togglephase>
 
-  <aegis.tutorial.station1>=== STATION 1: BRIDGE &amp; SHIELD CONSOLE ===\n\nWelcome aboard AEV-01 Aegis Proving Ground! Work through Stations 1-4 to test all 15 Aegis Energy Shields devices.\n\n1. Aegis Shield Control Console (Press E)\n- Flip Power ON to bring the shield grid online and view the live hull diagram.\n- Toggle Focus Mode (110°) vs 360° Shield, then click or drag on the diagram to steer.\n- Try Overcharge (+35% absorption) and Phase Stealth switches.\n\n2. Navigation Terminal &amp; Sonar Monitor\n- Test the Nav Terminal buttons (Toggle Aegis-360, Toggle Phase-Null, Reactor Shutdown).\n- Watch active 360° and directional shield arcs update live on Sonar.\n\n3. Periscopes (Dorsal / Ventral / Bow Coilgun)\n- Steer the Dorsal Bastion Small (110°) and Ventral Bastion Heavy (120°) emitters.\n- Fire the Bow Coilgun outward through an active shield to verify one-way friendly fire.\n\nNext: Head down and aft to Station 2 (Reactor &amp; Shield Cores).</aegis.tutorial.station1>
-  <aegis.tutorial.station2>=== STATION 2: REACTOR &amp; SHIELD CORES ===\n\n1. Inline Shield Capacitor Banks\n- Both capacitors start at 25% charge (Junction Box -&gt; Capacitor -&gt; Core). Watch them charge up and buffer combat surges.\n\n2. Aegis-360 Hull Containment Core\n- Starts OFF by default. Draws 2,200 kW in 360° Shield mode (granting +500 m Crush Buffer) or 1,760 kW in 110° Focus Mode (half incoming damage inside the arc).\n- Inspect the Hardpoint Shield Capacitors linked to the exterior Bastions.\n\n3. Phase-Null Stealth / EMP Core\n- Hardened against EMP (75% EMP resistance with capacitor absorption).\n- Compare Phase Stealth (300 kW, -40% sub noise) against 110° Focus Mode (880 kW).\n\n4. Auto-Track Demo Circuit (OFF by default)\n- Flip the AUTO-TRACK DEMO lever ON to close its relay (impact_angle_out -&gt; set_angle) so 110° Focus Mode swings automatically toward incoming hits.\n- Inspect the wiring with a screwdriver to copy this pattern onto any sub.\n\nNext: Climb up to Station 3 (Personal Shields Armory).</aegis.tutorial.station2>
-  <aegis.tutorial.station3>=== STATION 3: PERSONAL SHIELDS ARMORY ===\n\nLocker A holds all 5 personal shields; Locker B holds battery cells, Fulgurium cells, weapons, and EMP grenades.\n\n1. Aegis-IV Hardlight Buckler (Left Hand)\n- Equip the empty buckler first to observe the No Battery indicator, then insert a battery cell to bring it online.\n- Hold RMB to raise the 140° arc (keeping your right hand free for a sidearm); press LMB for Kinetic Repulse Bash.\n\n2. Helios-360 Containment Belt (Bag Slot)\n- Equip in your Bag slot (works with diving suits for EVA) and toggle Silent mode to hide glow and hum.\n\n3. Vanguard Phase-Capacitor Harness (OuterClothes)\n- Equip for heavy armor + 360° phase shield + Phase Discharge.\n- Wear alongside Helios-360 to test the double-360 Interference warning.\n\n4. Aegis-Link Cybernetic Shield Arm (LeftHandProsthetic)\n- Equip and hold RMB to auto-raise a 110° arc while firing two-handed weapons.\n\n5. Fulgurium &amp; EMP Tests\n- Swap in Fulgurium cells for +20% shield HP, or test an EMP grenade (3.5x disruption on standard fields).\n\nNext: Head aft to Station 4 (Breach-Seal, Dome &amp; EVA).</aegis.tutorial.station3>
+  <aegis.tutorial.station1>=== STATION 1: BRIDGE &amp; SHIELD CONSOLE ===\n\nWelcome aboard AEV-01 Aegis Proving Ground! Work through Stations 1-4 to test all 15 Aegis Energy Shields devices.\n\n1. Aegis Shield Control Console (Press E)\n- Flip Power ON to bring the shield grid online and view the live hull diagram.\n- Toggle Focus Mode (110°) vs 360° Shield, then click or drag on the diagram to steer.\n- Test Overcharge (+35% absorption) for high-intensity engagements.\n\n2. Navigation Terminal &amp; Sonar Monitor\n- Test the Nav Terminal buttons (Toggle Base Shield, Toggle Heavy Shield, Reactor Shutdown).\n- Watch active 360° and directional shield arcs update live on Sonar.\n\n3. Periscopes (Dorsal / Ventral / Bow Coilgun)\n- Steer the Dorsal Bastion Small (110°) and Ventral Bastion Heavy (120°) emitters.\n- Fire the Bow Coilgun outward through an active shield to verify one-way friendly fire.\n\nNext: Head down and aft to Station 2 (Reactor &amp; Shield Cores).</aegis.tutorial.station1>
+  <aegis.tutorial.station2>=== STATION 2: REACTOR &amp; SHIELD CORES ===\n\n1. Inline Shield Capacitor Banks\n- Both capacitors start at 25% charge (Junction Box -&gt; Capacitor -&gt; Core). Watch them charge up and buffer combat surges.\n\n2. Aegis-360 Shield Core (Base Core)\n- Starts OFF by default. 900 HP, 75 HP/s regen; draws 1,200 kW in 360° Shield mode (granting +300 m Crush Buffer) or 960 kW in 110° Focus Mode (0.55x damage inside the arc), peaking at 2,800 kW on recharge.\n- Inspect the Hardpoint Shield Capacitors linked to the exterior Bastions.\n\n3. Aegis-720 Heavy Shield Core (Heavy EMP-Hardened Core)\n- Starts OFF by default. 1,800 HP, 130 HP/s regen, 75% EMP resistance with 35% charge absorption, and 0.30x energy damage.\n- Draws 2,400 kW in 360° Shield mode (granting +500 m Crush Buffer) or 1,920 kW in 110° Focus Mode, peaking at 5,200 kW on recharge — pair with charged Shield Capacitors!\n\n4. Auto-Track Demo Circuit (OFF by default)\n- Flip the AUTO-TRACK DEMO lever ON to close its relay (impact_angle_out -&gt; set_angle) so 110° Focus Mode swings automatically toward incoming hits.\n- Inspect the wiring with a screwdriver to copy this pattern onto any sub.\n\nNext: Climb up to Station 3 (Personal Shields Armory).</aegis.tutorial.station2>
+  <aegis.tutorial.station3>=== STATION 3: PERSONAL SHIELDS ARMORY ===\n\nLocker A holds all 5 personal shields; Locker B holds battery cells, Fulgurium cells, weapons, and EMP grenades.\n\n1. Aegis-IV Hardlight Buckler (Left Hand)\n- Equip the empty buckler first to observe the No Battery indicator, then insert a battery cell to bring it online.\n- Hold RMB to raise the 140° arc (keeping your right hand free for a sidearm); press LMB for Kinetic Repulse Bash.\n\n2. Helios-360 Containment Belt (Bag Slot)\n- Equip in your Bag slot for always-available 360° personal protection that works alongside diving suits during EVA.\n\n3. Vanguard Phase-Capacitor Harness (OuterClothes)\n- Equip for heavy armor + 360° phase shield + Phase Discharge radial stun blast.\n- Wear alongside Helios-360 to test the double-360 Interference warning.\n\n4. Aegis-Link Cybernetic Shield Arm (LeftHandProsthetic)\n- Equip and hold RMB to auto-raise a 110° arc while firing two-handed weapons.\n\n5. Fulgurium &amp; EMP Tests\n- Swap in Fulgurium cells for +20% shield HP, or test an EMP grenade (3.5x disruption on standard fields).\n\nNext: Head aft to Station 4 (Breach-Seal, Dome &amp; EVA).</aegis.tutorial.station3>
   <aegis.tutorial.station4>=== STATION 4: BREACH-SEAL, DOME &amp; EVA ===\n\n1. Hardlight Breach-Seal Projector (Armed)\n- Use a plasma cutter on the nearby outer wall to create a breach.\n- Watch the emerald hardlight lattice seal the gap (-85% flooding) while you weld the hull shut.\n\n2. Wired Sanctuary Dome Projector (OFF by default)\n- Press E to toggle Power ON and drag the Dome Radius slider (100-280 px).\n- Compare Grid vs Battery power source and watch power draw scale with radius.\n- A portable Sanctuary Dome is also stocked in Station 3 Locker A.\n\n3. EVA Retrofit Test Pad (Exterior Stern)\n- Grab a diving suit, wrench, screwdriver, wires, and the spare Bastion Hull Retrofit Emitter (Heavy) from the EVA rack.\n- Exit through the stern airlock to the lit EVA RETROFIT TEST PAD.\n- Clamp the retrofit emitter onto the outer hull with a wrench, then wire it through the wall to interior power and signals.\n- Compare it with the pre-mounted stern-dorsal Small Retrofit Emitter.</aegis.tutorial.station4>
 
   <!-- Native Plugin Settings Labels (ISettingsService) -->

@@ -21,7 +21,7 @@ namespace AegisEnergyShields.Client
     {
         public static ShieldInterfaceHud? Instance { get; private set; }
 
-        // Standard Barotrauma UI palette (live GUIStyle lookups + subtle Phase-Null violet accent)
+        // Standard Barotrauma UI palette (live GUIStyle lookups + subtle Heavy Core / Vanguard violet accent)
         private static Color UiTextNormal => GUIStyle.TextColorNormal.Value;
         private static Color UiTextBright => GUIStyle.TextColorBright.Value;
         private static Color UiTextDim => GUIStyle.TextColorDim.Value;
@@ -82,9 +82,7 @@ namespace AegisEnergyShields.Client
             public double PowerLockUntil;
             public double FocusLockUntil;
             public double OverchargeLockUntil;
-            public double PhaseLockUntil;
             public double FixedLockUntil;
-            public double SilentLockUntil;
 
             // Controls & status indicators
             public GUIButton? PowerButton;
@@ -96,14 +94,8 @@ namespace AegisEnergyShields.Client
             public GUIButton? OverchargeSwitch;
             public GUITickBox? OverchargeLed;
 
-            public GUIButton? PhaseSwitch;
-            public GUITickBox? PhaseLed;
-
             public GUIButton? FixedSwitch;
             public GUITickBox? FixedLed;
-
-            public GUIButton? SilentSwitch;
-            public GUITickBox? SilentLed;
 
             public GUIButton? DischargeButton;
 
@@ -231,9 +223,7 @@ namespace AegisEnergyShields.Client
                 if (panel.PowerButton != null) { panel.PowerButton.OnClicked = null; }
                 if (panel.FocusSwitch != null) { panel.FocusSwitch.OnClicked = null; }
                 if (panel.OverchargeSwitch != null) { panel.OverchargeSwitch.OnClicked = null; }
-                if (panel.PhaseSwitch != null) { panel.PhaseSwitch.OnClicked = null; }
                 if (panel.FixedSwitch != null) { panel.FixedSwitch.OnClicked = null; }
-                if (panel.SilentSwitch != null) { panel.SilentSwitch.OnClicked = null; }
                 if (panel.DischargeButton != null) { panel.DischargeButton.OnClicked = null; }
                 if (panel.RechargeSlider != null)
                 {
@@ -604,7 +594,7 @@ namespace AegisEnergyShields.Client
                         out panel.OverchargeLed,
                         () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetOvercharge, ref panel.OverchargeLockUntil));
 
-                    BuildConsolePhaseAndBearingRow(panel, deckLayout, 0.14f);
+                    BuildConsoleBearingAndModeRow(panel, deckLayout, 0.14f);
 
                     BuildRechargeSliderRow(panel, deckLayout, 0.15f);
                     break;
@@ -631,21 +621,20 @@ namespace AegisEnergyShields.Client
                 case PanelArchetype.SubPhaseEmp:
                     BuildSwitchPairRow(
                         deckLayout,
-                        0.16f,
+                        0.17f,
                         GetLoc("shield.ui.focusmode", "Focus Mode (110°)"),
                         "IndicatorLightYellow",
                         out panel.FocusSwitch,
                         out panel.FocusLed,
                         () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetFocusMode, ref panel.FocusLockUntil),
-                        GetLoc("shield.ui.phasestealth", "Phase Stealth"),
-                        "IndicatorLightGreen",
-                        out panel.PhaseSwitch,
-                        out panel.PhaseLed,
-                        () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetPhaseMode, ref panel.PhaseLockUntil),
-                        rightToolTip: GetLoc("shield.tooltip.phasestealth", "Drops idle draw to 300 kW and lowers submarine sonar/AI noise by 40%, at -60% kinetic HP (turns off Focus Mode)."));
+                        GetLoc("shield.ui.overcharge", "Overcharge"),
+                        "IndicatorLightRed",
+                        out panel.OverchargeSwitch,
+                        out panel.OverchargeLed,
+                        () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetOvercharge, ref panel.OverchargeLockUntil));
 
-                    BuildPhaseOverchargeAndEmpRow(panel, deckLayout, 0.15f);
-                    BuildRechargeSliderRow(panel, deckLayout, 0.16f);
+                    BuildHeavyCoreStatusRow(panel, deckLayout, 0.11f);
+                    BuildRechargeSliderRow(panel, deckLayout, 0.17f);
                     break;
 
                 case PanelArchetype.SubDirectional:
@@ -1140,7 +1129,7 @@ namespace AegisEnergyShields.Client
             return lbl;
         }
 
-        private void BuildConsolePhaseAndBearingRow(DiegeticPanel panel, GUILayoutGroup parent, float heightFrac)
+        private static void BuildConsoleBearingAndModeRow(DiegeticPanel panel, GUILayoutGroup parent, float heightFrac)
         {
             var row = new GUILayoutGroup(
                 new RectTransform(new Vector2(1.0f, heightFrac), parent.RectTransform),
@@ -1152,18 +1141,8 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = false
             };
 
-            var phaseLbl = BuildSingleSwitchTile(
-                row,
-                0.5f,
-                GetLoc("shield.ui.phasestealth", "Phase Stealth"),
-                "IndicatorLightGreen",
-                out panel.PhaseSwitch,
-                out panel.PhaseLed,
-                () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetPhaseMode, ref panel.PhaseLockUntil),
-                GetLoc("shield.tooltip.phasestealth", "Drops idle draw to 300 kW and lowers submarine sonar/AI noise by 40%, at -60% kinetic HP (turns off Focus Mode)."));
-
             var aimTile = new GUIFrame(
-                new RectTransform(new Vector2(0.5f, 1.0f), row.RectTransform),
+                new RectTransform(new Vector2(0.50f, 1.0f), row.RectTransform),
                 style: "InnerFrameDark")
             {
                 CanBeFocused = false
@@ -1180,7 +1159,7 @@ namespace AegisEnergyShields.Client
             };
 
             var bearingTitle = new GUITextBlock(
-                new RectTransform(new Vector2(1.0f, 0.40f), aimCol.RectTransform),
+                new RectTransform(new Vector2(1.0f, 0.46f), aimCol.RectTransform),
                 GetLoc("shield.ui.bearing", "Bearing"),
                 textColor: UiTextNormal,
                 font: GUIStyle.SubHeadingFont,
@@ -1191,7 +1170,7 @@ namespace AegisEnergyShields.Client
             };
 
             panel.AimValueText = new GUITextBlock(
-                new RectTransform(new Vector2(1.0f, 0.36f), aimCol.RectTransform),
+                new RectTransform(new Vector2(1.0f, 0.54f), aimCol.RectTransform),
                 "000°",
                 textColor: UiBlue,
                 font: GUIStyle.Font,
@@ -1201,24 +1180,53 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = false
             };
 
-            panel.ExtraBadgeText = new GUITextBlock(
-                new RectTransform(new Vector2(1.0f, 0.24f), aimCol.RectTransform),
-                string.Empty,
-                textColor: UiMutedWarm,
-                font: GUIStyle.SmallFont,
+            var modeTile = new GUIFrame(
+                new RectTransform(new Vector2(0.50f, 1.0f), row.RectTransform),
+                style: "InnerFrameDark")
+            {
+                CanBeFocused = false
+            };
+
+            var modeCol = new GUILayoutGroup(
+                new RectTransform(new Vector2(0.92f, 0.88f), modeTile.RectTransform, Anchor.Center),
+                isHorizontal: false,
+                childAnchor: Anchor.Center)
+            {
+                Stretch = true,
+                AbsoluteSpacing = 1,
+                CanBeFocused = false
+            };
+
+            var modeTitle = new GUITextBlock(
+                new RectTransform(new Vector2(1.0f, 0.46f), modeCol.RectTransform),
+                GetLoc("shield.ui.status", "Status"),
+                textColor: UiTextNormal,
+                font: GUIStyle.SubHeadingFont,
                 textAlignment: Alignment.Center)
             {
                 AutoScaleHorizontal = true,
                 CanBeFocused = false
             };
 
-            GUITextBlock.AutoScaleAndNormalize(phaseLbl, bearingTitle);
+            panel.ExtraBadgeText = new GUITextBlock(
+                new RectTransform(new Vector2(1.0f, 0.54f), modeCol.RectTransform),
+                GetLoc("shield.ui.mode.360", "360° Bubble"),
+                textColor: UiMutedWarm,
+                font: GUIStyle.Font,
+                textAlignment: Alignment.Center)
+            {
+                AutoScaleHorizontal = true,
+                CanBeFocused = false
+            };
+
+            GUITextBlock.AutoScaleAndNormalize(bearingTitle, modeTitle);
 
             aimCol.Recalculate();
+            modeCol.Recalculate();
             row.Recalculate();
         }
 
-        private void BuildPhaseOverchargeAndEmpRow(DiegeticPanel panel, GUILayoutGroup parent, float heightFrac)
+        private static void BuildHeavyCoreStatusRow(DiegeticPanel panel, GUILayoutGroup parent, float heightFrac)
         {
             var row = new GUILayoutGroup(
                 new RectTransform(new Vector2(1.0f, heightFrac), parent.RectTransform),
@@ -1230,17 +1238,40 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = false
             };
 
-            BuildSingleSwitchTile(
-                row,
-                0.5f,
-                GetLoc("shield.ui.overcharge", "Overcharge"),
-                "IndicatorLightRed",
-                out panel.OverchargeSwitch,
-                out panel.OverchargeLed,
-                () => ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetOvercharge, ref panel.OverchargeLockUntil));
+            var crushTile = new GUIFrame(
+                new RectTransform(new Vector2(0.54f, 1.0f), row.RectTransform),
+                style: "InnerFrameDark")
+            {
+                CanBeFocused = false
+            };
+
+            var crushRow = new GUILayoutGroup(
+                new RectTransform(new Vector2(0.92f, 0.84f), crushTile.RectTransform, Anchor.Center),
+                isHorizontal: true,
+                childAnchor: Anchor.CenterLeft)
+            {
+                Stretch = true,
+                AbsoluteSpacing = 4,
+                CanBeFocused = false
+            };
+
+            panel.CrushLed = CreateIndicatorLed(
+                new RectTransform(new Vector2(0.16f, 0.80f), crushRow.RectTransform, scaleBasis: ScaleBasis.Smallest),
+                "IndicatorLightGreen");
+
+            panel.CrushText = new GUITextBlock(
+                new RectTransform(new Vector2(0.84f, 1.0f), crushRow.RectTransform),
+                GetLoc("shield.ui.crush360only", "Crush Buffer (360° only)"),
+                textColor: UiTextNormal,
+                font: GUIStyle.SmallFont,
+                textAlignment: Alignment.CenterLeft)
+            {
+                AutoScaleHorizontal = true,
+                CanBeFocused = false
+            };
 
             var empTile = new GUIFrame(
-                new RectTransform(new Vector2(0.5f, 1.0f), row.RectTransform),
+                new RectTransform(new Vector2(0.46f, 1.0f), row.RectTransform),
                 style: "InnerFrameDark")
             {
                 CanBeFocused = false
@@ -1250,13 +1281,14 @@ namespace AegisEnergyShields.Client
                 new RectTransform(new Vector2(0.92f, 0.86f), empTile.RectTransform, Anchor.Center),
                 GetLocWithVar("shield.ui.empresist", "[pct]", "75", "EMP Resistance: 75%"),
                 textColor: UiViolet,
-                font: GUIStyle.Font,
+                font: GUIStyle.SmallFont,
                 textAlignment: Alignment.Center)
             {
                 AutoScaleHorizontal = true,
                 CanBeFocused = false
             };
 
+            crushRow.Recalculate();
             row.Recalculate();
         }
 
@@ -1606,13 +1638,9 @@ namespace AegisEnergyShields.Client
             switch (panel.Archetype)
             {
                 case PanelArchetype.PersonalDirectional:
+                case PanelArchetype.PersonalHelios:
                     BuildPersonalTopBarRow(panel, col, 0.58f);
                     BuildPersonalFooterPillRow(panel, col, 0.42f);
-                    break;
-
-                case PanelArchetype.PersonalHelios:
-                    BuildPersonalTopBarRow(panel, col, 0.46f);
-                    BuildHeliosSilentRow(panel, col, 0.54f);
                     break;
 
                 case PanelArchetype.PersonalVanguard:
@@ -1732,85 +1760,6 @@ namespace AegisEnergyShields.Client
                 AutoScaleHorizontal = true,
                 CanBeFocused = false
             };
-        }
-
-        private void BuildHeliosSilentRow(DiegeticPanel panel, GUILayoutGroup parent, float heightFrac)
-        {
-            var row = new GUILayoutGroup(
-                new RectTransform(new Vector2(1.0f, heightFrac), parent.RectTransform),
-                isHorizontal: true,
-                childAnchor: Anchor.CenterLeft)
-            {
-                Stretch = true,
-                AbsoluteSpacing = 4,
-                CanBeFocused = false
-            };
-
-            var silentWrap = new GUIFrame(
-                new RectTransform(new Vector2(0.46f, 1.0f), row.RectTransform),
-                style: "InnerFrameDark")
-            {
-                CanBeFocused = false
-            };
-            var silentRow = new GUILayoutGroup(
-                new RectTransform(new Vector2(0.92f, 0.86f), silentWrap.RectTransform, Anchor.Center),
-                isHorizontal: true,
-                childAnchor: Anchor.CenterLeft)
-            {
-                Stretch = true,
-                AbsoluteSpacing = 3,
-                CanBeFocused = false
-            };
-
-            panel.SilentLed = CreateIndicatorLed(
-                new RectTransform(new Vector2(0.20f, 0.72f), silentRow.RectTransform, scaleBasis: ScaleBasis.Smallest),
-                "IndicatorLightGreen");
-
-            var silentLabel = new GUITextBlock(
-                new RectTransform(new Vector2(0.42f, 1.0f), silentRow.RectTransform),
-                GetLoc("shield.ui.silent", "Silent"),
-                textColor: UiTextNormal,
-                font: GUIStyle.SmallFont,
-                textAlignment: Alignment.Center)
-            {
-                AutoScaleHorizontal = true,
-                CanBeFocused = false
-            };
-
-            panel.SilentSwitch = new GUIButton(
-                new RectTransform(new Vector2(0.38f, 0.86f), silentRow.RectTransform),
-                string.Empty,
-                style: "SwitchHorizontal")
-            {
-                ClickSound = GUISoundType.UISwitch,
-                CanBeFocused = true,
-                ToolTip = GetLoc("shield.tooltip.silentmode", "Hides shield glow and hum so divers stay quiet near monsters. Shield still blocks damage.")
-            };
-            panel.SilentSwitch.OnClicked = (_, _) =>
-            {
-                ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetSilentMode, ref panel.SilentLockUntil);
-                return true;
-            };
-
-            var statusBox = new GUIFrame(
-                new RectTransform(new Vector2(0.54f, 1.0f), row.RectTransform),
-                style: "InnerFrameDark")
-            {
-                CanBeFocused = false
-            };
-            panel.StatusValueText = new GUITextBlock(
-                new RectTransform(new Vector2(0.92f, 0.86f), statusBox.RectTransform, Anchor.Center),
-                string.Empty,
-                textColor: UiTextNormal,
-                font: GUIStyle.SmallFont,
-                textAlignment: Alignment.Center)
-            {
-                AutoScaleHorizontal = true,
-                CanBeFocused = false
-            };
-
-            silentRow.Recalculate();
-            row.Recalculate();
         }
 
         private static void BuildVanguardDischargeRow(DiegeticPanel panel, GUILayoutGroup parent, float heightFrac)
@@ -2081,28 +2030,27 @@ namespace AegisEnergyShields.Client
                 SetLedState(panel.OverchargeLed, oc);
             }
 
-            if (panel.PhaseSwitch != null && now >= panel.PhaseLockUntil)
-            {
-                bool ph = state.PhaseMode && state.ShieldDef.SupportsPhaseMode;
-                panel.PhaseSwitch.Selected = ph;
-                panel.PhaseSwitch.Enabled = state.ShieldDef.SupportsPhaseMode;
-                SetLedState(panel.PhaseLed, ph);
-            }
-
             if (panel.FixedSwitch != null && now >= panel.FixedLockUntil)
             {
                 panel.FixedSwitch.Selected = state.FixedMode;
                 SetLedState(panel.FixedLed, state.FixedMode);
             }
 
-            // Crush-Depth Buffer LED on Aegis-360
-            if (panel.Archetype == PanelArchetype.SubCore360 && panel.CrushText != null)
+            // Crush-Depth Buffer LED on both Base Core (Aegis-360) and Heavy Core (Aegis-720)
+            if ((panel.Archetype == PanelArchetype.SubCore360 || panel.Archetype == PanelArchetype.SubPhaseEmp) &&
+                panel.CrushText != null)
             {
                 bool crushReady = ShieldMath.CanBufferCrushDepth(state.ShieldDef, state.IsEnabled, state.IsOperational, state.FocusMode);
                 SetLedState(panel.CrushLed, crushReady);
+                int crushMeters = (int)Math.Round(
+                    state.ShieldDef.GetEffectiveCrushDepthBufferMeters(ShieldDefinitions.Settings.CrushDepthBufferMeters));
                 string crushLabel = state.FocusMode
                     ? GetLoc("shield.ui.crush360only", "Crush Buffer (360° only)")
-                    : GetLoc("shield.ui.crushready", "Crush Buffer (+500 m)");
+                    : GetLocWithVar(
+                        "shield.ui.crushready",
+                        "[meters]",
+                        crushMeters.ToString(CultureInfo.InvariantCulture),
+                        $"Crush Buffer (+{crushMeters} m)");
                 Color crushCol = crushReady ? UiGreen : (state.FocusMode ? UiOrange : UiMutedWarm);
                 SetTextIfChanged(panel.CrushText, ref panel.CacheCrush, crushLabel, crushCol);
             }
@@ -2121,16 +2069,11 @@ namespace AegisEnergyShields.Client
                 SetTextIfChanged(panel.AimValueText, ref panel.CacheAim, aimLine, state.FixedMode ? UiOrange : UiBlue);
             }
 
-            // Phase-Null EMP / mode badge
+            // Heavy Core EMP resistance badge
             if (panel.Archetype == PanelArchetype.SubPhaseEmp && panel.ExtraBadgeText != null)
             {
-                string modeTag = state.PhaseMode
-                    ? GetLoc("shield.ui.phasestealth", "Phase Stealth")
-                    : (state.FocusMode
-                        ? GetLoc("shield.ui.focusmode", "Focus Mode (110°)")
-                        : GetLocWithVar("shield.ui.empresist", "[pct]", "75", "EMP Resistance: 75%"));
-                Color modeCol = state.PhaseMode ? UiViolet : (state.FocusMode ? UiBlue : UiViolet);
-                SetTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, modeTag, modeCol);
+                string empTag = GetLocWithVar("shield.ui.empresist", "[pct]", "75", "EMP Resistance: 75%");
+                SetTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, empTag, UiViolet);
             }
 
             // Breach-Seal open breaches counter
@@ -2163,8 +2106,6 @@ namespace AegisEnergyShields.Client
             bool anyFocus = false;
             bool hasOverchargeCapable = false;
             bool anyOvercharge = false;
-            bool hasPhaseCapable = false;
-            bool anyPhase = false;
             float totalHp = 0f;
             float totalMaxHp = 0f;
             float totalKw = 0f;
@@ -2199,11 +2140,6 @@ namespace AegisEnergyShields.Client
                     {
                         hasOverchargeCapable = true;
                         if (st.OverchargeMode) { anyOvercharge = true; }
-                    }
-                    if (st.ShieldDef.SupportsPhaseMode)
-                    {
-                        hasPhaseCapable = true;
-                        if (st.PhaseMode) { anyPhase = true; }
                     }
 
                     if (!foundAimAngle && (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional || st.FocusMode))
@@ -2266,7 +2202,7 @@ namespace AegisEnergyShields.Client
             else if (onlineCount > 0)
             {
                 statusLine = $"{onlineCount}/{totalCount} {GetLoc("shield.ui.status.online", "Online")}";
-                statusCol = anyOvercharge ? UiTextBright : (anyPhase ? UiViolet : UiGreen);
+                statusCol = anyOvercharge ? UiTextBright : UiGreen;
             }
             else
             {
@@ -2326,16 +2262,10 @@ namespace AegisEnergyShields.Client
                 panel.OverchargeSwitch.Selected = anyOvercharge;
                 SetLedState(panel.OverchargeLed, anyOvercharge);
             }
-            if (panel.PhaseSwitch != null && now >= panel.PhaseLockUntil)
-            {
-                panel.PhaseSwitch.Enabled = hasPhaseCapable;
-                panel.PhaseSwitch.Selected = anyPhase;
-                SetLedState(panel.PhaseLed, anyPhase);
-            }
 
             // Bearing + mode summary
             if (!foundAimAngle &&
-                SubmarineShieldManager.TryGetConsoleState(panel.Item, out _, out _, out _, out _, out float consoleFacing, out _))
+                SubmarineShieldManager.TryGetConsoleState(panel.Item, out _, out _, out _, out float consoleFacing, out _))
             {
                 firstAimAngle = consoleFacing;
             }
@@ -2351,10 +2281,8 @@ namespace AegisEnergyShields.Client
 
             string modeBadge = anyOvercharge
                 ? GetLoc("shield.ui.overcharge", "Overcharge")
-                : (anyPhase
-                    ? GetLoc("shield.ui.phasestealth", "Phase Stealth")
-                    : (anyFocus ? GetLoc("shield.ui.focusmode", "Focus Mode (110°)") : GetLoc("shield.ui.mode.360", "360° Bubble")));
-            SetTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, modeBadge, anyOvercharge ? UiTextBright : (anyPhase ? UiViolet : UiMutedWarm));
+                : (anyFocus ? GetLoc("shield.ui.focusmode", "Focus Mode (110°)") : GetLoc("shield.ui.mode.360", "360° Bubble"));
+            SetTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, modeBadge, anyOvercharge ? UiTextBright : (anyFocus ? UiBlue : UiMutedWarm));
 
             float avgRate = rateCount > 0 ? Math.Clamp(rateSum / rateCount, 0.1f, 1.0f) : 1.0f;
             SyncRechargeSliderVisual(panel, avgRate, now);
@@ -2495,11 +2423,6 @@ namespace AegisEnergyShields.Client
                     break;
 
                 case PanelArchetype.PersonalHelios:
-                    if (panel.SilentSwitch != null && now >= panel.SilentLockUntil)
-                    {
-                        panel.SilentSwitch.Selected = state.SilentMode;
-                        SetLedState(panel.SilentLed, state.SilentMode);
-                    }
                     SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, $"{statusShort} | {cellStr}", statusCol);
                     break;
 
@@ -2990,12 +2913,6 @@ namespace AegisEnergyShields.Client
 
                 DrawUiEllipseOutline(sb, centerUi, uiRx + 2f, uiRy + 2f, 44, col * (alpha * 0.26f), 6.0f, dashed: false);
                 DrawUiEllipseOutline(sb, centerUi, uiRx, uiRy, 44, col * (alpha * 0.88f), 2.2f, dashed: false);
-
-                if (state.PhaseMode)
-                {
-                    float wave = (float)((now * 0.45) % 1.0);
-                    DrawUiEllipseOutline(sb, centerUi, uiRx * (0.85f + 0.15f * wave), uiRy * (0.85f + 0.15f * wave), 36, UiViolet * ((1f - wave) * 0.45f), 1.4f, dashed: false);
-                }
             }
         }
 
@@ -3392,8 +3309,6 @@ namespace AegisEnergyShields.Client
                         return HasAnySubShieldMatching(sub, s => s.ShieldDef.SupportsFocusMode && s.FocusMode, preferNonBreachSeal: false);
                     case ShieldControlOp.SetOvercharge:
                         return HasAnySubShieldMatching(sub, s => s.ShieldDef.SupportsOvercharge && s.OverchargeMode, preferNonBreachSeal: false);
-                    case ShieldControlOp.SetPhaseMode:
-                        return HasAnySubShieldMatching(sub, s => s.ShieldDef.SupportsPhaseMode && s.PhaseMode, preferNonBreachSeal: false);
                     default:
                         return false;
                 }
@@ -3407,16 +3322,13 @@ namespace AegisEnergyShields.Client
                 ShieldControlOp.SetEnabled => state.IsEnabled,
                 ShieldControlOp.SetFocusMode => state.FocusMode,
                 ShieldControlOp.SetOvercharge => state.OverchargeMode,
-                ShieldControlOp.SetPhaseMode => state.PhaseMode,
                 ShieldControlOp.SetFixedMode => state.FixedMode,
-                ShieldControlOp.SetSilentMode => state.SilentMode,
                 _ => false
             };
         }
 
         private static void ApplyOptimisticToggleVisual(DiegeticPanel panel, ShieldControlOp op, bool nextVal)
         {
-            double lockTime = Timing.TotalTime + SwitchPostClickGuardSec;
             switch (op)
             {
                 case ShieldControlOp.SetEnabled:
@@ -3426,34 +3338,14 @@ namespace AegisEnergyShields.Client
                 case ShieldControlOp.SetFocusMode:
                     if (panel.FocusSwitch != null) { panel.FocusSwitch.Selected = nextVal; }
                     SetLedState(panel.FocusLed, nextVal);
-                    if (nextVal && panel.PhaseSwitch != null)
-                    {
-                        panel.PhaseSwitch.Selected = false;
-                        SetLedState(panel.PhaseLed, false);
-                        panel.PhaseLockUntil = lockTime;
-                    }
                     break;
                 case ShieldControlOp.SetOvercharge:
                     if (panel.OverchargeSwitch != null) { panel.OverchargeSwitch.Selected = nextVal; }
                     SetLedState(panel.OverchargeLed, nextVal);
                     break;
-                case ShieldControlOp.SetPhaseMode:
-                    if (panel.PhaseSwitch != null) { panel.PhaseSwitch.Selected = nextVal; }
-                    SetLedState(panel.PhaseLed, nextVal);
-                    if (nextVal && panel.FocusSwitch != null)
-                    {
-                        panel.FocusSwitch.Selected = false;
-                        SetLedState(panel.FocusLed, false);
-                        panel.FocusLockUntil = lockTime;
-                    }
-                    break;
                 case ShieldControlOp.SetFixedMode:
                     if (panel.FixedSwitch != null) { panel.FixedSwitch.Selected = nextVal; }
                     SetLedState(panel.FixedLed, nextVal);
-                    break;
-                case ShieldControlOp.SetSilentMode:
-                    if (panel.SilentSwitch != null) { panel.SilentSwitch.Selected = nextVal; }
-                    SetLedState(panel.SilentLed, nextVal);
                     break;
             }
         }

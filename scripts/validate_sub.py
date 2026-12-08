@@ -407,6 +407,8 @@ def main() -> int:
                 if pin.tag not in ("input", "output"):
                     continue
                 pname = pin.attrib.get("name", "")
+                if pname in ("phase_mode_in", "phase_mode_out"):
+                    errors.append(f"Item {ident} (ID={iid}) still references removed stealth pin '{pname}'")
                 if valid_pins and pname not in valid_pins:
                     errors.append(f"Item {ident} (ID={iid}) uses invalid ConnectionPanel pin '{pname}' (valid: {sorted(valid_pins)})")
                 pin_links = pin.findall("link")

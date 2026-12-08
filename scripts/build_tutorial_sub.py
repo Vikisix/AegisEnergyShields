@@ -1271,7 +1271,6 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
             ("out", "set_state_out"),
             ("out", "focus_mode_out"),
             ("out", "overcharge_out"),
-            ("out", "phase_mode_out"),
             ("out", "angle_out"),
             ("out", "condition_out"),
         ],
@@ -1343,7 +1342,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     # =========================================================================
     sb.add_wall_label("aegis.tutorial.header.2", 140, LOWER_TOP - 54, 460, 26)
 
-    # Zone 2A (left of middle hatch, x = -416..-70): OxyGen (-416..-208) + Phase-Null (-200..-72) + Cap/Loader above
+    # Zone 2A (left of middle hatch, x = -416..-70): OxyGen (-416..-208) + Aegis-720 Heavy Core (-200..-72) + Cap/Loader above
     phase_core = sb.add_item(
         "subshield_phase_emp",
         -200,
@@ -1356,7 +1355,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         extra_attrs={"aegis_angle": "0.0", "aegis_enabled": "false"},
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
-            ET.Element("Powered", {"PowerConsumption": "1100", "MinVoltage": "0.4", "IsActive": "False", "VulnerableToEMP": "False"}),
+            ET.Element("Powered", {"PowerConsumption": "2400", "MinVoltage": "0.5", "IsActive": "False", "VulnerableToEMP": "False"}),
         ],
         pins=[
             ("in", "power_in"),
@@ -1364,7 +1363,6 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
             ("in", "set_state"),
             ("in", "focus_mode_in"),
             ("in", "set_angle"),
-            ("in", "phase_mode_in"),
             ("in", "set_recharge_rate"),
             ("in", "overcharge_in"),
             ("out", "shield_hp_out"),
@@ -1548,7 +1546,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         extra_attrs={"aegis_angle": "0.0", "aegis_enabled": "false"},
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
-            ET.Element("Powered", {"PowerConsumption": "2200", "MinVoltage": "0.5", "IsActive": "False", "VulnerableToEMP": "True"}),
+            ET.Element("Powered", {"PowerConsumption": "1200", "MinVoltage": "0.5", "IsActive": "False", "VulnerableToEMP": "True"}),
         ],
         pins=[
             ("in", "power_in"),
@@ -2126,7 +2124,6 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     sb.add_wire(shield_console, "focus_mode_out", core_360, "focus_mode_in", color_id="bluewire")
     sb.add_wire(shield_console, "overcharge_out", core_360, "overcharge_in", color_id="bluewire")
     sb.add_wire(shield_console, "angle_out", core_360, "set_angle", color_id="bluewire")
-    sb.add_wire(shield_console, "phase_mode_out", phase_core, "phase_mode_in", color_id="bluewire")
     sb.add_wire(core_360, "shield_hp_out", shield_console, "shield_hp_in", color_id="bluewire")
     sb.add_wire(core_360, "hit_detected_out", shield_console, "hit_detected_in", color_id="bluewire")
 
@@ -2267,7 +2264,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     desc = (
         "AEV-01 Aegis Proving Ground — Official Tutorial & Testing Vessel for Aegis Energy Shields. "
         "Features 4 guided interactive stations covering all 15 base mod items: Bridge Shield Console & Periscopes "
-        "(Station 1), Capacitor-Buffered Aegis-360, Phase-Null & Auto-Track Demo (Station 2), Personal Shields Armory "
+        "(Station 1), Capacitor-Buffered Aegis-360 Base & Aegis-720 Heavy Shield Cores + Auto-Track Demo (Station 2), Personal Shields Armory "
         "(Station 3), and Breach-Seal, Wired Sanctuary Dome & EVA Exterior Retrofit Airlock (Station 4)."
     )
     xml_bytes = sb.build_xml(name="AEV-01 Aegis Proving Ground", description=desc)

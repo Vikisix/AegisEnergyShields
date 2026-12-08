@@ -46,8 +46,6 @@ namespace AegisEnergyShields
         public float DomeRadiusPx { get; set; } = 180f;
         public bool FixedMode { get; set; }
         public bool IsEnabled { get; set; } = true;
-        public bool SilentMode { get; set; }
-        public bool PhaseMode { get; set; }
         public bool OverchargeMode { get; set; }
         public bool FocusMode { get; set; }
         public bool IsAimProjecting { get; set; }
@@ -194,14 +192,19 @@ namespace AegisEnergyShields
             return minR + (q / 255f) * span;
         }
 
-        /// <summary>Packs boolean mode &amp; status flags into a 16-bit bitmask (bits 0..7 core, bit 8 FocusMode, bit 9 IsAimProjecting, bit 10 NoPower, bits 11..15 reserved).</summary>
+        /// <summary>
+        /// Packs boolean mode &amp; status flags into a 16-bit bitmask
+        /// (bit 0 IsEnabled, bit 1 reserved, bit 2 FixedMode, bit 3 reserved, bit 4 OverchargeMode,
+        /// bit 5 IsInterferenceDisabled, bit 6 EmpLockout, bit 7 Collapsed, bit 8 FocusMode,
+        /// bit 9 IsAimProjecting, bit 10 NoPower, bits 11..15 reserved).
+        /// </summary>
         public ushort PackStateFlags()
         {
             ushort f = 0;
             if (IsEnabled) { f |= 1 << 0; }
-            if (SilentMode) { f |= 1 << 1; }
+            // Bit 1 reserved (formerly SilentMode)
             if (FixedMode) { f |= 1 << 2; }
-            if (PhaseMode) { f |= 1 << 3; }
+            // Bit 3 reserved (formerly PhaseMode)
             if (OverchargeMode) { f |= 1 << 4; }
             if (IsInterferenceDisabled) { f |= 1 << 5; }
             if (EmpLockoutTimer > 0f) { f |= 1 << 6; }
@@ -248,9 +251,9 @@ namespace AegisEnergyShields
             PhaseCharge = Math.Clamp(phaseCharge, 0f, ShieldDef.PhaseDischargeThreshold);
 
             IsEnabled = (flags & (1 << 0)) != 0;
-            SilentMode = (flags & (1 << 1)) != 0;
+            // Bit 1 reserved (formerly SilentMode)
             FixedMode = (flags & (1 << 2)) != 0;
-            PhaseMode = (flags & (1 << 3)) != 0;
+            // Bit 3 reserved (formerly PhaseMode)
             OverchargeMode = (flags & (1 << 4)) != 0;
             IsInterferenceDisabled = (flags & (1 << 5)) != 0;
             FocusMode = (flags & (1 << 8)) != 0;
@@ -552,12 +555,6 @@ namespace AegisEnergyShields
                 float maxReasonable = Math.Max(state.MaxHp * 10f, 100000f);
                 state.MaxHp = Math.Clamp(savedMaxHp, 10f, maxReasonable);
             }
-            else if (state.ShieldDef != null &&
-                     state.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp &&
-                     state.PhaseMode)
-            {
-                state.MaxHp = Math.Max(10f, state.MaxHp * Math.Clamp(state.ShieldDef.PhaseStealthKineticHpScale, 0.1f, 1.0f));
-            }
 
             if (float.IsFinite(savedHp))
             {
@@ -722,8 +719,6 @@ namespace AegisEnergyShields
                 __result.SetAttributeValue("aegis_fixed", state.FixedMode ? "true" : "false");
                 __result.SetAttributeValue("aegis_recharge", ClampPersistedRechargeRate(state.RechargeRatePct).ToString("F3", CultureInfo.InvariantCulture));
                 __result.SetAttributeValue("aegis_enabled", state.IsEnabled ? "true" : "false");
-                __result.SetAttributeValue("aegis_silent", state.SilentMode ? "true" : "false");
-                __result.SetAttributeValue("aegis_phase", state.PhaseMode ? "true" : "false");
                 __result.SetAttributeValue("aegis_focus", state.FocusMode ? "true" : "false");
                 __result.SetAttributeValue("aegis_hp", state.CurrentHp.ToString("F1", CultureInfo.InvariantCulture));
                 __result.SetAttributeValue("aegis_maxhp", state.MaxHp.ToString("F1", CultureInfo.InvariantCulture));
@@ -791,18 +786,10 @@ namespace AegisEnergyShields
                 {
                     state.IsEnabled = enabled;
                 }
-                if (TryReadBool(xel, "aegis_silent", out bool silent))
-                {
-                    state.SilentMode = silent;
-                }
-                if (TryReadBool(xel, "aegis_phase", out bool phase))
-                {
-                    state.PhaseMode = phase;
-                }
+                // Legacy aegis_silent & aegis_phase attributes from pre-stealth-removal saves are intentionally ignored.
                 if (TryReadBool(xel, "aegis_focus", out bool focus))
                 {
                     state.FocusMode = focus && state.ShieldDef.SupportsFocusMode;
-                    if (state.FocusMode) { state.PhaseMode = false; }
                 }
 
                 bool hasSavedMaxHp = TryReadFloat(xel, "aegis_maxhp", out float savedMaxHp);

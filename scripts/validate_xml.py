@@ -46,6 +46,24 @@ EXPECTED_PLUGIN_ASSEMBLIES = [
     ("%ModDir%/bin/Server/AegisEnergyShieldsServer.dll", "Any", "Server"),
 ]
 
+FORBIDDEN_STEALTH_SILENT_TOKENS = (
+    "phase_mode_in",
+    "phase_mode_out",
+    "supportsPhaseMode",
+    "supportsSilentMode",
+    "phaseStealthIdlePowerKw",
+    "phaseStealthKineticHpScale",
+    "phaseStealthNoiseReduction",
+    "shield.phasemode",
+    "shield.console.phasestealth",
+    "shield.silentmode",
+    "shield.ui.phasestealth",
+    "shield.ui.mode.stealth",
+    "shield.tooltip.phasestealth",
+    "shield.ui.silent",
+    "shield.tooltip.silentmode",
+)
+
 REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.status",
     "shield.ui.status.off",
@@ -77,8 +95,6 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.mode.360",
     "shield.ui.focusmode",
     "shield.ui.mode.focus",
-    "shield.ui.phasestealth",
-    "shield.ui.mode.stealth",
     "shield.ui.steerable",
     "shield.ui.mode.steer",
     "shield.ui.fixedlock",
@@ -88,7 +104,6 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.clicktoaim",
     "shield.ui.crushready",
     "shield.ui.crush360only",
-    "shield.ui.silent",
     "shield.ui.discharge",
     "shield.ui.phasecharge",
     "shield.ui.fleet",
@@ -106,8 +121,6 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.powerscale",
     "shield.ui.holdrmb",
     "shield.ui.aimhold",
-    "shield.tooltip.silentmode",
-    "shield.tooltip.phasestealth",
     "shield.tooltip.domeradius",
 }
 
@@ -598,7 +611,7 @@ def main() -> int:
                         err(f"Bug #4 regression in {ipath.name} ({iid}): <TriggerComponent> missing circular radius")
             # Check ItemCatalogBlueprint targets later
 
-    # Standard UI & XML Prompt Regression Checks (Content/**/*.xml + ShieldInterfaceHud.cs)
+    # Standard UI, XML Prompt & Removed-Stealth/Silent Regression Checks (Content/**/*.xml)
     content_dir = mod_dir / "Content"
     if content_dir.is_dir():
         for content_xml in sorted(content_dir.rglob("*.xml")):
@@ -609,6 +622,12 @@ def main() -> int:
                     f"Prompt casing regression in {content_xml.relative_to(mod_dir)}: found {typo_count} "
                     "occurrence(s) of 'ItemMsgPickupSelect' (must be 'ItemMsgPickUpSelect')"
                 )
+            for forbidden_tok in FORBIDDEN_STEALTH_SILENT_TOKENS:
+                if forbidden_tok in raw_text:
+                    err(
+                        f"Removed stealth/silent regression in {content_xml.relative_to(mod_dir)}: "
+                        f"forbidden token '{forbidden_tok}' must not appear in XML"
+                    )
 
     for sub_xml_name in ("SubmarineShields.xml", "ShieldRetrofitKits.xml"):
         sub_xml_path = mod_dir / "Content/Items" / sub_xml_name
@@ -718,6 +737,11 @@ def main() -> int:
                                 err(f"Bug #4 regression: ShieldDefinitions.xml 'sanctuary_dome_projector' missing {rad_attr}")
                 if group_tag == "SubmarineShields" and "activeWearPerSec" not in sh.attrib:
                     err(f"ShieldDefinitions.xml <SubmarineShields> '{sid}' missing activeWearPerSec attribute")
+                if group_tag == "SubmarineShields" and sid in ("subshield_core_360", "subshield_phase_emp"):
+                    if sh.attrib.get("bufferCrushDepth", "").lower() != "true":
+                        err(f"Two-tier core regression: ShieldDefinitions.xml '{sid}' must set bufferCrushDepth='true'")
+                    if "crushDepthBufferScale" not in sh.attrib:
+                        err(f"Two-tier core regression: ShieldDefinitions.xml '{sid}' missing crushDepthBufferScale")
                 if group_tag == "SubmarineShields":
                     sfm = sh.attrib.get("supportsFocusMode")
                     if sfm is None or sfm.lower() not in ("true", "false"):
@@ -876,6 +900,8 @@ def main() -> int:
     for key in sorted(custom_interface_keys | connection_keys | REQUIRED_UI_TELEMETRY_KEYS):
         if key not in text_keys:
             err(f"English.xml missing UI/connection key <{key}>")
+    if "[meters]" not in text_values.get("shield.ui.crushready", ""):
+        err("English.xml <shield.ui.crushready> must include '[meters]' variable placeholder")
 
     for tkey in sorted(REQUIRED_TUTORIAL_KEYS):
         if tkey not in text_keys or not text_values.get(tkey):

@@ -76,10 +76,10 @@ namespace AegisEnergyShields
             RunCase("Bug2D_LinkedCapacitor_PeakAssist_And_DefaultStates", TestBug2DPeakAssistAndDefaults);
             RunCase("PowerBalance_Aegis360_Draw_And_ThermalWear", TestPowerBalanceAndThermalWear);
 
-            // Diegetic UI, Focus Mode, 16-bit Control Protocol & Submarine Diagram regression tests
+            // Diegetic UI, Focus Mode, Two-Tier 360° Cores, 16-bit Control Protocol & Submarine Diagram regression tests
             RunCase("FocusMode_Coverage_DrainMult_And_Knockback", TestFocusModeCoverageDrainAndKnockback);
             RunCase("FocusMode_PowerDraw_And_CrushDepthDisabled", TestFocusModePowerAndCrushDepth);
-            RunCase("FocusMode_PhaseNull_MutualExclusion_With_Stealth", TestFocusModePhaseStealthExclusion);
+            RunCase("TwoTierCores_BaseVsHeavy_Stats_EmpAndFocus", TestTwoTierCoresBaseVsHeavyAndVanguard);
             RunCase("ControlProtocol_Flags16_And_RechargeQuantization", TestControlProtocolFlagsAndQuantization);
             RunCase("DiagramCoordinate_BearingConversion", TestDiagramBearingConversion);
 
@@ -92,7 +92,7 @@ namespace AegisEnergyShields
 
             // BaroModDoc compliance regression tests (persistence, unload hygiene, cached events, reliable net sync)
             RunCase("Persistence_FiniteFloat_And_RechargeClamp", TestPersistenceFiniteFloatAndRechargeClamp);
-            RunCase("Persistence_PhaseStealth_And_UpgradedMaxHp_RoundTrip", TestPersistencePhaseStealthAndUpgradedMaxHp);
+            RunCase("Persistence_TwoTierCores_And_UpgradedMaxHp_RoundTrip", TestPersistenceTwoTierCoresAndUpgradedMaxHp);
             RunCase("StateStore_ResetAll_ClearsConditionalWeakTables_And_ReRegisters", TestStateStoreResetAllClearsWeakTables);
             RunCase("EventHub_CachedInvocationDispatch_And_UnsubscribeSafety", TestEventHubCachedDispatchAndUnsubscribeSafety);
             RunCase("NetSync_RequiresReliableStateSync_DiscreteVsContinuous", TestRequiresReliableStateSync);
@@ -640,51 +640,57 @@ namespace AegisEnergyShields
         private static void TestPowerBalanceAndThermalWear()
         {
             ShieldDefinitions.EnsureLoaded();
-            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var core), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var baseCore), "Missing subshield_core_360");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var bastion), "Missing subshield_emitter_small");
-            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phase), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var heavyCore), "Missing subshield_phase_emp");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubBreachSeal, out var breach), "Missing subshield_breachseal");
 
             float ocWear = ShieldDefinitions.GlobalRules.OverchargeConditionDecayPerSec;
 
-            // Aegis-360 OFF -> 0 kW + 0 wear
-            float offKw = ShieldMath.ComputeSubmarinePowerDemandKw(core, isEnabled: false, isOperational: false, isRecharging: false, isCollapsed: false, isEmpDisrupted: false, overchargeMode: false, phaseMode: false, rechargeRatePct: 1f, sealedBreachCount: 0, globalPowerScale: 1f, efficiencyUpgradeLevel: 0);
-            float offWear = ShieldMath.ComputeActiveThermalWear(core.ActiveWearPerSec, isEnabled: false, isOperational: false, overchargeMode: false, ocWear, 1f);
-            AssertNear(offKw, 0f, 0.01f, "Aegis-360 OFF draw");
-            AssertNear(offWear, 0f, 0.001f, "Aegis-360 OFF wear");
+            // Base Core (Aegis-360) OFF -> 0 kW + 0 wear
+            float offKw = ShieldMath.ComputeSubmarinePowerDemandKw(baseCore, isEnabled: false, isOperational: false, isRecharging: false, isCollapsed: false, isEmpDisrupted: false, overchargeMode: false, rechargeRatePct: 1f, sealedBreachCount: 0, globalPowerScale: 1f, efficiencyUpgradeLevel: 0);
+            float offWear = ShieldMath.ComputeActiveThermalWear(baseCore.ActiveWearPerSec, isEnabled: false, isOperational: false, overchargeMode: false, ocWear, 1f);
+            AssertNear(offKw, 0f, 0.01f, "Base Core OFF draw");
+            AssertNear(offWear, 0f, 0.001f, "Base Core OFF wear");
 
-            // Aegis-360 ON full HP -> 2,200 kW + 0.18%/s wear
-            float onKw = ShieldMath.ComputeSubmarinePowerDemandKw(core, true, true, false, false, false, false, false, 1f, 0, 1f, 0);
-            float onWear = ShieldMath.ComputeActiveThermalWear(core.ActiveWearPerSec, true, true, false, ocWear, 1f);
-            AssertNear(onKw, 2200f, 0.5f, "Aegis-360 ON sustain draw");
-            AssertNear(onWear, 0.18f, 0.001f, "Aegis-360 ON thermal wear");
+            // Base Core ON full HP -> 1,200 kW + 0.10%/s wear
+            float onKw = ShieldMath.ComputeSubmarinePowerDemandKw(baseCore, true, true, false, false, false, false, 1f, 0, 1f, 0);
+            float onWear = ShieldMath.ComputeActiveThermalWear(baseCore.ActiveWearPerSec, true, true, false, ocWear, 1f);
+            AssertNear(onKw, 1200f, 0.5f, "Base Core ON sustain draw");
+            AssertNear(onWear, 0.10f, 0.001f, "Base Core ON thermal wear");
 
-            // Aegis-360 100% recharge -> 4,800 kW
-            float rechKw = ShieldMath.ComputeSubmarinePowerDemandKw(core, true, true, true, false, false, false, false, 1f, 0, 1f, 0);
-            AssertNear(rechKw, 4800f, 0.5f, "Aegis-360 100% recharge draw");
+            // Base Core 100% recharge -> 2,800 kW (1200 + 1600)
+            float rechKw = ShieldMath.ComputeSubmarinePowerDemandKw(baseCore, true, true, true, false, false, false, 1f, 0, 1f, 0);
+            AssertNear(rechKw, 2800f, 0.5f, "Base Core 100% recharge draw");
 
-            // Aegis-360 100% recharge + Overcharge -> 6,000 kW + (0.18 + 2.50 = 2.68%/s) wear
-            float ocKw = ShieldMath.ComputeSubmarinePowerDemandKw(core, true, true, true, false, false, true, false, 1f, 0, 1f, 0);
-            float ocWearTotal = ShieldMath.ComputeActiveThermalWear(core.ActiveWearPerSec, true, true, true, ocWear, 1f);
-            AssertNear(ocKw, 6000f, 0.5f, "Aegis-360 Overcharge peak draw");
-            AssertNear(ocWearTotal, 2.68f, 0.01f, "Aegis-360 Overcharge thermal wear");
+            // Base Core 100% recharge + Overcharge -> 3,500 kW + (0.10 + 2.50 = 2.60%/s) wear
+            float ocKw = ShieldMath.ComputeSubmarinePowerDemandKw(baseCore, true, true, true, false, false, true, 1f, 0, 1f, 0);
+            float ocWearTotal = ShieldMath.ComputeActiveThermalWear(baseCore.ActiveWearPerSec, true, true, true, ocWear, 1f);
+            AssertNear(ocKw, 3500f, 0.5f, "Base Core Overcharge peak draw");
+            AssertNear(ocWearTotal, 2.60f, 0.01f, "Base Core Overcharge thermal wear");
+
+            // Heavy Core (Aegis-720) ON sustain -> 2,400 kW + 0.18%/s wear; recharge -> 5,200 kW; Overcharge -> 6,500 kW + 2.68%/s wear
+            float heavyOnKw = ShieldMath.ComputeSubmarinePowerDemandKw(heavyCore, true, true, false, false, false, false, 1f, 0, 1f, 0);
+            float heavyWear = ShieldMath.ComputeActiveThermalWear(heavyCore.ActiveWearPerSec, true, true, false, ocWear, 1f);
+            float heavyRechKw = ShieldMath.ComputeSubmarinePowerDemandKw(heavyCore, true, true, true, false, false, false, 1f, 0, 1f, 0);
+            float heavyOcKw = ShieldMath.ComputeSubmarinePowerDemandKw(heavyCore, true, true, true, false, false, true, 1f, 0, 1f, 0);
+            float heavyOcWear = ShieldMath.ComputeActiveThermalWear(heavyCore.ActiveWearPerSec, true, true, true, ocWear, 1f);
+            AssertNear(heavyOnKw, 2400f, 0.5f, "Heavy Core ON sustain draw");
+            AssertNear(heavyWear, 0.18f, 0.001f, "Heavy Core ON thermal wear");
+            AssertNear(heavyRechKw, 5200f, 0.5f, "Heavy Core 100% recharge draw");
+            AssertNear(heavyOcKw, 6500f, 0.5f, "Heavy Core Overcharge peak draw");
+            AssertNear(heavyOcWear, 2.68f, 0.01f, "Heavy Core Overcharge thermal wear");
 
             // Bastion Small ON sustain -> 450 kW + 0 idle wear
-            float bastionKw = ShieldMath.ComputeSubmarinePowerDemandKw(bastion, true, true, false, false, false, false, false, 1f, 0, 1f, 0);
+            float bastionKw = ShieldMath.ComputeSubmarinePowerDemandKw(bastion, true, true, false, false, false, false, 1f, 0, 1f, 0);
             float bastionWear = ShieldMath.ComputeActiveThermalWear(bastion.ActiveWearPerSec, true, true, false, ocWear, 1f);
             AssertNear(bastionKw, 450f, 0.5f, "Bastion Small sustain draw");
             AssertNear(bastionWear, 0f, 0.001f, "Bastion Small zero idle wear");
 
-            // Phase-Null Stealth -> 300 kW (vs 1,100 kW standard)
-            float phaseStd = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, false, 1f, 0, 1f, 0);
-            float phaseStealth = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, true, 1f, 0, 1f, 0);
-            AssertNear(phaseStd, 1100f, 0.5f, "Phase-Null standard draw");
-            AssertNear(phaseStealth, 300f, 0.5f, "Phase-Null stealth draw");
-
             // Breach-Seal armed standby (60 kW) vs sealing 1 (1,200 kW) & 3 breaches (2,600 kW)
-            float breachIdle = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, false, 1f, 0, 1f, 0);
-            float breachOne = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, false, 1f, 1, 1f, 0);
-            float breachThree = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, false, 1f, 3, 1f, 0);
+            float breachIdle = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, 1f, 0, 1f, 0);
+            float breachOne = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, 1f, 1, 1f, 0);
+            float breachThree = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, 1f, 3, 1f, 0);
             AssertNear(breachIdle, 60f, 0.5f, "Breach-Seal armed draw");
             AssertNear(breachOne, 1200f, 0.5f, "Breach-Seal 1-breach draw");
             AssertNear(breachThree, 2600f, 0.5f, "Breach-Seal 3-breach draw");
@@ -693,15 +699,15 @@ namespace AegisEnergyShields
         private static void TestFocusModeCoverageDrainAndKnockback()
         {
             ShieldDefinitions.EnsureLoaded();
-            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var core), "Missing subshield_core_360");
-            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phase), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var baseCore), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var heavyCore), "Missing subshield_phase_emp");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var bastion), "Missing subshield_emitter_small");
 
-            // Aegis-360 Focus Mode: 110 deg arc, 0.55x drain (~2,181.8 eff. HP), 1.30x knockback
-            Assert(core.SupportsFocusMode, "subshield_core_360 must support Focus Mode");
-            AssertNear(ShieldMath.ComputeEffectiveArcWidthDeg(core, focusMode: false), 360f, 0.01f, "Core 360 arc");
-            float focusArc = ShieldMath.ComputeEffectiveArcWidthDeg(core, focusMode: true);
-            AssertNear(focusArc, 110f, 0.01f, "Core Focus 110 arc");
+            // Base Core (Aegis-360) Focus Mode: 110 deg arc, 0.55x drain (~1,636.4 eff. HP), 1.30x knockback
+            Assert(baseCore.SupportsFocusMode, "subshield_core_360 must support Focus Mode");
+            AssertNear(ShieldMath.ComputeEffectiveArcWidthDeg(baseCore, focusMode: false), 360f, 0.01f, "Base Core 360 arc");
+            float focusArc = ShieldMath.ComputeEffectiveArcWidthDeg(baseCore, focusMode: true);
+            AssertNear(focusArc, 110f, 0.01f, "Base Core Focus 110 arc");
 
             // Aimed bow (0 deg): +/-55 deg protected, dorsal/stern/ventral flanks exposed
             Assert(ShieldMath.IsAngleInArc(0f, 0f, focusArc), "Bow 0 deg covered");
@@ -711,21 +717,26 @@ namespace AegisEnergyShields
             Assert(!ShieldMath.IsAngleInArc(180f, 0f, focusArc), "Stern flank 180 deg exposed");
             Assert(!ShieldMath.IsAngleInArc(270f, 0f, focusArc), "Ventral flank 270 deg exposed");
 
-            float coreDrainMult = ShieldMath.ComputeFocusDamageMultiplier(core, focusMode: true);
-            AssertNear(coreDrainMult, 0.55f, 0.001f, "Core Focus damage mult 0.55x");
-            // 1200 HP / 0.55 = 2181.818 eff. HP => taking 2000 raw damage drains 1100 HP and leaves 100 HP!
-            var coreAbs = ShieldMath.ComputeAbsorption(core.MaxHp, 2000f, false, false, 3.5f, 1.5f, false, frontBoostMult: coreDrainMult);
-            AssertNear(coreAbs.Absorbed, 1100f, 0.5f, "Core Focus absorbs 2000 raw as 1100 shield HP");
-            AssertNear(coreAbs.RemainingHp, 100f, 0.5f, "Core Focus remaining HP");
-            Assert(!coreAbs.Broke, "Core Focus must survive 2000 raw damage (~2181 eff HP)");
-            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(core, focusMode: true), 1.30f, 0.001f, "Core Focus +30% knockback");
-            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(core, focusMode: false), 1.00f, 0.001f, "Core 360 1.0x knockback");
+            float coreDrainMult = ShieldMath.ComputeFocusDamageMultiplier(baseCore, focusMode: true);
+            AssertNear(coreDrainMult, 0.55f, 0.001f, "Base Core Focus damage mult 0.55x");
+            // 900 HP / 0.55 = 1636.36 eff. HP => taking 1500 raw damage drains 825 HP and leaves 75 HP!
+            var coreAbs = ShieldMath.ComputeAbsorption(baseCore.MaxHp, 1500f, false, false, 3.5f, 1.5f, false, frontBoostMult: coreDrainMult);
+            AssertNear(coreAbs.Absorbed, 825f, 0.5f, "Base Core Focus absorbs 1500 raw as 825 shield HP");
+            AssertNear(coreAbs.RemainingHp, 75f, 0.5f, "Base Core Focus remaining HP");
+            Assert(!coreAbs.Broke, "Base Core Focus must survive 1500 raw damage (~1636 eff HP)");
+            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(baseCore, focusMode: true), 1.30f, 0.001f, "Base Core Focus +30% knockback");
+            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(baseCore, focusMode: false), 1.00f, 0.001f, "Base Core 360 1.0x knockback");
 
-            // Phase-Null Focus Mode: 110 deg arc, 0.60x drain, 1.20x knockback
-            Assert(phase.SupportsFocusMode, "subshield_phase_emp must support Focus Mode");
-            AssertNear(ShieldMath.ComputeEffectiveArcWidthDeg(phase, true), 110f, 0.01f, "Phase Focus arc");
-            AssertNear(ShieldMath.ComputeFocusDamageMultiplier(phase, true), 0.60f, 0.001f, "Phase Focus damage mult 0.60x");
-            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(phase, true), 1.20f, 0.001f, "Phase Focus +20% knockback");
+            // Heavy Core (Aegis-720) Focus Mode: 110 deg arc, 0.55x drain (~3,272.7 eff. HP), 1.30x knockback
+            Assert(heavyCore.SupportsFocusMode, "subshield_phase_emp must support Focus Mode");
+            AssertNear(ShieldMath.ComputeEffectiveArcWidthDeg(heavyCore, true), 110f, 0.01f, "Heavy Core Focus arc");
+            float heavyDrainMult = ShieldMath.ComputeFocusDamageMultiplier(heavyCore, true);
+            AssertNear(heavyDrainMult, 0.55f, 0.001f, "Heavy Core Focus damage mult 0.55x");
+            var heavyAbs = ShieldMath.ComputeAbsorption(heavyCore.MaxHp, 3000f, false, false, 0.25f, 0.30f, false, frontBoostMult: heavyDrainMult);
+            AssertNear(heavyAbs.Absorbed, 1650f, 0.5f, "Heavy Core Focus absorbs 3000 raw as 1650 shield HP");
+            AssertNear(heavyAbs.RemainingHp, 150f, 0.5f, "Heavy Core Focus remaining HP");
+            Assert(!heavyAbs.Broke, "Heavy Core Focus must survive 3000 raw damage (~3272 eff HP)");
+            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(heavyCore, true), 1.30f, 0.001f, "Heavy Core Focus +30% knockback");
 
             // Dedicated Bastion directional does not toggle Focus Mode
             Assert(!bastion.SupportsFocusMode, "Bastion Small SupportsFocusMode must be false");
@@ -735,52 +746,78 @@ namespace AegisEnergyShields
         private static void TestFocusModePowerAndCrushDepth()
         {
             ShieldDefinitions.EnsureLoaded();
-            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var core), "Missing subshield_core_360");
-            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phase), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var baseCore), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var heavyCore), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var bastion), "Missing subshield_emitter_small");
 
-            // Aegis-360: 2,200 kW (360) -> 1,760 kW (Focus 0.80x)
-            float core360Kw = ShieldMath.ComputeSubmarinePowerDemandKw(core, true, true, false, false, false, false, false, 1f, 0, 1f, 0, focusMode: false);
-            float coreFocusKw = ShieldMath.ComputeSubmarinePowerDemandKw(core, true, true, false, false, false, false, false, 1f, 0, 1f, 0, focusMode: true);
-            AssertNear(core360Kw, 2200f, 0.5f, "Core 360 sustain 2200 kW");
-            AssertNear(coreFocusKw, 1760f, 0.5f, "Core Focus sustain 1760 kW");
+            // Base Core: 1,200 kW (360) -> 960 kW (Focus 0.80x)
+            float core360Kw = ShieldMath.ComputeSubmarinePowerDemandKw(baseCore, true, true, false, false, false, false, 1f, 0, 1f, 0, focusMode: false);
+            float coreFocusKw = ShieldMath.ComputeSubmarinePowerDemandKw(baseCore, true, true, false, false, false, false, 1f, 0, 1f, 0, focusMode: true);
+            AssertNear(core360Kw, 1200f, 0.5f, "Base Core 360 sustain 1200 kW");
+            AssertNear(coreFocusKw, 960f, 0.5f, "Base Core Focus sustain 960 kW");
 
-            // Phase-Null: 1,100 kW (360) -> 880 kW (Focus 0.80x)
-            float phase360Kw = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, false, 1f, 0, 1f, 0, focusMode: false);
-            float phaseFocusKw = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, false, 1f, 0, 1f, 0, focusMode: true);
-            AssertNear(phase360Kw, 1100f, 0.5f, "Phase 360 sustain 1100 kW");
-            AssertNear(phaseFocusKw, 880f, 0.5f, "Phase Focus sustain 880 kW");
+            // Heavy Core: 2,400 kW (360) -> 1,920 kW (Focus 0.80x)
+            float heavy360Kw = ShieldMath.ComputeSubmarinePowerDemandKw(heavyCore, true, true, false, false, false, false, 1f, 0, 1f, 0, focusMode: false);
+            float heavyFocusKw = ShieldMath.ComputeSubmarinePowerDemandKw(heavyCore, true, true, false, false, false, false, 1f, 0, 1f, 0, focusMode: true);
+            AssertNear(heavy360Kw, 2400f, 0.5f, "Heavy Core 360 sustain 2400 kW");
+            AssertNear(heavyFocusKw, 1920f, 0.5f, "Heavy Core Focus sustain 1920 kW");
 
-            // Crush-depth buffer: enabled ONLY in 360 mode, disabled in Focus Mode or when OFF
-            Assert(ShieldMath.CanBufferCrushDepth(core, isEnabled: true, isOperational: true, focusMode: false), "360 mode buffers crush depth");
-            Assert(!ShieldMath.CanBufferCrushDepth(core, isEnabled: true, isOperational: true, focusMode: true), "Focus mode disables crush depth buffer");
-            Assert(!ShieldMath.CanBufferCrushDepth(core, isEnabled: false, isOperational: true, focusMode: false), "OFF core cannot buffer crush depth");
-            Assert(!ShieldMath.CanBufferCrushDepth(phase, isEnabled: true, isOperational: true, focusMode: false), "Phase core does not buffer crush depth");
+            // Scaled Crush-Depth Buffer: Base = 0.60x (+300 m at 500 m setting), Heavy = 1.00x (+500 m), Bastion = 0 m
+            AssertNear(baseCore.GetEffectiveCrushDepthBufferMeters(500f), 300f, 0.01f, "Base Core +300 m crush buffer");
+            AssertNear(heavyCore.GetEffectiveCrushDepthBufferMeters(500f), 500f, 0.01f, "Heavy Core +500 m crush buffer");
+            AssertNear(baseCore.GetEffectiveCrushDepthBufferMeters(1000f), 600f, 0.01f, "Base Core scales linearly with setting");
+            AssertNear(bastion.GetEffectiveCrushDepthBufferMeters(500f), 0f, 0.01f, "Directional emitter has 0 m crush buffer");
+
+            // Both 360° cores buffer crush depth ONLY in 360 mode, never in Focus Mode or when OFF
+            Assert(ShieldMath.CanBufferCrushDepth(baseCore, isEnabled: true, isOperational: true, focusMode: false), "Base Core 360 mode buffers crush depth");
+            Assert(!ShieldMath.CanBufferCrushDepth(baseCore, isEnabled: true, isOperational: true, focusMode: true), "Base Core Focus disables crush depth buffer");
+            Assert(!ShieldMath.CanBufferCrushDepth(baseCore, isEnabled: false, isOperational: true, focusMode: false), "OFF Base Core cannot buffer crush depth");
+            Assert(ShieldMath.CanBufferCrushDepth(heavyCore, isEnabled: true, isOperational: true, focusMode: false), "Heavy Core 360 mode buffers crush depth");
+            Assert(!ShieldMath.CanBufferCrushDepth(heavyCore, isEnabled: true, isOperational: true, focusMode: true), "Heavy Core Focus disables crush depth buffer");
+            Assert(!ShieldMath.CanBufferCrushDepth(bastion, isEnabled: true, isOperational: true, focusMode: false), "Directional emitter does not buffer crush depth");
         }
 
-        private static void TestFocusModePhaseStealthExclusion()
+        private static void TestTwoTierCoresBaseVsHeavyAndVanguard()
         {
             ShieldDefinitions.EnsureLoaded();
-            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phase), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var baseCore), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var heavyCore), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdVanguardHarness, out var vanguard), "Missing vanguard_phase_harness");
 
-            var st = new ShieldRuntimeState(null!, phase) { IsEnabled = true, HasPower = true };
+            // Two-tier progression: Heavy Core has 2x HP, 2x sustain kW, higher regen, stronger crush buffer, and EMP hardening
+            AssertNear(baseCore.MaxHp, 900f, 0.5f, "Base Core MaxHp = 900");
+            AssertNear(baseCore.RechargeRate, 75f, 0.5f, "Base Core RechargeRate = 75");
+            AssertNear(baseCore.IdlePowerConsumptionKw, 1200f, 0.5f, "Base Core IdlePower = 1200 kW");
+            AssertNear(baseCore.MaxRechargePowerKw, 1600f, 0.5f, "Base Core MaxRechargePower = 1600 kW");
+            AssertNear(baseCore.CrushDrainPerSecAtMaxDepth, 75f, 0.5f, "Base Core CrushDrain = 75 HP/s");
 
-            // Enable Focus -> Focus=true, Phase=false, 880 kW
-            ShieldControlDispatcher.ApplyPhaseFocusExclusivity(st, settingFocus: true, enabledValue: true);
-            Assert(st.FocusMode && !st.PhaseMode, "Enabling Focus sets FocusMode=true and PhaseMode=false");
-            float focusKw = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, st.PhaseMode, 1f, 0, 1f, 0, st.FocusMode);
-            AssertNear(focusKw, 880f, 0.5f, "Phase-Null Focus sustain 880 kW");
+            AssertNear(heavyCore.MaxHp, 1800f, 0.5f, "Heavy Core MaxHp = 1800");
+            AssertNear(heavyCore.RechargeRate, 130f, 0.5f, "Heavy Core RechargeRate = 130");
+            AssertNear(heavyCore.IdlePowerConsumptionKw, 2400f, 0.5f, "Heavy Core IdlePower = 2400 kW");
+            AssertNear(heavyCore.MaxRechargePowerKw, 2800f, 0.5f, "Heavy Core MaxRechargePower = 2800 kW");
+            AssertNear(heavyCore.CrushDrainPerSecAtMaxDepth, 90f, 0.5f, "Heavy Core CrushDrain = 90 HP/s");
+            AssertNear(heavyCore.EmpMultiplier, 0.25f, 0.001f, "Heavy Core EMP mult 0.25x");
+            AssertNear(heavyCore.EmpChargeConversionRatio, 0.35f, 0.001f, "Heavy Core EMP charge absorb 35%");
+            AssertNear(heavyCore.EnergyMultiplier, 0.30f, 0.001f, "Heavy Core Energy mult 0.30x");
 
-            // Enable Stealth -> Phase=true, Focus=false, 300 kW
-            ShieldControlDispatcher.ApplyPhaseFocusExclusivity(st, settingFocus: false, enabledValue: true);
-            Assert(st.PhaseMode && !st.FocusMode, "Enabling Stealth clears FocusMode");
-            float stealthKw = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, st.PhaseMode, 1f, 0, 1f, 0, st.FocusMode);
-            AssertNear(stealthKw, 300f, 0.5f, "Phase-Null Stealth sustain 300 kW");
+            // Focus Mode toggles cleanly via ApplyFocusMode with reserved stealth/silent bits 1 & 3 always 0
+            var st = new ShieldRuntimeState(null!, heavyCore) { IsEnabled = true, HasPower = true };
+            ShieldControlDispatcher.ApplyFocusMode(st, true);
+            Assert(st.FocusMode, "ApplyFocusMode(true) enables FocusMode on Heavy Core");
+            ushort flags = st.PackStateFlags();
+            Assert((flags & (1 << 1)) == 0 && (flags & (1 << 3)) == 0, "Reserved Flags bits 1 and 3 must always pack as 0");
+            ShieldControlDispatcher.ApplyFocusMode(st, false);
+            Assert(!st.FocusMode, "ApplyFocusMode(false) clears FocusMode");
 
-            // Re-enable Focus -> Focus=true, Phase=false, 880 kW
-            ShieldControlDispatcher.ApplyPhaseFocusExclusivity(st, settingFocus: true, enabledValue: true);
-            Assert(st.FocusMode && !st.PhaseMode, "Re-enabling Focus clears PhaseMode");
-            float focusAgainKw = ShieldMath.ComputeSubmarinePowerDemandKw(phase, true, true, false, false, false, false, st.PhaseMode, 1f, 0, 1f, 0, st.FocusMode);
-            AssertNear(focusAgainKw, 880f, 0.5f, "Phase-Null back to 880 kW Focus");
+            // Removed opcodes 3 and 5 safely sanitize to 0
+            AssertNear(ShieldControlDispatcher.ClampControlValue((ShieldControlOp)3, 1f), 0f, 0.001f, "Reserved opcode 3 ignored");
+            AssertNear(ShieldControlDispatcher.ClampControlValue((ShieldControlOp)5, 1f), 0f, 0.001f, "Reserved opcode 5 ignored");
+
+            // Vanguard Phase Discharge remains 100% intact after stealth removal
+            AssertNear(vanguard.PhaseDischargeRadiusPx, 220f, 0.5f, "Vanguard PhaseDischargeRadiusPx intact");
+            AssertNear(vanguard.PhaseDischargeThreshold, 100f, 0.5f, "Vanguard PhaseDischargeThreshold intact");
+            AssertNear(vanguard.PhaseChargePerAbsorbedHp, 0.5f, 0.01f, "Vanguard PhaseChargePerAbsorbedHp intact");
+            Assert((byte)ShieldControlOp.TriggerPhaseDischarge == 8, "TriggerPhaseDischarge opcode stays 8");
         }
 
         private static void TestControlProtocolFlagsAndQuantization()
@@ -1088,32 +1125,32 @@ namespace AegisEnergyShields
             Assert(float.IsFinite(infClamp) && infClamp >= 0.1f && infClamp <= 1.0f, "Inf recharge clamps into [0.1, 1.0]");
         }
 
-        private static void TestPersistencePhaseStealthAndUpgradedMaxHp()
+        private static void TestPersistenceTwoTierCoresAndUpgradedMaxHp()
         {
             ShieldDefinitions.EnsureLoaded();
-            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phaseDef), "Missing subshield_phase_emp");
-            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var coreDef), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var heavyDef), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var baseDef), "Missing subshield_core_360");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
 
-            // 1. Phase-Null in Acoustic Stealth saved at 360/360 (100%) must restore 360/360 (not 360/900 -> 144 HP!)
-            var phaseState = new ShieldRuntimeState(null!, phaseDef) { IsEnabled = true, PhaseMode = true };
-            ShieldStateStore.ApplyPersistedHpAndMaxHp(phaseState, savedHp: 360f, hasSavedMaxHp: true, savedMaxHp: 360f);
-            AssertNear(phaseState.MaxHp, 360f, 0.01f, "Phase-Stealth restored MaxHp");
-            AssertNear(phaseState.CurrentHp, 360f, 0.01f, "Phase-Stealth restored CurrentHp");
-            AssertNear(phaseState.NormalizedCharge, 1.0f, 0.001f, "Phase-Stealth stays at 100% charge");
+            // 1. Capacity-upgraded Heavy Core (Aegis-720) saved at 1950/2610 must NOT clamp to 1800/1800
+            var upgradedHeavy = new ShieldRuntimeState(null!, heavyDef) { IsEnabled = true };
+            ShieldStateStore.ApplyPersistedHpAndMaxHp(upgradedHeavy, savedHp: 1950f, hasSavedMaxHp: true, savedMaxHp: 2610f);
+            AssertNear(upgradedHeavy.MaxHp, 2610f, 0.01f, "Upgraded Heavy Core restored MaxHp");
+            AssertNear(upgradedHeavy.CurrentHp, 1950f, 0.01f, "Upgraded Heavy Core restored CurrentHp");
+            AssertNear(upgradedHeavy.NormalizedCharge, 1950f / 2610f, 0.002f, "Upgraded Heavy Core preserves exact charge ratio");
 
-            // 2. Legacy Phase-Null save without aegis_maxhp still adjusts MaxHp to 360 when PhaseMode=true
-            var legacyPhase = new ShieldRuntimeState(null!, phaseDef) { IsEnabled = true, PhaseMode = true };
-            ShieldStateStore.ApplyPersistedHpAndMaxHp(legacyPhase, savedHp: 360f, hasSavedMaxHp: false, savedMaxHp: 0f);
-            AssertNear(legacyPhase.MaxHp, 360f, 0.01f, "Legacy Phase-Stealth MaxHp adjusted to 360");
-            AssertNear(legacyPhase.CurrentHp, 360f, 0.01f, "Legacy Phase-Stealth CurrentHp stays 360");
+            // 2. Legacy Heavy Core save without aegis_maxhp restores cleanly against full 1800 HP pool
+            var legacyHeavy = new ShieldRuntimeState(null!, heavyDef) { IsEnabled = true };
+            ShieldStateStore.ApplyPersistedHpAndMaxHp(legacyHeavy, savedHp: 1200f, hasSavedMaxHp: false, savedMaxHp: 0f);
+            AssertNear(legacyHeavy.MaxHp, 1800f, 0.01f, "Legacy Heavy Core MaxHp stays 1800");
+            AssertNear(legacyHeavy.CurrentHp, 1200f, 0.01f, "Legacy Heavy Core CurrentHp stays 1200");
 
-            // 3. Capacity-upgraded Aegis-360 saved at 1300/1740 (74.7%) must NOT clamp to 1200/1200 (no free heal!)
-            var upgradedCore = new ShieldRuntimeState(null!, coreDef) { IsEnabled = true };
-            ShieldStateStore.ApplyPersistedHpAndMaxHp(upgradedCore, savedHp: 1300f, hasSavedMaxHp: true, savedMaxHp: 1740f);
-            AssertNear(upgradedCore.MaxHp, 1740f, 0.01f, "Upgraded core restored MaxHp");
-            AssertNear(upgradedCore.CurrentHp, 1300f, 0.01f, "Upgraded core restored CurrentHp");
-            AssertNear(upgradedCore.NormalizedCharge, 1300f / 1740f, 0.002f, "Upgraded core preserves exact charge ratio");
+            // 3. Capacity-upgraded Base Core (Aegis-360) saved at 1000/1305 must NOT clamp to 900/900 (no free heal!)
+            var upgradedBase = new ShieldRuntimeState(null!, baseDef) { IsEnabled = true };
+            ShieldStateStore.ApplyPersistedHpAndMaxHp(upgradedBase, savedHp: 1000f, hasSavedMaxHp: true, savedMaxHp: 1305f);
+            AssertNear(upgradedBase.MaxHp, 1305f, 0.01f, "Upgraded Base Core restored MaxHp");
+            AssertNear(upgradedBase.CurrentHp, 1000f, 0.01f, "Upgraded Base Core restored CurrentHp");
+            AssertNear(upgradedBase.NormalizedCharge, 1000f / 1305f, 0.002f, "Upgraded Base Core preserves exact charge ratio");
 
             // 4. Fulgurium-boosted Helios-360 saved at 165/180 preserves 165/180
             var fulgHelios = new ShieldRuntimeState(null!, heliosDef) { IsEnabled = true };
@@ -1122,7 +1159,7 @@ namespace AegisEnergyShields
             AssertNear(fulgHelios.CurrentHp, 165f, 0.01f, "Fulgurium Helios restored CurrentHp");
 
             // 5. Corrupted NaN savedMaxHp / negative savedHp cannot poison state
-            var safeCore = new ShieldRuntimeState(null!, coreDef);
+            var safeCore = new ShieldRuntimeState(null!, baseDef);
             ShieldStateStore.ApplyPersistedHpAndMaxHp(safeCore, savedHp: -50f, hasSavedMaxHp: true, savedMaxHp: float.NaN);
             Assert(float.IsFinite(safeCore.MaxHp) && safeCore.MaxHp >= 10f, "NaN MaxHp rejected safely");
             AssertNear(safeCore.CurrentHp, 0f, 0.01f, "Negative savedHp clamps to 0");
@@ -1614,18 +1651,19 @@ namespace AegisEnergyShields
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSanctuaryDome, out var domeDef), "Missing sanctuary_dome_projector");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdVanguardHarness, out var vanguardDef), "Missing vanguard_phase_harness");
 
-            // 1. v1.0 submarine shield core save XML attributes round-trip identically under v2.0
+            // 1. v1.0 submarine shield core save XML attributes round-trip cleanly under v2.0;
+            // legacy aegis_silent & aegis_phase attributes are safely ignored without poisoning Flags bits 1 or 3.
             var v1CoreXml = new XElement("Item",
                 new XAttribute("identifier", ShieldDefinitions.IdSubCore360),
                 new XAttribute("aegis_angle", "405.5"),
                 new XAttribute("aegis_fixed", "true"),
                 new XAttribute("aegis_recharge", "0.650"),
                 new XAttribute("aegis_enabled", "true"),
-                new XAttribute("aegis_silent", "false"),
+                new XAttribute("aegis_silent", "true"),
                 new XAttribute("aegis_phase", "true"),
                 new XAttribute("aegis_focus", "true"),
-                new XAttribute("aegis_hp", "1300.0"),
-                new XAttribute("aegis_maxhp", "1740.0"));
+                new XAttribute("aegis_hp", "1000.0"),
+                new XAttribute("aegis_maxhp", "1305.0"));
 
             var coreState = new ShieldRuntimeState(null!, coreDef);
             Assert(ShieldStateStore.TryReadFiniteFloat(v1CoreXml.Attribute("aegis_angle")?.Value, out float angle), "Read aegis_angle");
@@ -1636,22 +1674,26 @@ namespace AegisEnergyShields
             coreState.RechargeRatePct = ShieldStateStore.ClampPersistedRechargeRate(rech);
             Assert(bool.TryParse(v1CoreXml.Attribute("aegis_enabled")?.Value, out bool enabled), "Read aegis_enabled");
             coreState.IsEnabled = enabled;
-            Assert(bool.TryParse(v1CoreXml.Attribute("aegis_phase")?.Value, out bool phase), "Read aegis_phase");
-            coreState.PhaseMode = phase;
             Assert(bool.TryParse(v1CoreXml.Attribute("aegis_focus")?.Value, out bool focus), "Read aegis_focus");
-            coreState.FocusMode = focus && coreDef.SupportsFocusMode;
-            if (coreState.FocusMode) { coreState.PhaseMode = false; }
+            ShieldControlDispatcher.ApplyFocusMode(coreState, focus);
 
             bool hasMax = ShieldStateStore.TryReadFiniteFloat(v1CoreXml.Attribute("aegis_maxhp")?.Value, out float maxHp);
             Assert(ShieldStateStore.TryReadFiniteFloat(v1CoreXml.Attribute("aegis_hp")?.Value, out float hp), "Read aegis_hp");
             ShieldStateStore.ApplyPersistedHpAndMaxHp(coreState, hp, hasMax, maxHp);
 
             AssertNear(coreState.FacingAngleDeg, 45.5f, 0.01f, "v1 aegis_angle normalized");
-            Assert(coreState.FixedMode && coreState.IsEnabled && coreState.FocusMode && !coreState.PhaseMode,
-                "v1 discrete flags & Focus/Phase exclusivity");
+            Assert(coreState.FixedMode && coreState.IsEnabled && coreState.FocusMode, "v1 discrete flags preserved");
+            ushort v1Flags = coreState.PackStateFlags();
+            Assert((v1Flags & (1 << 1)) == 0 && (v1Flags & (1 << 3)) == 0,
+                "Legacy aegis_silent/aegis_phase ignored; reserved bits 1 & 3 stay 0");
+            // Even if a legacy/malformed sync packet sets reserved bits 1 & 3, ApplySyncedState ignores them cleanly
+            coreState.ApplySyncedState(coreState.CurrentHp, coreState.MaxHp, (ushort)(v1Flags | (1 << 1) | (1 << 3)), coreState.FacingAngleDeg, 0f);
+            ushort repacked = coreState.PackStateFlags();
+            Assert((repacked & (1 << 1)) == 0 && (repacked & (1 << 3)) == 0,
+                "ApplySyncedState ignores reserved bits 1 & 3");
             AssertNear(coreState.RechargeRatePct, 0.65f, 0.001f, "v1 aegis_recharge preserved");
-            AssertNear(coreState.MaxHp, 1740f, 0.01f, "v1 upgraded aegis_maxhp preserved");
-            AssertNear(coreState.CurrentHp, 1300f, 0.01f, "v1 aegis_hp preserved");
+            AssertNear(coreState.MaxHp, 1305f, 0.01f, "v1 upgraded aegis_maxhp preserved");
+            AssertNear(coreState.CurrentHp, 1000f, 0.01f, "v1 aegis_hp preserved");
 
             // 2. v1.0 Sanctuary Dome radius + NaN/high bounds check
             var v1DomeXml = new XElement("Item",

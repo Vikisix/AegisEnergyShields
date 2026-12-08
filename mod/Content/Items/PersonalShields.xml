@@ -98,12 +98,9 @@
       <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
       <Containable items="mobilebattery" />
     </ItemContainer>
-    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true,false">
+    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
       <GuiFrame relativesize="0.15,0.11" minsize="235,108" maxsize="280,130" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.18" style="ItemUI" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <TickBox text="shield.silentmode" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
     </CustomInterface>
