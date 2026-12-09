@@ -5,8 +5,7 @@
         tags="shieldgenerator,aegis_sub_shield,aegis_full360"
         scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
-        linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console"
-        GrabWhenSelected="true">
+        linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
     <Price baseprice="4800" sold="true" minleveldifficulty="35">
       <Price storeidentifier="merchantoutpost" sold="false" />
       <Price storeidentifier="merchantengineering" multiplier="1.0" minavailable="0" maxavailable="1" />
@@ -45,21 +44,6 @@
     <LightComponent range="220" lightcolor="126,242,255,140" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="768,0,256,256" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.34,0.38" minsize="580,360" maxsize="720,440" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <TickBox text="shield.overcharge" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <Button text="shield.rechargeminus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.rechargeplus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-    </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
       <RequiredSkill identifier="electrical" level="55" />
@@ -117,30 +101,6 @@
     <LightComponent range="260" lightcolor="126,242,255,150" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="512,0,128,256" origin="0.5,0.78" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <TickBox text="shield.fixedmode" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <TickBox text="shield.overcharge" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <Button text="shield.angleminus15">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.angleplus15">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.rechargeminus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.rechargeplus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-    </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
       <RequiredItem items="screwdriver" type="Equipped" />
@@ -190,30 +150,6 @@
     <LightComponent range="340" lightcolor="126,242,255,160" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="0,640,256,384" origin="0.5,0.78" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <TickBox text="shield.fixedmode" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <TickBox text="shield.overcharge" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <Button text="shield.angleminus15">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.angleplus15">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.rechargeminus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.rechargeplus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-    </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
       <RequiredItem items="screwdriver" type="Equipped" />
@@ -245,8 +181,7 @@
         tags="shieldgenerator,aegis_sub_shield,aegis_breach_seal"
         scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.25"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
-        linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console"
-        GrabWhenSelected="true">
+        linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
     <Price baseprice="1600" sold="true" minleveldifficulty="25">
       <Price storeidentifier="merchantoutpost" multiplier="1.25" minavailable="0" maxavailable="1" />
       <Price storeidentifier="merchantengineering" multiplier="0.95" minavailable="1" maxavailable="2" />
@@ -280,12 +215,6 @@
     <LightComponent range="180" lightcolor="79,224,176,140" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="896,512,128,128" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="true" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.28,0.30" minsize="480,280" maxsize="600,360" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-    </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.34" minsize="400,360" maxsize="480,440" anchor="Center" style="ConnectionPanel" />
       <RequiredItem items="screwdriver" type="Equipped" />
@@ -310,8 +239,7 @@
         tags="shieldgenerator,aegis_sub_shield,aegis_phase_emp"
         scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.15"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
-        linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console"
-        GrabWhenSelected="true">
+        linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
     <Price baseprice="6800" sold="true" minleveldifficulty="55">
       <Price storeidentifier="merchantoutpost" sold="false" />
       <Price storeidentifier="merchantresearch" multiplier="1.1" minavailable="0" maxavailable="1" />
@@ -349,21 +277,6 @@
     <LightComponent range="220" lightcolor="255,165,255,140" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="768,256,256,256" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.34,0.38" minsize="580,360" maxsize="720,440" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <TickBox text="shield.overcharge" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <Button text="shield.rechargeminus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.rechargeplus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-    </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.42" minsize="420,440" maxsize="500,520" anchor="Center" style="ConnectionPanel" />
       <RequiredSkill identifier="electrical" level="60" />
@@ -534,7 +447,7 @@
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="480,688,160,128" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.40,0.44" minsize="680,420" maxsize="820,520" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.45,0.52" minsize="760,500" maxsize="1600,960" anchor="Center" style="ItemUI" />
       <TickBox text="shield.console.masterenable" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>

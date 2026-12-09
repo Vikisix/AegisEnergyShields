@@ -48,7 +48,7 @@
       <Containable items="mobilebattery" />
     </ItemContainer>
     <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.14,0.08" minsize="220,78" maxsize="260,96" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.31" style="ItemUI" hidedragicons="true" />
+      <GuiFrame relativesize="0.14,0.08" minsize="220,78" maxsize="420,170" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.31" style="ItemUI" hidedragicons="true" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -99,7 +99,7 @@
       <Containable items="mobilebattery" />
     </ItemContainer>
     <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.15,0.11" minsize="235,108" maxsize="280,130" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.18" style="ItemUI" hidedragicons="true" />
+      <GuiFrame relativesize="0.15,0.11" minsize="235,108" maxsize="420,170" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.18" style="ItemUI" hidedragicons="true" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -164,7 +164,7 @@
       <output name="state_out" displayname="connection.shieldstateout" />
     </ConnectionPanel>
     <CustomInterface canbeselected="true" drawhudwhenequipped="false" allowuioverlap="false" ElementStates="false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.30,0.34" minsize="500,300" maxsize="620,380" anchor="Center" style="ItemUI" />
+      <GuiFrame relativesize="0.30,0.34" minsize="540,340" maxsize="1200,760" anchor="Center" style="ItemUI" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -220,7 +220,7 @@
       <Containable items="mobilebattery" />
     </ItemContainer>
     <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.15,0.11" minsize="235,108" maxsize="280,130" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" hidedragicons="true" />
+      <GuiFrame relativesize="0.15,0.11" minsize="235,108" maxsize="420,170" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" hidedragicons="true" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
@@ -273,7 +273,7 @@
       <Containable items="mobilebattery" />
     </ItemContainer>
     <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.14,0.08" minsize="220,78" maxsize="260,96" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.44" style="ItemUI" hidedragicons="true" />
+      <GuiFrame relativesize="0.14,0.08" minsize="220,78" maxsize="420,170" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.44" style="ItemUI" hidedragicons="true" />
       <TickBox text="shield.toggleactive" ContinuousSignal="false">
         <StatusEffect type="OnUse" target="This" />
       </TickBox>

@@ -115,7 +115,7 @@
       <Description tag="talentdescription.retrofit" />
       <Description tag="talentdescription.doesnotstack" />
       <Description tag="talentdescription.unlockrecipe">
-        <Replace tag="[itemname]" value="entityname.subshield_retrofit_small,entityname.subshield_retrofit_large,entityname.subshield_breachseal,entityname.sanctuary_dome_projector" color="gui.orange" />
+        <Replace tag="[itemname]" value="entityname.subshield_retrofit_small,entityname.subshield_retrofit_large,entityname.subshield_breachseal,entityname.sanctuary_dome_projector,entityname.subshield_console" color="gui.orange" />
       </Description>
       <AbilityGroupEffect abilityeffecttype="None">
         <Abilities>
@@ -126,6 +126,7 @@
       <AddedRecipe itemidentifier="subshield_retrofit_large" />
       <AddedRecipe itemidentifier="subshield_breachseal" />
       <AddedRecipe itemidentifier="sanctuary_dome_projector" />
+      <AddedRecipe itemidentifier="subshield_console" />
     </Talent>
   </Override>
 </Talents>

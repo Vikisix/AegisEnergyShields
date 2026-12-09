@@ -28,7 +28,7 @@ namespace AegisEnergyShields.Client
 
         private readonly Dictionary<string, Sound?> _soundCache = new Dictionary<string, Sound?>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, double> _lastSoundPlayTime = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<uint, double> _lastContinuousCtrlSend = new Dictionary<uint, double>();
+        private readonly Dictionary<ulong, double> _lastContinuousCtrlSend = new Dictionary<ulong, double>();
         private readonly Random _rng = new Random();
 
         private bool _initialized;
@@ -118,7 +118,8 @@ namespace AegisEnergyShields.Client
             ShieldControlOp op,
             float value,
             bool isContinuousDrag = false,
-            bool isDragEnd = false)
+            bool isDragEnd = false,
+            ushort targetItemId = 0)
         {
             if (item == null || item.Removed) { return false; }
 
@@ -126,14 +127,14 @@ namespace AegisEnergyShields.Client
 
             if (AegisShieldsMod.IsAuthoritative)
             {
-                return ShieldControlDispatcher.ApplyControl(item, op, clamped, Character.Controlled);
+                return ShieldControlDispatcher.ApplyControl(item, op, clamped, Character.Controlled, targetItemId);
             }
 
 #if CLIENT
             var inst = Instance;
             if (inst != null)
             {
-                return inst.SendControlToServer(item, op, clamped, isContinuousDrag, isDragEnd);
+                return inst.SendControlToServer(item, op, clamped, isContinuousDrag, isDragEnd, targetItemId);
             }
 #endif
             return false;
@@ -145,12 +146,13 @@ namespace AegisEnergyShields.Client
             ShieldControlOp op,
             float clampedValue,
             bool isContinuousDrag,
-            bool isDragEnd)
+            bool isDragEnd,
+            ushort targetItemId)
         {
             if (!IsMultiplayerClient || GameMain.Client?.ClientPeer == null) { return false; }
 
             double now = Timing.TotalTime;
-            uint throttleKey = ((uint)item.ID << 8) | (uint)op;
+            ulong throttleKey = ((ulong)item.ID << 24) | ((ulong)targetItemId << 8) | (ulong)op;
             bool throttleContinuous = isContinuousDrag && !isDragEnd;
 
             if (throttleContinuous &&
@@ -169,7 +171,8 @@ namespace AegisEnergyShields.Client
                 {
                     ItemId = item.ID,
                     OpCode = (byte)op,
-                    Value = clampedValue
+                    Value = clampedValue,
+                    TargetItemId = targetItemId
                 });
 
                 _lastContinuousCtrlSend[throttleKey] = now;

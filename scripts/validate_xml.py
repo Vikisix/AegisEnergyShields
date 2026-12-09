@@ -108,6 +108,22 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.radius",
     "shield.ui.holdrmb",
     "shield.tooltip.domeradius",
+    "shield.ui.target.allgrid",
+    "shield.ui.target.allgridfmt",
+    "shield.ui.target.none",
+    "shield.ui.target.tooltip",
+    "shield.ui.emp",
+    "shield.ui.crush",
+}
+
+HARDWARE_ONLY_SUB_SHIELDS = {
+    "subshield_core_360",
+    "subshield_phase_emp",
+    "subshield_emitter_small",
+    "subshield_emitter_large",
+    "subshield_retrofit_small",
+    "subshield_retrofit_large",
+    "subshield_breachseal",
 }
 
 REQUIRED_TUTORIAL_KEYS = {
@@ -634,17 +650,34 @@ def main() -> int:
                         f"forbidden token '{forbidden_tok}' must not appear in XML"
                     )
 
+    saw_subshield_console = False
     for sub_xml_name in ("SubmarineShields.xml", "ShieldRetrofitKits.xml"):
         sub_xml_path = mod_dir / "Content/Items" / sub_xml_name
         if sub_xml_path in parsed:
             for item_el in parsed[sub_xml_path].findall("Item"):
                 iid = item_el.attrib.get("identifier", "<unnamed>")
-                for ci in item_el.findall("CustomInterface"):
+                cis = item_el.findall("CustomInterface")
+                if iid in HARDWARE_ONLY_SUB_SHIELDS:
+                    if cis:
+                        err(
+                            f"Console-only regression in Content/Items/{sub_xml_name} ({iid}): "
+                            "submarine shield hardware must NOT define <CustomInterface> (management happens via subshield_console or circuits)"
+                        )
+                elif iid == "subshield_console":
+                    saw_subshield_console = True
+                    if not cis:
+                        err(
+                            f"Console-only regression in Content/Items/{sub_xml_name} ({iid}): "
+                            "subshield_console must define <CustomInterface>"
+                        )
+                for ci in cis:
                     if ci.attrib.get("allowuioverlap", "").lower() != "false":
                         err(
                             f"UI overlap regression in Content/Items/{sub_xml_name} ({iid}): "
                             "<CustomInterface> must set allowuioverlap='false'"
                         )
+    if not saw_subshield_console:
+        err("Console-only regression: subshield_console item definition not found in SubmarineShields.xml")
 
     repo_root = mod_dir.parent
     hud_cs_path = repo_root / "src/Client/ShieldInterfaceHud.cs"

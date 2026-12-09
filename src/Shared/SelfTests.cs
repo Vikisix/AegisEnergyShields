@@ -104,13 +104,18 @@ namespace AegisEnergyShields
             RunCase("NativeUnload_StaticRootsCleared_AfterDispose", TestNativeUnloadStaticRootsCleared);
             RunCase("NativeCompat_V1SaveAttributes_RoundTrip", TestNativeCompatV1SaveAttributesRoundTrip);
 
-            // Audit regression tests — total 44 tests
+            // Audit regression tests
             RunCase("Audit_ElongatedEllipse_OutwardFriendlyShot", TestAuditElongatedEllipseOutwardFriendlyShot);
             RunCase("Audit_ComputeAbsorption_HardenedMultipliers_And_NaN", TestAuditComputeAbsorptionHardenedAndNaN);
             RunCase("Audit_PeriscopeAngle_ClockwiseToWorldCCW", TestAuditPeriscopeAngleConversion);
             RunCase("Audit_SyncFlags_IsRechargingBit11_And_HasPower", TestAuditSyncFlagsBit11AndHasPower);
             RunCase("Audit_EnergyAfflictions_ExcludesEmp", TestAuditEnergyAfflictionsExcludesEmp);
             RunCase("Audit_DlcTechTree_NoGridCollision", TestAuditDlcTechTreeNoGridCollision);
+
+            // Console-only generators & per-unit console control regression tests — total 47 tests
+            RunCase("ConsoleOnly_DirectGeneratorControlRejected", TestConsoleOnlyDirectGeneratorControlRejected);
+            RunCase("Console_DeterministicTargetOrder_And_SetFixedMode", TestConsoleDeterministicOrderAndSetFixedMode);
+            RunCase("Console_PerUnitTargetItemId_Scoping_And_OutOfGridRejection", TestConsolePerUnitTargetScopingAndOutOfGridRejection);
 
             return new TestSummary(passed, failed, logs);
         }
@@ -1577,10 +1582,25 @@ namespace AegisEnergyShields
                 {
                     ItemId = 321,
                     OpCode = (byte)ShieldControlOp.SetDomeRadius,
-                    Value = 240f
+                    Value = 240f,
+                    TargetItemId = 0
                 });
-                Assert(ctrlOut.ItemId == 321 && ctrlOut.OpCode == (byte)ShieldControlOp.SetDomeRadius, "AegisControlPacket round-trip");
+                Assert(ctrlOut.ItemId == 321 && ctrlOut.OpCode == (byte)ShieldControlOp.SetDomeRadius && ctrlOut.TargetItemId == 0,
+                    "AegisControlPacket round-trip (grid target=0)");
                 AssertNear(ctrlOut.Value, 240f, 0.01f, "AegisControlPacket Value");
+
+                var ctrlScopedOut = RoundTrip(new AegisControlPacket
+                {
+                    ItemId = 400,
+                    OpCode = (byte)ShieldControlOp.SetFixedMode,
+                    Value = 1f,
+                    TargetItemId = 777
+                });
+                Assert(ctrlScopedOut.ItemId == 400 &&
+                       ctrlScopedOut.OpCode == (byte)ShieldControlOp.SetFixedMode &&
+                       ctrlScopedOut.TargetItemId == 777,
+                    "AegisControlPacket round-trip (per-unit TargetItemId=777)");
+                AssertNear(ctrlScopedOut.Value, 1f, 0.01f, "AegisControlPacket scoped Value");
 
                 var syncOut = RoundTrip(new AegisRequestSyncPacket { Version = 2 });
                 Assert(syncOut.Version == 2, "AegisRequestSyncPacket round-trip");
@@ -1916,6 +1936,272 @@ namespace AegisEnergyShields
                     $"Missing category for DLC tech '{techId}'");
                 string slotKey = $"{tierId}:{cat}:{rowIdx}";
                 Assert(occupiedSlots.Add(slotKey), $"DLC tech '{techId}' collides on TechTree grid slot '{slotKey}'!");
+            }
+        }
+
+        private static Item CreateTestItem(ushort id, string prefabId, Submarine? sub = null)
+        {
+            const BindingFlags instFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            var prefab = (ItemPrefab)RuntimeHelpers.GetUninitializedObject(typeof(ItemPrefab));
+            typeof(Prefab).GetField("Identifier", instFlags)?.SetValue(prefab, new Identifier(prefabId));
+
+            var item = (Item)RuntimeHelpers.GetUninitializedObject(typeof(Item));
+            typeof(Entity).GetField("ID", instFlags)?.SetValue(item, id);
+            typeof(Entity).GetField("<Submarine>k__BackingField", instFlags)?.SetValue(item, sub);
+            typeof(MapEntity).GetField("Prefab", instFlags)?.SetValue(item, prefab);
+            typeof(MapEntity).GetField("linkedTo", instFlags)?.SetValue(item, new List<MapEntity>());
+            typeof(Item).GetField("components", instFlags)?.SetValue(item, new List<ItemComponent>());
+            typeof(Item).GetField("componentsByType", instFlags)?.SetValue(item, new Dictionary<Type, List<ItemComponent>>());
+            typeof(Item).GetField("condition", instFlags)?.SetValue(item, 100f);
+            typeof(Item).GetField("<MaxCondition>k__BackingField", instFlags)?.SetValue(item, 100f);
+            return item;
+        }
+
+        private static void TestConsoleOnlyDirectGeneratorControlRejected()
+        {
+            ShieldDefinitions.EnsureLoaded();
+
+            string[] hardwareOnlyIds =
+            {
+                ShieldDefinitions.IdSubCore360,
+                ShieldDefinitions.IdSubPhaseEmp,
+                ShieldDefinitions.IdSubEmitterSmall,
+                ShieldDefinitions.IdSubEmitterLarge,
+                ShieldDefinitions.IdSubRetrofitSmall,
+                ShieldDefinitions.IdSubRetrofitLarge,
+                ShieldDefinitions.IdSubBreachSeal
+            };
+
+            string[] directlyControllableIds =
+            {
+                ShieldDefinitions.IdSubConsole,
+                ShieldDefinitions.IdSanctuaryDome,
+                ShieldDefinitions.IdAegisDirectional,
+                ShieldDefinitions.IdHelios360,
+                ShieldDefinitions.IdVanguardHarness,
+                ShieldDefinitions.IdAegisProsthetic
+            };
+
+            for (int i = 0; i < hardwareOnlyIds.Length; i++)
+            {
+                Assert(!ShieldControlDispatcher.IsItemDirectlyControllable(hardwareOnlyIds[i]),
+                    $"Hardware-only submarine shield '{hardwareOnlyIds[i]}' must reject direct UI/packet control");
+            }
+
+            for (int i = 0; i < directlyControllableIds.Length; i++)
+            {
+                Assert(ShieldControlDispatcher.IsItemDirectlyControllable(directlyControllableIds[i]),
+                    $"Console / personal / dome item '{directlyControllableIds[i]}' must remain directly controllable");
+            }
+
+            Assert(!ShieldControlDispatcher.IsItemDirectlyControllable(null), "Null prefabId must return false");
+            Assert(!ShieldControlDispatcher.IsItemDirectlyControllable("reactor1"), "Non-shield item must return false");
+
+            var snapshot = ShieldStateStore.SnapshotTrackedForTesting();
+            SubmarineShieldManager? tempMgr = null;
+            if (SubmarineShieldManager.Instance == null)
+            {
+                tempMgr = new SubmarineShieldManager();
+                ShieldControlDispatcher.OnSubmarineControlRequested += tempMgr.HandleSubmarineControlRequest;
+            }
+
+            try
+            {
+                var sub = (Submarine)RuntimeHelpers.GetUninitializedObject(typeof(Submarine));
+                for (int i = 0; i < hardwareOnlyIds.Length; i++)
+                {
+                    string id = hardwareOnlyIds[i];
+                    Assert(ShieldDefinitions.TryGet(id, out var def), $"Missing definition for '{id}'");
+                    var genItem = CreateTestItem((ushort)(100 + i), id, sub);
+                    var st = new ShieldRuntimeState(genItem, def) { IsEnabled = false };
+                    ShieldStateStore.RegisterStateForTesting(genItem, st);
+
+                    bool applied = ShieldControlDispatcher.ApplyControl(genItem, ShieldControlOp.SetEnabled, 1f);
+                    Assert(!applied, $"ApplyControl must reject direct SetEnabled on hardware-only '{id}'");
+                    Assert(!st.IsEnabled, $"State of hardware-only '{id}' must remain unchanged after rejected ApplyControl");
+
+                    var mgr = SubmarineShieldManager.Instance ?? tempMgr!;
+                    bool handledDirect = mgr.HandleSubmarineControlRequest(genItem, ShieldControlOp.SetEnabled, 1f, null, 0);
+                    Assert(!handledDirect, $"HandleSubmarineControlRequest must reject non-console '{id}'");
+                }
+            }
+            finally
+            {
+                if (tempMgr != null)
+                {
+                    ShieldControlDispatcher.OnSubmarineControlRequested -= tempMgr.HandleSubmarineControlRequest;
+                }
+                ShieldStateStore.RestoreSnapshotForTesting(snapshot);
+            }
+        }
+
+        private static void TestConsoleDeterministicOrderAndSetFixedMode()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var core360Def), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phaseDef), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var emitterDef), "Missing subshield_emitter_small");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitLarge, out var retrofitDef), "Missing subshield_retrofit_large");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubBreachSeal, out var breachDef), "Missing subshield_breachseal");
+
+            var snapshot = ShieldStateStore.SnapshotTrackedForTesting();
+            var mgr = SubmarineShieldManager.Instance ?? new SubmarineShieldManager();
+
+            try
+            {
+                ShieldStateStore.ResetAll();
+                var sub = (Submarine)RuntimeHelpers.GetUninitializedObject(typeof(Submarine));
+                var console = CreateTestItem(5, ShieldDefinitions.IdSubConsole, sub);
+
+                // Register in scrambled order (BreachSeal, Retrofit, Emitter, PhaseCore, Core360)
+                var breachItem = CreateTestItem(50, ShieldDefinitions.IdSubBreachSeal, sub);
+                var retrofitItem = CreateTestItem(40, ShieldDefinitions.IdSubRetrofitLarge, sub);
+                var emitterItem = CreateTestItem(20, ShieldDefinitions.IdSubEmitterSmall, sub);
+                var phaseItem = CreateTestItem(30, ShieldDefinitions.IdSubPhaseEmp, sub);
+                var coreItem = CreateTestItem(10, ShieldDefinitions.IdSubCore360, sub);
+
+                var breachState = new ShieldRuntimeState(breachItem, breachDef);
+                var retrofitState = new ShieldRuntimeState(retrofitItem, retrofitDef) { FixedMode = false };
+                var emitterState = new ShieldRuntimeState(emitterItem, emitterDef) { FixedMode = false };
+                var phaseState = new ShieldRuntimeState(phaseItem, phaseDef) { FixedMode = false };
+                var coreState = new ShieldRuntimeState(coreItem, core360Def) { FixedMode = false };
+
+                ShieldStateStore.RegisterStateForTesting(breachItem, breachState);
+                ShieldStateStore.RegisterStateForTesting(retrofitItem, retrofitState);
+                ShieldStateStore.RegisterStateForTesting(emitterItem, emitterState);
+                ShieldStateStore.RegisterStateForTesting(phaseItem, phaseState);
+                ShieldStateStore.RegisterStateForTesting(coreItem, coreState);
+
+                var ordered = SubmarineShieldManager.GetConsoleTargetShields(console);
+                Assert(ordered.Count == 5, $"Expected 5 console targets, got {ordered.Count}");
+                Assert(ordered[0].Item.ID == 10, "Order[0] must be Aegis-360 Core (ID 10)");
+                Assert(ordered[1].Item.ID == 30, "Order[1] must be Aegis-720 Heavy Core (ID 30)");
+                Assert(ordered[2].Item.ID == 20, "Order[2] must be Directional Emitter (ID 20, lower ID first)");
+                Assert(ordered[3].Item.ID == 40, "Order[3] must be Directional Retrofit (ID 40, higher ID second)");
+                Assert(ordered[4].Item.ID == 50, "Order[4] must be Breach-Seal (ID 50)");
+
+                // All-Grid SetFixedMode (targetItemId=0) toggles all SupportsFixedMode targets only
+                bool lockedAll = mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 1f, targetItemId: 0);
+                Assert(lockedAll, "Console All-Grid SetFixedMode(1) must return true when directional shields exist");
+                Assert(emitterState.FixedMode && retrofitState.FixedMode, "Both directional emitters must enter FixedMode");
+                Assert(!coreState.FixedMode && !phaseState.FixedMode && !breachState.FixedMode,
+                    "Non-fixed-mode shields must not have FixedMode enabled");
+
+                bool unlockedAll = mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 0f, targetItemId: 0);
+                Assert(unlockedAll, "Console All-Grid SetFixedMode(0) must return true");
+                Assert(!emitterState.FixedMode && !retrofitState.FixedMode, "Both directional emitters must exit FixedMode");
+            }
+            finally
+            {
+                ShieldStateStore.RestoreSnapshotForTesting(snapshot);
+            }
+        }
+
+        private static void TestConsolePerUnitTargetScopingAndOutOfGridRejection()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var core360Def), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phaseDef), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var emitterDef), "Missing subshield_emitter_small");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitLarge, out var retrofitDef), "Missing subshield_retrofit_large");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubBreachSeal, out var breachDef), "Missing subshield_breachseal");
+
+            var snapshot = ShieldStateStore.SnapshotTrackedForTesting();
+            SubmarineShieldManager? tempMgr = null;
+            if (SubmarineShieldManager.Instance == null)
+            {
+                tempMgr = new SubmarineShieldManager();
+                ShieldControlDispatcher.OnSubmarineControlRequested += tempMgr.HandleSubmarineControlRequest;
+            }
+            var mgr = SubmarineShieldManager.Instance ?? tempMgr!;
+
+            try
+            {
+                ShieldStateStore.ResetAll();
+                var subA = (Submarine)RuntimeHelpers.GetUninitializedObject(typeof(Submarine));
+                var subB = (Submarine)RuntimeHelpers.GetUninitializedObject(typeof(Submarine));
+
+                var consoleA = CreateTestItem(1, ShieldDefinitions.IdSubConsole, subA);
+                var coreItem = CreateTestItem(11, ShieldDefinitions.IdSubCore360, subA);
+                var phaseItem = CreateTestItem(12, ShieldDefinitions.IdSubPhaseEmp, subA);
+                var emitterItem = CreateTestItem(13, ShieldDefinitions.IdSubEmitterSmall, subA);
+                var retrofitItem = CreateTestItem(14, ShieldDefinitions.IdSubRetrofitLarge, subA);
+                var breachItem = CreateTestItem(15, ShieldDefinitions.IdSubBreachSeal, subA);
+                var foreignCoreItem = CreateTestItem(99, ShieldDefinitions.IdSubCore360, subB);
+
+                var coreState = new ShieldRuntimeState(coreItem, core360Def) { IsEnabled = false, FacingAngleDeg = 0f, RechargeRatePct = 0.60f };
+                var phaseState = new ShieldRuntimeState(phaseItem, phaseDef) { IsEnabled = false, FacingAngleDeg = 0f, FocusMode = false, RechargeRatePct = 0.60f };
+                var emitterState = new ShieldRuntimeState(emitterItem, emitterDef) { IsEnabled = false, FixedMode = false, FacingAngleDeg = 90f };
+                var retrofitState = new ShieldRuntimeState(retrofitItem, retrofitDef) { IsEnabled = false, FixedMode = false, FacingAngleDeg = 180f };
+                var breachState = new ShieldRuntimeState(breachItem, breachDef) { IsEnabled = true };
+                var foreignState = new ShieldRuntimeState(foreignCoreItem, core360Def) { IsEnabled = false };
+
+                ShieldStateStore.RegisterStateForTesting(coreItem, coreState);
+                ShieldStateStore.RegisterStateForTesting(phaseItem, phaseState);
+                ShieldStateStore.RegisterStateForTesting(emitterItem, emitterState);
+                ShieldStateStore.RegisterStateForTesting(retrofitItem, retrofitState);
+                ShieldStateStore.RegisterStateForTesting(breachItem, breachState);
+                ShieldStateStore.RegisterStateForTesting(foreignCoreItem, foreignState);
+
+                bool RunConsoleOp(ShieldControlOp op, float val, ushort targetId)
+                {
+                    if (AegisShieldsMod.IsAuthoritative)
+                    {
+                        return ShieldControlDispatcher.ApplyControl(consoleA, op, val, actor: null, targetItemId: targetId);
+                    }
+                    return mgr.HandleConsoleControl(consoleA, op, val, targetId);
+                }
+
+                // 1. Per-unit SetEnabled affects ONLY emitterItem
+                Assert(RunConsoleOp(ShieldControlOp.SetEnabled, 1f, emitterItem.ID), "Per-unit SetEnabled on emitter must succeed");
+                Assert(emitterState.IsEnabled, "Targeted emitter must be enabled");
+                Assert(!coreState.IsEnabled && !phaseState.IsEnabled && !retrofitState.IsEnabled && breachState.IsEnabled,
+                    "Non-targeted shields must remain unchanged by per-unit SetEnabled");
+
+                // 2. Per-unit SetFixedMode affects ONLY emitterItem and rejects unsupported coreItem
+                Assert(RunConsoleOp(ShieldControlOp.SetFixedMode, 1f, emitterItem.ID), "Per-unit SetFixedMode on emitter must succeed");
+                Assert(emitterState.FixedMode && !retrofitState.FixedMode, "Only targeted emitter should have FixedMode=true");
+                Assert(!RunConsoleOp(ShieldControlOp.SetFixedMode, 1f, coreItem.ID), "SetFixedMode on 360 core must return false");
+
+                // 3. Per-unit SetFacingAngle affects ONLY coreItem
+                Assert(RunConsoleOp(ShieldControlOp.SetFacingAngle, 215f, coreItem.ID), "Per-unit SetFacingAngle on core must succeed");
+                AssertNear(coreState.FacingAngleDeg, 215f, 0.01f, "Targeted core angle updated to 215");
+                AssertNear(emitterState.FacingAngleDeg, 90f, 0.01f, "Untargeted emitter angle unchanged");
+                AssertNear(phaseState.FacingAngleDeg, 0f, 0.01f, "Untargeted phase core angle unchanged");
+
+                // 4. Per-unit SetFocusMode affects ONLY phaseItem
+                Assert(RunConsoleOp(ShieldControlOp.SetFocusMode, 1f, phaseItem.ID), "Per-unit SetFocusMode on phase core must succeed");
+                Assert(phaseState.FocusMode && !coreState.FocusMode, "Only targeted phase core should have FocusMode=true");
+
+                // 5. Per-unit SetRechargeRate affects ONLY coreItem
+                Assert(RunConsoleOp(ShieldControlOp.SetRechargeRate, 0.35f, coreItem.ID), "Per-unit SetRechargeRate on core must succeed");
+                AssertNear(coreState.RechargeRatePct, 0.35f, 0.001f, "Targeted core recharge rate updated");
+                AssertNear(phaseState.RechargeRatePct, 0.60f, 0.001f, "Untargeted phase core recharge rate unchanged");
+
+                // 6. Out-of-grid TargetItemId rejection (foreign submarine shield & unknown ID)
+                Assert(!RunConsoleOp(ShieldControlOp.SetEnabled, 1f, foreignCoreItem.ID),
+                    "Console must reject TargetItemId belonging to another submarine");
+                Assert(!foreignState.IsEnabled, "Foreign submarine shield must remain disabled");
+                Assert(!RunConsoleOp(ShieldControlOp.SetEnabled, 1f, 65000),
+                    "Console must reject unknown TargetItemId");
+
+                // 7. Explicit linkedTo scoping rejects unlinked shields even on the same submarine
+                consoleA.linkedTo.Add(coreItem);
+                Assert(!RunConsoleOp(ShieldControlOp.SetEnabled, 0f, emitterItem.ID),
+                    "Explicitly linked console must reject unlinked shield on the same submarine");
+                Assert(emitterState.IsEnabled, "Unlinked emitter must remain unchanged when rejected");
+                Assert(RunConsoleOp(ShieldControlOp.SetEnabled, 1f, coreItem.ID),
+                    "Explicitly linked console must allow controlling linked core");
+                Assert(coreState.IsEnabled, "Linked core must now be enabled");
+            }
+            finally
+            {
+                if (tempMgr != null)
+                {
+                    ShieldControlDispatcher.OnSubmarineControlRequested -= tempMgr.HandleSubmarineControlRequest;
+                }
+                ShieldStateStore.RestoreSnapshotForTesting(snapshot);
             }
         }
     }

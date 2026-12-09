@@ -42,30 +42,6 @@
     <LightComponent range="220" lightcolor="126,242,255,150" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.009" sourcerect="256,832,256,96" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <TickBox text="shield.fixedmode" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <TickBox text="shield.overcharge" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <Button text="shield.angleminus15">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.angleplus15">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.rechargeminus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.rechargeplus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-    </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
       <RequiredItem items="screwdriver" type="Equipped" />
@@ -134,30 +110,6 @@
     <LightComponent range="280" lightcolor="126,242,255,160" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.009" sourcerect="640,688,320,112" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false,false" msg="ItemMsgInteractSelect">
-      <GuiFrame relativesize="0.32,0.36" minsize="540,340" maxsize="680,420" anchor="Center" style="ItemUI" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <TickBox text="shield.fixedmode" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <TickBox text="shield.overcharge" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <Button text="shield.angleminus15">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.angleplus15">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.rechargeminus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-      <Button text="shield.rechargeplus">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-    </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
       <RequiredItem items="screwdriver" type="Equipped" />

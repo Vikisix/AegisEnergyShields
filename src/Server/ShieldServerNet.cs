@@ -150,6 +150,7 @@ namespace AegisEnergyShields.Server
                 ushort itemId = packet.ItemId;
                 byte rawOp = packet.OpCode;
                 float rawValue = packet.Value;
+                ushort targetItemId = packet.TargetItemId;
 
                 if (rawOp > (byte)ShieldControlOp.SetDomeRadius) { return; }
                 if (!float.IsFinite(rawValue)) { return; }
@@ -170,16 +171,24 @@ namespace AegisEnergyShields.Server
                 }
 
                 var op = (ShieldControlOp)rawOp;
-                bool handled = ShieldControlDispatcher.ApplyControl(item, op, rawValue, actor);
+                bool handled = ShieldControlDispatcher.ApplyControl(item, op, rawValue, actor, targetItemId);
                 if (!handled) { return; }
 
-                // Mark affected shields dirty so delta broadcast catches console fleet commands immediately
+                // Mark affected shields dirty so delta broadcast catches console fleet or per-unit commands immediately
                 string? prefabId = item.Prefab?.Identifier.Value;
                 if (!string.IsNullOrEmpty(prefabId) &&
-                    prefabId.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase) &&
-                    item.Submarine != null)
+                    prefabId.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase))
                 {
-                    MarkSubmarineShieldsDirty(item.Submarine);
+                    if (targetItemId != 0)
+                    {
+                        var targetState = ShieldStateStore.FindByItemId(targetItemId);
+                        targetState?.MarkDirty();
+                        _dirtyItemIds.Add(targetItemId);
+                    }
+                    else if (item.Submarine != null)
+                    {
+                        MarkSubmarineShieldsDirty(item.Submarine);
+                    }
                 }
                 else
                 {

@@ -29,16 +29,16 @@ namespace AegisEnergyShields
     {
         private static readonly object EventLock = new object();
 
-        private static Func<Item, ShieldControlOp, float, Character?, bool>? _onSubmarineControlRequested;
-        private static Func<Item, ShieldControlOp, float, Character?, bool>[] _subControlCache =
-            Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
+        private static Func<Item, ShieldControlOp, float, Character?, ushort, bool>? _onSubmarineControlRequested;
+        private static Func<Item, ShieldControlOp, float, Character?, ushort, bool>[] _subControlCache =
+            Array.Empty<Func<Item, ShieldControlOp, float, Character?, ushort, bool>>();
 
         private static Func<Item, ShieldControlOp, float, Character?, bool>? _onPersonalControlRequested;
         private static Func<Item, ShieldControlOp, float, Character?, bool>[] _personalControlCache =
             Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
 
-        /// <summary>Subscribed by <c>SubmarineShieldManager</c> for submarine/outpost shields and <c>subshield_console</c>.</summary>
-        public static event Func<Item, ShieldControlOp, float, Character?, bool>? OnSubmarineControlRequested
+        /// <summary>Subscribed by <c>SubmarineShieldManager</c> for <c>subshield_console</c> (grid-wide and per-unit control).</summary>
+        public static event Func<Item, ShieldControlOp, float, Character?, ushort, bool>? OnSubmarineControlRequested
         {
             add { Subscribe(ref _onSubmarineControlRequested, ref _subControlCache, value); }
             remove { Unsubscribe(ref _onSubmarineControlRequested, ref _subControlCache, value); }
@@ -126,9 +126,31 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
+        /// Returns <c>true</c> if the item identifier is permitted to receive direct UI/packet control commands
+        /// (<c>subshield_console</c>, personal shields, and deployed <c>sanctuary_dome_projector</c>).
+        /// Returns <c>false</c> for submarine shield hardware (cores, directional emitters, retrofits, breach-seals),
+        /// which are managed strictly via <c>subshield_console</c> or <c>ConnectionPanel</c> circuit signals.
+        /// </summary>
+        internal static bool IsItemDirectlyControllable(string? prefabId)
+        {
+            if (string.IsNullOrEmpty(prefabId)) { return false; }
+            if (prefabId.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (!ShieldDefinitions.TryGet(prefabId, out var def))
+            {
+                return false;
+            }
+            return !def.IsSubmarine;
+        }
+
+        /// <summary>
         /// Server-authoritative ownership &amp; interaction reach check for control requests.
         /// Personal wearables require <see cref="Character.HasEquippedItem(Item, bool, InvSlotType)"/>;
-        /// submarine shields, consoles, and deployed Sanctuary Domes require active selection or interaction reach.
+        /// <c>subshield_console</c> and deployed Sanctuary Domes require active selection or interaction reach.
+        /// Submarine shield generators, emitters, retrofits, and breach-seals are hardware-only (console or circuit controlled)
+        /// and always return <c>false</c> for direct character UI/packet control.
         /// </summary>
         public static bool CanCharacterControlItem(Character? ch, Item? item)
         {
@@ -142,6 +164,11 @@ namespace AegisEnergyShields
             }
 
             string id = item.Prefab.Identifier.Value;
+            if (!IsItemDirectlyControllable(id))
+            {
+                return false;
+            }
+
             if (id.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase))
             {
                 return ch.IsAnySelectedItem(item) || ch.CanInteractWith(item);
@@ -157,15 +184,22 @@ namespace AegisEnergyShields
                 return ch.HasEquippedItem(item);
             }
 
-            // Submarine shields, breach-seals, and deployed Sanctuary Dome Projectors
+            // Deployed Sanctuary Dome Projectors
             return ch.IsAnySelectedItem(item) || ch.CanInteractWith(item);
         }
 
         /// <summary>
         /// Applies a sanitized control command authoritatively on Singleplayer or Server,
         /// routing to the owning shield manager and marking state dirty for network sync.
+        /// For <c>subshield_console</c>, <paramref name="targetItemId"/> = <c>0</c> targets all linked/sub shields,
+        /// while a non-zero value scopes the command strictly to that mounted shield item.
         /// </summary>
-        public static bool ApplyControl(Item? item, ShieldControlOp op, float value, Character? actor = null)
+        public static bool ApplyControl(
+            Item? item,
+            ShieldControlOp op,
+            float value,
+            Character? actor = null,
+            ushort targetItemId = 0)
         {
             if (!AegisShieldsMod.IsAuthoritative || item == null || item.Removed || item.Prefab == null)
             {
@@ -182,10 +216,14 @@ namespace AegisEnergyShields
             float clamped = ClampControlValue(op, value, itemDef);
             bool handled = false;
 
-            if (id.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase) ||
-                (itemDef != null && itemDef.IsSubmarine))
+            if (id.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase))
             {
-                handled = InvokeHandlers(_subControlCache, item, op, clamped, actor);
+                handled = InvokeSubHandlers(_subControlCache, item, op, clamped, actor, targetItemId);
+            }
+            else if (itemDef != null && itemDef.IsSubmarine)
+            {
+                // Hardware-only: reject direct submarine shield control even without an actor
+                return false;
             }
             else if (itemDef != null && itemDef.IsPersonal)
             {
@@ -206,49 +244,75 @@ namespace AegisEnergyShields
             lock (EventLock)
             {
                 _onSubmarineControlRequested = null;
-                _subControlCache = Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
+                _subControlCache = Array.Empty<Func<Item, ShieldControlOp, float, Character?, ushort, bool>>();
                 _onPersonalControlRequested = null;
                 _personalControlCache = Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
             }
         }
 
-        private static void Subscribe(
-            ref Func<Item, ShieldControlOp, float, Character?, bool>? multicast,
-            ref Func<Item, ShieldControlOp, float, Character?, bool>[] cache,
-            Func<Item, ShieldControlOp, float, Character?, bool>? handler)
+        private static void Subscribe<TDelegate>(
+            ref TDelegate? multicast,
+            ref TDelegate[] cache,
+            TDelegate? handler) where TDelegate : Delegate
         {
             if (handler == null) { return; }
             lock (EventLock)
             {
-                multicast = (Func<Item, ShieldControlOp, float, Character?, bool>?)Delegate.Combine(multicast, handler);
+                multicast = (TDelegate?)Delegate.Combine(multicast, handler);
                 cache = BuildSnapshot(multicast);
             }
         }
 
-        private static void Unsubscribe(
-            ref Func<Item, ShieldControlOp, float, Character?, bool>? multicast,
-            ref Func<Item, ShieldControlOp, float, Character?, bool>[] cache,
-            Func<Item, ShieldControlOp, float, Character?, bool>? handler)
+        private static void Unsubscribe<TDelegate>(
+            ref TDelegate? multicast,
+            ref TDelegate[] cache,
+            TDelegate? handler) where TDelegate : Delegate
         {
             if (handler == null) { return; }
             lock (EventLock)
             {
-                multicast = (Func<Item, ShieldControlOp, float, Character?, bool>?)Delegate.Remove(multicast, handler);
+                multicast = (TDelegate?)Delegate.Remove(multicast, handler);
                 cache = BuildSnapshot(multicast);
             }
         }
 
-        private static Func<Item, ShieldControlOp, float, Character?, bool>[] BuildSnapshot(
-            Func<Item, ShieldControlOp, float, Character?, bool>? multicast)
+        private static TDelegate[] BuildSnapshot<TDelegate>(TDelegate? multicast) where TDelegate : Delegate
         {
-            if (multicast == null) { return Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>(); }
+            if (multicast == null) { return Array.Empty<TDelegate>(); }
             Delegate[] raw = multicast.GetInvocationList();
-            var arr = new Func<Item, ShieldControlOp, float, Character?, bool>[raw.Length];
+            var arr = new TDelegate[raw.Length];
             for (int i = 0; i < raw.Length; i++)
             {
-                arr[i] = (Func<Item, ShieldControlOp, float, Character?, bool>)raw[i];
+                arr[i] = (TDelegate)raw[i];
             }
             return arr;
+        }
+
+        private static bool InvokeSubHandlers(
+            Func<Item, ShieldControlOp, float, Character?, ushort, bool>[] handlers,
+            Item item,
+            ShieldControlOp op,
+            float value,
+            Character? actor,
+            ushort targetItemId)
+        {
+            if (handlers.Length == 0) { return false; }
+            bool anyHandled = false;
+            for (int i = 0; i < handlers.Length; i++)
+            {
+                try
+                {
+                    if (handlers[i](item, op, value, actor, targetItemId))
+                    {
+                        anyHandled = true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AegisShieldsMod.LogError($"ShieldControlDispatcher handler error ({op}): {ex.Message}");
+                }
+            }
+            return anyHandled;
         }
 
         private static bool InvokeHandlers(
