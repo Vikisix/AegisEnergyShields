@@ -1,6 +1,6 @@
 # Shield Catalog & Balance Reference
 
-Complete player statistics, **360° Bubble vs. 110° Focus Mode** tradeoffs, crafting recipes, Standalone vs. Home & Harbor progression paths, and combat/counterplay mechanics for **Aegis Energy Shields**.
+Complete player statistics, **360° Bubble vs. 30° Focus Mode** tradeoffs, crafting recipes, Standalone vs. Home & Harbor progression paths, and combat/counterplay mechanics for **Aegis Energy Shields**.
 
 > All numbers below are verified directly against [`mod/Content/ShieldDefinitions.xml`](../mod/Content/ShieldDefinitions.xml) and item XMLs.  
 > See also: [README](../README.md) · [Submarine & Outpost Integration Guide](SUBMARINE_INTEGRATION.md) · [Architecture & Contributing Guide](ARCHITECTURE_AND_CONTRIBUTING.md)
@@ -11,34 +11,34 @@ Complete player statistics, **360° Bubble vs. 110° Focus Mode** tradeoffs, cra
 
 | Shield | Identifier | Slot | Max HP | Coverage | Recharge Delay / Rate | Collapse / EMP Lockout | Battery Drain (Idle / Per HP) | Special Mechanics |
 |---|---|---|---|---|---|---|---|---|
-| **Aegis-IV Hardlight Buckler** | `aegis_directional_shield` | `LeftHand` *(stows in `Bag`)* | `120` | `140°` **Right-Click mouse-aimed** arc | `4.0 s` / `20 HP/s` | `7.0 s` / `6.0 s` | `0.4/s` *(only while aiming; `0/s` retracted)* / `0.25/HP` | Hold **Right-Click (Aim)** to raise barrier toward mouse cursor; leaves `RightHand` free for 1H weapons/tools; **Kinetic Repulse Bash** spends `15%` shield charge for heavy stun + shove |
-| **Helios-360 Containment Belt** | `helios_personal_shield` | `Bag` *(`slots="Bag"`, EVA + Diving Suit compatible)* | `150` | `360°` omni | `6.0 s` / `18 HP/s` | `10.0 s` / `8.0 s` | `0.6/s` / `0.25/HP` | Wears alongside any diving suit for continuous omnidirectional EVA protection; Interference Priority `1` |
-| **Sanctuary Dome Projector** | `sanctuary_dome_projector` | Deployable (`attachable="true"`, **starts OFF**) | `450` | `360°`, **adjustable `100–280 px`** *(default `180 px`)* | `8.0 s` / `30 HP/s` | `12.0 s` / `8.0 s` | `0.5/s` / `0.20/HP` *(or wired `60 / 180 kW`)* × **`(r/180)^1.5`** | **One-way barrier:** blocks hostile projectiles & slows (`0.55×`) / pushes (`18` force) creatures while letting friendly crew shoot outward; accepts 2× `mobilebattery` or wired `power_in`; radius slider scales power from **`0.45×` (`100 px`) to `1.94×` (`280 px`)** |
-| **Vanguard Phase-Capacitor Harness** | `vanguard_phase_harness` | `OuterClothes` *(heavy breacher rig)* | `260` | `360°` (`180°` front `0.70×` drain = `~371` front eff. HP) | `5.5 s` / `24 HP/s` | `10.0 s` / `8.0 s` | `0.65/s` / `0.25/HP` | Powered **4,000 m emergency pressure seal**; stores `0.5` **Phase Charge** per HP absorbed (max `100`) for a `220 px` radial `3.5 s` stun + `140` impulse discharge; Interference Priority `2` |
-| **Aegis-Link Prosthetic Arm** | `aegis_prosthetic_arm` | `LeftHandProsthetic` *(Vanilla v1.15+ & DLC)* | `80` | `110°` **Right-Click mouse-aimed** arc | `4.5 s` / `16 HP/s` | `7.5 s` / `8.0 s` | `0.35/s` *(only while aiming; `0/s` retracted)* / `0.25/HP` | Hold **Right-Click (Aim)** to project barrier toward mouse cursor while keeping **both hands free** for 2H weapons (shotgun, HMG, kinetic carbine, welding tool) |
+| **Aegis-IV Hardlight Buckler** | `aegis_directional_shield` | `LeftHand` *(stows in `Bag`)* | `120` | Straight **Right-Click cursor-aimed** planar wall (`~224 px` tall) | `4.0 s` / `20 HP/s` | `7.0 s` / `6.0 s` | `1.00/s` *(only while aiming; `0/s` retracted)* / `0.25/HP` rech. + `0.05/HP` hit | Hold **Right-Click (Aim)** to project a straight edge-projected hardlight barrier (blocks mid-flight projectiles & beams, works while firing a 1H sidearm); solo LMB **Kinetic Repulse Bash** spends `15%` shield charge + `4.0` battery |
+| **Helios-360 Containment Belt** | `helios_personal_shield` | `Bag` *(`slots="Bag"`, EVA + Diving Suit compatible)* | `150` | `360°` omni | `6.0 s` / `18 HP/s` | `10.0 s` / `8.0 s` | `1.00/s` / `0.25/HP` rech. + `0.05/HP` hit | Wears alongside any diving suit for continuous omnidirectional EVA protection (`~100 s` / `200 s` Fulgurium); Interference Priority `1` |
+| **Sanctuary Dome Projector** | `sanctuary_dome_projector` | Deployable (`attachable="true"`, **starts OFF**) | `450` | `360°`, **adjustable `100–280 px`** *(default `180 px`)* | `8.0 s` / `30 HP/s` | `12.0 s` / `8.0 s` | `1.40/s` / `0.20/HP` rech. + `0.04/HP` hit *(or wired `60 / 180 kW`)* × **`(r/180)^1.5`** | **One-way barrier:** blocks hostile projectiles & slows (`0.55×`) / pushes (`18` force) creatures while letting friendly crew shoot outward; accepts 2× `mobilebattery` or wired `power_in`; radius slider scales power from **`0.45×` (`100 px`) to `1.94×` (`280 px`)** |
+| **Vanguard Phase-Capacitor Harness** | `vanguard_phase_harness` | `OuterClothes` *(heavy breacher rig)* | `260` | `360°` (`180°` front `0.70×` drain = `~371` front eff. HP) | `5.5 s` / `24 HP/s` | `10.0 s` / `8.0 s` | `1.40/s` / `0.25/HP` rech. + `0.05/HP` hit | Powered **4,000 m emergency pressure seal**; stores `0.5` **Phase Charge** per HP absorbed (max `100`) for a `220 px` radial `3.5 s` stun + `140` impulse discharge (`12.0` battery cost); Interference Priority `2` |
+| **Aegis-Link Prosthetic Arm** | `aegis_prosthetic_arm` | `LeftHandProsthetic` *(Vanilla v1.15+ & DLC)* | `80` | `110°` **Right-Click mouse-aimed** arc | `4.5 s` / `16 HP/s` | `7.5 s` / `8.0 s` | `0.85/s` *(only while aiming; `0/s` retracted)* / `0.25/HP` rech. + `0.05/HP` hit | Hold **Right-Click (Aim)** to project barrier toward mouse cursor while keeping **both hands free** for 2H weapons (shotgun, HMG, kinetic carbine, welding tool) |
 
 ---
 
 ## 2. Submarine & Outpost Energy Shields
 
-### 2.1 Complete Stat Matrix (Including 360° Bubble vs. 110° Focus Mode)
+### 2.1 Complete Stat Matrix (Including 360° Bubble vs. 30° Focus Mode)
 
 | Shield & Mode | Identifier & Mount | Coverage | Raw HP | Effective HP *(Kinetic / Energy)* | Sustain / Peak Power | Delay / Rate / Lockout | Active Wear / Notes |
 |---|---|---|---|---|---|---|---|
 | **Aegis-360 Shield Core *(Base — 360° Bubble)*** | `subshield_core_360` *(Interior)* | `360°` conformal hull | `900` | `900` / `600` | `1,200 kW` / `2,800 kW` | `5.0 s` / `75 HP/s` / `12 s` (`10 s` EMP) | `0.10%/s` idle heat wear; **+300 m Crush-Depth Buffer** (`0.60×` scale, `75 HP/s` max drain) |
-| **Aegis-360 Shield Core *(Base — 110° Focus Mode)*** | `subshield_core_360` *(Interior)* | **`110°` aimed** *(flanks open)* | `900` | **`~1,636`** *(0.55× drain; `~2,209` Overcharged)* / `~1,091` | **`960 kW`** *(-20%)* / `2,560 kW` | `5.0 s` / `75 HP/s` / `12 s` | **`+30%` melee knockback**; **Crush-Depth Buffer disabled** while focused |
+| **Aegis-360 Shield Core *(Base — 30° Focus Mode)*** | `subshield_core_360` *(Interior)* | **`30°` aimed** *(flanks open)* | `900` | **`~2,571`** *(0.35× drain; `~3,471` Overcharged)* / `~1,714` | **`780 kW`** *(-35%)* / `2,380 kW` | `5.0 s` / `75 HP/s` / `12 s` | **`+50%` melee knockback**; **Crush-Depth Buffer disabled** while focused |
 | **Aegis-720 Heavy Shield Core *(Heavy — 360° Shield)*** | `subshield_phase_emp` *(Interior)* | `360°` conformal hull | `1,800` | `1,800` / **`6,000`** *(0.30× energy)* | `2,400 kW` / `5,200 kW` | `4.5 s` / `130 HP/s` / `10 s` (`3 s` EMP on collapse) | `0.18%/s` idle heat wear; **+500 m Crush-Depth Buffer** (`1.00×` scale, `90 HP/s` max drain); **`0.25×` EMP** + **35%** EMP-to-charge |
-| **Aegis-720 Heavy Shield Core *(Heavy — 110° Focus Mode)*** | `subshield_phase_emp` *(Interior)* | **`110°` aimed** *(flanks open)* | `1,800` | **`~3,273`** *(0.55× drain; `~4,418` Overcharged)* / **`~10,909`** *(0.55× × 0.30×)* | **`1,920 kW`** *(-20%)* / `4,720 kW` | `4.5 s` / `130 HP/s` / `10 s` (`3 s` EMP on collapse) | **`+30%` melee knockback**; **Crush-Depth Buffer disabled** while focused; strong anti-Sarissa Laser / Thales Cannon defense |
-| **Bastion Small Emitter** | `subshield_emitter_small` *(`basicturret` swap)* | `110°` steered / fixed | `1,000` | `1,000` / `667` | **`450 kW`** / `1,550 kW` | `3.5 s` / `110 HP/s` / `8 s` (`7 s` EMP) | **`0%/s` idle wear**, `2.5×` power efficiency, periscope steering, **absorbs before Core** |
-| **Bastion Heavy Emitter** | `subshield_emitter_large` *(`largeturret` swap)* | `120°` steered / fixed | `2,000` | `2,000` / `1,333` | **`750 kW`** / `2,550 kW` | `4.0 s` / `180 HP/s` / `9 s` (`8 s` EMP) | **`0%/s` idle wear**, `2.5×` efficiency, periscope steering, **absorbs before Core** |
-| **Bastion Small Retrofit Kit** | `subshield_retrofit_small` *(EVA exterior)* | `100°` steered / fixed | `850` | `850` / `567` | `500 kW` / `1,700 kW` | `4.0 s` / `95 HP/s` / `8.5 s` (`7.5 s` EMP) | Clamps onto exterior hull on EVA; `2.2×` efficiency, `0%/s` idle wear |
-| **Bastion Heavy Retrofit Kit** | `subshield_retrofit_large` *(EVA exterior)* | `115°` steered / fixed | `1,700` | `1,700` / `1,133` | `850 kW` / `2,800 kW` | `4.5 s` / `155 HP/s` / `9.5 s` (`8.5 s` EMP) | Clamps onto exterior hull on EVA; `2.2×` efficiency, `0%/s` idle wear |
+| **Aegis-720 Heavy Shield Core *(Heavy — 30° Focus Mode)*** | `subshield_phase_emp` *(Interior)* | **`30°` aimed** *(flanks open)* | `1,800` | **`~5,143`** *(0.35× drain; `~6,943` Overcharged)* / **`~17,143`** *(0.35× × 0.30×)* | **`1,560 kW`** *(-35%)* / `4,360 kW` | `4.5 s` / `130 HP/s` / `10 s` (`3 s` EMP on collapse) | **`+50%` melee knockback**; **Crush-Depth Buffer disabled** while focused; strong anti-Sarissa Laser / Thales Cannon defense |
+| **Bastion Small Emitter** | `subshield_emitter_small` *(`basicturret` swap)* | **`90°` arc / `480 px`** local umbrella (`180°` sweep) | `1,000` | `1,000` / `667` | **`450 kW`** / `1,550 kW` | `3.5 s` / `110 HP/s` / `8 s` (`7 s` EMP) | **`0%/s` idle wear**, rotating emitter dish, inherits hardpoint `RotationLimits`, Console + clamped periscope steering, **absorbs before Core** |
+| **Bastion Heavy Emitter** | `subshield_emitter_large` *(`largeturret` swap)* | **`105°` arc / `680 px`** local umbrella (`180°` sweep) | `2,000` | `2,000` / `1,333` | **`750 kW`** / `2,550 kW` | `4.0 s` / `180 HP/s` / `9 s` (`8 s` EMP) | **`0%/s` idle wear**, rotating emitter dish, inherits hardpoint `RotationLimits`, Console + clamped periscope steering, **absorbs before Core** |
+| **Bastion Small Retrofit Kit** | `subshield_retrofit_small` *(EVA exterior)* | **`110°` fixed / `400 px`** outward barrier | `850` | `850` / `567` | `500 kW` / `1,700 kW` | `4.0 s` / `95 HP/s` / `8.5 s` (`7.5 s` EMP) | Bolts onto exterior hull on EVA; **auto-activates once installed & powered**, permanently locked to hull normal, `2.2×` efficiency, `0%/s` idle wear |
+| **Bastion Heavy Retrofit Kit** | `subshield_retrofit_large` *(EVA exterior)* | **`120°` fixed / `580 px`** outward barrier | `1,700` | `1,700` / `1,133` | `850 kW` / `2,800 kW` | `4.5 s` / `155 HP/s` / `9.5 s` (`8.5 s` EMP) | Bolts onto exterior hull on EVA; **auto-activates once installed & powered**, permanently locked to hull normal, `2.2×` efficiency, `0%/s` idle wear |
 | **Hardlight Breach-Seal Projector** | `subshield_breachseal` *(Interior bulkhead)* | `400 px` radius | `600` | Cuts breach flooding by **85%** | `60 kW` idle / `1,200–2,600 kW` sealing | `4.0 s` / `75 HP/s` / `8 s` (`7 s` EMP) | `1.6%/s` wear only while actively sealing open hull gaps |
 
 ### 2.2 Two-Tier 360° Shield Cores & Dedicated Bastion Emitters
-- **Aegis-360 Shield Core (`subshield_core_360` — Base Core):** Mid-tier submarine shield sized for standard fission reactor budgets (`1,200 kW` sustain / `2,800 kW` peak, `0.10%/s` wear, `900 HP`, `+300 m` Crush-Depth Buffer in 360°). Switching to **110° Focus Mode** (`960 kW` sustain) projects a conformal **`~1,636` effective HP** (`~2,209` Overcharged) directional arc while leaving the unused `250°` flanks open.
-- **Aegis-720 Heavy Shield Core (`subshield_phase_emp` — Heavy EMP-Hardened Core):** Tier-3 late-campaign core requiring heavy reactor and capacitor bank infrastructure (`2,400 kW` sustain / `5,200 kW` peak, `0.18%/s` wear) in exchange for **double the HP (`1,800 HP`, `130 HP/s` regen)**, a **`+500 m` Crush-Depth Buffer** in 360°, **75% EMP resistance** (`0.25×` EMP with **35% EMP-to-charge** absorption; its `3.0 s` EMP lockout triggers only if an EMP hit collapses the shield), and **`0.30×` energy damage** (`6,000` eff. HP in 360°, or **`~10,909` eff. anti-energy HP / `~3,273` eff. kinetic HP** in 110° Focus Mode at `1,920 kW` sustain).
-- **Bastion Emitters (`subshield_emitter_*`, `subshield_retrofit_*`):** Draw **2–5× less sustained power** (`450–850 kW`), incur **zero idle heat wear** (suitable for sustained patrol on vanilla fission reactors), integrate with gunner **periscopes**, and layer *in front* of interior cores so routine hits do not drain the 360° core.
+- **Aegis-360 Shield Core (`subshield_core_360` — Base Core):** Mid-tier submarine shield sized for standard fission reactor budgets (`1,200 kW` sustain / `2,800 kW` peak, `0.10%/s` wear, `900 HP`, `+300 m` Crush-Depth Buffer in 360°). Switching to **30° Focus Mode** (`780 kW` sustain) projects a concentrated conformal **`~2,571` effective HP** (`~3,471` Overcharged) directional parry arc (`+50%` knockback) while leaving the unused `330°` flanks open.
+- **Aegis-720 Heavy Shield Core (`subshield_phase_emp` — Heavy EMP-Hardened Core):** Tier-3 late-campaign core requiring heavy reactor and capacitor bank infrastructure (`2,400 kW` sustain / `5,200 kW` peak, `0.18%/s` wear) in exchange for **double the HP (`1,800 HP`, `130 HP/s` regen)**, a **`+500 m` Crush-Depth Buffer** in 360°, **75% EMP resistance** (`0.25×` EMP with **35% EMP-to-charge** absorption; its `3.0 s` EMP lockout triggers only if an EMP hit collapses the shield), and **`0.30×` energy damage** (`6,000` eff. HP in 360°, or **`~17,143` eff. anti-energy HP / `~5,143` eff. kinetic HP** in 30° Focus Mode at `1,560 kW` sustain).
+- **Bastion Hardpoint Turrets (`subshield_emitter_*`) & EVA Hull Retrofits (`subshield_retrofit_*`):** Draw **2–5× less sustained power** (`450–850 kW`), incur **zero idle heat wear** (suitable for sustained patrol on vanilla fission reactors), and layer *in front* of interior cores so routine hits on that flank do not drain the 360° core. **Hardpoint Turrets** project steerable local umbrellas (`480–680 px`, `90°–105°` arcs) constrained to their physical outward coilgun-style sweep limits (`180°` default, inheriting recessed cutouts like Orca & Winterhalter) from the **Shield Control Console** (or optional clamped periscope). **EVA Retrofit Kits** bolt directly onto outer hulls and automatically generate a permanently **fixed outward barrier** (`400–580 px`, `110°–120°` arcs locked along the installed hull normal) as soon as wired to power.
 
 ### 2.3 Support Infrastructure (`Capacitors` & `Console`)
 
@@ -50,7 +50,47 @@ Complete player statistics, **360° Bubble vs. 110° Focus Mode** tradeoffs, cra
 
 ---
 
-## 3. Crafting Recipes & Base Prices
+## 3. Campaign Station Store Availability, Shipyard Swaps & Crafting Recipes
+
+### 3.1 Outpost Merchant Availability (Biome 1–3 Campaign Progression)
+
+All base items are stocked across vanilla Outpost, City, Engineering, Military, Armory, Medical, Research, and Mining merchants (alongside Home & Harbor Descendants stores) so crews on **vanilla submarines** can purchase, install, and expand shield systems starting in **Biome 1 (Cold Caverns)**:
+
+| Item | Base Price | Min Difficulty (Biome) | Vanilla Specialist Stores *(min..max stock)* | Notes |
+|---|---:|---:|---|---|
+| `aegis_directional_shield` | `450 mk` | `0` *(Cold Caverns)* | Outpost (`1..2`), City (`1..2`), Armory (`1..3`), Military (`1..3`), Research (`1..2`) | Starter personal directional barrier |
+| `subshield_console` | `1,100 mk` | `0` *(Cold Caverns)* | Outpost (`0..1`), City (`1..2`), Engineering (`1..2`), Research (`1..2`), Mine (`0..1`) | Central Bridge Shield Tactical Terminal |
+| `subshield_capacitor` | `1,400 mk` | `0` *(Cold Caverns)* | Outpost (`0..1`), City (`1..2`), Engineering (`1..3`), Research (`1..2`), Mine (`0..1`) | Inline `1,800 kW·min` surge buffer |
+| `subshield_breachseal` | `1,600 mk` | `5` *(Cold Caverns)* | Outpost (`0..1`), City (`1..2`), Engineering (`1..2`), Research (`1..2`) | Emergency bulkhead breach sealer |
+| `subshield_core_360` | `4,800 mk` | `10` *(Cold Caverns)* | Outpost (`0..1`), City (`1..1`), Engineering (`1..2`), Research (`1..1`), Military (`1..1`) | Mountable on any vanilla sub; swappable to Heavy Core at Shipyard |
+| `subshield_retrofit_small` | `3,200 mk` | `10` *(Cold Caverns)* | Outpost (`0..1`), City (`1..2`), Engineering (`1..2`), Military (`1..2`) | EVA exterior barrier; swappable to Heavy Retrofit at Shipyard |
+| `helios_personal_shield` | `900 mk` | `15` *(Europan Ridge)* | Outpost (`0..1`), City (`1..2`), Armory (`1..2`), Military (`1..2`), Research (`1..2`) | Bag-slot EVA-compatible 360° belt |
+| `sanctuary_dome_projector` | `1,250 mk` | `20` *(Europan Ridge)* | Outpost (`0..1`), City (`1..2`), Engineering (`1..2`), Research (`1..2`), Military (`1..2`) | Deployable `100–280 px` one-way dome |
+| `aegis_prosthetic_arm` | `1,400 mk` | `25` *(Europan Ridge)* | City (`0..1`), Medical (`1..2`), Research (`1..2`), Military (`0..1`) | `LeftHandProsthetic` 2H-compatible arc |
+| `subshield_retrofit_large` | `5,800 mk` | `25` *(Europan Ridge)* | City (`0..1`), Engineering (`1..2`), Military (`1..2`), Research (`0..1`) | Also swappable in-place from Small Retrofit |
+| `subshield_phase_emp` | `6,800 mk` | `30` *(Aphotic Plateau)* | City (`0..1`), Engineering (`1..1`), Research (`1..1`), Military (`1..2`) | Also swappable in-place from Base Aegis-360 Core |
+| `vanguard_phase_harness` | `1,800 mk` | `35` *(Aphotic Plateau)* | City (`0..1`), Armory (`1..2`), Military (`1..2`), Research (`0..1`) | Heavy Tier-3 breacher harness |
+| `subshield_emitter_small` / `_large` | `5,500` / `8,500 mk` | `0` *(Shipyard Swap)* | Shipyard **Customize** (`basicturret` / `largeturret`) | Auto-swaps linked loader to `subshield_capacitor_loader` |
+
+### 3.2 Outpost Shipyard Upgrades & Generator Swapping
+
+#### Station Upgrade Tree (`mod/Content/Upgrades/ShieldUpgradeModules.xml`)
+Visit any Outpost Mechanic → **Upgrades** tab to level up **Energy Shields** (`shieldgenerators`, applying to all mounted Cores, Bastion Emitters, EVA Retrofits, and Breach-Seals) and **Shield Capacitors** (`shieldcapacitors`, applying to both `subshield_capacitor` and `subshield_capacitor_loader`). All upgrades apply live in SP & MP, persist across swaps and campaign transitions, and display in live tooltips on the **Aegis Shield Control Console**:
+
+| Upgrade Module | Category | Base Price | Max Level *(T1 / T2 / T3 + Class)* | Effect Per Level *(Cap)* |
+|---|---|---:|---|---|
+| **Containment Field Capacity** (`aegis_shield_capacity`) | `Energy Shields` | `2,000 mk` | `5` *(T1: `2`, T2: `3`, T3: `5`; Attack `+1`)* | **`+15%`** Max Shield HP & **`+10%`** physical durability *(up to `+75%` / `+90%` HP)* |
+| **Harmonic Power Efficiency** (`aegis_shield_efficiency`) | `Energy Shields` | `1,800 mk` | `5` *(T1: `2`, T2: `3`, T3: `5`; Transport `+1`)* | **`-10%`** idle, recharge, Focus Mode & Overcharge kW draw *(down to `0.40×` floor = up to `-60%` power)* |
+| **Capacitor Recovery Rate** (`aegis_shield_recharge`) | `Energy Shields` | `1,800 mk` | `5` *(T1: `2`, T2: `3`, T3: `5`; Scout `+1`)* | **`+15%`** Shield Recharge Rate & **`-10%`** low-skill repair time *(up to `+75%` / `+90%` regen)* |
+| **Rapid Recovery Coils** (`aegis_shield_reboot`) | `Energy Shields` | `2,000 mk` | `3` *(T1: `1`, T2: `2`, T3: `3`; Scout `+1`)* | **`-10%`** post-hit recharge delay, collapse lockout & EMP lockout *(floor `0.50×` = up to `-50%`)* + `-8%` repair skill req |
+| **Phase-Insulated Dampeners** (`aegis_shield_hardening`) | `Energy Shields` | `2,400 mk` | `3` *(T1: `1`, T2: `2`, T3: `3`; Attack `+1`)* | **`-12%`** incoming EMP & energy damage + **`-15%`** active emitter heat wear *(floor `0.50×`)* + `-10%` passive deterioration |
+| **Shield Capacitor Overhaul** (`aegis_capacitor_overhaul`) | `Shield Capacitors` | `1,800 mk` | `4` *(T1: `1`, T2: `2`, T3: `4`; Transport `+1`)* | **`+15%`** capacitor storage capacity & **`+15%`** max recharge speed *(covers both Capacitor Banks & Turret Loaders)* |
+
+#### Shipyard Generator & Retrofit Swapping (`Customize → Energy Shields`)
+- **Base ↔ Heavy Core Swap (`swapidentifier="shieldcore"`):** Any wall-mounted `Aegis-360 Shield Core` (`4,800 mk`) can be upgraded in-place to an `Aegis-720 Heavy Shield Core` (`6,800 mk`) at any Outpost Shipyard (including on **vanilla submarines** where you bolted on a store-bought core — mounted swappable shields automatically enable `AllowSwapping`, while unmounted spares stay hidden). All 15 `ConnectionPanel` wires, wall mount, settings, and purchased `Energy Shields` upgrade levels carry over automatically, and previously owned cores remain free to re-swap back.
+- **Small ↔ Heavy EVA Retrofit Swap (`swapidentifier="shieldretrofit"`):** Installed exterior `Bastion Small Retrofit` (`3,200 mk`) pods can likewise be swapped in-place to `Bastion Heavy Retrofit` (`5,800 mk`) at stations preserving all 12 through-hull wires and hull orientation.
+
+### 3.3 Crafting Recipes & Base Prices
 
 All items craft on both standard **`fabricator`** and Home & Harbor **`descendantfabricator`** using vanilla base materials so the mod works without requiring DLC ownership.
 
@@ -83,7 +123,7 @@ Loaded automatically via `<Conditional dependencies="neq homeandharbor" />` (`mo
 | **Security — Pacification Kit** (`pacificationkit`) | `sanctuary_dome_projector`, `vanguard_phase_harness`, `aegis_prosthetic_arm` |
 | **Engineer — Submarine of Things** (`submarineofthings`) | `subshield_core_360`, `subshield_breachseal`, `subshield_capacitor`, `subshield_console` |
 | **Engineer — Lightning Wizard** (`lightningwizard`) | `subshield_phase_emp`, `vanguard_phase_harness`, `aegis_prosthetic_arm` |
-| **Mechanic — Retrofit** (`retrofit`) | `subshield_retrofit_small`, `subshield_retrofit_large`, `subshield_breachseal`, `sanctuary_dome_projector` |
+| **Mechanic — Retrofit** (`retrofit`) | `subshield_retrofit_small`, `subshield_retrofit_large`, `subshield_breachseal`, `sanctuary_dome_projector`, `subshield_console` |
 
 ### Home & Harbor Expansion Mode (DLC Active)
 Loaded automatically via `<Conditional dependencies="homeandharbor" />` (`mod/Content/DLC_HomeAndHarbor/`) and injected cleanly into the DLC Research Tree & Device Catalog by `DlcInteropPatches.cs`:

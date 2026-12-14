@@ -39,6 +39,8 @@ namespace AegisEnergyShields.Server
             public ushort PowerKwQuant;
             public byte CapPctQuant; // 255 = no capacitor, 0..100 = percent
             public byte RechargePctQuant;
+            public byte MountCenterQuant;
+            public byte MountSweepQuant;
         }
 
         private readonly Dictionary<ushort, BroadcastSnapshot> _lastSent = new Dictionary<ushort, BroadcastSnapshot>();
@@ -441,7 +443,9 @@ namespace AegisEnergyShields.Server
                         snap.RechargePctQuant,
                         prev.AngleQuant,
                         snap.AngleQuant,
-                        st.ShieldDef.Category);
+                        st.ShieldDef.Category) ||
+                        prev.MountCenterQuant != snap.MountCenterQuant ||
+                        prev.MountSweepQuant != snap.MountSweepQuant;
 
                     if (isDiscrete)
                     {
@@ -527,7 +531,9 @@ namespace AegisEnergyShields.Server
                         PhaseQuant = snap.PhaseQuant,
                         PowerKwQuant = snap.PowerKwQuant,
                         CapPctQuant = snap.CapPctQuant,
-                        RechargePctQuant = snap.RechargePctQuant
+                        RechargePctQuant = snap.RechargePctQuant,
+                        MountCenterQuant = snap.MountCenterQuant,
+                        MountSweepQuant = snap.MountSweepQuant
                     };
                 }
 
@@ -728,6 +734,20 @@ namespace AegisEnergyShields.Server
                 : (byte)Math.Clamp((int)Math.Round(ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg) / 360f * 255f), 0, 255);
             byte phaseQuant = (byte)Math.Clamp((int)Math.Round(Math.Clamp(state.PhaseCharge, 0f, maxPhase) / maxPhase * 255f), 0, 255);
 
+            byte mountCenterQuant = 0;
+            byte mountSweepQuant = 0;
+            if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
+            {
+                SubmarineShieldManager.GetTurretMountLimits(
+                    state,
+                    out float mountCenterDeg,
+                    out float mountSweepDeg,
+                    out _,
+                    out _);
+                mountCenterQuant = AegisShieldStateRecord.EncodeMountCenter(mountCenterDeg, state.HasExplicitMountLimits);
+                mountSweepQuant = AegisShieldStateRecord.EncodeMountSweep(mountSweepDeg, state.HasExplicitMountLimits);
+            }
+
             return new BroadcastSnapshot
             {
                 Hp = state.CurrentHp,
@@ -737,7 +757,9 @@ namespace AegisEnergyShields.Server
                 PhaseQuant = phaseQuant,
                 PowerKwQuant = ShieldRuntimeState.QuantizePowerKw(state.LivePowerDemandKw),
                 CapPctQuant = QuantizeCapPctWire(state.LinkedCapacitorChargePct),
-                RechargePctQuant = ShieldRuntimeState.QuantizeRechargePct(state.RechargeRatePct)
+                RechargePctQuant = ShieldRuntimeState.QuantizeRechargePct(state.RechargeRatePct),
+                MountCenterQuant = mountCenterQuant,
+                MountSweepQuant = mountSweepQuant
             };
         }
 
@@ -755,7 +777,9 @@ namespace AegisEnergyShields.Server
                    prev.PhaseQuant != cur.PhaseQuant ||
                    Math.Abs((int)prev.PowerKwQuant - (int)cur.PowerKwQuant) >= 25 ||
                    capChanged ||
-                   prev.RechargePctQuant != cur.RechargePctQuant;
+                   prev.RechargePctQuant != cur.RechargePctQuant ||
+                   prev.MountCenterQuant != cur.MountCenterQuant ||
+                   prev.MountSweepQuant != cur.MountSweepQuant;
         }
 
         private static bool HasAnyChange(BroadcastSnapshot prev, BroadcastSnapshot cur)
@@ -767,7 +791,9 @@ namespace AegisEnergyShields.Server
                    prev.PhaseQuant != cur.PhaseQuant ||
                    prev.PowerKwQuant != cur.PowerKwQuant ||
                    prev.CapPctQuant != cur.CapPctQuant ||
-                   prev.RechargePctQuant != cur.RechargePctQuant;
+                   prev.RechargePctQuant != cur.RechargePctQuant ||
+                   prev.MountCenterQuant != cur.MountCenterQuant ||
+                   prev.MountSweepQuant != cur.MountSweepQuant;
         }
 
         private static Vector2 ComputeHitAnchor(Item item, bool isSubmarine)

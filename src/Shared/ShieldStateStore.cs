@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Xml.Linq;
 using Barotrauma.Items.Components;
@@ -43,6 +44,9 @@ namespace AegisEnergyShields
         public float EmpLockoutTimer { get; set; }
 
         public float FacingAngleDeg { get; set; }
+        public float MountCenterDeg { get; set; } = 90f;
+        public float MountSweepDeg { get; set; } = 180f;
+        public bool HasExplicitMountLimits { get; set; }
         public float DomeRadiusPx { get; set; } = 180f;
         public bool FixedMode { get; set; }
         public bool IsEnabled { get; set; } = true;
@@ -96,6 +100,9 @@ namespace AegisEnergyShields
             Item = item;
             ShieldDef = def;
             IsEnabled = def.DefaultEnabled;
+            MountSweepDeg = (def.Category == ShieldCategory.SubmarineDirectional && !def.SupportsSteering)
+                ? Math.Clamp(def.ArcWidthDegrees, 10f, 360f)
+                : (def.DefaultSweepDegrees > 1f ? Math.Clamp(def.DefaultSweepDegrees, 10f, 360f) : 180f);
             DomeRadiusPx = def.RadiusPx > 1f ? def.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
             MaxHp = ShieldDefinitions.GetEffectiveMaxHp(def);
             CurrentHp = MaxHp;
@@ -713,6 +720,33 @@ namespace AegisEnergyShields
 
         // ---- Campaign Save / Load Persistence (Item.Save / Item.Load Harmony Postfixes) ----
 
+        /// <summary>
+        /// Locates Barotrauma's static <c>Item.Load(ContentXElement, Submarine, IdRemap, ...)</c> overload
+        /// across game versions (4 parameters on v1.15.34.1 and 5 parameters on v1.15.38.1+).
+        /// </summary>
+        internal static MethodInfo? FindItemLoadMethod()
+        {
+            var methods = typeof(Item).GetMethods(BindingFlags.Public | BindingFlags.Static);
+            MethodInfo? best = null;
+            for (int i = 0; i < methods.Length; i++)
+            {
+                var m = methods[i];
+                if (!string.Equals(m.Name, nameof(Item.Load), StringComparison.Ordinal)) { continue; }
+                var ps = m.GetParameters();
+                if (ps.Length < 3) { continue; }
+                if (ps[0].ParameterType == typeof(ContentXElement) &&
+                    ps[1].ParameterType == typeof(Submarine) &&
+                    ps[2].ParameterType == typeof(IdRemap))
+                {
+                    if (best == null || (ps.Length >= 4 && ps[3].ParameterType == typeof(bool)))
+                    {
+                        best = m;
+                    }
+                }
+            }
+            return best;
+        }
+
         internal static void RegisterPersistencePatches(Harmony harmony)
         {
             var saveMethod = AccessTools.Method(typeof(Item), nameof(Item.Save), new[] { typeof(XElement) });
@@ -727,10 +761,7 @@ namespace AegisEnergyShields
                 AegisShieldsMod.LogWarning("Could not locate Item.Save(XElement) for shield persistence.");
             }
 
-            var loadMethod = AccessTools.Method(
-                typeof(Item),
-                nameof(Item.Load),
-                new[] { typeof(ContentXElement), typeof(Submarine), typeof(IdRemap), typeof(bool) });
+            var loadMethod = FindItemLoadMethod();
             if (loadMethod != null)
             {
                 harmony.Patch(
@@ -739,7 +770,7 @@ namespace AegisEnergyShields
             }
             else
             {
-                AegisShieldsMod.LogWarning("Could not locate Item.Load(ContentXElement, Submarine, IdRemap, bool) for shield persistence.");
+                AegisShieldsMod.LogWarning("Could not locate Item.Load(ContentXElement, Submarine, IdRemap, ...) for shield persistence.");
             }
         }
 
@@ -754,6 +785,11 @@ namespace AegisEnergyShields
             target.SetAttributeValue("aegis_focus", state.FocusMode ? "true" : "false");
             target.SetAttributeValue("aegis_hp", state.CurrentHp.ToString("F1", CultureInfo.InvariantCulture));
             target.SetAttributeValue("aegis_maxhp", state.MaxHp.ToString("F1", CultureInfo.InvariantCulture));
+            if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional && state.HasExplicitMountLimits)
+            {
+                target.SetAttributeValue("aegis_mount_center", ShieldMath.NormalizeAngleDeg(state.MountCenterDeg).ToString("F1", CultureInfo.InvariantCulture));
+                target.SetAttributeValue("aegis_mount_sweep", Math.Clamp(state.MountSweepDeg, 10f, 360f).ToString("F1", CultureInfo.InvariantCulture));
+            }
             if (state.ShieldDef.PhaseDischargeRadiusPx > 0f)
             {
                 target.SetAttributeValue("aegis_phasecharge", state.PhaseCharge.ToString("F1", CultureInfo.InvariantCulture));
@@ -768,17 +804,130 @@ namespace AegisEnergyShields
             }
         }
 
-        internal static void LoadStateFromXml(ShieldRuntimeState state, XElement xel)
+        /// <summary>
+        /// Returns true when <paramref name="xel"/> represents a campaign Outpost <c>pendingswap</c>
+        /// that instantiated a different prefab (<paramref name="loadedPrefabId"/>) than the saved <c>identifier</c>.
+        /// Returns false while docked at an Outpost where Barotrauma has not executed <c>pendingswap</c> yet.
+        /// </summary>
+        internal static bool IsPrefabSwapElement(XElement? xel, string? loadedPrefabId)
+        {
+            if (xel == null || string.IsNullOrWhiteSpace(loadedPrefabId)) { return false; }
+
+            string? origId = GetAttributeValueIgnoreCase(xel, "identifier");
+            string? pendingSwap = GetAttributeValueIgnoreCase(xel, "pendingswap");
+
+            if (!string.IsNullOrWhiteSpace(pendingSwap) &&
+                string.Equals(pendingSwap, loadedPrefabId, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(origId, loadedPrefabId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(origId) &&
+                !string.Equals(origId, loadedPrefabId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Reads <c>&lt;Turret RotationLimits="minCw,maxCw" /&gt;</c> from a saved vanilla turret element
+        /// so campaign Outpost <c>pendingswap</c> swaps from vanilla turrets into directional shield emitters
+        /// preserve exact submarine hull cutout limits (e.g., Orca / Winterhalter).
+        /// </summary>
+        internal static bool TryReadTurretRotationLimitsFromXml(XElement? itemXel, out float minCwDeg, out float maxCwDeg)
+        {
+            minCwDeg = 0f;
+            maxCwDeg = 0f;
+            if (itemXel == null) { return false; }
+
+            foreach (var child in itemXel.Elements())
+            {
+                if (!child.Name.LocalName.Equals("Turret", StringComparison.OrdinalIgnoreCase)) { continue; }
+                string? rawLimits = GetAttributeValueIgnoreCase(child, "RotationLimits");
+                if (string.IsNullOrWhiteSpace(rawLimits)) { continue; }
+
+                string[] parts = rawLimits.Split(',');
+                if (parts.Length >= 2 &&
+                    TryReadFiniteFloat(parts[0].Trim(), out float parsedMin) &&
+                    TryReadFiniteFloat(parts[1].Trim(), out float parsedMax))
+                {
+                    minCwDeg = parsedMin;
+                    maxCwDeg = parsedMax;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal static void LoadStateFromXml(ShieldRuntimeState state, XElement xel, bool isPrefabSwap = false)
         {
             if (state == null || xel == null) { return; }
 
-            if (TryReadFloat(xel, "aegis_angle", out float angle))
+            bool hasAngle = TryReadFloat(xel, "aegis_angle", out float angle);
+            if (hasAngle)
             {
                 state.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(angle);
             }
+            bool hasMountCenter = TryReadFloat(xel, "aegis_mount_center", out float savedMountCenter);
+            bool hasMountSweep = TryReadFloat(xel, "aegis_mount_sweep", out float savedMountSweep);
+            if (hasMountCenter || hasMountSweep)
+            {
+                if (hasMountCenter)
+                {
+                    state.MountCenterDeg = ShieldMath.NormalizeAngleDeg(savedMountCenter);
+                }
+                if (hasMountSweep)
+                {
+                    state.MountSweepDeg = Math.Clamp(savedMountSweep, 10f, 360f);
+                }
+                state.HasExplicitMountLimits = true;
+                if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
+                {
+                    if (!state.ShieldDef.SupportsSteering)
+                    {
+                        state.MountSweepDeg = Math.Clamp(state.ShieldDef.ArcWidthDegrees, 10f, 360f);
+                        state.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(state.MountCenterDeg);
+                    }
+                    else
+                    {
+                        state.FacingAngleDeg = ShieldMath.ClampTurretBearing(
+                            state.FacingAngleDeg,
+                            state.MountCenterDeg,
+                            state.MountSweepDeg,
+                            state.ShieldDef.ArcWidthDegrees,
+                            out _);
+                    }
+                }
+            }
+            else if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional &&
+                     state.ShieldDef.SupportsSteering &&
+                     TryReadTurretRotationLimitsFromXml(xel, out float minCwDeg, out float maxCwDeg))
+            {
+                ShieldMath.ConvertTurretRotationLimitsToWorld(
+                    minCwDeg,
+                    maxCwDeg,
+                    out float mountCenterDeg,
+                    out float mountSweepDeg);
+                state.MountCenterDeg = mountCenterDeg;
+                state.MountSweepDeg = mountSweepDeg;
+                state.HasExplicitMountLimits = true;
+                state.FacingAngleDeg = hasAngle
+                    ? ShieldMath.ClampTurretBearing(
+                        state.FacingAngleDeg,
+                        mountCenterDeg,
+                        mountSweepDeg,
+                        state.ShieldDef.ArcWidthDegrees,
+                        out _)
+                    : mountCenterDeg;
+            }
             if (TryReadBool(xel, "aegis_fixed", out bool fixedMode))
             {
-                state.FixedMode = fixedMode;
+                state.FixedMode = (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional && !state.ShieldDef.SupportsFixedMode)
+                    ? false
+                    : fixedMode;
             }
             if (TryReadFloat(xel, "aegis_recharge", out float rechargePct))
             {
@@ -794,20 +943,35 @@ namespace AegisEnergyShields
                 state.FocusMode = focus && state.ShieldDef.SupportsFocusMode;
             }
 
-            bool hasSavedMaxHp = TryReadFloat(xel, "aegis_maxhp", out float savedMaxHp);
-            if (TryReadFloat(xel, "aegis_hp", out float savedHp))
+            if (isPrefabSwap)
             {
-                ApplyPersistedHpAndMaxHp(state, savedHp, hasSavedMaxHp, savedMaxHp);
+                // On Outpost Shipyard prefab swap (e.g. Base Core -> Heavy Core or Small -> Heavy Retrofit),
+                // skip stale aegis_hp/aegis_maxhp so the newly installed unit boots at full upgraded capacity.
+                int capLevel = state.Item != null
+                    ? SubmarineShieldManager.GetUpgradeLevel(state.Item, ShieldDefinitions.UpgradeIdCapacity)
+                    : 0;
+                float freshMaxHp = ShieldDefinitions.GetEffectiveMaxHp(state.ShieldDef, false, capLevel);
+                state.MaxHp = freshMaxHp;
+                state.CurrentHp = freshMaxHp;
+                state.PhaseCharge = 0f;
             }
-            else if (hasSavedMaxHp && savedMaxHp >= 10f)
+            else
             {
-                ApplyPersistedHpAndMaxHp(state, state.CurrentHp, true, savedMaxHp);
-            }
+                bool hasSavedMaxHp = TryReadFloat(xel, "aegis_maxhp", out float savedMaxHp);
+                if (TryReadFloat(xel, "aegis_hp", out float savedHp))
+                {
+                    ApplyPersistedHpAndMaxHp(state, savedHp, hasSavedMaxHp, savedMaxHp);
+                }
+                else if (hasSavedMaxHp && savedMaxHp >= 10f)
+                {
+                    ApplyPersistedHpAndMaxHp(state, state.CurrentHp, true, savedMaxHp);
+                }
 
-            if (state.ShieldDef.PhaseDischargeRadiusPx > 0f &&
-                TryReadFloat(xel, "aegis_phasecharge", out float savedPhaseCharge))
-            {
-                state.PhaseCharge = Math.Clamp(savedPhaseCharge, 0f, Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold));
+                if (state.ShieldDef.PhaseDischargeRadiusPx > 0f &&
+                    TryReadFloat(xel, "aegis_phasecharge", out float savedPhaseCharge))
+                {
+                    state.PhaseCharge = Math.Clamp(savedPhaseCharge, 0f, Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold));
+                }
             }
 
             if (TryReadFloat(xel, "aegis_domeradius", out float domeRadius))
@@ -895,7 +1059,8 @@ namespace AegisEnergyShields
                 XElement? xel = element.Element;
                 if (xel == null) { return; }
 
-                LoadStateFromXml(state, xel);
+                bool isPrefabSwap = IsPrefabSwapElement(xel, prefabId);
+                LoadStateFromXml(state, xel, isPrefabSwap);
 
                 if (state.ShieldDef.Category == ShieldCategory.DeployableDome)
                 {
@@ -916,6 +1081,20 @@ namespace AegisEnergyShields
             {
                 AegisShieldsMod.LogError($"Item.Load persistence error on {__result.Prefab?.Identifier}: {ex.Message}");
             }
+        }
+
+        private static string? GetAttributeValueIgnoreCase(XElement el, string name)
+        {
+            var direct = el.Attribute(name);
+            if (direct != null) { return direct.Value; }
+            foreach (var attr in el.Attributes())
+            {
+                if (attr.Name.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return attr.Value;
+                }
+            }
+            return null;
         }
 
         private static bool TryReadFloat(XElement el, string name, out float val)

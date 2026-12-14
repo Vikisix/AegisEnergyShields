@@ -326,6 +326,16 @@ namespace AegisEnergyShields.Client
                     float rechargeRatePct = ShieldRuntimeState.DequantizeRechargePct(rec.RechargePctQuant);
 
                     state.ApplySyncedState(rec.Hp, rec.MaxHp, rec.Flags, facingDeg, phaseCharge, livePowerKw, linkedCapPct, rechargeRatePct);
+                    if (AegisShieldStateRecord.TryDecodeMountLimits(
+                        rec.MountCenterQuant,
+                        rec.MountSweepQuant,
+                        out float syncedMountCenter,
+                        out float syncedMountSweep))
+                    {
+                        state.MountCenterDeg = syncedMountCenter;
+                        state.MountSweepDeg = syncedMountSweep;
+                        state.HasExplicitMountLimits = true;
+                    }
                     if (isDome)
                     {
                         state.DomeRadiusPx = ShieldRuntimeState.DequantizeDomeRadius(

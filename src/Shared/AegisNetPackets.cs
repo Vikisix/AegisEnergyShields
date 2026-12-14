@@ -57,6 +57,16 @@ namespace AegisEnergyShields
         [NetworkSerialize]
         public byte RechargePctQuant;
 
+        /// <summary>Quantized turret mount outward center bearing (0 = unset/fallback, 1..252 = [0, 360) deg exact at 30°/90° steps).</summary>
+        [NetworkSerialize]
+        public byte MountCenterQuant;
+
+        /// <summary>Quantized turret mount total sweep width (0 = unset/fallback, 7..252 = [10, 360] deg exact at 10°/160°/180°/360°).</summary>
+        [NetworkSerialize]
+        public byte MountSweepQuant;
+
+        private const int MountAngleSteps = 252; // 252 / 360 = 0.7 exact for all multiples of 10° (0, 90, 160, 180, 270, 360)
+
         public static byte EncodeCapacitorPct(float pct)
         {
             if (!float.IsFinite(pct) || pct < 0f) { return NoCapacitorByte; }
@@ -67,6 +77,41 @@ namespace AegisEnergyShields
         {
             if (quant == NoCapacitorByte) { return -1f; }
             return Math.Clamp((float)quant, 0f, 100f);
+        }
+
+        public static byte EncodeMountCenter(float mountCenterDeg, bool hasExplicitLimits)
+        {
+            if (!hasExplicitLimits || !float.IsFinite(mountCenterDeg)) { return 0; }
+            float norm = ShieldMath.NormalizeAngleDeg(mountCenterDeg);
+            int step = ((int)MathF.Round((norm / 360f) * MountAngleSteps)) % MountAngleSteps;
+            return (byte)(step + 1);
+        }
+
+        public static byte EncodeMountSweep(float mountSweepDeg, bool hasExplicitLimits)
+        {
+            if (!hasExplicitLimits || !float.IsFinite(mountSweepDeg)) { return 0; }
+            float clamped = Math.Clamp(mountSweepDeg, 10f, 360f);
+            int step = (int)MathF.Round((clamped / 360f) * MountAngleSteps);
+            return (byte)Math.Clamp(step, 1, MountAngleSteps);
+        }
+
+        public static bool TryDecodeMountLimits(
+            byte centerQuant,
+            byte sweepQuant,
+            out float mountCenterDeg,
+            out float mountSweepDeg)
+        {
+            if (centerQuant == 0 || centerQuant > MountAngleSteps ||
+                sweepQuant == 0 || sweepQuant > MountAngleSteps)
+            {
+                mountCenterDeg = 90f;
+                mountSweepDeg = 180f;
+                return false;
+            }
+
+            mountCenterDeg = ShieldMath.NormalizeAngleDeg(((centerQuant - 1) / (float)MountAngleSteps) * 360f);
+            mountSweepDeg = Math.Clamp((sweepQuant / (float)MountAngleSteps) * 360f, 10f, 360f);
+            return true;
         }
     }
 

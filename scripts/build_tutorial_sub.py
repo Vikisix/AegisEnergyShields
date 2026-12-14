@@ -230,6 +230,7 @@ class SubBuilder:
         flipped_x: bool = False,
         flipped_y: bool = False,
         non_interactable: bool = False,
+        allow_swapping: bool = True,
         display_side_by_side: bool = False,
         extra_attrs: Optional[Dict[str, str]] = None,
         components: Optional[List[ET.Element]] = None,
@@ -245,7 +246,7 @@ class SubBuilder:
             "rect": f"{x},{top_y},{w},{h}",
             "NonInteractable": "True" if non_interactable else "False",
             "NonPlayerTeamInteractable": "False",
-            "AllowSwapping": "True",
+            "AllowSwapping": "True" if allow_swapping else "False",
             "Rotation": rotation,
             "Scale": scale,
             "SpriteColor": "255,255,255,255",
@@ -821,8 +822,8 @@ class SubBuilder:
                 elif 0.88 <= d < 0.96:
                     set_px(px, py, 72, 188, 224, 28)
 
-        # Highlight 110-deg Focus arc on the bow (right)
-        for deg_i in range(-55, 56):
+        # Highlight 30-deg Focus arc on the bow (right)
+        for deg_i in range(-15, 16):
             rad = math.radians(deg_i)
             wx = env_cx + env_rx * math.cos(rad)
             wy = env_cy + env_ry * math.sin(rad)
@@ -1352,6 +1353,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         scale="0.5",
         depth="0.8",
         tags="shieldgenerator,aegis_sub_shield,aegis_phase_emp",
+        allow_swapping=True,
         extra_attrs={"aegis_angle": "0.0", "aegis_enabled": "false"},
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
@@ -1385,7 +1387,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         80,
         scale="0.5",
         depth="0.8",
-        tags="supercapacitor,shieldcapacitor,aegis_shield_capacitor",
+        tags="shieldcapacitor,aegis_shield_capacitor",
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
             ET.Element("PowerContainer", {"Capacity": "1800", "Charge": "450", "MaxOutput": "4500", "MaxRechargeSpeed": "1200", "RechargeSpeed": "600", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
@@ -1512,7 +1514,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         80,
         scale="0.5",
         depth="0.8",
-        tags="supercapacitor,shieldcapacitor,aegis_shield_capacitor",
+        tags="shieldcapacitor,aegis_shield_capacitor",
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
             ET.Element("PowerContainer", {"Capacity": "1800", "Charge": "450", "MaxOutput": "4500", "MaxRechargeSpeed": "1200", "RechargeSpeed": "600", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
@@ -1543,6 +1545,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         scale="0.5",
         depth="0.8",
         tags="shieldgenerator,aegis_sub_shield,aegis_full360",
+        allow_swapping=True,
         extra_attrs={"aegis_angle": "0.0", "aegis_enabled": "false"},
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
@@ -1732,6 +1735,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         scale="0.5",
         depth="0.55",
         tags="shieldemitter,largeshieldemitter,aegis_sub_shield,aegis_directional,aegis_exterior_mountable",
+        allow_swapping=False,
         components=[
             ET.Element("Holdable", {"Attached": "False", "CanBePicked": "True", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
         ],
@@ -1746,6 +1750,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         scale="0.5",
         depth="0.55",
         tags="shieldemitter,smallshieldemitter,aegis_sub_shield,aegis_directional,aegis_exterior_mountable",
+        allow_swapping=False,
         components=[
             ET.Element("Holdable", {"Attached": "False", "CanBePicked": "True", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
         ],
@@ -1925,7 +1930,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         scale="0.5",
         depth="0.01",
         tags="shieldemitter,smallshieldemitter,aegis_sub_shield,aegis_directional",
-        extra_attrs={"aegis_angle": "90.0", "aegis_enabled": "false"},
+        extra_attrs={"aegis_angle": "90.0", "aegis_mount_center": "90.0", "aegis_mount_sweep": "180.0", "aegis_enabled": "false"},
         components=[ET.Element("Powered", {"PowerConsumption": "450", "MinVoltage": "0.4", "IsActive": "False", "VulnerableToEMP": "True"})],
         pins=[
             ("in", "power_in"),
@@ -1956,9 +1961,9 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         scale="0.5",
         depth="0.01",
         rotation="180",
-        flipped_y=True,
+        flipped_y=False,
         tags="shieldemitter,largeshieldemitter,aegis_sub_shield,aegis_directional",
-        extra_attrs={"aegis_angle": "270.0", "aegis_enabled": "false"},
+        extra_attrs={"aegis_angle": "270.0", "aegis_mount_center": "270.0", "aegis_mount_sweep": "180.0", "aegis_enabled": "false"},
         components=[ET.Element("Powered", {"PowerConsumption": "750", "MinVoltage": "0.4", "IsActive": "False", "VulnerableToEMP": "True"})],
         pins=[
             ("in", "power_in"),
@@ -1989,18 +1994,16 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         scale="0.5",
         depth="0.01",
         tags="shieldemitter,smallshieldemitter,aegis_sub_shield,aegis_directional,aegis_exterior_mountable",
-        extra_attrs={"aegis_angle": "180.0", "aegis_enabled": "false"},
+        allow_swapping=True,
+        extra_attrs={"aegis_angle": "90.0", "aegis_mount_center": "90.0", "aegis_mount_sweep": "110.0", "aegis_enabled": "false"},
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
             ET.Element("Powered", {"PowerConsumption": "500", "MinVoltage": "0.4", "IsActive": "False", "VulnerableToEMP": "True"}),
         ],
         pins=[
             ("in", "power_in"),
-            ("in", "position_in"),
-            ("in", "trigger_in"),
             ("in", "toggle"),
             ("in", "set_state"),
-            ("in", "set_angle"),
             ("in", "set_recharge_rate"),
             ("in", "overcharge_in"),
             ("out", "shield_hp_out"),

@@ -34,7 +34,7 @@
     </ConnectionPanel>
   </Item>
 
-  <Item name="" identifier="subshield_capacitor" ID="102" markedfordeconstruction="false" rect="-112,96,64,80" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="255,255,255,255" InventoryIconColor="255,255,255,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="supercapacitor,shieldcapacitor,aegis_shield_capacitor" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100">
+  <Item name="" identifier="subshield_capacitor" ID="102" markedfordeconstruction="false" rect="-112,96,64,80" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="255,255,255,255" InventoryIconColor="255,255,255,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="shieldcapacitor,aegis_shield_capacitor" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100">
     <Holdable Attached="True" PickingTime="8" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect" />
     <PowerContainer Capacity="1800" Charge="450" MaxOutput="4500" MaxRechargeSpeed="1200" RechargeSpeed="600" ExponentialRechargeSpeed="False" Efficiency="0.8" />
     <ConnectionPanel Locked="False" AllowInGameEditing="True" Msg="ItemMsgRewireScrewdriver">

@@ -1,16 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Items>
-  <!-- 1. Bastion Small Exterior Hull Retrofit Kit (EVA Hull-Mountable Directional Arc Emitter) -->
+  <!-- 1. Bastion Small Exterior Hull Retrofit Kit (Fixed Installed Hull Barrier) -->
   <Item name="" description="" identifier="subshield_retrofit_small" category="Machine,Weapon" subcategory="subweapons"
         tags="shieldemitter,smallshieldemitter,aegis_sub_shield,aegis_directional,aegis_exterior_mountable"
-        interactthroughwalls="true" scale="0.5" focusonselected="true" offsetonselected="700"
+        interactthroughwalls="true" scale="0.5"
         damagedbyexplosions="true" explosiondamagemultiplier="0.25"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
-        linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console,periscope">
-    <Price baseprice="3200" sold="true" minleveldifficulty="30">
-      <Price storeidentifier="merchantoutpost" sold="false" />
-      <Price storeidentifier="merchantengineering" multiplier="1.05" minavailable="0" maxavailable="1" />
-      <Price storeidentifier="merchantmilitary" multiplier="0.95" minavailable="0" maxavailable="1" />
+        linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
+    <Price baseprice="3200" sold="true" minleveldifficulty="10">
+      <Price storeidentifier="merchantoutpost" multiplier="1.25" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantengineering" multiplier="1.0" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantmilitary" multiplier="0.95" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantengineeringdescendants" multiplier="0.85" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" minavailable="1" maxavailable="2" />
     </Price>
@@ -31,6 +32,9 @@
     </Fabricate>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="7,1" origin="0.5,0.5" />
     <MinimapIcon name="Command_Aegis_RetrofitSmall" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
+    <SwappableItem price="3200" origin="128,48" swapidentifier="shieldretrofit">
+      <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="0,0,256,389" />
+    </SwappableItem>
     <UpgradePreviewSprite scale="2.0" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="0,128,128,80" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.01" sourcerect="0,832,256,96" origin="0.5,0.5" />
     <Body width="110" height="44" density="30" />
@@ -46,11 +50,8 @@
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
       <RequiredItem items="screwdriver" type="Equipped" />
       <input name="power_in" displayname="connection.powerin" />
-      <input name="position_in" displayname="connection.turretaimingin" />
-      <input name="trigger_in" displayname="connection.turrettriggerin" />
       <input name="toggle" displayname="connection.togglestate" />
       <input name="set_state" displayname="connection.setstate" />
-      <input name="set_angle" displayname="connection.shieldsetangle" />
       <input name="set_recharge_rate" displayname="connection.shieldsetrecharge" />
       <input name="overcharge_in" displayname="connection.shieldoverchargein" />
       <output name="shield_hp_out" displayname="connection.shieldhpout" />
@@ -68,17 +69,19 @@
     </Repairable>
   </Item>
 
-  <!-- 2. Bastion Heavy Exterior Hull Retrofit Kit (EVA Hull-Mountable Heavy Directional Emitter) -->
+  <!-- 2. Bastion Heavy Exterior Hull Retrofit Kit (Fixed Installed Heavy Hull Barrier) -->
   <Item name="" description="" identifier="subshield_retrofit_large" category="Machine,Weapon" subcategory="subweapons"
         tags="shieldemitter,largeshieldemitter,aegis_sub_shield,aegis_directional,aegis_exterior_mountable"
-        interactthroughwalls="true" scale="0.5" focusonselected="true" offsetonselected="800"
+        interactthroughwalls="true" scale="0.5"
         damagedbyexplosions="true" explosiondamagemultiplier="0.2"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
-        linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console,periscope">
-    <Price baseprice="5800" sold="true" minleveldifficulty="45">
+        linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
+    <Price baseprice="5800" sold="true" minleveldifficulty="25">
       <Price storeidentifier="merchantoutpost" sold="false" />
-      <Price storeidentifier="merchantengineering" multiplier="1.05" minavailable="0" maxavailable="1" />
-      <Price storeidentifier="merchantmilitary" multiplier="0.95" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantcity" multiplier="1.15" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantengineering" multiplier="1.0" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantmilitary" multiplier="0.95" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="0" maxavailable="1" />
       <Price storeidentifier="merchantengineeringdescendants" multiplier="0.85" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" minavailable="1" maxavailable="1" />
     </Price>
@@ -99,6 +102,9 @@
     </Fabricate>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="0,2" origin="0.5,0.5" />
     <MinimapIcon name="Command_Aegis_RetrofitLarge" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
+    <SwappableItem price="5800" origin="160,56" swapidentifier="shieldretrofit">
+      <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="256,0,256,389" />
+    </SwappableItem>
     <UpgradePreviewSprite scale="2.5" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="128,128,128,80" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.01" sourcerect="512,832,320,112" origin="0.5,0.5" />
     <Body width="140" height="52" density="35" />
@@ -114,11 +120,8 @@
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
       <RequiredItem items="screwdriver" type="Equipped" />
       <input name="power_in" displayname="connection.powerin" />
-      <input name="position_in" displayname="connection.turretaimingin" />
-      <input name="trigger_in" displayname="connection.turrettriggerin" />
       <input name="toggle" displayname="connection.togglestate" />
       <input name="set_state" displayname="connection.setstate" />
-      <input name="set_angle" displayname="connection.shieldsetangle" />
       <input name="set_recharge_rate" displayname="connection.shieldsetrecharge" />
       <input name="overcharge_in" displayname="connection.shieldoverchargein" />
       <output name="shield_hp_out" displayname="connection.shieldhpout" />

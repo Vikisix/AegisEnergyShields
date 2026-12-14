@@ -76,6 +76,7 @@ namespace AegisEnergyShields
         public float MaxHp { get; set; } = 150f;
         public float EnergyEffectiveHp { get; set; } = 0f;
         public float ArcWidthDegrees { get; set; } = 360f;
+        public float DefaultSweepDegrees { get; set; } = 180f;
         public float RadiusPx { get; set; } = 0f;
         public float MinRadiusPx { get; set; } = 100f;
         public float MaxRadiusPx { get; set; } = 280f;
@@ -89,6 +90,7 @@ namespace AegisEnergyShields
         // Personal / Dome battery + wired power
         public float IdleBatteryDrainPerSec { get; set; } = 0.5f;
         public float RechargeBatteryCostPerHp { get; set; } = 0.25f;
+        public float ImpactBatteryCostPerHp { get; set; } = 0f;
         public float IdlePowerConsumptionKw { get; set; } = 0f;
         public float MaxRechargePowerKw { get; set; } = 0f;
         public float ActiveBurstPowerMinKw { get; set; } = 0f;
@@ -133,7 +135,7 @@ namespace AegisEnergyShields
         public bool SupportsFixedMode { get; set; }
         public bool SupportsOvercharge { get; set; }
         public bool SupportsFocusMode { get; set; }
-        public float FocusArcWidthDeg { get; set; } = 110f;
+        public float FocusArcWidthDeg { get; set; } = 30f;
         public float FocusDamageMultiplier { get; set; } = 1.0f;
         public float FocusPowerMultiplier { get; set; } = 1.0f;
         public float FocusKnockbackBonus { get; set; } = 0f;
@@ -182,7 +184,7 @@ namespace AegisEnergyShields
         public float SubShieldHpScale { get; set; } = 1.0f;
         public float SubShieldPowerScale { get; set; } = 1.0f;
         public float EmpDamageMultiplier { get; set; } = 3.5f;
-        public float OuterEnvelopePaddingPx { get; set; } = 140f;
+        public float OuterEnvelopePaddingPx { get; set; } = 50f;
         public float CrushDepthBufferMeters { get; set; } = 500f;
         public bool AllowDouble360Stacking { get; set; } = false;
         public bool ShowSonarOverlay { get; set; } = true;
@@ -232,10 +234,22 @@ namespace AegisEnergyShields
         public const string AfflictionShieldActive = "energyshield_active";
         public const string AfflictionShieldEmpDisrupted = "energyshield_emp_disrupted";
 
-        // Upgrade identifiers
-        public const string UpgradeCapacity = "aegis_shield_capacity";
-        public const string UpgradeRecharge = "aegis_shield_recharge";
-        public const string UpgradeEfficiency = "aegis_shield_efficiency";
+        // Upgrade & Shipyard Swap identifiers
+        public const string UpgradeIdCapacity = "aegis_shield_capacity";
+        public const string UpgradeIdRecharge = "aegis_shield_recharge";
+        public const string UpgradeIdEfficiency = "aegis_shield_efficiency";
+        public const string UpgradeIdReboot = "aegis_shield_reboot";
+        public const string UpgradeIdHardening = "aegis_shield_hardening";
+        public const string UpgradeIdCapacitorOverhaul = "aegis_capacitor_overhaul";
+
+        // Backwards-compatible aliases for original 3 upgrade constants
+        public const string UpgradeCapacity = UpgradeIdCapacity;
+        public const string UpgradeRecharge = UpgradeIdRecharge;
+        public const string UpgradeEfficiency = UpgradeIdEfficiency;
+
+        // Outpost Shipyard SwappableItem swapidentifier values
+        public const string SwapIdShieldCore = "shieldcore";
+        public const string SwapIdShieldRetrofit = "shieldretrofit";
 
         private static readonly Dictionary<string, ShieldDefinition> Definitions =
             new Dictionary<string, ShieldDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -458,11 +472,11 @@ namespace AegisEnergyShields
 
             var outerPadding = new IntSetting(
                 new Identifier(SettingOuterEnvelopePaddingPx),
-                140,
+                50,
                 GetLocalizedOrFallback("aegis.setting.outerenvelopepaddingpx.name", "Outer Envelope Padding (px)"))
             {
                 ToolTip = GetLocalizedOrFallback("aegis.setting.outerenvelopepaddingpx.tooltip", "Distance in pixels that the conformal submarine shield envelope extends beyond the outer hull."),
-                Range = new Point(40, 300),
+                Range = new Point(20, 200),
                 StepValue = 10,
                 ShowInUI = true,
                 SyncMode = SettingSyncMode.ServerAuthority,
@@ -571,7 +585,7 @@ namespace AegisEnergyShields
             target.SubShieldHpScale = SanitizeFloat(subHp, 1.0f, 0.25f, 3.0f);
             target.SubShieldPowerScale = SanitizeFloat(subPower, 1.0f, 0.25f, 3.0f);
             target.EmpDamageMultiplier = SanitizeFloat(empMult, 3.5f, 1.0f, 8.0f);
-            target.OuterEnvelopePaddingPx = Math.Clamp(outerPadding, 40, 300);
+            target.OuterEnvelopePaddingPx = Math.Clamp(outerPadding, 20, 200);
             target.CrushDepthBufferMeters = Math.Clamp(crushBuffer, 0, 1500);
             target.AllowDouble360Stacking = allowDouble360;
             target.ShowSonarOverlay = showSonar;
@@ -593,7 +607,7 @@ namespace AegisEnergyShields
                 SubShieldHpScale = SanitizeFloat(subHpScale, 1.0f, 0.25f, 3.0f),
                 SubShieldPowerScale = SanitizeFloat(subPowerScale, 1.0f, 0.25f, 3.0f),
                 EmpDamageMultiplier = SanitizeFloat(empMultiplier, 3.5f, 1.0f, 8.0f),
-                OuterEnvelopePaddingPx = Math.Clamp(outerPaddingPx, 40, 300),
+                OuterEnvelopePaddingPx = Math.Clamp(outerPaddingPx, 20, 200),
                 CrushDepthBufferMeters = Math.Clamp(crushDepthBufferMeters, 0, 1500),
                 AllowDouble360Stacking = allowDouble360,
                 ShowSonarOverlay = showSonarOverlay
@@ -985,8 +999,9 @@ namespace AegisEnergyShields
                 CollapseLockout = 7.0f,
                 EmpLockoutDuration = 6.0f,
                 RechargeRate = 20f,
-                IdleBatteryDrainPerSec = 0.4f,
+                IdleBatteryDrainPerSec = 1.00f,
                 RechargeBatteryCostPerHp = 0.25f,
+                ImpactBatteryCostPerHp = 0.05f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
                 BashChargeCostFraction = 0.15f,
@@ -1007,8 +1022,9 @@ namespace AegisEnergyShields
                 CollapseLockout = 10.0f,
                 EmpLockoutDuration = 8.0f,
                 RechargeRate = 18f,
-                IdleBatteryDrainPerSec = 0.6f,
+                IdleBatteryDrainPerSec = 1.00f,
                 RechargeBatteryCostPerHp = 0.25f,
+                ImpactBatteryCostPerHp = 0.05f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
                 InterferencePriority = 1,
@@ -1032,8 +1048,9 @@ namespace AegisEnergyShields
                 CollapseLockout = 12.0f,
                 EmpLockoutDuration = 8.0f,
                 RechargeRate = 30f,
-                IdleBatteryDrainPerSec = 0.5f,
+                IdleBatteryDrainPerSec = 1.40f,
                 RechargeBatteryCostPerHp = 0.20f,
+                ImpactBatteryCostPerHp = 0.04f,
                 IdlePowerConsumptionKw = 60f,
                 MaxRechargePowerKw = 180f,
                 EmpMultiplier = 3.5f,
@@ -1058,8 +1075,9 @@ namespace AegisEnergyShields
                 CollapseLockout = 10.0f,
                 EmpLockoutDuration = 8.0f,
                 RechargeRate = 24f,
-                IdleBatteryDrainPerSec = 0.65f,
+                IdleBatteryDrainPerSec = 1.40f,
                 RechargeBatteryCostPerHp = 0.25f,
+                ImpactBatteryCostPerHp = 0.05f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
                 EmergencyPressureProtectionMeters = 4000f,
@@ -1084,8 +1102,9 @@ namespace AegisEnergyShields
                 CollapseLockout = 7.5f,
                 EmpLockoutDuration = 8.0f,
                 RechargeRate = 16f,
-                IdleBatteryDrainPerSec = 0.35f,
+                IdleBatteryDrainPerSec = 0.85f,
                 RechargeBatteryCostPerHp = 0.25f,
+                ImpactBatteryCostPerHp = 0.05f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
                 AutoActivateOnAim = true,
@@ -1120,10 +1139,10 @@ namespace AegisEnergyShields
                 CrushDrainPerSecAtMaxDepth = 75f,
                 SupportsOvercharge = true,
                 SupportsFocusMode = true,
-                FocusArcWidthDeg = 110f,
-                FocusDamageMultiplier = 0.55f,
-                FocusPowerMultiplier = 0.80f,
-                FocusKnockbackBonus = 0.30f,
+                FocusArcWidthDeg = 30f,
+                FocusDamageMultiplier = 0.35f,
+                FocusPowerMultiplier = 0.65f,
+                FocusKnockbackBonus = 0.50f,
                 ConditionWearPer100Dmg = 0.6f,
                 ShieldColorHex = "#7EF2FF",
                 ShieldColor = new Color(126, 242, 255, 255)
@@ -1137,7 +1156,9 @@ namespace AegisEnergyShields
                 DefaultEnabled = false,
                 ActiveWearPerSec = 0.0f,
                 MaxHp = 1000f,
-                ArcWidthDegrees = 110f,
+                RadiusPx = 480f,
+                ArcWidthDegrees = 90f,
+                DefaultSweepDegrees = 180f,
                 RechargeDelay = 3.5f,
                 CollapseLockout = 8.0f,
                 EmpLockoutDuration = 7.0f,
@@ -1163,7 +1184,9 @@ namespace AegisEnergyShields
                 DefaultEnabled = false,
                 ActiveWearPerSec = 0.0f,
                 MaxHp = 2000f,
-                ArcWidthDegrees = 120f,
+                RadiusPx = 680f,
+                ArcWidthDegrees = 105f,
+                DefaultSweepDegrees = 180f,
                 RechargeDelay = 4.0f,
                 CollapseLockout = 9.0f,
                 EmpLockoutDuration = 8.0f,
@@ -1186,10 +1209,12 @@ namespace AegisEnergyShields
                 Identifier = IdSubRetrofitSmall,
                 Category = ShieldCategory.SubmarineDirectional,
                 Mount = "ExteriorRetrofit",
-                DefaultEnabled = false,
+                DefaultEnabled = true,
                 ActiveWearPerSec = 0.0f,
                 MaxHp = 850f,
-                ArcWidthDegrees = 100f,
+                RadiusPx = 400f,
+                ArcWidthDegrees = 110f,
+                DefaultSweepDegrees = 110f,
                 RechargeDelay = 4.0f,
                 CollapseLockout = 8.5f,
                 EmpLockoutDuration = 7.5f,
@@ -1199,8 +1224,8 @@ namespace AegisEnergyShields
                 EfficiencyMultiplier = 2.2f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
-                SupportsSteering = true,
-                SupportsFixedMode = true,
+                SupportsSteering = false,
+                SupportsFixedMode = false,
                 SupportsOvercharge = true,
                 ConditionWearPer100Dmg = 0.65f,
                 ShieldColorHex = "#7EF2FF",
@@ -1212,10 +1237,12 @@ namespace AegisEnergyShields
                 Identifier = IdSubRetrofitLarge,
                 Category = ShieldCategory.SubmarineDirectional,
                 Mount = "ExteriorRetrofit",
-                DefaultEnabled = false,
+                DefaultEnabled = true,
                 ActiveWearPerSec = 0.0f,
                 MaxHp = 1700f,
-                ArcWidthDegrees = 115f,
+                RadiusPx = 580f,
+                ArcWidthDegrees = 120f,
+                DefaultSweepDegrees = 120f,
                 RechargeDelay = 4.5f,
                 CollapseLockout = 9.5f,
                 EmpLockoutDuration = 8.5f,
@@ -1225,8 +1252,8 @@ namespace AegisEnergyShields
                 EfficiencyMultiplier = 2.2f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
-                SupportsSteering = true,
-                SupportsFixedMode = true,
+                SupportsSteering = false,
+                SupportsFixedMode = false,
                 SupportsOvercharge = true,
                 ConditionWearPer100Dmg = 0.55f,
                 ShieldColorHex = "#7EF2FF",
@@ -1285,10 +1312,10 @@ namespace AegisEnergyShields
                 CrushDrainPerSecAtMaxDepth = 90f,
                 SupportsOvercharge = true,
                 SupportsFocusMode = true,
-                FocusArcWidthDeg = 110f,
-                FocusDamageMultiplier = 0.55f,
-                FocusPowerMultiplier = 0.80f,
-                FocusKnockbackBonus = 0.30f,
+                FocusArcWidthDeg = 30f,
+                FocusDamageMultiplier = 0.35f,
+                FocusPowerMultiplier = 0.65f,
+                FocusKnockbackBonus = 0.50f,
                 ConditionWearPer100Dmg = 0.5f,
                 ShieldColorHex = "#FFA5FF",
                 ShieldColor = new Color(255, 165, 255, 255)
@@ -1398,6 +1425,7 @@ namespace AegisEnergyShields
                     def.MaxHp = GetFloatAttr(el, def.MaxHp, "maxHp", "maxIntegrity");
                     def.EnergyEffectiveHp = GetFloatAttr(el, def.EnergyEffectiveHp, "energyEffectiveHp");
                     def.ArcWidthDegrees = GetFloatAttr(el, def.ArcWidthDegrees, "arcWidthDeg", "arcWidthDegrees");
+                    def.DefaultSweepDegrees = GetFloatAttr(el, def.DefaultSweepDegrees, "defaultSweepDeg", "defaultSweepDegrees");
                     def.RadiusPx = GetFloatAttr(el, def.RadiusPx, "radiusPx", "sealRadiusPx");
                     def.MinRadiusPx = GetFloatAttr(el, def.MinRadiusPx, "minRadiusPx");
                     def.MaxRadiusPx = GetFloatAttr(el, def.MaxRadiusPx, "maxRadiusPx");
@@ -1410,6 +1438,7 @@ namespace AegisEnergyShields
 
                     def.IdleBatteryDrainPerSec = GetFloatAttr(el, def.IdleBatteryDrainPerSec, "idleBatteryDrainPerSec");
                     def.RechargeBatteryCostPerHp = GetFloatAttr(el, def.RechargeBatteryCostPerHp, "rechargeBatteryCostPerHp");
+                    def.ImpactBatteryCostPerHp = GetFloatAttr(el, def.ImpactBatteryCostPerHp, "impactBatteryCostPerHp");
                     def.IdlePowerConsumptionKw = GetFloatAttr(el, def.IdlePowerConsumptionKw, "idlePowerKw", "wiredIdlePowerKw", "idlePowerConsumptionKw");
                     def.MaxRechargePowerKw = GetFloatAttr(el, def.MaxRechargePowerKw, "maxRechargePowerKw", "wiredRechargePowerKw");
                     def.ActiveBurstPowerMinKw = GetFloatAttr(el, def.ActiveBurstPowerMinKw, "activeBurstPowerMinKw");

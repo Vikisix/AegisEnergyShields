@@ -2,4 +2,8 @@
 <OutpostSwappableInfos>
   <OutpostSwappableInfo SwappableItem="subshield_emitter_small" RequiredTechnology="aegis_hull_containment" />
   <OutpostSwappableInfo SwappableItem="subshield_emitter_large" RequiredTechnology="aegis_hull_containment" />
+  <OutpostSwappableInfo SwappableItem="subshield_core_360" RequiredTechnology="aegis_hull_containment" />
+  <OutpostSwappableInfo SwappableItem="subshield_phase_emp" RequiredTechnology="aegis_phase_shielding" />
+  <OutpostSwappableInfo SwappableItem="subshield_retrofit_small" RequiredTechnology="aegis_hull_containment" />
+  <OutpostSwappableInfo SwappableItem="subshield_retrofit_large" RequiredTechnology="aegis_hull_containment" />
 </OutpostSwappableInfos>

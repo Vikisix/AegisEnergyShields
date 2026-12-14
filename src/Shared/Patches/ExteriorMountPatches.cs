@@ -230,12 +230,25 @@ namespace AegisEnergyShields.Patches
                 AegisShieldsMod.LogWarning($"ExteriorMountPatches.SetTransform fallback: {ex.Message}");
             }
 
-            // Initialize directional emitter facing angle along the outward hull normal on fresh attach
+            // Initialize fixed exterior hull barrier orientation along the outward hull normal on fresh attach
             var state = ShieldStateStore.GetOrCreate(item);
             if (state != null)
             {
+                bool fixedOnly = !state.ShieldDef.SupportsSteering;
+                float sweep = fixedOnly
+                    ? Math.Clamp(state.ShieldDef.ArcWidthDegrees, 10f, 360f)
+                    : (state.ShieldDef.DefaultSweepDegrees > 1f
+                        ? Math.Clamp(state.ShieldDef.DefaultSweepDegrees, 10f, 360f)
+                        : 160f);
+                state.MountCenterDeg = outwardAngleDeg;
+                state.MountSweepDeg = sweep;
+                state.HasExplicitMountLimits = true;
                 state.FacingAngleDeg = outwardAngleDeg;
-                state.FixedMode = true; // Default EVA hull kits to fixed outward sector until wired to periscope/console
+                state.FixedMode = state.ShieldDef.SupportsFixedMode;
+                if (state.ShieldDef.DefaultEnabled)
+                {
+                    state.IsEnabled = true;
+                }
                 state.MarkDirty();
                 ShieldEventHub.RaiseShieldStateChanged(state);
             }

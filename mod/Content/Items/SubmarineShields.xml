@@ -6,11 +6,12 @@
         scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
-    <Price baseprice="4800" sold="true" minleveldifficulty="35">
-      <Price storeidentifier="merchantoutpost" sold="false" />
-      <Price storeidentifier="merchantengineering" multiplier="1.0" minavailable="0" maxavailable="1" />
-      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="0" maxavailable="1" />
-      <Price storeidentifier="merchantmilitary" multiplier="0.95" minavailable="0" maxavailable="1" />
+    <Price baseprice="4800" sold="true" minleveldifficulty="10">
+      <Price storeidentifier="merchantoutpost" multiplier="1.25" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="1" />
+      <Price storeidentifier="merchantengineering" multiplier="1.0" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="1" maxavailable="1" />
+      <Price storeidentifier="merchantmilitary" multiplier="0.95" minavailable="1" maxavailable="1" />
       <Price storeidentifier="merchantengineeringdescendants" multiplier="0.85" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantoutpostdescendants" multiplier="0.9" minavailable="1" maxavailable="1" />
     </Price>
@@ -31,6 +32,9 @@
     </Fabricate>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="0,1" origin="0.5,0.5" />
     <MinimapIcon name="Command_Aegis_Core360" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,0,128,128" />
+    <SwappableItem price="4800" origin="128,128" swapidentifier="shieldcore">
+      <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="512,0,256,389" />
+    </SwappableItem>
     <UpgradePreviewSprite scale="1.5" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,128,128,80" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.8" sourcerect="0,0,256,256" origin="0.5,0.5" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.799" sourcerect="256,0,256,256" origin="0.5,0.5" maxcondition="80" fadein="true" />
@@ -86,8 +90,6 @@
         linkable="true" allowedlinks="turretammosource,turretcover,periscope,shieldcapacitor,aegis_shield_console">
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="1,1" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.01" sourcerect="0,0,256,256" canflipy="false" origin="0.5,0.5" />
-    <DecorativeSprite name="Bastion Small Gimbal" texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.011" sourcerect="256,0,128,256" origin="0.5,0.78" />
-    <DecorativeSprite name="Bastion Small Dish" texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.012" sourcerect="384,0,128,256" origin="0.5,0.78" />
     <MinimapIcon name="Command_Aegis_EmitterSmall" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
     <SwappableItem price="5500" replacementonuninstall="turrethardpoint" origin="128,215" swapidentifier="basicturret">
       <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="0,0,256,389" />
@@ -135,8 +137,6 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="2,1" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.01" sourcerect="0,256,448,384" canflipy="false" origin="0.5,0.5" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.009" sourcerect="256,640,448,384" canflipy="false" origin="0.5,0.5" maxcondition="50" fadein="true" />
-    <DecorativeSprite name="Bastion Heavy Gimbal" texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.011" sourcerect="448,256,256,384" origin="0.5,0.78" />
-    <DecorativeSprite name="Bastion Heavy Dish" texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.012" sourcerect="704,256,256,384" origin="0.5,0.78" />
     <MinimapIcon name="Command_Aegis_EmitterLarge" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
     <SwappableItem price="8500" replacementonuninstall="largeturrethardpoint" origin="224,371" swapidentifier="largeturret">
       <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="256,0,256,389" />
@@ -182,10 +182,11 @@
         scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.25"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
-    <Price baseprice="1600" sold="true" minleveldifficulty="25">
-      <Price storeidentifier="merchantoutpost" multiplier="1.25" minavailable="0" maxavailable="1" />
+    <Price baseprice="1600" sold="true" minleveldifficulty="5">
+      <Price storeidentifier="merchantoutpost" multiplier="1.2" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantengineering" multiplier="0.95" minavailable="1" maxavailable="2" />
-      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantengineeringdescendants" multiplier="0.85" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantoutpostdescendants" multiplier="0.9" minavailable="1" maxavailable="2" />
     </Price>
@@ -203,6 +204,7 @@
       <RequiredItem identifier="copper" amount="2" />
     </Fabricate>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="3,1" origin="0.5,0.5" />
+    <UpgradePreviewSprite scale="1.6" texture="%ModDir%/Content/Textures/SubShieldDevices.png" sourcerect="512,512,128,128" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.8" sourcerect="512,512,128,128" origin="0.5,0.5" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.799" sourcerect="640,512,128,128" origin="0.5,0.5" maxcondition="70" fadein="true" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.799" sourcerect="768,512,128,128" origin="0.5,0.5" maxcondition="0" />
@@ -240,10 +242,12 @@
         scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.15"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
-    <Price baseprice="6800" sold="true" minleveldifficulty="55">
+    <Price baseprice="6800" sold="true" minleveldifficulty="30">
       <Price storeidentifier="merchantoutpost" sold="false" />
-      <Price storeidentifier="merchantresearch" multiplier="1.1" minavailable="0" maxavailable="1" />
-      <Price storeidentifier="merchantmilitary" multiplier="1.05" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantcity" multiplier="1.15" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantengineering" multiplier="1.05" minavailable="1" maxavailable="1" />
+      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="1" maxavailable="1" />
+      <Price storeidentifier="merchantmilitary" multiplier="1.0" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantresearchdescendants" multiplier="0.9" minavailable="1" maxavailable="1" />
       <Price storeidentifier="merchantengineeringdescendants" multiplier="0.9" minavailable="1" maxavailable="1" />
     </Price>
@@ -264,6 +268,9 @@
     </Fabricate>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="4,1" origin="0.5,0.5" />
     <MinimapIcon name="Command_Aegis_PhaseEmp" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,0,128,128" />
+    <SwappableItem price="6800" origin="128,128" swapidentifier="shieldcore">
+      <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="768,0,256,389" />
+    </SwappableItem>
     <UpgradePreviewSprite scale="1.5" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,128,128,80" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.8" sourcerect="0,256,256,256" origin="0.5,0.5" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.799" sourcerect="256,256,256,256" origin="0.5,0.5" maxcondition="80" fadein="true" />
@@ -307,14 +314,17 @@
 
   <!-- 6. Shield Capacitor Bank (Standalone High-Discharge Buffer for Shield Cores & Emitters) -->
   <Item name="" description="" identifier="subshield_capacitor" category="Electrical,Machine" subcategory="subweapons"
-        tags="supercapacitor,shieldcapacitor,aegis_shield_capacitor"
+        tags="shieldcapacitor,aegis_shield_capacitor"
         scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldgenerator,shieldemitter,aegis_sub_shield"
         GrabWhenSelected="true">
-    <Price baseprice="1400" sold="true" minleveldifficulty="25">
-      <Price storeidentifier="merchantengineering" multiplier="0.95" minavailable="1" maxavailable="2" />
-      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="0" maxavailable="1" />
+    <Price baseprice="1400" sold="true" minleveldifficulty="0">
+      <Price storeidentifier="merchantoutpost" multiplier="1.2" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantengineering" multiplier="0.95" minavailable="1" maxavailable="3" />
+      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantmine" multiplier="1.15" minavailable="0" maxavailable="1" />
       <Price storeidentifier="merchantengineeringdescendants" multiplier="0.85" minavailable="1" maxavailable="3" />
     </Price>
     <Deconstruct time="20">
@@ -415,9 +425,12 @@
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_light"
         linkable="true" allowedlinks="shieldgenerator,shieldemitter,aegis_sub_shield,navterminal"
         GrabWhenSelected="true">
-    <Price baseprice="1100" sold="true" minleveldifficulty="25">
+    <Price baseprice="1100" sold="true" minleveldifficulty="0">
+      <Price storeidentifier="merchantoutpost" multiplier="1.2" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantengineering" multiplier="1.0" minavailable="1" maxavailable="2" />
-      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantmine" multiplier="1.15" minavailable="0" maxavailable="1" />
       <Price storeidentifier="merchantengineeringdescendants" multiplier="0.85" minavailable="1" maxavailable="2" />
     </Price>
     <Deconstruct time="15">

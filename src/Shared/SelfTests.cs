@@ -112,10 +112,29 @@ namespace AegisEnergyShields
             RunCase("Audit_EnergyAfflictions_ExcludesEmp", TestAuditEnergyAfflictionsExcludesEmp);
             RunCase("Audit_DlcTechTree_NoGridCollision", TestAuditDlcTechTreeNoGridCollision);
 
-            // Console-only generators & per-unit console control regression tests — total 47 tests
+            // Console-only generators & per-unit console control regression tests
             RunCase("ConsoleOnly_DirectGeneratorControlRejected", TestConsoleOnlyDirectGeneratorControlRejected);
             RunCase("Console_DeterministicTargetOrder_And_SetFixedMode", TestConsoleDeterministicOrderAndSetFixedMode);
             RunCase("Console_PerUnitTargetItemId_Scoping_And_OutOfGridRejection", TestConsolePerUnitTargetScopingAndOutOfGridRejection);
+
+            // Straight handheld barrier geometry & active battery drain regression tests
+            RunCase("StraightBarrier_Basis_Segment_And_BlockMath", TestStraightBarrierBasisSegmentAndBlockMath);
+            RunCase("ActiveBatteryDrain_All5Items_ImpactCost_Slots_And_ZeroSnap", TestActiveBatteryDrainAll5ItemsImpactSlotsAndZeroSnap);
+
+            // Turret rotation limits, turret-anchored local umbrella geometry & fixed retrofit barrier tests
+            RunCase("Turret_RotationLimits_CW_To_World_RoundTrip", TestTurretRotationLimitsCwToWorldRoundTrip);
+            RunCase("Turret_ClampBearing_EdgeClampA1_And_MirrorFlipX", TestTurretClampBearingEdgeClampAndFlipX);
+            RunCase("Turret_LocalCoverage_MeleeUnderDish_And_OutOfRange", TestTurretLocalCoverageMeleeAndOutOfRange);
+            RunCase("Turret_SegmentAndRay_InwardHit_And_OutwardPassthrough", TestTurretSegmentAndRayInwardHitAndOutwardPassthrough);
+            RunCase("Turret_MountQuantization_Persistence_And_ConsoleClamp", TestTurretMountQuantizationPersistenceAndConsoleClamp);
+            RunCase("Retrofit_FixedBarrier_AutoEnable_Snap_And_ConsoleFilter", TestRetrofitFixedBarrierAutoEnableSnapAndConsoleFilter);
+
+            // Outpost Station Upgrades, Item.Load 5-param / pendingswap persistence, AllowSwapping gating & full-body Personal 360° aura — total 60 tests
+            RunCase("Persistence_ItemLoad_MultiParam_Binding", TestPersistenceItemLoadMultiParamBinding);
+            RunCase("Persistence_PendingSwap_HpReset_And_TurretLimits", TestPersistencePendingSwapHpResetAndTurretLimits);
+            RunCase("Upgrades_Reboot_Hardening_And_EfficiencyLv6Floor", TestUpgradesRebootHardeningAndEfficiencyLv6Floor);
+            RunCase("Swappable_Attachable_AllowSwapping_MountedGating", TestSwappableAttachableAllowSwappingMountedGating);
+            RunCase("Personal360_FullBodyEnvelope_StandingSwimmingCrouching", TestPersonal360FullBodyEnvelopeStandingSwimmingCrouching);
 
             return new TestSummary(passed, failed, logs);
         }
@@ -634,8 +653,6 @@ namespace AegisEnergyShields
                 ShieldDefinitions.IdSubCore360,
                 ShieldDefinitions.IdSubEmitterSmall,
                 ShieldDefinitions.IdSubEmitterLarge,
-                ShieldDefinitions.IdSubRetrofitSmall,
-                ShieldDefinitions.IdSubRetrofitLarge,
                 ShieldDefinitions.IdSubPhaseEmp
             };
             foreach (string id in defaultOffSubs)
@@ -646,9 +663,18 @@ namespace AegisEnergyShields
                 Assert(!runtime.IsEnabled, $"{id} runtime state must initialize OFF");
             }
 
-            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubBreachSeal, out var breachDef), "Missing breach seal def");
-            Assert(breachDef.DefaultEnabled, "subshield_breachseal must default to DefaultEnabled=true");
-            Assert(new ShieldRuntimeState(null!, breachDef).IsEnabled, "Breach seal runtime state must initialize ON");
+            string[] defaultOnSubs =
+            {
+                ShieldDefinitions.IdSubBreachSeal,
+                ShieldDefinitions.IdSubRetrofitSmall,
+                ShieldDefinitions.IdSubRetrofitLarge
+            };
+            foreach (string id in defaultOnSubs)
+            {
+                Assert(ShieldDefinitions.TryGet(id, out var d), $"Missing def {id}");
+                Assert(d.DefaultEnabled, $"{id} must default to DefaultEnabled=true (auto-active once installed & powered)");
+                Assert(new ShieldRuntimeState(null!, d).IsEnabled, $"{id} runtime state must initialize ON");
+            }
 
             // Peak assist: 4,800 kW total vs 2,200 kW sustain => 2,600 kW spike offloaded onto 450 kW*min cap
             ShieldMath.ComputeCapacitorPeakAssist(4800f, 2200f, 450f, 1.0f, out float gridKw, out float capDrain);
@@ -732,43 +758,48 @@ namespace AegisEnergyShields
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var heavyCore), "Missing subshield_phase_emp");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var bastion), "Missing subshield_emitter_small");
 
-            // Base Core (Aegis-360) Focus Mode: 110 deg arc, 0.55x drain (~1,636.4 eff. HP), 1.30x knockback
+            // Base Core (Aegis-360) Focus Mode: 30 deg arc (+/-15 deg), 0.35x drain (~2,571.4 eff. HP), 1.50x knockback
             Assert(baseCore.SupportsFocusMode, "subshield_core_360 must support Focus Mode");
             AssertNear(ShieldMath.ComputeEffectiveArcWidthDeg(baseCore, focusMode: false), 360f, 0.01f, "Base Core 360 arc");
             float focusArc = ShieldMath.ComputeEffectiveArcWidthDeg(baseCore, focusMode: true);
-            AssertNear(focusArc, 110f, 0.01f, "Base Core Focus 110 arc");
+            AssertNear(focusArc, 30f, 0.01f, "Base Core Focus 30 arc");
 
-            // Aimed bow (0 deg): +/-55 deg protected, dorsal/stern/ventral flanks exposed
+            // Aimed bow (0 deg): +/-15 deg protected, flanks outside +/-15 deg exposed
             Assert(ShieldMath.IsAngleInArc(0f, 0f, focusArc), "Bow 0 deg covered");
-            Assert(ShieldMath.IsAngleInArc(50f, 0f, focusArc), "50 deg covered");
-            Assert(ShieldMath.IsAngleInArc(310f, 0f, focusArc), "310 deg covered");
+            Assert(ShieldMath.IsAngleInArc(12f, 0f, focusArc), "12 deg covered");
+            Assert(ShieldMath.IsAngleInArc(348f, 0f, focusArc), "348 deg covered");
+            Assert(!ShieldMath.IsAngleInArc(20f, 0f, focusArc), "20 deg outside +/-15 deg Focus arc");
+            Assert(!ShieldMath.IsAngleInArc(340f, 0f, focusArc), "340 deg outside +/-15 deg Focus arc");
             Assert(!ShieldMath.IsAngleInArc(90f, 0f, focusArc), "Dorsal flank 90 deg exposed");
             Assert(!ShieldMath.IsAngleInArc(180f, 0f, focusArc), "Stern flank 180 deg exposed");
             Assert(!ShieldMath.IsAngleInArc(270f, 0f, focusArc), "Ventral flank 270 deg exposed");
 
             float coreDrainMult = ShieldMath.ComputeFocusDamageMultiplier(baseCore, focusMode: true);
-            AssertNear(coreDrainMult, 0.55f, 0.001f, "Base Core Focus damage mult 0.55x");
-            // 900 HP / 0.55 = 1636.36 eff. HP => taking 1500 raw damage drains 825 HP and leaves 75 HP!
-            var coreAbs = ShieldMath.ComputeAbsorption(baseCore.MaxHp, 1500f, false, false, 3.5f, 1.5f, false, frontBoostMult: coreDrainMult);
-            AssertNear(coreAbs.Absorbed, 825f, 0.5f, "Base Core Focus absorbs 1500 raw as 825 shield HP");
-            AssertNear(coreAbs.RemainingHp, 75f, 0.5f, "Base Core Focus remaining HP");
-            Assert(!coreAbs.Broke, "Base Core Focus must survive 1500 raw damage (~1636 eff HP)");
-            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(baseCore, focusMode: true), 1.30f, 0.001f, "Base Core Focus +30% knockback");
+            AssertNear(coreDrainMult, 0.35f, 0.001f, "Base Core Focus damage mult 0.35x");
+            // 900 HP / 0.35 = 2571.43 eff. HP => taking 2400 raw damage drains 840 HP and leaves 60 HP!
+            var coreAbs = ShieldMath.ComputeAbsorption(baseCore.MaxHp, 2400f, false, false, 3.5f, 1.5f, false, frontBoostMult: coreDrainMult);
+            AssertNear(coreAbs.Absorbed, 840f, 0.5f, "Base Core Focus absorbs 2400 raw as 840 shield HP");
+            AssertNear(coreAbs.RemainingHp, 60f, 0.5f, "Base Core Focus remaining HP");
+            Assert(!coreAbs.Broke, "Base Core Focus must survive 2400 raw damage (~2571 eff HP)");
+            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(baseCore, focusMode: true), 1.50f, 0.001f, "Base Core Focus +50% knockback");
             AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(baseCore, focusMode: false), 1.00f, 0.001f, "Base Core 360 1.0x knockback");
 
-            // Heavy Core (Aegis-720) Focus Mode: 110 deg arc, 0.55x drain (~3,272.7 eff. HP), 1.30x knockback
+            // Heavy Core (Aegis-720) Focus Mode: 30 deg arc (+/-15 deg), 0.35x drain (~5,142.9 eff. HP), 1.50x knockback
             Assert(heavyCore.SupportsFocusMode, "subshield_phase_emp must support Focus Mode");
-            AssertNear(ShieldMath.ComputeEffectiveArcWidthDeg(heavyCore, true), 110f, 0.01f, "Heavy Core Focus arc");
+            AssertNear(ShieldMath.ComputeEffectiveArcWidthDeg(heavyCore, true), 30f, 0.01f, "Heavy Core Focus 30 arc");
             float heavyDrainMult = ShieldMath.ComputeFocusDamageMultiplier(heavyCore, true);
-            AssertNear(heavyDrainMult, 0.55f, 0.001f, "Heavy Core Focus damage mult 0.55x");
-            var heavyAbs = ShieldMath.ComputeAbsorption(heavyCore.MaxHp, 3000f, false, false, 0.25f, 0.30f, false, frontBoostMult: heavyDrainMult);
-            AssertNear(heavyAbs.Absorbed, 1650f, 0.5f, "Heavy Core Focus absorbs 3000 raw as 1650 shield HP");
-            AssertNear(heavyAbs.RemainingHp, 150f, 0.5f, "Heavy Core Focus remaining HP");
-            Assert(!heavyAbs.Broke, "Heavy Core Focus must survive 3000 raw damage (~3272 eff HP)");
-            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(heavyCore, true), 1.30f, 0.001f, "Heavy Core Focus +30% knockback");
+            AssertNear(heavyDrainMult, 0.35f, 0.001f, "Heavy Core Focus damage mult 0.35x");
+            var heavyAbs = ShieldMath.ComputeAbsorption(heavyCore.MaxHp, 4800f, false, false, 0.25f, 0.30f, false, frontBoostMult: heavyDrainMult);
+            AssertNear(heavyAbs.Absorbed, 1680f, 0.5f, "Heavy Core Focus absorbs 4800 raw as 1680 shield HP");
+            AssertNear(heavyAbs.RemainingHp, 120f, 0.5f, "Heavy Core Focus remaining HP");
+            Assert(!heavyAbs.Broke, "Heavy Core Focus must survive 4800 raw damage (~5143 eff HP)");
+            AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(heavyCore, true), 1.50f, 0.001f, "Heavy Core Focus +50% knockback");
 
-            // Dedicated Bastion directional does not toggle Focus Mode
+            // Dedicated Bastion Small directional keeps its 90 deg local umbrella arc (480 px, 180 deg sweep) and does not toggle Focus Mode
             Assert(!bastion.SupportsFocusMode, "Bastion Small SupportsFocusMode must be false");
+            AssertNear(bastion.ArcWidthDegrees, 90f, 0.01f, "Bastion Small keeps 90 deg directional arc");
+            AssertNear(bastion.RadiusPx, 480f, 0.01f, "Bastion Small local umbrella radius 480 px");
+            AssertNear(bastion.DefaultSweepDegrees, 180f, 0.01f, "Bastion Small default sweep 180 deg");
             AssertNear(ShieldMath.ComputeFocusDamageMultiplier(bastion, true), 1.0f, 0.001f, "Bastion unaffected by focus flag");
         }
 
@@ -779,17 +810,17 @@ namespace AegisEnergyShields
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var heavyCore), "Missing subshield_phase_emp");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var bastion), "Missing subshield_emitter_small");
 
-            // Base Core: 1,200 kW (360) -> 960 kW (Focus 0.80x)
+            // Base Core: 1,200 kW (360) -> 780 kW (Focus 0.65x)
             float core360Kw = ShieldMath.ComputeSubmarinePowerDemandKw(baseCore, true, true, false, false, false, false, 1f, 0, 1f, 0, focusMode: false);
             float coreFocusKw = ShieldMath.ComputeSubmarinePowerDemandKw(baseCore, true, true, false, false, false, false, 1f, 0, 1f, 0, focusMode: true);
             AssertNear(core360Kw, 1200f, 0.5f, "Base Core 360 sustain 1200 kW");
-            AssertNear(coreFocusKw, 960f, 0.5f, "Base Core Focus sustain 960 kW");
+            AssertNear(coreFocusKw, 780f, 0.5f, "Base Core Focus sustain 780 kW");
 
-            // Heavy Core: 2,400 kW (360) -> 1,920 kW (Focus 0.80x)
+            // Heavy Core: 2,400 kW (360) -> 1,560 kW (Focus 0.65x)
             float heavy360Kw = ShieldMath.ComputeSubmarinePowerDemandKw(heavyCore, true, true, false, false, false, false, 1f, 0, 1f, 0, focusMode: false);
             float heavyFocusKw = ShieldMath.ComputeSubmarinePowerDemandKw(heavyCore, true, true, false, false, false, false, 1f, 0, 1f, 0, focusMode: true);
             AssertNear(heavy360Kw, 2400f, 0.5f, "Heavy Core 360 sustain 2400 kW");
-            AssertNear(heavyFocusKw, 1920f, 0.5f, "Heavy Core Focus sustain 1920 kW");
+            AssertNear(heavyFocusKw, 1560f, 0.5f, "Heavy Core Focus sustain 1560 kW");
 
             // Scaled Crush-Depth Buffer: Base = 0.60x (+300 m at 500 m setting), Heavy = 1.00x (+500 m), Bastion = 0 m
             AssertNear(baseCore.GetEffectiveCrushDepthBufferMeters(500f), 300f, 0.01f, "Base Core +300 m crush buffer");
@@ -1050,10 +1081,10 @@ namespace AegisEnergyShields
             var rechStep = ShieldMath.StepRechargeState(buckler.MaxHp * 0.5f, buckler.MaxHp, 0f, 0f, 0f, bucklerDef.RechargeRate, 100f, 1.0f);
             Assert(rechStep.HpRestored > 15f, "Retracted shield must still recharge depleted HP");
 
-            // Aiming (IsAimProjecting=true): absorbs hits, burns normal idle drain, bit 9 = 1
+            // Aiming (IsAimProjecting=true): absorbs hits, burns tuned active drain (1.00/s Aegis-IV), bit 9 = 1
             buckler.IsAimProjecting = true;
             Assert(PersonalShieldManager.CanAbsorbPersonalHit(buckler), "Aiming Aegis-IV must absorb hits");
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(buckler), bucklerDef.IdleBatteryDrainPerSec, 1e-4f, "Aiming Aegis-IV idle drain");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(buckler), 1.00f, 1e-4f, "Aiming Aegis-IV active drain = 1.00/s");
             ushort flagsAiming = buckler.PackStateFlags();
             Assert((flagsAiming & (1 << 9)) != 0, "Bit 9 must be set when IsAimProjecting=true");
 
@@ -1064,23 +1095,24 @@ namespace AegisEnergyShields
             rx.ApplySyncedState(buckler.CurrentHp, buckler.MaxHp, flagsRetracted, 35f, 0f, 0f, -1f, 1.0f);
             Assert(!rx.IsAimProjecting, "Synced client must clear IsAimProjecting=false when bit 9 is 0");
 
-            // Prosthetic arm matches the exact same idle-drain-zero & aim-gate rules
+            // Prosthetic arm keeps 110 deg curved arc and matches exact RMB-only drain rules (0/s retracted, 0.85/s aiming)
+            AssertNear(prostDef.ArcWidthDegrees, 110f, 0.01f, "Aegis-Link prosthetic arm keeps 110 deg arc");
             var prost = new ShieldRuntimeState(null!, prostDef) { IsEnabled = true, HasPower = true, IsAimProjecting = false };
             Assert(!PersonalShieldManager.CanAbsorbPersonalHit(prost), "Retracted Aegis-Link must not absorb hits");
             AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), 0f, 1e-4f, "Retracted Aegis-Link idle drain must be 0");
             prost.IsAimProjecting = true;
             Assert(PersonalShieldManager.CanAbsorbPersonalHit(prost), "Aiming Aegis-Link must absorb hits");
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), prostDef.IdleBatteryDrainPerSec, 1e-4f, "Aiming Aegis-Link idle drain");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), 0.85f, 1e-4f, "Aiming Aegis-Link active drain = 0.85/s");
         }
 
         private static void TestBug8ConformalEllipseArcAlwaysOutsideSubmarine()
         {
-            // Elongated submarine hull (semi-axes 1660 x 360) + 140 px outer shield envelope => rx=1800, ry=500
+            // Elongated submarine hull (semi-axes 1660 x 360) + outer shield envelope => rx=1710, ry=410 (50 px pad)
             Vector2 center = new Vector2(500f, -200f);
             const float hullRx = 1660f;
             const float hullRy = 360f;
-            const float envRx = 1800f;
-            const float envRy = 500f;
+            const float envRx = 1710f;
+            const float envRy = 410f;
 
             // Exact cardinal radii
             AssertNear(ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 0f), envRx, 0.05f, "Ellipse radius @ 0 deg");
@@ -1088,39 +1120,48 @@ namespace AegisEnergyShields
             AssertNear(ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 180f), envRx, 0.05f, "Ellipse radius @ 180 deg");
             AssertNear(ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 270f), envRy, 0.05f, "Ellipse radius @ 270 deg");
 
-            // Sweep all four 110-deg Focus arcs (facing +/- 55 deg)
+            // Sweep all four 30-deg Focus arcs (facing +/- 15 deg) AND 110-deg Bastion directional arcs (facing +/- 55 deg)
             float[] facings = { 0f, 90f, 180f, 270f };
+            float[] arcWidths = { 30f, 110f };
             const int samples = 24;
-            foreach (float facing in facings)
+            foreach (float arcWidth in arcWidths)
             {
-                for (int s = 0; s <= samples; s++)
+                float halfArc = arcWidth * 0.5f;
+                foreach (float facing in facings)
                 {
-                    float theta = facing - 55f + (110f * s / samples);
-                    Vector2 p = ShieldMath.SampleEllipsePoint(center, envRx, envRy, theta);
-
-                    // Must lie strictly on the outer envelope ellipse
-                    float nx = (p.X - center.X) / envRx;
-                    float ny = (p.Y - center.Y) / envRy;
-                    AssertNear(nx * nx + ny * ny, 1.0f, 0.005f, $"Sample on outer ellipse @ {theta:F1} deg");
-
-                    // Must NEVER cut inside the submarine hull ellipse
-                    Assert(!ShieldMath.IsPointInsideEllipse(p, center, hullRx, hullRy),
-                        $"Conformal Focus arc @ {theta:F1} deg cut inside submarine hull ({p.X - center.X:F1}, {p.Y - center.Y:F1})");
-
-                    // Dorsal/ventral Focus arcs must stay strictly outside roof/keel y = +/-360
-                    // (old circular bug dropped to 500 * sin(35 deg) = 286.8 < 360!)
-                    if (Math.Abs(facing - 90f) < 0.1f || Math.Abs(facing - 270f) < 0.1f)
+                    for (int s = 0; s <= samples; s++)
                     {
-                        Assert(Math.Abs(p.Y - center.Y) > hullRy + 10f,
-                            $"Dorsal/ventral Focus arc @ {theta:F1} deg must clear hull roof/keel {hullRy} (got |dy|={Math.Abs(p.Y - center.Y):F1})");
+                        float theta = facing - halfArc + (arcWidth * s / samples);
+                        Vector2 p = ShieldMath.SampleEllipsePoint(center, envRx, envRy, theta);
+
+                        // Must lie strictly on the outer envelope ellipse
+                        float nx = (p.X - center.X) / envRx;
+                        float ny = (p.Y - center.Y) / envRy;
+                        AssertNear(nx * nx + ny * ny, 1.0f, 0.005f, $"Sample on outer ellipse ({arcWidth} deg) @ {theta:F1} deg");
+
+                        // Must NEVER cut inside the submarine hull ellipse
+                        Assert(!ShieldMath.IsPointInsideEllipse(p, center, hullRx, hullRy),
+                            $"Conformal {arcWidth} deg arc @ {theta:F1} deg cut inside submarine hull ({p.X - center.X:F1}, {p.Y - center.Y:F1})");
+
+                        // Dorsal/ventral arcs must stay strictly outside roof/keel y = +/-360
+                        if (Math.Abs(facing - 90f) < 0.1f || Math.Abs(facing - 270f) < 0.1f)
+                        {
+                            Assert(Math.Abs(p.Y - center.Y) > hullRy + 10f,
+                                $"Dorsal/ventral {arcWidth} deg arc @ {theta:F1} deg must clear hull roof/keel {hullRy} (got |dy|={Math.Abs(p.Y - center.Y):F1})");
+                        }
                     }
                 }
             }
 
-            // Bow Focus arc edge (+/-55 deg) must conform tightly to hull (~599 px) instead of old 1800 px circle floating in empty ocean
-            float bowEdgeRadius = ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 55f);
-            Assert(bowEdgeRadius < 700f && bowEdgeRadius > 550f,
-                $"Bow Focus arc edge at 55 deg must conform near ~599 px, got {bowEdgeRadius:F1}");
+            // Bow 30-deg Focus arc edge (+/-15 deg) conforms smoothly near ~1,182 px on 1710x410
+            float bowFocusEdgeRadius = ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 15f);
+            Assert(bowFocusEdgeRadius < 1300f && bowFocusEdgeRadius > 1050f,
+                $"Bow 30-deg Focus arc edge at 15 deg must conform near ~1182 px, got {bowFocusEdgeRadius:F1}");
+
+            // Bow 110-deg Bastion arc edge (+/-55 deg) conforms tightly near ~493 px
+            float bowBastionEdgeRadius = ShieldMath.ComputeEllipseRadiusAtAngle(envRx, envRy, 55f);
+            Assert(bowBastionEdgeRadius < 560f && bowBastionEdgeRadius > 450f,
+                $"Bow 110-deg Bastion arc edge at 55 deg must conform near ~493 px, got {bowBastionEdgeRadius:F1}");
         }
 
         private static void TestPersistenceFiniteFloatAndRechargeClamp()
@@ -1416,7 +1457,7 @@ namespace AegisEnergyShields
             // Verify 2 IntSettings
             (string id, int def, int min, int max, int step)[] intSpecs =
             {
-                (ShieldDefinitions.SettingOuterEnvelopePaddingPx, 140, 40, 300, 10),
+                (ShieldDefinitions.SettingOuterEnvelopePaddingPx, 50, 20, 200, 10),
                 (ShieldDefinitions.SettingCrushDepthBufferMeters, 500, 0, 1500, 50)
             };
 
@@ -1453,7 +1494,7 @@ namespace AegisEnergyShields
             AssertNear(nonFinite.SubShieldHpScale, 1.0f, 1e-4f, "+Inf SubShieldHpScale fallback");
             AssertNear(nonFinite.SubShieldPowerScale, 1.0f, 1e-4f, "-Inf SubShieldPowerScale fallback");
             AssertNear(nonFinite.EmpDamageMultiplier, 3.5f, 1e-4f, "NaN EmpDamageMultiplier fallback");
-            AssertNear(nonFinite.OuterEnvelopePaddingPx, 40f, 1e-4f, "Low OuterEnvelopePaddingPx clamps to 40");
+            AssertNear(nonFinite.OuterEnvelopePaddingPx, 20f, 1e-4f, "Low OuterEnvelopePaddingPx clamps to 20");
             AssertNear(nonFinite.CrushDepthBufferMeters, 1500f, 1e-4f, "High CrushDepthBufferMeters clamps to 1500");
             Assert(nonFinite.AllowDouble360Stacking && !nonFinite.ShowSonarOverlay, "Bool values preserved");
 
@@ -1465,7 +1506,7 @@ namespace AegisEnergyShields
             AssertNear(clampedHigh.SubShieldHpScale, 0.25f, 1e-4f, "Low SubShieldHpScale clamps to 0.25");
             AssertNear(clampedHigh.SubShieldPowerScale, 3.0f, 1e-4f, "High SubShieldPowerScale clamps to 3.0");
             AssertNear(clampedHigh.EmpDamageMultiplier, 1.0f, 1e-4f, "Low EmpDamageMultiplier clamps to 1.0");
-            AssertNear(clampedHigh.OuterEnvelopePaddingPx, 300f, 1e-4f, "High OuterEnvelopePaddingPx clamps to 300");
+            AssertNear(clampedHigh.OuterEnvelopePaddingPx, 200f, 1e-4f, "High OuterEnvelopePaddingPx clamps to 200");
             AssertNear(clampedHigh.CrushDepthBufferMeters, 0f, 1e-4f, "Negative CrushDepthBufferMeters clamps to 0");
         }
 
@@ -1522,7 +1563,9 @@ namespace AegisEnergyShields
                         PhaseQuant = 200,
                         PowerKwQuant = 2200,
                         CapPctQuant = 84,
-                        RechargePctQuant = 65
+                        RechargePctQuant = 65,
+                        MountCenterQuant = AegisShieldStateRecord.EncodeMountCenter(90f, true),
+                        MountSweepQuant = AegisShieldStateRecord.EncodeMountSweep(180f, true)
                     },
                     new AegisShieldStateRecord
                     {
@@ -1534,7 +1577,9 @@ namespace AegisEnergyShields
                         PhaseQuant = 0,
                         PowerKwQuant = 0,
                         CapPctQuant = AegisShieldStateRecord.NoCapacitorByte,
-                        RechargePctQuant = 100
+                        RechargePctQuant = 100,
+                        MountCenterQuant = 0,
+                        MountSweepQuant = 0
                     }
                 });
                 var batchOut = RoundTrip(batchIn);
@@ -1542,8 +1587,13 @@ namespace AegisEnergyShields
                 Assert(outEntries.Length == 2, "StateBatch entry count round-trip");
                 Assert(outEntries[0].ItemId == 412 && outEntries[0].Flags == 0x0315 && outEntries[0].CapPctQuant == 84,
                     "StateBatch[0] fields round-trip");
+                Assert(AegisShieldStateRecord.TryDecodeMountLimits(outEntries[0].MountCenterQuant, outEntries[0].MountSweepQuant, out float rtMc, out float rtMs),
+                    "StateBatch[0] mount limits decode");
+                AssertNear(rtMc, 90f, 0.01f, "StateBatch[0] MountCenter 90 deg");
+                AssertNear(rtMs, 180f, 0.01f, "StateBatch[0] MountSweep 180 deg");
                 AssertNear(outEntries[0].Hp, 875.5f, 0.01f, "StateBatch[0] Hp");
-                Assert(outEntries[1].ItemId == 999 && outEntries[1].CapPctQuant == 255 && outEntries[1].AngleQuant == 113,
+                Assert(outEntries[1].ItemId == 999 && outEntries[1].CapPctQuant == 255 && outEntries[1].AngleQuant == 113 &&
+                       outEntries[1].MountCenterQuant == 0 && outEntries[1].MountSweepQuant == 0,
                     "StateBatch[1] fields round-trip");
 
                 var hitOut = RoundTrip(new AegisHitPacket { ItemId = 77, RelX = -320, RelY = 145, IntensityQuant = 190, HitFlags = 0x57 });
@@ -2081,16 +2131,17 @@ namespace AegisEnergyShields
                 Assert(ordered[3].Item.ID == 40, "Order[3] must be Directional Retrofit (ID 40, higher ID second)");
                 Assert(ordered[4].Item.ID == 50, "Order[4] must be Breach-Seal (ID 50)");
 
-                // All-Grid SetFixedMode (targetItemId=0) toggles all SupportsFixedMode targets only
+                // All-Grid SetFixedMode (targetItemId=0) toggles SupportsFixedMode steerable turrets only (not fixed-only retrofits!)
                 bool lockedAll = mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 1f, targetItemId: 0);
-                Assert(lockedAll, "Console All-Grid SetFixedMode(1) must return true when directional shields exist");
-                Assert(emitterState.FixedMode && retrofitState.FixedMode, "Both directional emitters must enter FixedMode");
+                Assert(lockedAll, "Console All-Grid SetFixedMode(1) must return true when steerable turrets exist");
+                Assert(emitterState.FixedMode, "Steerable emitter must enter FixedMode");
+                Assert(!retrofitState.FixedMode, "Fixed-only retrofit must NOT toggle FixedMode");
                 Assert(!coreState.FixedMode && !phaseState.FixedMode && !breachState.FixedMode,
                     "Non-fixed-mode shields must not have FixedMode enabled");
 
                 bool unlockedAll = mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 0f, targetItemId: 0);
                 Assert(unlockedAll, "Console All-Grid SetFixedMode(0) must return true");
-                Assert(!emitterState.FixedMode && !retrofitState.FixedMode, "Both directional emitters must exit FixedMode");
+                Assert(!emitterState.FixedMode && !retrofitState.FixedMode, "Both directional states must have FixedMode=false");
             }
             finally
             {
@@ -2203,6 +2254,979 @@ namespace AegisEnergyShields
                 }
                 ShieldStateStore.RestoreSnapshotForTesting(snapshot);
             }
+        }
+
+        private static void TestStraightBarrierBasisSegmentAndBlockMath()
+        {
+            // 1. ComputeStraightBarrierBasis orthogonality & unit length across all quadrants for dir = +1 and -1
+            float[] testAnglesDeg = { 0f, 30f, 45f, 90f, 135f, 180f, -30f, -45f, -90f };
+            float[] dirs = { 1f, -1f };
+            foreach (float d in dirs)
+            {
+                foreach (float deg in testAnglesDeg)
+                {
+                    ShieldMath.ComputeStraightBarrierBasis(deg * ShieldMath.DegToRad, d, out Vector2 fwd, out Vector2 edge);
+                    AssertNear(fwd.Length(), 1f, 1e-4f, $"Forward unit length ({deg} deg, dir={d})");
+                    AssertNear(edge.Length(), 1f, 1e-4f, $"EdgeAxis unit length ({deg} deg, dir={d})");
+                    AssertNear(Vector2.Dot(fwd, edge), 0f, 1e-4f, $"Forward/Edge orthogonality ({deg} deg, dir={d})");
+                }
+            }
+
+            // Exact cardinal / flipped orientation vectors
+            ShieldMath.ComputeStraightBarrierBasis(0f, 1f, out Vector2 rFwd, out Vector2 rEdge);
+            AssertNear(rFwd.X, 1f, 1e-4f, "Right-facing 0 deg forward X");
+            AssertNear(rFwd.Y, 0f, 1e-4f, "Right-facing 0 deg forward Y");
+            AssertNear(rEdge.X, 0f, 1e-4f, "Right-facing 0 deg vertical edge X");
+            AssertNear(rEdge.Y, 1f, 1e-4f, "Right-facing 0 deg vertical edge Y");
+
+            ShieldMath.ComputeStraightBarrierBasis(0f, -1f, out Vector2 lFwd, out Vector2 lEdge);
+            AssertNear(lFwd.X, -1f, 1e-4f, "Left-facing 0 deg forward X");
+            AssertNear(lFwd.Y, 0f, 1e-4f, "Left-facing 0 deg forward Y");
+            AssertNear(lEdge.X, 0f, 1e-4f, "Left-facing 0 deg vertical edge X");
+            AssertNear(lEdge.Y, 1f, 1e-4f, "Left-facing 0 deg vertical edge Y");
+
+            // Overhead horizontal shield when aiming straight up (+90 deg, dir=+1)
+            ShieldMath.ComputeStraightBarrierBasis(90f * ShieldMath.DegToRad, 1f, out Vector2 upFwd, out Vector2 upEdge);
+            AssertNear(upFwd.X, 0f, 1e-4f, "Up-aiming forward X");
+            AssertNear(upFwd.Y, 1f, 1e-4f, "Up-aiming forward Y");
+            AssertNear(MathF.Abs(upEdge.X), 1f, 1e-4f, "Up-aiming horizontal edge X");
+            AssertNear(upEdge.Y, 0f, 1e-4f, "Up-aiming horizontal edge Y");
+
+            // Left-facing up-left aiming (-30 deg, dir=-1 -> world bearing 150 deg)
+            ShieldMath.ComputeStraightBarrierBasis(-30f * ShieldMath.DegToRad, -1f, out Vector2 ulFwd, out Vector2 ulEdge);
+            AssertNear(ulFwd.X, -0.866025f, 1e-3f, "Left-facing up-left forward X");
+            AssertNear(ulFwd.Y, 0.5f, 1e-3f, "Left-facing up-left forward Y");
+            AssertNear(Vector2.Dot(ulFwd, ulEdge), 0f, 1e-4f, "Left-facing up-left orthogonal");
+
+            // 2. TryIntersectSegments
+            Assert(ShieldMath.TryIntersectSegments(
+                new Vector2(200f, 0f), new Vector2(0f, 0f),
+                new Vector2(66f, -112f), new Vector2(66f, 112f),
+                out Vector2 segHit, out float segT), "Perpendicular segment crossing");
+            AssertNear(segHit.X, 66f, 1e-3f, "Segment hit X");
+            AssertNear(segHit.Y, 0f, 1e-3f, "Segment hit Y");
+            AssertNear(segT, (200f - 66f) / 200f, 1e-3f, "Segment hit t");
+
+            Assert(!ShieldMath.TryIntersectSegments(
+                new Vector2(200f, 150f), new Vector2(0f, 150f),
+                new Vector2(66f, -112f), new Vector2(66f, 112f),
+                out _, out _), "High shot passing above straight barrier must miss");
+
+            // 3. TryTestStraightBarrierBlock (right-facing vertical wall at x=66, barrierHalfH=112)
+            Vector2 targetPos = Vector2.Zero;
+            Vector2 faceRight = new Vector2(66f, 0f);
+            const float barrierHalfH = 112f;
+
+            // Head-on frontal hit
+            Assert(ShieldMath.TryTestStraightBarrierBlock(
+                new Vector2(300f, 0f), targetPos, new Vector2(10f, 0f),
+                faceRight, rFwd, rEdge, barrierHalfH, out Vector2 hitFront), "Head-on shot blocked");
+            AssertNear(hitFront.X, 66f, 1e-2f, "Head-on hit X");
+            AssertNear(hitFront.Y, 0f, 1e-2f, "Head-on hit Y");
+
+            // Diagonal shot hitting upper straight wing
+            Assert(ShieldMath.TryTestStraightBarrierBlock(
+                new Vector2(250f, 140f), targetPos, new Vector2(0f, 40f),
+                faceRight, rFwd, rEdge, barrierHalfH, out Vector2 hitDiag), "Diagonal upper-wing shot blocked");
+            AssertNear(hitDiag.X, 66f, 1e-2f, "Diagonal hit X");
+            Assert(hitDiag.Y > 60f && hitDiag.Y < 80f, $"Diagonal hit Y near upper wing (~66.4), got {hitDiag.Y:F1}");
+
+            // Outside-wing flank miss
+            Assert(!ShieldMath.TryTestStraightBarrierBlock(
+                new Vector2(120f, 260f), targetPos, new Vector2(0f, 30f),
+                faceRight, rFwd, rEdge, barrierHalfH, out _), "Outside-wing flank shot must bypass");
+
+            // Rear attack bypass
+            Assert(!ShieldMath.TryTestStraightBarrierBlock(
+                new Vector2(-200f, 0f), targetPos, new Vector2(-10f, 0f),
+                faceRight, rFwd, rEdge, barrierHalfH, out _), "Rear attack must bypass straight barrier");
+
+            // Close-range frontal melee fallback (lunge inside 66 px standoff)
+            Assert(ShieldMath.TryTestStraightBarrierBlock(
+                new Vector2(45f, 20f), targetPos, new Vector2(15f, 10f),
+                faceRight, rFwd, rEdge, barrierHalfH, out Vector2 hitMelee), "Close-range frontal melee blocked");
+            AssertNear(hitMelee.X, 66f, 1e-2f, "Close melee hit clamped to barrier plane");
+            AssertNear(hitMelee.Y, 20f, 1e-2f, "Close melee hit Y");
+
+            // Left-facing (dir = -1): blocks from left, bypasses from right
+            Vector2 faceLeft = new Vector2(-66f, 0f);
+            Assert(ShieldMath.TryTestStraightBarrierBlock(
+                new Vector2(-300f, 30f), targetPos, new Vector2(-10f, 10f),
+                faceLeft, lFwd, lEdge, barrierHalfH, out Vector2 hitLeft), "Left-facing frontal shot blocked");
+            AssertNear(hitLeft.X, -66f, 1e-2f, "Left-facing hit X");
+            Assert(!ShieldMath.TryTestStraightBarrierBlock(
+                new Vector2(200f, 0f), targetPos, new Vector2(10f, 0f),
+                faceLeft, lFwd, lEdge, barrierHalfH, out _), "Left-facing rear attack must bypass");
+
+            // Overhead horizontal wall (+90 deg): blocks from above, bypasses from below
+            Vector2 faceUp = new Vector2(0f, 66f);
+            Assert(ShieldMath.TryTestStraightBarrierBlock(
+                new Vector2(20f, 300f), targetPos, new Vector2(0f, 20f),
+                faceUp, upFwd, upEdge, barrierHalfH, out Vector2 hitUp), "Overhead shot blocked");
+            AssertNear(hitUp.Y, 66f, 1e-2f, "Overhead hit Y");
+            Assert(!ShieldMath.TryTestStraightBarrierBlock(
+                new Vector2(0f, -200f), targetPos, new Vector2(0f, -10f),
+                faceUp, upFwd, upEdge, barrierHalfH, out _), "Underfoot rear attack bypasses overhead barrier");
+        }
+
+        private static void TestActiveBatteryDrainAll5ItemsImpactSlotsAndZeroSnap()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisDirectional, out var aegisDef), "Missing aegis_directional_shield");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisProsthetic, out var prostDef), "Missing aegis_prosthetic_arm");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdVanguardHarness, out var vanguardDef), "Missing vanguard_phase_harness");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSanctuaryDome, out var domeDef), "Missing sanctuary_dome_projector");
+
+            // 1. Verify tuned continuous active drain & immediate impact battery cost across all 5 battery items
+            AssertNear(aegisDef.IdleBatteryDrainPerSec, 1.00f, 1e-4f, "Aegis-IV active drain 1.00/s");
+            AssertNear(aegisDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Aegis-IV impact cost 0.05/HP");
+            AssertNear(prostDef.IdleBatteryDrainPerSec, 0.85f, 1e-4f, "Aegis-Link active drain 0.85/s");
+            AssertNear(prostDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Aegis-Link impact cost 0.05/HP");
+            AssertNear(heliosDef.IdleBatteryDrainPerSec, 1.00f, 1e-4f, "Helios-360 active drain 1.00/s");
+            AssertNear(heliosDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Helios-360 impact cost 0.05/HP");
+            AssertNear(vanguardDef.IdleBatteryDrainPerSec, 1.40f, 1e-4f, "Vanguard active drain 1.40/s");
+            AssertNear(vanguardDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Vanguard impact cost 0.05/HP");
+            AssertNear(domeDef.IdleBatteryDrainPerSec, 1.40f, 1e-4f, "Sanctuary Dome active drain 1.40/s");
+            AssertNear(domeDef.ImpactBatteryCostPerHp, 0.04f, 1e-4f, "Sanctuary Dome impact cost 0.04/HP");
+
+            // 2. Verify active continuous idle drain rules (RMB-only for directional, always-on for 360)
+            var heliosState = new ShieldRuntimeState(null!, heliosDef) { IsEnabled = true, HasPower = true, IsUnderwater = false };
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(heliosState), 1.00f, 1e-4f, "Helios active dry drain 1.00/s");
+            heliosState.IsUnderwater = true;
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(heliosState), 1.25f, 1e-4f, "Helios underwater drain 1.25/s");
+            heliosState.IsEnabled = false;
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(heliosState), 0f, 1e-4f, "Helios disabled drain 0/s");
+
+            var vanguardState = new ShieldRuntimeState(null!, vanguardDef) { IsEnabled = true, HasPower = true, IsUnderwater = false };
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(vanguardState), 1.40f, 1e-4f, "Vanguard active dry drain 1.40/s");
+            vanguardState.IsUnderwater = true;
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(vanguardState), 1.75f, 1e-4f, "Vanguard underwater drain 1.75/s");
+
+            var aegisState = new ShieldRuntimeState(null!, aegisDef) { IsEnabled = true, HasPower = true, IsAimProjecting = false };
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(aegisState), 0f, 1e-4f, "Aegis-IV retracted drain 0/s");
+            aegisState.IsAimProjecting = true;
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(aegisState), 1.00f, 1e-4f, "Aegis-IV raised drain 1.00/s");
+
+            // 3. Immediate impact & ability battery costs (0 when on wired grid power)
+            AssertNear(PersonalShieldManager.AegisBashBatteryCost, 4.0f, 1e-4f, "AegisBashBatteryCost == 4.0");
+            AssertNear(PersonalShieldManager.VanguardDischargeBatteryCost, 12.0f, 1e-4f, "VanguardDischargeBatteryCost == 12.0");
+            AssertNear(PersonalShieldManager.ComputeImpactBatteryCost(aegisDef, 100f, onGridPower: false), 5.0f, 1e-4f, "Personal 100 HP impact -> 5.0 battery");
+            AssertNear(PersonalShieldManager.ComputeImpactBatteryCost(domeDef, 100f, onGridPower: false), 4.0f, 1e-4f, "Battery dome 100 HP impact -> 4.0 battery");
+            AssertNear(PersonalShieldManager.ComputeImpactBatteryCost(domeDef, 100f, onGridPower: true), 0f, 1e-4f, "Grid-powered dome impact battery cost == 0");
+            AssertNear(PersonalShieldManager.ComputeImpactBatteryCost(heliosDef, 0f, onGridPower: false), 0f, 1e-4f, "Zero damage impact cost == 0");
+            AssertNear(PersonalShieldManager.ComputeImpactBatteryCost(heliosDef, float.NaN, onGridPower: false), 0f, 1e-4f, "NaN damage impact cost == 0");
+
+            // 4. Slot filtering prevents ghost drain when carrying 360° or Sanctuary Dome in hands
+            Assert(PersonalShieldManager.IsValidActiveEquipSlot(aegisDef, InvSlotType.LeftHand), "Aegis-IV valid in LeftHand");
+            Assert(PersonalShieldManager.IsValidActiveEquipSlot(aegisDef, InvSlotType.RightHand), "Aegis-IV valid in RightHand");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(aegisDef, InvSlotType.Bag), "Aegis-IV stowed in Bag must NOT be active");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(aegisDef, InvSlotType.OuterClothes), "Aegis-IV invalid in OuterClothes");
+
+            Assert(PersonalShieldManager.IsValidActiveEquipSlot(prostDef, InvSlotType.LeftHandProsthetic), "Prosthetic valid in LeftHandProsthetic");
+            Assert(PersonalShieldManager.IsValidActiveEquipSlot(prostDef, InvSlotType.RightHandProsthetic), "Prosthetic valid in RightHandProsthetic");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(prostDef, InvSlotType.LeftHand), "Prosthetic invalid in LeftHand");
+
+            Assert(PersonalShieldManager.IsValidActiveEquipSlot(heliosDef, InvSlotType.Bag), "Helios valid in Bag");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(heliosDef, InvSlotType.LeftHand), "Hand-held Helios must NOT drain");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(heliosDef, InvSlotType.RightHand), "Hand-held Helios must NOT drain");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(heliosDef, InvSlotType.OuterClothes), "Helios invalid in OuterClothes");
+
+            Assert(PersonalShieldManager.IsValidActiveEquipSlot(vanguardDef, InvSlotType.OuterClothes), "Vanguard valid in OuterClothes");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(vanguardDef, InvSlotType.LeftHand), "Hand-held Vanguard must NOT drain");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(vanguardDef, InvSlotType.Bag), "Vanguard invalid in Bag");
+
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(domeDef, InvSlotType.LeftHand), "Sanctuary Dome must never activate via character hand slot");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(domeDef, InvSlotType.RightHand), "Sanctuary Dome must never activate via character hand slot");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(domeDef, InvSlotType.Bag), "Sanctuary Dome must never activate via Bag slot");
+
+            // 5. Clean 0f battery snap (fixes 0.01f floor bug)
+            AssertNear(PersonalShieldManager.BatterySnapZeroThreshold, 0.01f, 1e-5f, "BatterySnapZeroThreshold == 0.01");
+            AssertNear(PersonalShieldManager.ComputePostDrainBatteryCondition(50f, 1.0f), 49.0f, 1e-4f, "Normal drain preserves precision");
+            AssertNear(PersonalShieldManager.ComputePostDrainBatteryCondition(0.015f, 0.008f), 0f, 1e-5f, "Residual 0.007 <= 0.01 snaps cleanly to 0f");
+            AssertNear(PersonalShieldManager.ComputePostDrainBatteryCondition(0.02f, 0.01f), 0f, 1e-5f, "Residual 0.01 <= 0.01 snaps cleanly to 0f");
+            AssertNear(PersonalShieldManager.ComputePostDrainBatteryCondition(0.5f, 2.0f), 0f, 1e-5f, "Overdrain clamps cleanly to 0f");
+        }
+
+        private static void TestTurretRotationLimitsCwToWorldRoundTrip()
+        {
+            // 1. Vanilla coilgun dorsal default (180, 360) -> center 90 deg (up), sweep 180 deg
+            ShieldMath.ConvertTurretRotationLimitsToWorld(180f, 360f, out float center, out float sweep);
+            AssertNear(center, 90f, 0.01f, "Coilgun dorsal mount center = 90");
+            AssertNear(sweep, 180f, 0.01f, "Coilgun dorsal sweep = 180");
+            ShieldMath.ConvertWorldMountToTurretRotationLimits(center, sweep, out float minCw, out float maxCw);
+            AssertNear(minCw, 180f, 0.01f, "Coilgun inverse minCW = 180");
+            AssertNear(maxCw, 360f, 0.01f, "Coilgun inverse maxCW = 360");
+
+            // 2. Dugong ventral coilgun (-0.56, 180.95) -> center 269.805 deg (down), sweep 181.51 deg
+            ShieldMath.ConvertTurretRotationLimitsToWorld(-0.56f, 180.95f, out center, out sweep);
+            AssertNear(center, 269.805f, 0.01f, "Dugong ventral center = 269.805");
+            AssertNear(sweep, 181.51f, 0.01f, "Dugong ventral sweep = 181.51");
+            ShieldMath.ConvertWorldMountToTurretRotationLimits(center, sweep, out minCw, out maxCw);
+            ShieldMath.ConvertTurretRotationLimitsToWorld(minCw, maxCw, out float rtCenter, out float rtSweep);
+            AssertNear(rtCenter, center, 0.01f, "Dugong ventral round-trip center");
+            AssertNear(rtSweep, sweep, 0.01f, "Dugong ventral round-trip sweep");
+
+            // 3. Orca recessed bow-dorsal coilgun (-90.07, 12.18) -> center 38.945 deg, sweep 102.25 deg
+            ShieldMath.ConvertTurretRotationLimitsToWorld(-90.07f, 12.18f, out center, out sweep);
+            AssertNear(center, 38.945f, 0.01f, "Orca bow-dorsal center = 38.945");
+            AssertNear(sweep, 102.25f, 0.01f, "Orca bow-dorsal sweep = 102.25");
+            ShieldMath.ConvertWorldMountToTurretRotationLimits(center, sweep, out minCw, out maxCw);
+            ShieldMath.ConvertTurretRotationLimitsToWorld(minCw, maxCw, out rtCenter, out rtSweep);
+            AssertNear(rtCenter, center, 0.01f, "Orca bow-dorsal round-trip center");
+            AssertNear(rtSweep, sweep, 0.01f, "Orca bow-dorsal round-trip sweep");
+
+            // 4. Winterhalter angled stern-ventral coilgun (47.06, 193.81) -> center 239.565 deg, sweep 146.75 deg
+            ShieldMath.ConvertTurretRotationLimitsToWorld(47.06f, 193.81f, out center, out sweep);
+            AssertNear(center, 239.565f, 0.01f, "Winterhalter stern-ventral center = 239.565");
+            AssertNear(sweep, 146.75f, 0.01f, "Winterhalter stern-ventral sweep = 146.75");
+            ShieldMath.ConvertWorldMountToTurretRotationLimits(center, sweep, out minCw, out maxCw);
+            AssertNear(minCw, 47.06f, 0.01f, "Winterhalter inverse minCW = 47.06");
+            AssertNear(maxCw, 193.81f, 0.01f, "Winterhalter inverse maxCW = 193.81");
+
+            // 5. Defensive NaN and inverted-limit sanitization
+            ShieldMath.ConvertTurretRotationLimitsToWorld(float.NaN, 180f, out center, out sweep);
+            AssertNear(center, 90f, 0.01f, "NaN rotation limits fallback center 90");
+            AssertNear(sweep, 180f, 0.01f, "NaN rotation limits fallback sweep 180");
+            ShieldMath.ConvertTurretRotationLimitsToWorld(360f, 180f, out center, out sweep);
+            AssertNear(center, 90f, 0.01f, "Inverted limits swap cleanly to center 90");
+            AssertNear(sweep, 180f, 0.01f, "Inverted limits swap cleanly to sweep 180");
+        }
+
+        private static void TestTurretClampBearingEdgeClampAndFlipX()
+        {
+            // Verify all 4 directional definitions carry exact approved radii, arcs, and default sweeps
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var emSmall), "Missing subshield_emitter_small");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterLarge, out var emLarge), "Missing subshield_emitter_large");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitSmall, out var retSmall), "Missing subshield_retrofit_small");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitLarge, out var retLarge), "Missing subshield_retrofit_large");
+
+            AssertNear(emSmall.RadiusPx, 480f, 0.01f, "Emitter Small radius 480");
+            AssertNear(emSmall.ArcWidthDegrees, 90f, 0.01f, "Emitter Small arc 90");
+            AssertNear(emSmall.DefaultSweepDegrees, 180f, 0.01f, "Emitter Small sweep 180");
+            Assert(emSmall.SupportsSteering && emSmall.SupportsFixedMode, "Emitter Small remains steerable with Fixed Lock");
+            AssertNear(emLarge.RadiusPx, 680f, 0.01f, "Emitter Large radius 680");
+            AssertNear(emLarge.ArcWidthDegrees, 105f, 0.01f, "Emitter Large arc 105");
+            AssertNear(emLarge.DefaultSweepDegrees, 180f, 0.01f, "Emitter Large sweep 180");
+            Assert(emLarge.SupportsSteering && emLarge.SupportsFixedMode, "Emitter Large remains steerable with Fixed Lock");
+            AssertNear(retSmall.RadiusPx, 400f, 0.01f, "Retrofit Small radius 400");
+            AssertNear(retSmall.ArcWidthDegrees, 110f, 0.01f, "Retrofit Small fixed arc 110");
+            AssertNear(retSmall.DefaultSweepDegrees, 110f, 0.01f, "Retrofit Small fixed sweep 110");
+            Assert(!retSmall.SupportsSteering && !retSmall.SupportsFixedMode, "Retrofit Small must be fixed-only");
+            AssertNear(retLarge.RadiusPx, 580f, 0.01f, "Retrofit Large radius 580");
+            AssertNear(retLarge.ArcWidthDegrees, 120f, 0.01f, "Retrofit Large fixed arc 120");
+            AssertNear(retLarge.DefaultSweepDegrees, 120f, 0.01f, "Retrofit Large fixed sweep 120");
+            Assert(!retLarge.SupportsSteering && !retLarge.SupportsFixedMode, "Retrofit Large must be fixed-only");
+
+            // 1. Dorsal 180 deg sweep with 90 deg arc -> halfTravel = +/-45 deg -> legal bearing [45, 135]
+            float bIn = ShieldMath.ClampTurretBearing(115f, 90f, 180f, 90f, out bool clamped);
+            AssertNear(bIn, 115f, 0.01f, "In-sweep dorsal bearing unchanged");
+            Assert(!clamped, "In-sweep dorsal bearing not clamped");
+
+            float bBowStop = ShieldMath.ClampTurretBearing(10f, 90f, 180f, 90f, out clamped);
+            AssertNear(bBowStop, 45f, 0.01f, "Bow over-travel clamps to 45 deg edge-stop");
+            Assert(clamped, "Bow over-travel flagged clamped");
+
+            float bSternStop = ShieldMath.ClampTurretBearing(175f, 90f, 180f, 90f, out clamped);
+            AssertNear(bSternStop, 135f, 0.01f, "Stern over-travel clamps to 135 deg edge-stop");
+            Assert(clamped, "Stern over-travel flagged clamped");
+
+            float bThroughHull = ShieldMath.ClampTurretBearing(270f, 90f, 180f, 90f, out clamped);
+            Assert(clamped && (Math.Abs(bThroughHull - 45f) < 0.05f || Math.Abs(bThroughHull - 135f) < 0.05f),
+                "Through-hull opposite bearing clamps strictly to dorsal stop");
+
+            // 2. Bow wraparound turret (mountCenter=0, sweep=180, arc=90 -> legal [315..360) U [0..45])
+            float bWrapOk = ShieldMath.ClampTurretBearing(345f, 0f, 180f, 90f, out clamped);
+            AssertNear(bWrapOk, 345f, 0.01f, "Bow wraparound 345 deg inside legal travel");
+            Assert(!clamped, "Bow wraparound 345 deg not clamped");
+
+            float bWrapLow = ShieldMath.ClampTurretBearing(290f, 0f, 180f, 90f, out clamped);
+            AssertNear(bWrapLow, 315f, 0.01f, "Bow wraparound 290 deg clamps to 315 deg stop");
+            Assert(clamped, "Bow wraparound 290 deg flagged clamped");
+
+            // 3. Recessed Orca mount (sweep 102.25 deg) with Heavy Emitter (arc 105 deg > sweep)
+            float effArc = ShieldMath.ComputeEffectiveTurretArc(105f, 102.25f);
+            AssertNear(effArc, 102.25f, 0.01f, "Effective turret arc clamps to recessed mount sweep");
+            float bRecessed = ShieldMath.ClampTurretBearing(75f, 38.945f, 102.25f, 105f, out clamped);
+            AssertNear(bRecessed, 38.945f, 0.01f, "Recessed mount with arc >= sweep locks bearing at mountCenter");
+            Assert(clamped, "Recessed off-center bearing flagged clamped");
+
+            // 4. MirrorAngleHorizontalDeg (Submarine.FlipX)
+            AssertNear(ShieldMath.MirrorAngleHorizontalDeg(0f), 180f, 0.01f, "FlipX 0 -> 180");
+            AssertNear(ShieldMath.MirrorAngleHorizontalDeg(180f), 0f, 0.01f, "FlipX 180 -> 0");
+            AssertNear(ShieldMath.MirrorAngleHorizontalDeg(90f), 90f, 0.01f, "FlipX 90 -> 90");
+            AssertNear(ShieldMath.MirrorAngleHorizontalDeg(270f), 270f, 0.01f, "FlipX 270 -> 270");
+            AssertNear(ShieldMath.MirrorAngleHorizontalDeg(39f), 141f, 0.01f, "FlipX 39 -> 141");
+            AssertNear(ShieldMath.MirrorAngleHorizontalDeg(240f), 300f, 0.01f, "FlipX 240 -> 300");
+        }
+
+        private static void TestTurretLocalCoverageMeleeAndOutOfRange()
+        {
+            Vector2 turretPos = new Vector2(100f, 460f);
+            const float radiusPx = 480f;
+            const float facingDeg = 90f;
+            const float effectiveArcDeg = 90f;
+            const float mountCenterDeg = 90f;
+
+            // 1. In-range frontal hit above dorsal turret
+            bool hitFront = ShieldMath.TryTestTurretLocalCoverage(
+                turretPos, radiusPx, facingDeg, effectiveArcDeg, mountCenterDeg,
+                protectedPoint: new Vector2(120f, 760f),
+                attackOrigin: new Vector2(120f, 920f),
+                out float dist);
+            Assert(hitFront, "In-range frontal dorsal hit must be covered");
+            Assert(dist <= radiusPx, "Frontal hit distance within radius");
+
+            // 2. Direct monster bite on outer hull wall directly UNDER the dorsal turret dish (with attacker above)
+            Vector2 wallUnderDish = new Vector2(100f, 430f); // 30 px below dish (angle 270 deg from turret!)
+            bool biteWithAttacker = ShieldMath.TryTestTurretLocalCoverage(
+                turretPos, radiusPx, facingDeg, effectiveArcDeg, mountCenterDeg,
+                protectedPoint: wallUnderDish,
+                attackOrigin: new Vector2(100f, 540f),
+                out _);
+            Assert(biteWithAttacker, "Monster bite directly under dorsal turret dish must be covered via attackOrigin");
+
+            // 3. Direct hull damage under dorsal turret dish when attackOrigin == null (inward -mountNormal*60 offset)
+            bool biteNullOrigin = ShieldMath.TryTestTurretLocalCoverage(
+                turretPos, radiusPx, facingDeg, effectiveArcDeg, mountCenterDeg,
+                protectedPoint: wallUnderDish,
+                attackOrigin: null,
+                out _);
+            Assert(biteNullOrigin, "Null-origin hull damage directly under dorsal turret dish must be covered");
+
+            // 4. Far bow hull section outside turret 480 px local radius must NOT be covered
+            bool farMiss = ShieldMath.TryTestTurretLocalCoverage(
+                turretPos, radiusPx, facingDeg, effectiveArcDeg, mountCenterDeg,
+                protectedPoint: new Vector2(820f, 430f), // 720 px away
+                attackOrigin: new Vector2(820f, 560f),
+                out float farDist);
+            Assert(!farMiss && farDist > radiusPx, "Far bow hull outside 480 px turret umbrella must NOT be covered");
+
+            // 5. Opposite-side ventral hull bite below dorsal turret must NOT be covered (both with & without attacker)
+            Vector2 ventralWall = new Vector2(100f, 160f); // 300 px below turret (within 480 px radius, wrong side!)
+            Assert(!ShieldMath.TryTestTurretLocalCoverage(
+                turretPos, radiusPx, facingDeg, effectiveArcDeg, mountCenterDeg,
+                protectedPoint: ventralWall,
+                attackOrigin: new Vector2(100f, 40f),
+                out _), "Ventral attacker under dorsal turret must NOT be covered");
+            Assert(!ShieldMath.TryTestTurretLocalCoverage(
+                turretPos, radiusPx, facingDeg, effectiveArcDeg, mountCenterDeg,
+                protectedPoint: ventralWall,
+                attackOrigin: null,
+                out _), "Null-origin ventral hull under dorsal turret must NOT be covered");
+
+            // 6. Surface hit point right on the 480 px boundary passes float tolerance cleanly
+            Assert(ShieldMath.TryTestTurretLocalCoverage(
+                turretPos, radiusPx, facingDeg, effectiveArcDeg, mountCenterDeg,
+                protectedPoint: turretPos + new Vector2(0f, radiusPx + 0.1f),
+                attackOrigin: turretPos + new Vector2(0f, radiusPx + 200f),
+                out _), "Boundary surface hit passes tolerance cleanly");
+        }
+
+        private static void TestTurretSegmentAndRayInwardHitAndOutwardPassthrough()
+        {
+            Vector2 turretPos = new Vector2(0f, 0f);
+            const float radiusPx = 480f;
+            const float facingDeg = 90f;
+            const float effectiveArcDeg = 90f; // [45..135]
+
+            // 1. Inward swept projectile entering the dorsal arc from outside
+            bool segHit = ShieldMath.TryIntersectSegmentTurretArc(
+                new Vector2(0f, 680f),
+                new Vector2(0f, 280f),
+                turretPos, radiusPx, facingDeg, effectiveArcDeg,
+                out Vector2 hitPt, out float tSeg, out float hitAngle);
+            Assert(segHit, "Inward dorsal segment must intercept turret umbrella");
+            AssertNear(hitPt.X, 0f, 0.5f, "Inward hit X = 0");
+            AssertNear(hitPt.Y, 480f, 0.5f, "Inward hit Y = 480");
+            AssertNear(tSeg, 0.5f, 0.01f, "Inward hit t = 0.5");
+            AssertNear(hitAngle, 90f, 0.5f, "Inward hit angle = 90");
+
+            // 2. Outward friendly shot starting inside the turret circle must pass through cleanly
+            Assert(!ShieldMath.TryIntersectSegmentTurretArc(
+                new Vector2(0f, 120f),
+                new Vector2(0f, 700f),
+                turretPos, radiusPx, facingDeg, effectiveArcDeg,
+                out _, out _, out _), "Friendly outward shot starting inside circle must pass through");
+
+            // 3. Shot entering from outside outside-arc flank (0 deg bow) misses 90+/-45 dorsal arc
+            Assert(!ShieldMath.TryIntersectSegmentTurretArc(
+                new Vector2(700f, 0f),
+                new Vector2(200f, 0f),
+                turretPos, radiusPx, facingDeg, effectiveArcDeg,
+                out _, out _, out _), "Out-of-arc bow shot must miss dorsal turret arc");
+
+            // 4. Far-away shot passing completely outside 480 px range misses
+            Assert(!ShieldMath.TryIntersectSegmentTurretArc(
+                new Vector2(800f, 680f),
+                new Vector2(800f, 280f),
+                turretPos, radiusPx, facingDeg, effectiveArcDeg,
+                out _, out _, out _), "Far-end shot outside 480 px radius must miss");
+
+            // 5. Hitscan ray inward hit agrees with segment hit & respects maxRangePx
+            bool rayHit = ShieldMath.TryIntersectRayTurretArc(
+                new Vector2(0f, 680f),
+                new Vector2(0f, -1f),
+                maxRangePx: 500f,
+                turretPos, radiusPx, facingDeg, effectiveArcDeg,
+                out Vector2 rayPt, out float rayDist, out float rayAngle);
+            Assert(rayHit, "Inward dorsal hitscan ray must intercept turret umbrella");
+            AssertNear(rayPt.Y, 480f, 0.5f, "Ray hit Y = 480");
+            AssertNear(rayDist, 200f, 0.5f, "Ray distance = 200 px");
+            AssertNear(rayAngle, 90f, 0.5f, "Ray angle = 90 deg");
+
+            // 6. Outward friendly hitscan ray from inside umbrella passes through
+            Assert(!ShieldMath.TryIntersectRayTurretArc(
+                new Vector2(0f, 100f),
+                new Vector2(0f, 1f),
+                maxRangePx: 1000f,
+                turretPos, radiusPx, facingDeg, effectiveArcDeg,
+                out _, out _, out _), "Outward hitscan ray from inside turret umbrella must pass through");
+
+            // 7. Short ray stopping before the 480 px umbrella misses
+            Assert(!ShieldMath.TryIntersectRayTurretArc(
+                new Vector2(0f, 800f),
+                new Vector2(0f, -1f),
+                maxRangePx: 200f,
+                turretPos, radiusPx, facingDeg, effectiveArcDeg,
+                out _, out _, out _), "Ray stopping before umbrella surface must miss");
+        }
+
+        private static void TestTurretMountQuantizationPersistenceAndConsoleClamp()
+        {
+            // 1. AegisShieldStateRecord mount quantization exact cardinals + vanilla recessed cutouts + 0 unset
+            Assert(!AegisShieldStateRecord.TryDecodeMountLimits(0, 0, out _, out _), "0/0 mount bytes decode as unset");
+            Assert(!AegisShieldStateRecord.TryDecodeMountLimits(64, 0, out _, out _), "Partial 0 sweep decodes as unset");
+            Assert(AegisShieldStateRecord.EncodeMountCenter(90f, hasExplicitLimits: false) == 0, "Non-explicit center encodes 0");
+            Assert(AegisShieldStateRecord.EncodeMountSweep(180f, hasExplicitLimits: false) == 0, "Non-explicit sweep encodes 0");
+
+            float[] cardinalCenters = { 0f, 90f, 180f, 270f };
+            float[] standardSweeps = { 10f, 160f, 180f, 360f };
+            for (int i = 0; i < cardinalCenters.Length; i++)
+            {
+                byte qc = AegisShieldStateRecord.EncodeMountCenter(cardinalCenters[i], true);
+                byte qs = AegisShieldStateRecord.EncodeMountSweep(standardSweeps[i], true);
+                Assert(AegisShieldStateRecord.TryDecodeMountLimits(qc, qs, out float dc, out float ds), "Cardinal mount decode");
+                AssertNear(dc, cardinalCenters[i], 0.01f, $"Exact cardinal center {cardinalCenters[i]}");
+                AssertNear(ds, standardSweeps[i], 0.01f, $"Exact standard sweep {standardSweeps[i]}");
+            }
+
+            // Recessed Orca & Winterhalter round-trip within <= 0.8 deg quantization resolution
+            byte orcaC = AegisShieldStateRecord.EncodeMountCenter(38.945f, true);
+            byte orcaS = AegisShieldStateRecord.EncodeMountSweep(102.25f, true);
+            Assert(AegisShieldStateRecord.TryDecodeMountLimits(orcaC, orcaS, out float orcaDc, out float orcaDs), "Orca mount decode");
+            Assert(Math.Abs(ShieldMath.DeltaAngleDeg(orcaDc, 38.945f)) <= 0.8f, "Orca center quantization <= 0.8 deg");
+            Assert(Math.Abs(orcaDs - 102.25f) <= 0.8f, "Orca sweep quantization <= 0.8 deg");
+
+            // 2. XML save/load round-trip of aegis_mount_center & aegis_mount_sweep with bearing clamp on load
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var emitterDef), "Missing subshield_emitter_small");
+            var savedState = new ShieldRuntimeState(null!, emitterDef)
+            {
+                MountCenterDeg = 270f,
+                MountSweepDeg = 180f,
+                HasExplicitMountLimits = true,
+                FacingAngleDeg = 240f,
+                IsEnabled = true
+            };
+            var xel = new XElement("Item");
+            ShieldStateStore.SaveStateToXml(savedState, xel);
+            Assert(xel.Attribute("aegis_mount_center") != null && xel.Attribute("aegis_mount_sweep") != null,
+                "SaveStateToXml writes aegis_mount_center and aegis_mount_sweep for directional emitters");
+
+            var loadedState = new ShieldRuntimeState(null!, emitterDef);
+            ShieldStateStore.LoadStateFromXml(loadedState, xel);
+            Assert(loadedState.HasExplicitMountLimits, "LoadStateFromXml restores HasExplicitMountLimits");
+            AssertNear(loadedState.MountCenterDeg, 270f, 0.1f, "Loaded MountCenterDeg = 270");
+            AssertNear(loadedState.MountSweepDeg, 180f, 0.1f, "Loaded MountSweepDeg = 180");
+            AssertNear(loadedState.FacingAngleDeg, 240f, 0.1f, "Loaded FacingAngleDeg = 240");
+
+            // Out-of-sweep saved angle clamps cleanly on load
+            xel.SetAttributeValue("aegis_angle", "90.0");
+            var clampedLoad = new ShieldRuntimeState(null!, emitterDef);
+            ShieldStateStore.LoadStateFromXml(clampedLoad, xel);
+            Assert(Math.Abs(ShieldMath.DeltaAngleDeg(clampedLoad.FacingAngleDeg, 270f)) <= 45.1f,
+                "Out-of-sweep aegis_angle clamps cleanly into ventral legal stops on load");
+
+            // 3. SubmarineShieldManager.ClampFacingForShield enforces mount stops cleanly
+            float clampedDorsal = SubmarineShieldManager.ClampFacingForShield(savedState, 190f);
+            AssertNear(clampedDorsal, 225f, 0.01f, "Ventral 270+/-45 emitter clamps 190 deg to 225 deg stop");
+        }
+
+        private static void AttachMockHoldable(Item item, bool attachable, bool attached)
+        {
+            const BindingFlags instFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var holdable = (Holdable)RuntimeHelpers.GetUninitializedObject(typeof(Holdable));
+            typeof(ItemComponent).GetField("item", instFlags)?.SetValue(holdable, item);
+            typeof(Holdable).GetField("attachable", instFlags)?.SetValue(holdable, attachable);
+            typeof(Holdable).GetField("attached", instFlags)?.SetValue(holdable, attached);
+
+            var compList = typeof(Item).GetField("components", instFlags)?.GetValue(item) as List<ItemComponent>;
+            compList?.Add(holdable);
+            var byType = typeof(Item).GetField("componentsByType", instFlags)?.GetValue(item) as Dictionary<Type, List<ItemComponent>>;
+            if (byType != null)
+            {
+                if (!byType.TryGetValue(typeof(Holdable), out var typedList))
+                {
+                    typedList = new List<ItemComponent>();
+                    byType[typeof(Holdable)] = typedList;
+                }
+                typedList.Add(holdable);
+            }
+        }
+
+        private static void TestRetrofitFixedBarrierAutoEnableSnapAndConsoleFilter()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitSmall, out var retSmallDef), "Missing subshield_retrofit_small");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitLarge, out var retLargeDef), "Missing subshield_retrofit_large");
+
+            // 1. Legacy save XML with rotated aegis_angle, 160 deg sweep, and aegis_fixed=true snaps cleanly to MountCenterDeg
+            var legacyXml = new XElement("Item",
+                new XAttribute("aegis_angle", "125.0"),
+                new XAttribute("aegis_mount_center", "90.0"),
+                new XAttribute("aegis_mount_sweep", "160.0"),
+                new XAttribute("aegis_fixed", "true"),
+                new XAttribute("aegis_enabled", "true"));
+            var loadedRet = new ShieldRuntimeState(null!, retSmallDef);
+            ShieldStateStore.LoadStateFromXml(loadedRet, legacyXml);
+            Assert(loadedRet.HasExplicitMountLimits, "Loaded retrofit retains explicit mount limits");
+            AssertNear(loadedRet.MountCenterDeg, 90f, 0.01f, "Loaded retrofit MountCenterDeg = 90");
+            AssertNear(loadedRet.FacingAngleDeg, 90f, 0.01f, "Legacy rotated retrofit aegis_angle snaps to MountCenterDeg");
+            AssertNear(loadedRet.MountSweepDeg, 110f, 0.01f, "Loaded retrofit MountSweepDeg snaps to fixed arc 110");
+            Assert(!loadedRet.FixedMode, "Fixed-only retrofit clears legacy aegis_fixed flag on load");
+
+            // 2. GetTurretMountLimits enforces fixed sweep == arcWidth and snaps stale facing angles back to MountCenterDeg
+            var heavyRetState = new ShieldRuntimeState(null!, retLargeDef)
+            {
+                MountCenterDeg = 270f,
+                MountSweepDeg = 160f,
+                FacingAngleDeg = 215f,
+                HasExplicitMountLimits = true
+            };
+            SubmarineShieldManager.GetTurretMountLimits(
+                heavyRetState,
+                out float mc,
+                out float ms,
+                out float effArc,
+                out float radiusPx);
+            AssertNear(mc, 270f, 0.01f, "Heavy retrofit mountCenter = 270");
+            AssertNear(ms, 120f, 0.01f, "Heavy retrofit mountSweep locks to 120");
+            AssertNear(effArc, 120f, 0.01f, "Heavy retrofit effectiveArc = 120");
+            AssertNear(radiusPx, 580f, 0.01f, "Heavy retrofit radius = 580");
+            AssertNear(heavyRetState.FacingAngleDeg, 270f, 0.01f, "GetTurretMountLimits snaps stale retrofit facing to mountCenter");
+
+            // 3. Console discovery excludes unmounted spares (shelf/inventory), includes installed barriers,
+            //    and rejects SetFacingAngle & SetFixedMode while allowing Power/Overcharge/Recharge control
+            var snapshot = ShieldStateStore.SnapshotTrackedForTesting();
+            var mgr = SubmarineShieldManager.Instance ?? new SubmarineShieldManager();
+            try
+            {
+                ShieldStateStore.ResetAll();
+                var sub = (Submarine)RuntimeHelpers.GetUninitializedObject(typeof(Submarine));
+                var console = CreateTestItem(500, ShieldDefinitions.IdSubConsole, sub);
+
+                var mountedRetrofit = CreateTestItem(501, ShieldDefinitions.IdSubRetrofitSmall, sub);
+                AttachMockHoldable(mountedRetrofit, attachable: true, attached: true);
+
+                var shelfSpareRetrofit = CreateTestItem(502, ShieldDefinitions.IdSubRetrofitLarge, sub);
+                AttachMockHoldable(shelfSpareRetrofit, attachable: true, attached: false);
+
+                var stowedRetrofit = CreateTestItem(503, ShieldDefinitions.IdSubRetrofitSmall, sub);
+                AttachMockHoldable(stowedRetrofit, attachable: true, attached: true);
+                var fakeInv = (Inventory)RuntimeHelpers.GetUninitializedObject(typeof(ItemInventory));
+                typeof(Item).GetField("parentInventory", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.SetValue(stowedRetrofit, fakeInv);
+
+                var mountedState = new ShieldRuntimeState(mountedRetrofit, retSmallDef)
+                {
+                    MountCenterDeg = 90f,
+                    FacingAngleDeg = 90f,
+                    HasExplicitMountLimits = true
+                };
+                var shelfState = new ShieldRuntimeState(shelfSpareRetrofit, retLargeDef);
+                var stowedState = new ShieldRuntimeState(stowedRetrofit, retSmallDef);
+
+                Assert(mountedState.IsEnabled, "Mounted retrofit initializes auto-enabled (DefaultEnabled=true)");
+                Assert(SubmarineShieldManager.IsMountedForConsoleDiscovery(mountedRetrofit), "Attached exterior retrofit must be discovered by console");
+                Assert(!SubmarineShieldManager.IsMountedForConsoleDiscovery(shelfSpareRetrofit), "Unattached shelf spare must be excluded from console");
+                Assert(!SubmarineShieldManager.IsMountedForConsoleDiscovery(stowedRetrofit), "Inventory-stowed retrofit must be excluded from console");
+
+                ShieldStateStore.RegisterStateForTesting(mountedRetrofit, mountedState);
+                ShieldStateStore.RegisterStateForTesting(shelfSpareRetrofit, shelfState);
+                ShieldStateStore.RegisterStateForTesting(stowedRetrofit, stowedState);
+
+                var discovered = SubmarineShieldManager.GetConsoleTargetShields(console);
+                Assert(discovered.Count == 1 && discovered[0].Item.ID == 501,
+                    $"Console auto-discovery must include only the mounted retrofit (count={discovered.Count})");
+
+                // Per-unit SetFacingAngle & SetFixedMode rejected; Power, Overcharge, Recharge succeed
+                Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFacingAngle, 180f, mountedRetrofit.ID),
+                    "Per-unit SetFacingAngle must be rejected on fixed retrofit");
+                Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 1f, mountedRetrofit.ID),
+                    "Per-unit SetFixedMode must be rejected on fixed retrofit");
+                AssertNear(mountedState.FacingAngleDeg, 90f, 0.01f, "Fixed retrofit facing stays locked at 90");
+
+                // All-Grid SetFacingAngle must leave fixed retrofit completely untouched
+                mgr.HandleConsoleControl(console, ShieldControlOp.SetFacingAngle, 210f, targetItemId: 0);
+                AssertNear(mountedState.FacingAngleDeg, 90f, 0.01f, "All-Grid SetFacingAngle must not rotate fixed retrofit");
+
+                // Power toggle, Overcharge, and Recharge Rate work cleanly on fixed retrofit
+                Assert(mgr.HandleConsoleControl(console, ShieldControlOp.SetEnabled, 0f, mountedRetrofit.ID) && !mountedState.IsEnabled,
+                    "Console can toggle fixed retrofit OFF");
+                Assert(mgr.HandleConsoleControl(console, ShieldControlOp.SetEnabled, 1f, mountedRetrofit.ID) && mountedState.IsEnabled,
+                    "Console can toggle fixed retrofit back ON");
+                Assert(mgr.HandleConsoleControl(console, ShieldControlOp.SetOvercharge, 1f, mountedRetrofit.ID) && mountedState.OverchargeMode,
+                    "Console can toggle Overcharge on fixed retrofit");
+                Assert(mgr.HandleConsoleControl(console, ShieldControlOp.SetRechargeRate, 0.55f, mountedRetrofit.ID) &&
+                       Math.Abs(mountedState.RechargeRatePct - 0.55f) < 0.001f,
+                    "Console can tune Recharge Rate on fixed retrofit");
+            }
+            finally
+            {
+                ShieldStateStore.RestoreSnapshotForTesting(snapshot);
+            }
+        }
+
+        private static void TestPersistenceItemLoadMultiParamBinding()
+        {
+            var loadMethod = ShieldStateStore.FindItemLoadMethod();
+            Assert(loadMethod != null, "ShieldStateStore.FindItemLoadMethod must resolve Barotrauma.Item.Load across 4-param & 5-param game builds");
+            Assert(loadMethod!.IsStatic && loadMethod.Name == nameof(Item.Load), "Resolved method must be static Item.Load");
+
+            var ps = loadMethod.GetParameters();
+            Assert(ps.Length >= 4, $"Item.Load must accept >= 4 parameters (found {ps.Length})");
+            Assert(ps[0].ParameterType == typeof(ContentXElement), "Item.Load param[0] must be ContentXElement");
+            Assert(ps[1].ParameterType == typeof(Submarine), "Item.Load param[1] must be Submarine");
+            Assert(ps[2].ParameterType == typeof(IdRemap), "Item.Load param[2] must be IdRemap");
+            Assert(ps[3].ParameterType == typeof(bool), "Item.Load param[3] must be bool");
+        }
+
+        private static void TestPersistencePendingSwapHpResetAndTurretLimits()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var heavyCoreDef), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var emitterSmallDef), "Missing subshield_emitter_small");
+
+            // 1. Outpost docked (pendingswap saved, but Barotrauma kept original prefab) -> NOT a prefab swap yet
+            var coreSwapXml = new XElement("Item",
+                new XAttribute("identifier", ShieldDefinitions.IdSubCore360),
+                new XAttribute("pendingswap", ShieldDefinitions.IdSubPhaseEmp),
+                new XAttribute("aegis_enabled", "true"),
+                new XAttribute("aegis_focus", "true"),
+                new XAttribute("aegis_angle", "135.0"),
+                new XAttribute("aegis_recharge", "0.720"),
+                new XAttribute("aegis_hp", "310.0"),
+                new XAttribute("aegis_maxhp", "900.0"),
+                new XAttribute("aegis_phasecharge", "85.0"));
+
+            Assert(!ShieldStateStore.IsPrefabSwapElement(coreSwapXml, ShieldDefinitions.IdSubCore360),
+                "Docked pendingswap where loaded prefab still matches original identifier must NOT trigger swap HP reset");
+            Assert(ShieldStateStore.IsPrefabSwapElement(coreSwapXml, ShieldDefinitions.IdSubPhaseEmp),
+                "Executed pendingswap where loaded prefab matches pendingswap target MUST trigger swap HP reset");
+
+            // 2. Executed Base Core -> Heavy Core swap resets HP to full Heavy capacity while preserving settings
+            var swappedCoreState = new ShieldRuntimeState(null!, heavyCoreDef);
+            ShieldStateStore.LoadStateFromXml(swappedCoreState, coreSwapXml, isPrefabSwap: true);
+
+            float expectedHeavyMax = ShieldDefinitions.GetEffectiveMaxHp(heavyCoreDef, false, 0);
+            AssertNear(swappedCoreState.MaxHp, expectedHeavyMax, 0.01f, "Swapped Heavy Core MaxHp resets to full Heavy capacity");
+            AssertNear(swappedCoreState.CurrentHp, expectedHeavyMax, 0.01f, "Swapped Heavy Core CurrentHp boots at full Heavy capacity");
+            Assert(swappedCoreState.IsEnabled, "Swapped Heavy Core preserves IsEnabled");
+            Assert(swappedCoreState.FocusMode, "Swapped Heavy Core preserves FocusMode");
+            AssertNear(swappedCoreState.FacingAngleDeg, 135f, 0.01f, "Swapped Heavy Core preserves FacingAngleDeg");
+            AssertNear(swappedCoreState.RechargeRatePct, 0.720f, 0.001f, "Swapped Heavy Core preserves RechargeRatePct");
+            AssertNear(swappedCoreState.PhaseCharge, 0f, 0.001f, "Swapped Heavy Core resets stale PhaseCharge to 0");
+
+            // 3. Campaign vanilla turret -> Bastion directional emitter swap captures <Turret RotationLimits> (Orca dorsal cutout)
+            var turretSwapXml = new XElement("Item",
+                new XAttribute("identifier", "coilgun"),
+                new XAttribute("pendingswap", ShieldDefinitions.IdSubEmitterSmall),
+                new XElement("Turret", new XAttribute("RotationLimits", "-90.07, 12.18")));
+
+            Assert(ShieldStateStore.IsPrefabSwapElement(turretSwapXml, ShieldDefinitions.IdSubEmitterSmall),
+                "Vanilla coilgun -> subshield_emitter_small pendingswap detected as prefab swap");
+            Assert(ShieldStateStore.TryReadTurretRotationLimitsFromXml(turretSwapXml, out float minCw, out float maxCw),
+                "TryReadTurretRotationLimitsFromXml parses child <Turret RotationLimits>");
+            AssertNear(minCw, -90.07f, 0.01f, "Parsed RotationLimits minCw");
+            AssertNear(maxCw, 12.18f, 0.01f, "Parsed RotationLimits maxCw");
+
+            var swappedEmitterState = new ShieldRuntimeState(null!, emitterSmallDef);
+            ShieldStateStore.LoadStateFromXml(swappedEmitterState, turretSwapXml, isPrefabSwap: true);
+            Assert(swappedEmitterState.HasExplicitMountLimits, "Swapped emitter captures explicit mount limits from vanilla Turret");
+            AssertNear(swappedEmitterState.MountCenterDeg, 38.945f, 0.02f, "Orca cutout MountCenterDeg preserved");
+            AssertNear(swappedEmitterState.MountSweepDeg, 102.25f, 0.02f, "Orca cutout MountSweepDeg preserved");
+            AssertNear(swappedEmitterState.FacingAngleDeg, 38.945f, 0.02f, "Swapped emitter defaults FacingAngleDeg to cutout center");
+        }
+
+        private static void TestUpgradesRebootHardeningAndEfficiencyLv6Floor()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var coreDef), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var heavyDef), "Missing subshield_phase_emp");
+
+            // 1. Canonical upgrade & swap identifier contract check
+            Assert(ShieldDefinitions.UpgradeIdCapacity == "aegis_shield_capacity" && ShieldDefinitions.UpgradeCapacity == ShieldDefinitions.UpgradeIdCapacity,
+                "UpgradeIdCapacity constant matches XML");
+            Assert(ShieldDefinitions.UpgradeIdRecharge == "aegis_shield_recharge" && ShieldDefinitions.UpgradeRecharge == ShieldDefinitions.UpgradeIdRecharge,
+                "UpgradeIdRecharge constant matches XML");
+            Assert(ShieldDefinitions.UpgradeIdEfficiency == "aegis_shield_efficiency" && ShieldDefinitions.UpgradeEfficiency == ShieldDefinitions.UpgradeIdEfficiency,
+                "UpgradeIdEfficiency constant matches XML");
+            Assert(ShieldDefinitions.UpgradeIdReboot == "aegis_shield_reboot", "UpgradeIdReboot constant matches XML");
+            Assert(ShieldDefinitions.UpgradeIdHardening == "aegis_shield_hardening", "UpgradeIdHardening constant matches XML");
+            Assert(ShieldDefinitions.UpgradeIdCapacitorOverhaul == "aegis_capacitor_overhaul", "UpgradeIdCapacitorOverhaul constant matches XML");
+            Assert(ShieldDefinitions.SwapIdShieldCore == "shieldcore", "SwapIdShieldCore constant matches XML");
+            Assert(ShieldDefinitions.SwapIdShieldRetrofit == "shieldretrofit", "SwapIdShieldRetrofit constant matches XML");
+
+            // 2. Rapid Recovery Coils (aegis_shield_reboot): -10%/lvl, floored at 0.50x
+            AssertNear(ShieldMath.ComputeRebootTimeMultiplier(-1), 1.00f, 0.0001f, "Reboot mult lv -1");
+            AssertNear(ShieldMath.ComputeRebootTimeMultiplier(0), 1.00f, 0.0001f, "Reboot mult lv 0");
+            AssertNear(ShieldMath.ComputeRebootTimeMultiplier(1), 0.90f, 0.0001f, "Reboot mult lv 1");
+            AssertNear(ShieldMath.ComputeRebootTimeMultiplier(3), 0.70f, 0.0001f, "Reboot mult lv 3");
+            AssertNear(ShieldMath.ComputeRebootTimeMultiplier(4), 0.60f, 0.0001f, "Reboot mult lv 4 (Scout +1)");
+            AssertNear(ShieldMath.ComputeRebootTimeMultiplier(5), 0.50f, 0.0001f, "Reboot mult lv 5 floor");
+            AssertNear(ShieldMath.ComputeRebootTimeMultiplier(8), 0.50f, 0.0001f, "Reboot mult clamped at 0.50x");
+
+            // 3. Phase-Insulated Dampeners (aegis_shield_hardening): -12% EMP/Energy dmg & -15% wear per lvl, floored at 0.50x
+            AssertNear(ShieldMath.ComputeHardeningDamageMultiplier(-1), 1.00f, 0.0001f, "Hardening dmg mult lv -1");
+            AssertNear(ShieldMath.ComputeHardeningDamageMultiplier(0), 1.00f, 0.0001f, "Hardening dmg mult lv 0");
+            AssertNear(ShieldMath.ComputeHardeningDamageMultiplier(1), 0.88f, 0.0001f, "Hardening dmg mult lv 1");
+            AssertNear(ShieldMath.ComputeHardeningDamageMultiplier(3), 0.64f, 0.0001f, "Hardening dmg mult lv 3");
+            AssertNear(ShieldMath.ComputeHardeningDamageMultiplier(4), 0.52f, 0.0001f, "Hardening dmg mult lv 4 (Attack +1)");
+            AssertNear(ShieldMath.ComputeHardeningDamageMultiplier(6), 0.50f, 0.0001f, "Hardening dmg mult clamped at 0.50x");
+
+            AssertNear(ShieldMath.ComputeHardeningWearMultiplier(-1), 1.00f, 0.0001f, "Hardening wear mult lv -1");
+            AssertNear(ShieldMath.ComputeHardeningWearMultiplier(0), 1.00f, 0.0001f, "Hardening wear mult lv 0");
+            AssertNear(ShieldMath.ComputeHardeningWearMultiplier(1), 0.85f, 0.0001f, "Hardening wear mult lv 1");
+            AssertNear(ShieldMath.ComputeHardeningWearMultiplier(3), 0.55f, 0.0001f, "Hardening wear mult lv 3");
+            AssertNear(ShieldMath.ComputeHardeningWearMultiplier(4), 0.50f, 0.0001f, "Hardening wear mult lv 4 floor");
+            AssertNear(ShieldMath.ComputeHardeningWearMultiplier(6), 0.50f, 0.0001f, "Hardening wear mult clamped at 0.50x");
+
+            // Multiplicative EMP hardening stacking on Heavy Core (0.25 * 0.64 = 0.16 > 0.05 floor)
+            float heavyHardenedEmp = heavyDef.EmpMultiplier * ShieldMath.ComputeHardeningDamageMultiplier(3);
+            var heavyAbs = ShieldMath.ComputeAbsorption(1800f, 100f, isEmp: true, isEnergy: false, heavyHardenedEmp, heavyDef.EnergyMultiplier, isUnderwater: false);
+            AssertNear(heavyAbs.Absorbed, 100f * heavyHardenedEmp, 0.05f, "Heavy Core + Lv.3 Hardening stacks multiplicatively without floor distortion");
+
+            // 4. Harmonic Power Efficiency (aegis_shield_efficiency) across Lv.0..6+ (Transport +1 hits exact 0.40x floor at Lv.6)
+            float baseKw = ShieldMath.ComputeSubmarinePowerDemandKw(
+                coreDef, isEnabled: true, isOperational: true, isRecharging: false,
+                isCollapsed: false, isEmpDisrupted: false, overchargeMode: false,
+                rechargeRatePct: 1f, sealedBreachCount: 0, globalPowerScale: 1f, efficiencyUpgradeLevel: 0);
+            float lv3Kw = ShieldMath.ComputeSubmarinePowerDemandKw(
+                coreDef, isEnabled: true, isOperational: true, isRecharging: false,
+                isCollapsed: false, isEmpDisrupted: false, overchargeMode: false,
+                rechargeRatePct: 1f, sealedBreachCount: 0, globalPowerScale: 1f, efficiencyUpgradeLevel: 3);
+            float lv5Kw = ShieldMath.ComputeSubmarinePowerDemandKw(
+                coreDef, isEnabled: true, isOperational: true, isRecharging: false,
+                isCollapsed: false, isEmpDisrupted: false, overchargeMode: false,
+                rechargeRatePct: 1f, sealedBreachCount: 0, globalPowerScale: 1f, efficiencyUpgradeLevel: 5);
+            float lv6Kw = ShieldMath.ComputeSubmarinePowerDemandKw(
+                coreDef, isEnabled: true, isOperational: true, isRecharging: false,
+                isCollapsed: false, isEmpDisrupted: false, overchargeMode: false,
+                rechargeRatePct: 1f, sealedBreachCount: 0, globalPowerScale: 1f, efficiencyUpgradeLevel: 6);
+            float lv8Kw = ShieldMath.ComputeSubmarinePowerDemandKw(
+                coreDef, isEnabled: true, isOperational: true, isRecharging: false,
+                isCollapsed: false, isEmpDisrupted: false, overchargeMode: false,
+                rechargeRatePct: 1f, sealedBreachCount: 0, globalPowerScale: 1f, efficiencyUpgradeLevel: 8);
+
+            AssertNear(lv3Kw, baseKw * 0.70f, 0.05f, "Efficiency Lv.3 scales kW to 0.70x");
+            AssertNear(lv5Kw, baseKw * 0.50f, 0.05f, "Efficiency Lv.5 scales kW to 0.50x");
+            AssertNear(lv6Kw, baseKw * 0.40f, 0.05f, "Efficiency Lv.6 (Transport +1) hits exact 0.40x floor");
+            AssertNear(lv8Kw, baseKw * 0.40f, 0.05f, "Efficiency Lv.8 remains clamped at 0.40x floor");
+        }
+
+        private static void TestSwappableAttachableAllowSwappingMountedGating()
+        {
+            // 1. Pure truth-table check on ComputeAttachableAllowSwapping
+            Assert(SubmarineShieldManager.ComputeAttachableAllowSwapping(true, true, true),
+                "Mounted attachable swappable shield must allow swapping");
+            Assert(!SubmarineShieldManager.ComputeAttachableAllowSwapping(true, true, false),
+                "Unmounted attachable swappable spare must NOT allow swapping");
+            Assert(!SubmarineShieldManager.ComputeAttachableAllowSwapping(true, false, true),
+                "Non-attachable swappable item must return false from attachable helper");
+            Assert(!SubmarineShieldManager.ComputeAttachableAllowSwapping(false, true, true),
+                "Non-swappable attachable item must NOT allow swapping");
+
+            // 2. Runtime SyncAttachableAllowSwapping gating on mock Items
+            const BindingFlags instFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var swappableField = typeof(ItemPrefab).GetField("<SwappableItem>k__BackingField", instFlags);
+            Assert(swappableField != null, "ItemPrefab.<SwappableItem>k__BackingField must exist for swappable test");
+
+            var sub = (Submarine)RuntimeHelpers.GetUninitializedObject(typeof(Submarine));
+
+            // Mounted swappable core (starts AllowSwapping=false as on vanilla Player subs -> flips to true when mounted, false when detached)
+            var coreItem = CreateTestItem(601, ShieldDefinitions.IdSubCore360, sub);
+            var mockSwap = (SwappableItem)RuntimeHelpers.GetUninitializedObject(typeof(SwappableItem));
+            swappableField!.SetValue(coreItem.Prefab, mockSwap);
+            AttachMockHoldable(coreItem, attachable: true, attached: true);
+            coreItem.AllowSwapping = false;
+
+            SubmarineShieldManager.SyncAttachableAllowSwapping(coreItem, mounted: true);
+            Assert(coreItem.AllowSwapping, "Mounted swappable core must flip AllowSwapping to true on vanilla subs");
+
+            SubmarineShieldManager.SyncAttachableAllowSwapping(coreItem, mounted: false);
+            Assert(!coreItem.AllowSwapping, "Detached/stowed swappable core spare must flip AllowSwapping back to false");
+
+            // Non-attachable turret hardpoint emitter must NOT have its AllowSwapping modified by SyncAttachableAllowSwapping
+            var turretEmitter = CreateTestItem(602, ShieldDefinitions.IdSubEmitterSmall, sub);
+            swappableField.SetValue(turretEmitter.Prefab, mockSwap);
+            turretEmitter.AllowSwapping = true;
+            SubmarineShieldManager.SyncAttachableAllowSwapping(turretEmitter, mounted: false);
+            Assert(turretEmitter.AllowSwapping, "Non-attachable turret emitter AllowSwapping must remain untouched");
+
+            // Non-swappable attachable device (breach seal) must remain AllowSwapping=false even when mounted
+            var breachSeal = CreateTestItem(603, ShieldDefinitions.IdSubBreachSeal, sub);
+            AttachMockHoldable(breachSeal, attachable: true, attached: true);
+            breachSeal.AllowSwapping = false;
+            SubmarineShieldManager.SyncAttachableAllowSwapping(breachSeal, mounted: true);
+            Assert(!breachSeal.AllowSwapping, "Non-swappable breach seal must stay AllowSwapping=false");
+        }
+
+        private static bool IsPointInsideOrientedEnvelope(ShieldMath.OrientedBodyEnvelope env, Vector2 worldPoint)
+        {
+            Vector2 axisUp = env.AxisUpWorld;
+            Vector2 axisRight = new Vector2(axisUp.Y, -axisUp.X);
+            Vector2 d = worldPoint - env.CenterWorld;
+            float u = Vector2.Dot(d, axisUp) / Math.Max(1f, env.MajorRadiusPx);
+            float v = Vector2.Dot(d, axisRight) / Math.Max(1f, env.MinorRadiusPx);
+            return (u * u + v * v) <= 1.0005f;
+        }
+
+        private static void TestPersonal360FullBodyEnvelopeStandingSwimmingCrouching()
+        {
+            Vector2 torso = new Vector2(120f, 340f);
+
+            // 1. Standing human (exact HumanDefaultRagdoll proportions relative to Torso)
+            ReadOnlySpan<ShieldMath.BodyLimbSample> standing = stackalloc ShieldMath.BodyLimbSample[]
+            {
+                new(torso + new Vector2(0f, 39.9f), 32f, 18f, 24f),     // Head
+                new(torso, 22f, 22f, 28f),                               // Torso
+                new(torso + new Vector2(0f, -26.7f), 22f, 22f, 28f),     // Waist
+                new(torso + new Vector2(-6f, -48.8f), 18f, 18f, 22f),    // LeftThigh
+                new(torso + new Vector2(6f, -48.8f), 18f, 18f, 22f),     // RightThigh
+                new(torso + new Vector2(-10f, -89.0f), 18f, 18f, 22f),   // LeftLeg
+                new(torso + new Vector2(10f, -89.0f), 18f, 18f, 22f),    // RightLeg
+                new(torso + new Vector2(-12f, -112.6f), 16f, 18f, 22f),  // LeftFoot
+                new(torso + new Vector2(12f, -112.6f), 16f, 18f, 22f),   // RightFoot
+                new(torso + new Vector2(-14f, -8f), 16f, 16f, 22f),      // LeftArm
+                new(torso + new Vector2(14f, -8f), 16f, 16f, 22f),       // RightArm
+            };
+
+            var standEnv = ShieldMath.FitOrientedBodyEnvelope(
+                standing,
+                torso,
+                spineBottomWorld: torso + new Vector2(0f, -112.6f),
+                spineTopWorld: torso + new Vector2(0f, 39.9f),
+                hasValidSpine: true);
+
+            AssertNear(standEnv.AxisUpWorld.X, 0f, 0.01f, "Standing AxisUpWorld.X");
+            AssertNear(standEnv.AxisUpWorld.Y, 1f, 0.01f, "Standing AxisUpWorld.Y");
+            Assert(standEnv.CenterWorld.Y < torso.Y - 20f && standEnv.CenterWorld.Y > torso.Y - 40f,
+                $"Standing center must sit around hip/belt below torso (got dy={standEnv.CenterWorld.Y - torso.Y:F1})");
+            Assert(standEnv.MajorRadiusPx >= 100f && standEnv.MajorRadiusPx <= 122f,
+                $"Standing MajorRadiusPx expected ~104-112 px (got {standEnv.MajorRadiusPx:F1})");
+            Assert(IsPointInsideOrientedEnvelope(standEnv, torso + new Vector2(0f, 68f)),
+                "Standing full-body aura must enclose head + helmet top (+68 px)");
+            Assert(IsPointInsideOrientedEnvelope(standEnv, torso + new Vector2(-14f, -125f)) &&
+                   IsPointInsideOrientedEnvelope(standEnv, torso + new Vector2(14f, -125f)),
+                "Standing full-body aura must enclose both boot soles (-125 px)");
+            Assert(IsPointInsideOrientedEnvelope(standEnv, torso + new Vector2(-10f, -89f)) &&
+                   IsPointInsideOrientedEnvelope(standEnv, torso + new Vector2(10f, -89f)),
+                "Standing full-body aura must enclose knees & calves (-89 px)");
+
+            // 2. Swimming horizontally (+X head-first)
+            ReadOnlySpan<ShieldMath.BodyLimbSample> swimming = stackalloc ShieldMath.BodyLimbSample[]
+            {
+                new(torso + new Vector2(39.9f, 0f), 32f, 18f, 24f),      // Head
+                new(torso, 22f, 22f, 28f),                               // Torso
+                new(torso + new Vector2(-26.7f, 0f), 22f, 22f, 28f),     // Waist
+                new(torso + new Vector2(-89.0f, -8f), 18f, 18f, 22f),    // LeftLeg
+                new(torso + new Vector2(-89.0f, 8f), 18f, 18f, 22f),     // RightLeg
+                new(torso + new Vector2(-112.6f, -10f), 16f, 18f, 22f),  // LeftFoot
+                new(torso + new Vector2(-112.6f, 10f), 16f, 18f, 22f),   // RightFoot
+            };
+
+            var swimEnv = ShieldMath.FitOrientedBodyEnvelope(
+                swimming,
+                torso,
+                spineBottomWorld: torso + new Vector2(-112.6f, 0f),
+                spineTopWorld: torso + new Vector2(39.9f, 0f),
+                hasValidSpine: true);
+
+            AssertNear(swimEnv.AxisUpWorld.X, 1f, 0.01f, "Horizontal swim AxisUpWorld.X = +1");
+            AssertNear(swimEnv.AxisUpWorld.Y, 0f, 0.01f, "Horizontal swim AxisUpWorld.Y = 0");
+            Assert(IsPointInsideOrientedEnvelope(swimEnv, torso + new Vector2(68f, 0f)),
+                "Horizontal swim aura must enclose helmet front (+68 px along +X)");
+            Assert(IsPointInsideOrientedEnvelope(swimEnv, torso + new Vector2(-125f, -10f)) &&
+                   IsPointInsideOrientedEnvelope(swimEnv, torso + new Vector2(-125f, 10f)),
+                "Horizontal swim aura must enclose both fins (-125 px along -X)");
+
+            // 3. Crouching shrinks MajorRadiusPx cleanly while still enclosing head and boots
+            ReadOnlySpan<ShieldMath.BodyLimbSample> crouching = stackalloc ShieldMath.BodyLimbSample[]
+            {
+                new(torso + new Vector2(0f, 20f), 32f, 18f, 24f),
+                new(torso, 22f, 22f, 28f),
+                new(torso + new Vector2(-14f, -34f), 18f, 18f, 22f),
+                new(torso + new Vector2(14f, -34f), 18f, 18f, 22f),
+                new(torso + new Vector2(-10f, -64f), 16f, 18f, 22f),
+                new(torso + new Vector2(10f, -64f), 16f, 18f, 22f),
+            };
+
+            var crouchEnv = ShieldMath.FitOrientedBodyEnvelope(
+                crouching,
+                torso,
+                spineBottomWorld: torso + new Vector2(0f, -64f),
+                spineTopWorld: torso + new Vector2(0f, 20f),
+                hasValidSpine: true);
+
+            Assert(crouchEnv.MajorRadiusPx < standEnv.MajorRadiusPx - 20f && crouchEnv.MajorRadiusPx >= 56f,
+                $"Crouching must shrink MajorRadiusPx cleanly (stand={standEnv.MajorRadiusPx:F1}, crouch={crouchEnv.MajorRadiusPx:F1})");
+            Assert(IsPointInsideOrientedEnvelope(crouchEnv, torso + new Vector2(0f, 48f)) &&
+                   IsPointInsideOrientedEnvelope(crouchEnv, torso + new Vector2(-10f, -76f)) &&
+                   IsPointInsideOrientedEnvelope(crouchEnv, torso + new Vector2(10f, -76f)),
+                "Crouching aura must still enclose head and both boots");
+
+            // 4. Outstretched rifle hands (v = +120 px, ClampLateralReach = true) must NOT balloon MinorRadiusPx
+            ReadOnlySpan<ShieldMath.BodyLimbSample> aiming = stackalloc ShieldMath.BodyLimbSample[]
+            {
+                new(torso + new Vector2(0f, 39.9f), 32f, 18f, 24f),
+                new(torso, 22f, 22f, 28f),
+                new(torso + new Vector2(-12f, -112.6f), 16f, 18f, 22f),
+                new(torso + new Vector2(12f, -112.6f), 16f, 18f, 22f),
+                new(torso + new Vector2(95f, 4f), 14f, 14f, 16f, clampLateralReach: true),
+                new(torso + new Vector2(120f, 5f), 14f, 14f, 16f, clampLateralReach: true),
+            };
+
+            var aimEnv = ShieldMath.FitOrientedBodyEnvelope(
+                aiming,
+                torso,
+                spineBottomWorld: torso + new Vector2(0f, -112.6f),
+                spineTopWorld: torso + new Vector2(0f, 39.9f),
+                hasValidSpine: true);
+
+            Assert(aimEnv.MinorRadiusPx <= 76f,
+                $"Outstretched ClampLateralReach hands must not balloon MinorRadiusPx (got {aimEnv.MinorRadiusPx:F1})");
+
+            // 5. Empty, all-NaN, or severed/invalid spine fallbacks stay finite and well-formed
+            var defaultEnv = ShieldMath.CreateDefaultPersonal360Envelope(torso);
+            var emptyEnv = ShieldMath.FitOrientedBodyEnvelope(
+                ReadOnlySpan<ShieldMath.BodyLimbSample>.Empty,
+                torso,
+                Vector2.Zero,
+                Vector2.Zero,
+                hasValidSpine: false);
+            AssertNear(emptyEnv.CenterWorld.X, defaultEnv.CenterWorld.X, 0.01f, "Empty fallback Center.X");
+            AssertNear(emptyEnv.CenterWorld.Y, defaultEnv.CenterWorld.Y, 0.01f, "Empty fallback Center.Y");
+            AssertNear(emptyEnv.MajorRadiusPx, 104f, 0.01f, "Empty fallback MajorRadiusPx");
+            AssertNear(emptyEnv.MinorRadiusPx, 48f, 0.01f, "Empty fallback MinorRadiusPx");
+
+            ReadOnlySpan<ShieldMath.BodyLimbSample> nanSamples = stackalloc ShieldMath.BodyLimbSample[]
+            {
+                new(new Vector2(float.NaN, float.PositiveInfinity), 20f, 20f, 20f)
+            };
+            var nanEnv = ShieldMath.FitOrientedBodyEnvelope(nanSamples, torso, torso, torso, hasValidSpine: true);
+            AssertNear(nanEnv.MajorRadiusPx, 104f, 0.01f, "NaN-only fallback MajorRadiusPx");
+            AssertNear(nanEnv.AxisUpWorld.Y, 1f, 0.01f, "Degenerate spine defaults AxisUpWorld upright");
         }
     }
 }

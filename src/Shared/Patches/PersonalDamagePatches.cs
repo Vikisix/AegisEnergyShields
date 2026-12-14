@@ -101,6 +101,23 @@ namespace AegisEnergyShields.Patches
                     meleeImpactMethod,
                     postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(MeleeWeaponHandleImpactPostfix)));
             }
+
+            // 4. MeleeWeapon.Update (Aegis-IV cursor-aimed vertical/horizontal Holdable pose on RMB, including dual-wield sidearm)
+            var meleeUpdateMethod = AccessTools.Method(
+                typeof(MeleeWeapon),
+                nameof(MeleeWeapon.Update),
+                new[] { typeof(float), typeof(Camera) });
+
+            if (meleeUpdateMethod != null)
+            {
+                harmony.Patch(
+                    meleeUpdateMethod,
+                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(MeleeWeaponUpdatePrefix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogError("Could not locate MeleeWeapon.Update(float, Camera) for PersonalDamagePatches!");
+            }
         }
 
         private static bool ApplyAttackPrefix(
@@ -260,6 +277,124 @@ namespace AegisEnergyShields.Patches
             if (!AegisShieldsMod.IsAuthoritative || ci?.Item == null || btnElement == null) { return; }
             int idx = ci.customInterfaceElementList?.IndexOf(btnElement) ?? -1;
             PersonalShieldManager.Instance?.HandleCustomInterfaceButton(ci.Item, btnElement, user, idx);
+        }
+
+        /// <summary>
+        /// Replaces <see cref="MeleeWeapon.Update"/>'s overhead +90° melee windup pose for <c>aegis_directional_shield</c>
+        /// with vanilla <see cref="Holdable.Update"/> cursor-tracking aim (vertical upright straight ahead, rotating cleanly
+        /// horizontal overhead/underfoot, and remaining aimable when dual-wielding a RightHand ranged weapon while still
+        /// suppressing accidental LMB shield bashes during gunfire).
+        /// </summary>
+        private static bool MeleeWeaponUpdatePrefix(MeleeWeapon __instance, float deltaTime)
+        {
+            var item = __instance?.Item;
+            if (item?.Prefab == null ||
+                !item.Prefab.Identifier.Value.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            // During an active LMB kinetic repulse bash thrust, let vanilla MeleeWeapon.Update drive hitting + EndHit()
+            if (__instance!.hitting)
+            {
+                return true;
+            }
+
+            if (item.body == null || !item.body.Enabled)
+            {
+                __instance.impactQueue?.Clear();
+                return false;
+            }
+
+            var picker = __instance.picker;
+            if (picker == null || picker.Removed || picker.Inventory == null ||
+                (!ReferenceEquals(picker.Inventory.GetItemInLimbSlot(InvSlotType.LeftHand), item) &&
+                 !ReferenceEquals(picker.Inventory.GetItemInLimbSlot(InvSlotType.RightHand), item)))
+            {
+                __instance.impactQueue?.Clear();
+                __instance.IsActive = false;
+                return false;
+            }
+
+            if (__instance.impactQueue != null)
+            {
+                while (__instance.impactQueue.Count > 0)
+                {
+                    __instance.HandleImpact(__instance.impactQueue.Dequeue());
+                }
+            }
+
+            if (__instance.reloadTimer > 0f)
+            {
+                __instance.reloadTimer = Math.Max(0f, __instance.reloadTimer - deltaTime);
+            }
+
+            __instance.ApplyStatusEffects(ActionType.OnActive, deltaTime, picker);
+
+            var anim = picker.AnimController;
+            if (anim == null)
+            {
+                return false;
+            }
+
+            if (item.body.Dir != anim.Dir)
+            {
+                item.FlipX(relativeToSub: false);
+            }
+
+            item.Submarine = picker.Submarine;
+
+            __instance.equipRotationTimer += deltaTime;
+            float equipRotOffset = __instance.GetEquipRotationOffset();
+
+            if (__instance.scaledHandlePos != null && __instance.scaledHandlePos.Length >= 2 &&
+                __instance.handlePos != null && __instance.handlePos.Length >= 2)
+            {
+                __instance.scaledHandlePos[0] = __instance.handlePos[0] * item.Scale;
+                __instance.scaledHandlePos[1] = __instance.handlePos[1] * item.Scale;
+            }
+
+            __instance.UpdateSwingPos(deltaTime, out Vector2 swingPos);
+
+            // Allow RMB cursor-tracking even while dual-wielding a 1H ranged weapon in RightHand
+            // (bypassing UsageDisabledByRangedWeapon for aiming, while still gating hitPos so LMB fires the gun cleanly).
+            bool isAiming = picker.IsKeyDown(InputType.Aim) &&
+                            picker.CanAim &&
+                            __instance.aimPos != Vector2.Zero;
+
+            var handlePos = __instance.scaledHandlePos ?? __instance.handlePos;
+            if (isAiming)
+            {
+                anim.HoldItem(
+                    deltaTime,
+                    item,
+                    handlePos,
+                    __instance.aimPos + swingPos,
+                    aim: true,
+                    holdAngle: __instance.holdAngle,
+                    itemAngleRelativeToHoldAngle: __instance.aimAngle + equipRotOffset,
+                    aimMelee: false);
+
+                // MeleeWeapon.Use gates on RequireAimToUse && hitPos >= 0.785398f (it does NOT check UsageDisabledByRangedWeapon).
+                // Allow solo LMB bash only when no ranged weapon is equipped and reload cooldown is ready.
+                bool bashAllowed = !__instance.UsageDisabledByRangedWeapon(picker) && __instance.reloadTimer <= 0f;
+                __instance.hitPos = bashAllowed ? 0.785399f : 0f;
+            }
+            else
+            {
+                __instance.hitPos = 0f;
+                anim.HoldItem(
+                    deltaTime,
+                    item,
+                    handlePos,
+                    __instance.holdPos + swingPos,
+                    aim: false,
+                    holdAngle: __instance.holdAngle,
+                    itemAngleRelativeToHoldAngle: equipRotOffset,
+                    aimMelee: false);
+            }
+
+            return false;
         }
 
         private static void MeleeWeaponHandleImpactPostfix(MeleeWeapon __instance, Fixture targetFixture)

@@ -9,10 +9,11 @@ using Microsoft.Xna.Framework;
 namespace AegisEnergyShields.Patches
 {
     /// <summary>
-    /// Server-authoritative Harmony patches implementing true ~140 px outer-envelope interception
+    /// Server-authoritative Harmony patches implementing outer-envelope interception
     /// for both physical projectiles (<see cref="Projectile.Update"/>) and hitscan lasers/beams
     /// (<see cref="Projectile.DoHitscan"/> — Pulse Laser, EMP Pulse Laser, Sarissa Cutting Laser),
-    /// plus Sanctuary Deployable Dome interception with one-way outward friendly-fire passthrough.
+    /// Sanctuary Deployable Dome interception with one-way outward friendly-fire passthrough,
+    /// and handheld Aegis-IV straight hardlight barrier mid-flight interception.
     /// </summary>
     public static class ProjectileInterceptPatches
     {
@@ -198,11 +199,30 @@ namespace AegisEnergyShields.Patches
             }
         }
 
+        private static bool HasAnyActivePersonalStraightBarrier()
+        {
+            var personal = ShieldStateStore.ActivePersonalShields;
+            for (int i = 0; i < personal.Count; i++)
+            {
+                var st = personal[i];
+                if (st?.Item != null &&
+                    !st.Item.Removed &&
+                    st.ShieldDef.Identifier.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase) &&
+                    st.IsOperational)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static void ProjectileDoLaunchPostfix(Projectile __instance)
         {
             if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || __instance.Item.Removed) { return; }
 
-            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0)
+            if (ShieldStateStore.ActiveSubShields.Count == 0 &&
+                ShieldStateStore.ActiveDomes.Count == 0 &&
+                ShieldStateStore.ActivePersonalShields.Count == 0)
             {
                 if (TrackTable.TryGetValue(__instance, out var existing))
                 {
@@ -245,7 +265,8 @@ namespace AegisEnergyShields.Patches
             }
 
             // Fast early-out BEFORE allocating TrackTable entries or GetStatusEffectsOfType iterators
-            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0)
+            bool hasPersonalBarrier = HasAnyActivePersonalStraightBarrier();
+            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0 && !hasPersonalBarrier)
             {
                 return true;
             }
@@ -288,35 +309,83 @@ namespace AegisEnergyShields.Patches
             bool isEmp = false;
             bool isEnergy = false;
 
-            // 2a. Check nearby shielded Submarines & Outposts (~140 px padded outer envelope)
+            // 2a. Multi-layer earliest-hit submarine interception:
+            //     tests turret-anchored SubmarineDirectional umbrellas (circle+arc) AND whole-sub Submarine360/PhaseEmp
+            //     envelopes, intercepting whichever surface the projectile crosses first!
             var subMgr = SubmarineShieldManager.Instance;
-            if (subMgr != null && TryFindEarliestSubmarineIntercept(
-                subMgr,
-                track.LaunchWorldPos,
-                p0,
-                p1,
-                vel,
-                attacker,
-                launchSub,
-                out Submarine? hitSub,
-                out Vector2 subHitPos))
+            if (subMgr != null && ShieldStateStore.ActiveSubShields.Count > 0)
             {
-                ExtractProjectileThreat(__instance, out rawDamage, out isEmp, out isEnergy);
-                threatExtracted = true;
-                if (rawDamage <= 0.01f) { return true; }
+                List<ShieldRuntimeState>? hitTurrets = null;
+                List<Submarine>? hitCoreSubs = null;
+                float minT = 0f;
 
-                if (hitSub != null && subMgr.TryInterceptSubmarineAttack(
-                    hitSub,
-                    subHitPos,
-                    track.LaunchWorldPos,
-                    rawDamage,
-                    isEmp,
-                    isEnergy,
-                    isCrushDepth: false,
-                    attacker,
-                    out _,
-                    out float overflow))
+                for (int layer = 0; layer < 4; layer++)
                 {
+                    if (!TryFindEarliestSubmarineLayerIntercept(
+                        track.LaunchWorldPos,
+                        p0,
+                        p1,
+                        vel,
+                        minT,
+                        attacker,
+                        launchSub,
+                        hitTurrets,
+                        hitCoreSubs,
+                        out ShieldRuntimeState? hitTurret,
+                        out float hitTurretAngle,
+                        out Submarine? hitCoreSub,
+                        out Vector2 subHitPos,
+                        out float hitT))
+                    {
+                        break;
+                    }
+
+                    if (!threatExtracted)
+                    {
+                        ExtractProjectileThreat(__instance, out rawDamage, out isEmp, out isEnergy);
+                        threatExtracted = true;
+                        if (rawDamage <= 0.01f) { return true; }
+                    }
+
+                    float overflow = 1.0f;
+                    bool engaged = false;
+
+                    if (hitTurret != null)
+                    {
+                        hitTurrets ??= new List<ShieldRuntimeState>(2);
+                        hitTurrets.Add(hitTurret);
+
+                        var res = subMgr.ApplySubmarineShieldDamage(
+                            hitTurret,
+                            rawDamage,
+                            isEmp,
+                            isEnergy,
+                            subHitPos,
+                            hitTurretAngle);
+                        engaged = res.Absorbed > 0f || res.Broke;
+                        overflow = res.OverflowRatio;
+                    }
+                    else if (hitCoreSub != null)
+                    {
+                        hitCoreSubs ??= new List<Submarine>(2);
+                        hitCoreSubs.Add(hitCoreSub);
+
+                        engaged = TryInterceptSubmarineCoreEnvelope(
+                            subMgr,
+                            hitCoreSub,
+                            subHitPos,
+                            rawDamage,
+                            isEmp,
+                            isEnergy,
+                            out overflow);
+                    }
+
+                    minT = Math.Max(minT, hitT - 1e-4f);
+                    if (!engaged)
+                    {
+                        continue;
+                    }
+
                     if (overflow <= 0.001f)
                     {
                         TerminateProjectileAt(__instance, track, subHitPos);
@@ -326,7 +395,7 @@ namespace AegisEnergyShields.Patches
                     if (overflow < 0.999f)
                     {
                         ScaleProjectileRemainingDamage(__instance, track, overflow);
-                        // Continue checking in case a dome sits behind the collapsed sub shield
+                        // Continue checking in case a 360 Core, overlapping turret, or Sanctuary Dome sits behind
                         rawDamage *= overflow;
                     }
                 }
@@ -339,6 +408,7 @@ namespace AegisEnergyShields.Patches
                 if (!threatExtracted)
                 {
                     ExtractProjectileThreat(__instance, out rawDamage, out isEmp, out isEnergy);
+                    threatExtracted = true;
                     if (rawDamage <= 0.01f) { return true; }
                 }
 
@@ -365,11 +435,76 @@ namespace AegisEnergyShields.Patches
                     if (domeOverflow < 0.999f)
                     {
                         ScaleProjectileRemainingDamage(__instance, track, domeOverflow);
+                        rawDamage *= domeOverflow;
+                    }
+                }
+            }
+
+            // 2c. Check actively raised handheld Aegis-IV straight hardlight barriers
+            if (pMgr != null && hasPersonalBarrier && HasCandidatePersonalBarrierIntersection(p0, p1, vel, attacker))
+            {
+                if (!threatExtracted)
+                {
+                    ExtractProjectileThreat(__instance, out rawDamage, out isEmp, out isEnergy);
+                    if (rawDamage <= 0.01f) { return true; }
+                }
+
+                if (pMgr.TryInterceptPersonalBarrierAttack(
+                    p0,
+                    p1,
+                    vel,
+                    rawDamage,
+                    isEmp,
+                    isEnergy,
+                    attacker,
+                    out _,
+                    out Vector2 barrierHitPos,
+                    out float barrierOverflow))
+                {
+                    if (barrierOverflow <= 0.001f)
+                    {
+                        TerminateProjectileAt(__instance, track, barrierHitPos);
+                        return false;
+                    }
+
+                    if (barrierOverflow < 0.999f)
+                    {
+                        ScaleProjectileRemainingDamage(__instance, track, barrierOverflow);
                     }
                 }
             }
 
             return true;
+        }
+
+        private static bool HasCandidatePersonalBarrierIntersection(Vector2 p0, Vector2 p1, Vector2 vel, Character? attacker)
+        {
+            var personal = ShieldStateStore.ActivePersonalShields;
+            for (int i = 0; i < personal.Count; i++)
+            {
+                var st = personal[i];
+                if (!PersonalShieldManager.TryResolveActiveStraightBarrier(
+                        st,
+                        attacker,
+                        vel,
+                        out _,
+                        out Vector2 faceCenter,
+                        out _,
+                        out Vector2 edgeAxis,
+                        out float barrierHalfH))
+                {
+                    continue;
+                }
+
+                float halfSpan = barrierHalfH + 6f;
+                Vector2 segA = faceCenter - edgeAxis * halfSpan;
+                Vector2 segB = faceCenter + edgeAxis * halfSpan;
+                if (ShieldMath.TryIntersectSegments(p0, p1, segA, segB, out _, out _))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool HasCandidateDomeIntersection(Vector2 p0, Vector2 p1)
@@ -400,7 +535,8 @@ namespace AegisEnergyShields.Patches
             __state = null;
             if (__instance?.Item == null || __instance.Item.Removed) { return true; }
             if (dir.LengthSquared() < 1e-6f) { return true; }
-            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0) { return true; }
+            bool hasPersonalBarrier = HasAnyActivePersonalStraightBarrier();
+            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0 && !hasPersonalBarrier) { return true; }
 
             bool isAuthoritative = AegisShieldsMod.IsAuthoritative;
 #if !CLIENT
@@ -415,16 +551,22 @@ namespace AegisEnergyShields.Patches
             Character? attacker = __instance.User ?? __instance.Attacker;
             Submarine? launchSub = __instance.LaunchSub ?? __instance.Launcher?.Submarine ?? __instance.Item.Submarine;
 
-            // Find closest valid submarine shield envelope OR Sanctuary Dome hit along the hitscan ray
+            // Find closest valid submarine Core envelope, turret-local directional umbrella,
+            // Sanctuary Dome, or raised Aegis-IV straight barrier along the hitscan ray.
             float bestT = float.MaxValue;
             Submarine? bestSub = null;
+            ShieldRuntimeState? bestSubTurret = null;
+            float bestSubTurretAngle = 0f;
             ShieldRuntimeState? bestDome = null;
+            ShieldRuntimeState? bestPersonalBarrier = null;
+            Vector2 bestPersonalForward = Vector2.UnitX;
             Vector2 bestHitPos = endWorldPos;
             bool bestOriginInside = false;
 
             var subMgr = SubmarineShieldManager.Instance;
-            if (subMgr != null)
+            if (ShieldStateStore.ActiveSubShields.Count > 0)
             {
+                // 3a. Whole-submarine 360 / Phase-EMP Core envelopes
                 var subs = Submarine.Loaded;
                 float padding = ShieldDefinitions.Settings.OuterEnvelopePaddingPx;
                 if (subs != null)
@@ -432,7 +574,7 @@ namespace AegisEnergyShields.Patches
                     for (int i = 0; i < subs.Count; i++)
                     {
                         var sub = subs[i];
-                        if (sub == null || sub.Removed || !subMgr.HasOperationalShield(sub)) { continue; }
+                        if (sub == null || sub.Removed || !HasOperationalCoreShield(sub)) { continue; }
                         if (!ShieldMath.TryGetSubmarineEnvelope(sub, padding, out Vector2 center, out float rx, out float ry)) { continue; }
 
                         if (!ShieldMath.TryIntersectRayEllipse(startWorldPos, unitDir, maxRange, center, rx, ry, out Vector2 hitPos, out float t))
@@ -447,17 +589,77 @@ namespace AegisEnergyShields.Patches
                             continue;
                         }
 
-                        if (!AnyOperationalShieldCoversPoint(subMgr, sub, hitPos))
+                        if (!AnyOperationalCoreShieldCoversPoint(sub, hitPos))
                         {
                             continue;
                         }
 
                         bestT = t;
                         bestSub = sub;
+                        bestSubTurret = null;
                         bestDome = null;
+                        bestPersonalBarrier = null;
                         bestHitPos = hitPos;
                         bestOriginInside = originInside;
                     }
+                }
+
+                // 3b. Turret-anchored local directional umbrellas (SubmarineDirectional emitters & retrofits)
+                var subShields = ShieldStateStore.ActiveSubShields;
+                for (int i = 0; i < subShields.Count; i++)
+                {
+                    var st = subShields[i];
+                    if (st?.Item == null || st.Item.Removed || !st.IsOperational) { continue; }
+                    if (st.ShieldDef.Category != ShieldCategory.SubmarineDirectional) { continue; }
+                    var ownerSub = st.Item.Submarine;
+                    if (ownerSub == null || ownerSub.Removed) { continue; }
+
+                    SubmarineShieldManager.GetTurretMountLimits(
+                        st,
+                        out _,
+                        out _,
+                        out float effectiveArcDeg,
+                        out float localRadiusPx);
+                    Vector2 turretPos = st.Item.WorldPosition;
+
+                    if (!ShieldMath.TryIntersectRayTurretArc(
+                        startWorldPos,
+                        unitDir,
+                        maxRange,
+                        turretPos,
+                        localRadiusPx,
+                        st.FacingAngleDeg,
+                        effectiveArcDeg,
+                        out Vector2 hitPos,
+                        out float distPx,
+                        out float hitAngleDeg))
+                    {
+                        continue;
+                    }
+
+                    if (distPx >= bestT) { continue; }
+
+                    if (IsFriendlyOutwardToTurret(
+                        startWorldPos,
+                        hitPos,
+                        unitDir,
+                        turretPos,
+                        localRadiusPx,
+                        ownerSub,
+                        attacker,
+                        launchSub))
+                    {
+                        continue;
+                    }
+
+                    bestT = distPx;
+                    bestSub = null;
+                    bestSubTurret = st;
+                    bestSubTurretAngle = hitAngleDeg;
+                    bestDome = null;
+                    bestPersonalBarrier = null;
+                    bestHitPos = hitPos;
+                    bestOriginInside = false;
                 }
             }
 
@@ -494,13 +696,58 @@ namespace AegisEnergyShields.Patches
 
                     bestT = t;
                     bestSub = null;
+                    bestSubTurret = null;
                     bestDome = dome;
+                    bestPersonalBarrier = null;
                     bestHitPos = hitPos;
                     bestOriginInside = originInside;
                 }
             }
 
-            if (bestSub == null && bestDome == null)
+            // Also test actively raised handheld Aegis-IV straight hardlight barriers along the hitscan ray
+            if (hasPersonalBarrier)
+            {
+                var personal = ShieldStateStore.ActivePersonalShields;
+                for (int i = 0; i < personal.Count; i++)
+                {
+                    var st = personal[i];
+                    if (!PersonalShieldManager.TryResolveActiveStraightBarrier(
+                            st,
+                            attacker,
+                            unitDir,
+                            out _,
+                            out Vector2 faceCenter,
+                            out Vector2 forward,
+                            out Vector2 edgeAxis,
+                            out float barrierHalfH))
+                    {
+                        continue;
+                    }
+
+                    float halfSpan = barrierHalfH + 6f;
+                    Vector2 segA = faceCenter - edgeAxis * halfSpan;
+                    Vector2 segB = faceCenter + edgeAxis * halfSpan;
+                    if (!ShieldMath.TryIntersectSegments(startWorldPos, endWorldPos, segA, segB, out Vector2 hitPos, out float tNorm))
+                    {
+                        continue;
+                    }
+
+                    // Convert normalized segment parameter [0, 1] into pixel distance [0, maxRange] to match bestT units
+                    float tDist = tNorm * maxRange;
+                    if (tDist >= bestT) { continue; }
+
+                    bestT = tDist;
+                    bestSub = null;
+                    bestSubTurret = null;
+                    bestDome = null;
+                    bestPersonalBarrier = st;
+                    bestPersonalForward = forward;
+                    bestHitPos = hitPos;
+                    bestOriginInside = false;
+                }
+            }
+
+            if (bestSub == null && bestSubTurret == null && bestDome == null && bestPersonalBarrier == null)
             {
                 return true;
             }
@@ -527,6 +774,7 @@ namespace AegisEnergyShields.Patches
                     {
                         var st = list[i];
                         if (st?.Item != null && !st.Item.Removed && st.IsOperational &&
+                            st.ShieldDef.Category != ShieldCategory.SubmarineDirectional &&
                             ReferenceEquals(st.Item.Submarine, bestSub) &&
                             SubmarineShieldManager.DoesShieldCoverPoint(st, bestSub, bestHitPos, out _))
                         {
@@ -534,9 +782,17 @@ namespace AegisEnergyShields.Patches
                         }
                     }
                 }
+                else if (bestSubTurret != null)
+                {
+                    syncedHp = bestSubTurret.CurrentHp;
+                }
                 else if (bestDome != null)
                 {
                     syncedHp = bestDome.CurrentHp;
+                }
+                else if (bestPersonalBarrier != null)
+                {
+                    syncedHp = bestPersonalBarrier.CurrentHp;
                 }
 
                 if (syncedHp >= rawDamage * 0.5f)
@@ -562,23 +818,46 @@ namespace AegisEnergyShields.Patches
 
             if (bestSub != null && subMgr != null)
             {
-                engaged = subMgr.TryInterceptSubmarineAttack(
+                engaged = TryInterceptSubmarineCoreEnvelope(
+                    subMgr,
                     bestSub,
                     bestHitPos,
-                    startWorldPos,
                     rawDamage,
                     isEmp,
                     isEnergy,
-                    isCrushDepth: false,
-                    attacker,
-                    out _,
                     out overflow);
+            }
+            else if (bestSubTurret != null && subMgr != null)
+            {
+                var res = subMgr.ApplySubmarineShieldDamage(
+                    bestSubTurret,
+                    rawDamage,
+                    isEmp,
+                    isEnergy,
+                    bestHitPos,
+                    bestSubTurretAngle);
+                engaged = res.Absorbed > 0f || res.Broke;
+                overflow = res.OverflowRatio;
             }
             else if (bestDome != null && PersonalShieldManager.Instance != null)
             {
                 float angle = ShieldMath.VectorToAngleDeg(bestHitPos - bestDome.Item.WorldPosition);
                 var res = PersonalShieldManager.Instance.ApplyDamageToShieldState(
                     bestDome,
+                    rawDamage,
+                    isEmp,
+                    isEnergy,
+                    bestHitPos,
+                    angle,
+                    1.0f);
+                engaged = res.Absorbed > 0f || res.Broke;
+                overflow = res.OverflowRatio;
+            }
+            else if (bestPersonalBarrier != null && PersonalShieldManager.Instance != null)
+            {
+                float angle = ShieldMath.VectorToAngleDeg(bestPersonalForward);
+                var res = PersonalShieldManager.Instance.ApplyDamageToShieldState(
+                    bestPersonalBarrier,
                     rawDamage,
                     isEmp,
                     isEnergy,
@@ -691,54 +970,222 @@ namespace AegisEnergyShields.Patches
 
         // ---- Helpers ----
 
-        private static bool TryFindEarliestSubmarineIntercept(
-            SubmarineShieldManager subMgr,
+        private static bool TryFindEarliestSubmarineLayerIntercept(
             Vector2 launchWorldPos,
             Vector2 p0,
             Vector2 p1,
             Vector2 vel,
+            float minT,
             Character? attacker,
             Submarine? launchSub,
-            out Submarine? hitSub,
-            out Vector2 hitWorldPos)
+            List<ShieldRuntimeState>? skipTurrets,
+            List<Submarine>? skipCoreSubs,
+            out ShieldRuntimeState? hitTurret,
+            out float hitTurretAngle,
+            out Submarine? hitCoreSub,
+            out Vector2 hitWorldPos,
+            out float hitT)
         {
-            hitSub = null;
+            hitTurret = null;
+            hitTurretAngle = 0f;
+            hitCoreSub = null;
             hitWorldPos = p1;
+            hitT = float.MaxValue;
 
-            var subs = Submarine.Loaded;
-            if (subs == null || subs.Count == 0) { return false; }
-
-            float padding = ShieldDefinitions.Settings.OuterEnvelopePaddingPx;
             float bestT = float.MaxValue;
 
-            for (int i = 0; i < subs.Count; i++)
+            // 1. Test turret-anchored SubmarineDirectional umbrellas (finite local circle + arc)
+            var subShields = ShieldStateStore.ActiveSubShields;
+            for (int i = 0; i < subShields.Count; i++)
             {
-                var sub = subs[i];
-                if (sub == null || sub.Removed || !subMgr.HasOperationalShield(sub)) { continue; }
-                if (!ShieldMath.TryGetSubmarineEnvelope(sub, padding, out Vector2 center, out float rx, out float ry)) { continue; }
+                var st = subShields[i];
+                if (st?.Item == null || st.Item.Removed || !st.IsOperational) { continue; }
+                if (st.ShieldDef.Category != ShieldCategory.SubmarineDirectional) { continue; }
+                var ownerSub = st.Item.Submarine;
+                if (ownerSub == null || ownerSub.Removed) { continue; }
+                if (skipTurrets != null && skipTurrets.Contains(st)) { continue; }
 
-                if (!ShieldMath.TryIntersectSegmentEllipse(p0, p1, center, rx, ry, out Vector2 candidateHit, out float t))
+                SubmarineShieldManager.GetTurretMountLimits(
+                    st,
+                    out _,
+                    out _,
+                    out float effectiveArcDeg,
+                    out float localRadiusPx);
+                Vector2 turretPos = st.Item.WorldPosition;
+
+                if (!ShieldMath.TryIntersectSegmentTurretArc(
+                    p0,
+                    p1,
+                    turretPos,
+                    localRadiusPx,
+                    st.FacingAngleDeg,
+                    effectiveArcDeg,
+                    out Vector2 candidateHit,
+                    out float t,
+                    out float hitAngleDeg))
                 {
                     continue;
                 }
-                if (t >= bestT) { continue; }
 
-                if (IsFriendlyOutwardToSub(launchWorldPos, candidateHit, vel, center, rx, ry, sub, attacker, launchSub))
-                {
-                    continue;
-                }
+                if (t < minT || t >= bestT) { continue; }
 
-                if (!AnyOperationalShieldCoversPoint(subMgr, sub, candidateHit))
+                if (IsFriendlyOutwardToTurret(
+                    launchWorldPos,
+                    candidateHit,
+                    vel,
+                    turretPos,
+                    localRadiusPx,
+                    ownerSub,
+                    attacker,
+                    launchSub))
                 {
                     continue;
                 }
 
                 bestT = t;
-                hitSub = sub;
+                hitTurret = st;
+                hitTurretAngle = hitAngleDeg;
+                hitCoreSub = null;
                 hitWorldPos = candidateHit;
             }
 
-            return hitSub != null;
+            // 2. Test whole-submarine Submarine360 / SubmarinePhaseEmp envelopes (never directional turrets!)
+            var subs = Submarine.Loaded;
+            if (subs != null && subs.Count > 0)
+            {
+                float padding = ShieldDefinitions.Settings.OuterEnvelopePaddingPx;
+                for (int i = 0; i < subs.Count; i++)
+                {
+                    var sub = subs[i];
+                    if (sub == null || sub.Removed) { continue; }
+                    if (skipCoreSubs != null && skipCoreSubs.Contains(sub)) { continue; }
+                    if (!HasOperationalCoreShield(sub)) { continue; }
+                    if (!ShieldMath.TryGetSubmarineEnvelope(sub, padding, out Vector2 center, out float rx, out float ry)) { continue; }
+
+                    if (!ShieldMath.TryIntersectSegmentEllipse(p0, p1, center, rx, ry, out Vector2 candidateHit, out float t))
+                    {
+                        continue;
+                    }
+                    if (t < minT || t >= bestT) { continue; }
+
+                    if (IsFriendlyOutwardToSub(launchWorldPos, candidateHit, vel, center, rx, ry, sub, attacker, launchSub))
+                    {
+                        continue;
+                    }
+
+                    if (!AnyOperationalCoreShieldCoversPoint(sub, candidateHit))
+                    {
+                        continue;
+                    }
+
+                    bestT = t;
+                    hitTurret = null;
+                    hitTurretAngle = 0f;
+                    hitCoreSub = sub;
+                    hitWorldPos = candidateHit;
+                }
+            }
+
+            hitT = bestT;
+            return hitTurret != null || hitCoreSub != null;
+        }
+
+        private static bool TryInterceptSubmarineCoreEnvelope(
+            SubmarineShieldManager subMgr,
+            Submarine sub,
+            Vector2 hitWorldPos,
+            float rawDamage,
+            bool isEmp,
+            bool isEnergy,
+            out float overflowRatio)
+        {
+            overflowRatio = 1.0f;
+            if (sub == null || sub.Removed || rawDamage <= 0f) { return false; }
+
+            var list = ShieldStateStore.ActiveSubShields;
+            List<(ShieldRuntimeState State, float Angle, int Priority)>? candidates = null;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                var st = list[i];
+                if (st?.Item == null || st.Item.Removed || !st.IsOperational) { continue; }
+                if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional) { continue; }
+                if (!ReferenceEquals(st.Item.Submarine, sub)) { continue; }
+                if (!SubmarineShieldManager.DoesShieldCoverPoint(st, sub, hitWorldPos, out float angle)) { continue; }
+
+                int priority = (isEmp || isEnergy) && st.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp
+                    ? 0
+                    : (st.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp ? 1 : 2);
+                candidates ??= new List<(ShieldRuntimeState, float, int)>(2);
+                candidates.Add((st, angle, priority));
+            }
+
+            if (candidates == null || candidates.Count == 0)
+            {
+                return false;
+            }
+
+            if (candidates.Count > 1)
+            {
+                candidates.Sort((a, b) => a.Priority.CompareTo(b.Priority));
+            }
+
+            float remainingRatio = 1.0f;
+            bool anyAbsorbed = false;
+            for (int i = 0; i < candidates.Count && remainingRatio > 0.0001f; i++)
+            {
+                var (st, angle, _) = candidates[i];
+                var res = subMgr.ApplySubmarineShieldDamage(st, rawDamage * remainingRatio, isEmp, isEnergy, hitWorldPos, angle);
+                if (res.Absorbed > 0f || res.Broke)
+                {
+                    anyAbsorbed = true;
+                    remainingRatio *= res.OverflowRatio;
+                }
+            }
+
+            overflowRatio = anyAbsorbed ? Math.Clamp(remainingRatio, 0f, 1f) : 1.0f;
+            return anyAbsorbed;
+        }
+
+        private static bool IsFriendlyOutwardToTurret(
+            Vector2 launchWorldPos,
+            Vector2 hitPos,
+            Vector2 vel,
+            Vector2 turretPos,
+            float turretRadiusPx,
+            Submarine sub,
+            Character? attacker,
+            Submarine? launchSub)
+        {
+            bool isFriendly =
+                ReferenceEquals(launchSub, sub) ||
+                (attacker != null &&
+                 (attacker.TeamID == sub.TeamID ||
+                  (sub.TeamID == CharacterTeamType.Team1 && attacker.TeamID == CharacterTeamType.FriendlyNPC)));
+
+            if (!isFriendly) { return false; }
+
+            // Friendly shots originating inside this turret's local umbrella pass outward freely
+            if (ShieldMath.IsPointInsideCircle(launchWorldPos, turretPos, turretRadiusPx))
+            {
+                return true;
+            }
+
+            // Friendly turret/crew shots launched from the same submarine heading outward away from the sub hull pass freely
+            float padding = ShieldDefinitions.Settings.OuterEnvelopePaddingPx;
+            if (ShieldMath.TryGetSubmarineEnvelope(sub, padding, out Vector2 envCenter, out float rx, out float ry))
+            {
+                bool insideSubEnv = ShieldMath.IsPointInsideEllipse(launchWorldPos, envCenter, rx, ry);
+                if (insideSubEnv || ReferenceEquals(launchSub, sub))
+                {
+                    if (ShieldMath.IsOutwardFriendlyShot(launchWorldPos, hitPos, vel, envCenter, rx, ry, insideSubEnv, true))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static bool IsFriendlyOutwardToSub(
@@ -764,13 +1211,30 @@ namespace AegisEnergyShields.Patches
             return ShieldMath.IsOutwardFriendlyShot(launchWorldPos, hitPos, vel, envCenter, rx, ry, originInside, true);
         }
 
-        private static bool AnyOperationalShieldCoversPoint(SubmarineShieldManager subMgr, Submarine sub, Vector2 hitWorldPos)
+        private static bool HasOperationalCoreShield(Submarine sub)
+        {
+            var list = ShieldStateStore.ActiveSubShields;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var st = list[i];
+                if (st?.Item != null && !st.Item.Removed && st.IsOperational &&
+                    st.ShieldDef.Category != ShieldCategory.SubmarineDirectional &&
+                    ReferenceEquals(st.Item.Submarine, sub))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool AnyOperationalCoreShieldCoversPoint(Submarine sub, Vector2 hitWorldPos)
         {
             var list = ShieldStateStore.ActiveSubShields;
             for (int i = 0; i < list.Count; i++)
             {
                 var st = list[i];
                 if (st?.Item == null || st.Item.Removed || !st.IsOperational) { continue; }
+                if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional) { continue; }
                 if (!ReferenceEquals(st.Item.Submarine, sub)) { continue; }
                 if (SubmarineShieldManager.DoesShieldCoverPoint(st, sub, hitWorldPos, out _))
                 {

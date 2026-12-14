@@ -91,6 +91,7 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.focusmode",
     "shield.ui.steerable",
     "shield.ui.fixedlock",
+    "shield.ui.fixedbarrier",
     "shield.ui.clickdragaim",
     "shield.ui.crushready",
     "shield.ui.crush360only",
@@ -114,6 +115,33 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.target.tooltip",
     "shield.ui.emp",
     "shield.ui.crush",
+    "shield.ui.upgrades.header",
+    "shield.ui.upgrades.none",
+    "weaponslotformat.shieldcore",
+    "weaponslotformat.shieldretrofit",
+}
+
+EXPECTED_UPGRADE_CATEGORIES = {
+    "shieldgenerators",
+    "shieldcapacitors",
+}
+
+EXPECTED_UPGRADE_MODULES = {
+    "aegis_shield_capacity",
+    "aegis_shield_efficiency",
+    "aegis_shield_recharge",
+    "aegis_shield_reboot",
+    "aegis_shield_hardening",
+    "aegis_capacitor_overhaul",
+}
+
+EXPECTED_SWAPPABLE_SHIELDS = {
+    "subshield_core_360": "shieldcore",
+    "subshield_phase_emp": "shieldcore",
+    "subshield_retrofit_small": "shieldretrofit",
+    "subshield_retrofit_large": "shieldretrofit",
+    "subshield_emitter_small": "basicturret",
+    "subshield_emitter_large": "largeturret",
 }
 
 HARDWARE_ONLY_SUB_SHIELDS = {
@@ -676,6 +704,39 @@ def main() -> int:
                             f"UI overlap regression in Content/Items/{sub_xml_name} ({iid}): "
                             "<CustomInterface> must set allowuioverlap='false'"
                         )
+                if iid in EXPECTED_SWAPPABLE_SHIELDS:
+                    expected_swap_id = EXPECTED_SWAPPABLE_SHIELDS[iid]
+                    sw_el = item_el.find("SwappableItem")
+                    if sw_el is None:
+                        err(
+                            f"Shipyard swap regression in Content/Items/{sub_xml_name} ({iid}): "
+                            f"missing <SwappableItem swapidentifier='{expected_swap_id}'>"
+                        )
+                    else:
+                        actual_swap_id = sw_el.attrib.get("swapidentifier", "").strip()
+                        if actual_swap_id != expected_swap_id:
+                            err(
+                                f"Shipyard swap regression in Content/Items/{sub_xml_name} ({iid}): "
+                                f"<SwappableItem swapidentifier='{actual_swap_id}'> must be '{expected_swap_id}'"
+                            )
+                        schem = sw_el.find("SchematicSprite")
+                        if schem is None or not schem.attrib.get("texture", "").strip() or not schem.attrib.get("sourcerect", "").strip():
+                            err(
+                                f"Shipyard swap regression in Content/Items/{sub_xml_name} ({iid}): "
+                                "<SwappableItem> must include <SchematicSprite texture='...' sourcerect='...' />"
+                            )
+                if iid == "subshield_breachseal" and item_el.find("UpgradePreviewSprite") is None:
+                    err(
+                        f"Upgrade UI regression in Content/Items/{sub_xml_name} ({iid}): "
+                        "missing <UpgradePreviewSprite>"
+                    )
+                item_tags = {t.strip().lower() for t in item_el.attrib.get("tags", "").split(",") if t.strip()}
+                if "shieldcapacitor" in item_tags and "supercapacitor" in item_tags:
+                    err(
+                        f"Upgrade category collision in Content/Items/{sub_xml_name} ({iid}): "
+                        "items tagged 'shieldcapacitor' must NOT also carry 'supercapacitor' "
+                        "(prevents vanilla supercapacitors & aegis_capacitor_overhaul clobbering PowerContainer upgrades)"
+                    )
     if not saw_subshield_console:
         err("Console-only regression: subshield_console item definition not found in SubmarineShields.xml")
 
@@ -713,6 +774,20 @@ def main() -> int:
             mid = mod.attrib.get("identifier", "")
             if mid:
                 upgrade_mod_ids.add(mid)
+            if mid == "aegis_shield_efficiency":
+                inc_tip = mod.attrib.get("increaseontooltip", "").strip()
+                if inc_tip != "-10":
+                    err(
+                        f"Upgrade tooltip sign regression in ShieldUpgradeModules.xml ({mid}): "
+                        f"increaseontooltip='{inc_tip}' must be '-10'"
+                    )
+            elif mid in ("aegis_shield_reboot", "aegis_shield_hardening"):
+                inc_tip = mod.attrib.get("increaseontooltip", "").strip()
+                if not inc_tip.startswith("-"):
+                    err(
+                        f"Upgrade tooltip sign regression in ShieldUpgradeModules.xml ({mid}): "
+                        f"increaseontooltip='{inc_tip}' must be negative (starts with '-')"
+                    )
             cats = [c.strip() for c in mod.attrib.get("categories", "").split(",") if c.strip()]
             for c in cats:
                 if c not in upgrade_cat_ids:
@@ -732,6 +807,12 @@ def main() -> int:
                     f"UpgradePrefab warning regression in ShieldUpgradeModules.xml: category '{cat_name}' has "
                     f"multiple <UpgradeModule>s ({mod_names}) targeting <{ctag} {attr_k}=...> without suppresswarnings='true'"
                 )
+        missing_upg_cats = EXPECTED_UPGRADE_CATEGORIES - upgrade_cat_ids
+        if missing_upg_cats:
+            err(f"ShieldUpgradeModules.xml missing expected <UpgradeCategory>(s): {sorted(missing_upg_cats)}")
+        missing_upg_mods = EXPECTED_UPGRADE_MODULES - upgrade_mod_ids
+        if missing_upg_mods:
+            err(f"ShieldUpgradeModules.xml missing expected <UpgradeModule>(s): {sorted(missing_upg_mods)}")
 
     # Check Technologies
     tech_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldTechnologies.xml"
@@ -799,7 +880,7 @@ def main() -> int:
                             else:
                                 try:
                                     val = float(sh.attrib[req_focus])
-                                    if req_focus == "focusArcWidthDeg" and not (30.0 <= val <= 270.0):
+                                    if req_focus == "focusArcWidthDeg" and not (15.0 <= val <= 270.0):
                                         err(f"ShieldDefinitions.xml '{sid}' focusArcWidthDeg out of range: {val}")
                                     if req_focus in ("focusDamageMultiplier", "focusPowerMultiplier") and not (0.1 <= val <= 1.0):
                                         err(f"ShieldDefinitions.xml '{sid}' {req_focus} out of range (0.1..1.0): {val}")
@@ -899,6 +980,12 @@ def main() -> int:
             iid = it.attrib.get("identifier", "")
             if iid not in ("bluewire", "redwire", "greenwire", "orangewire", "blackwire") and iid not in item_ids:
                 err(f"ItemAssembly references unknown item identifier '{iid}'")
+            asm_tags = {t.strip().lower() for t in it.attrib.get("Tags", it.attrib.get("tags", "")).split(",") if t.strip()}
+            if "shieldcapacitor" in asm_tags and "supercapacitor" in asm_tags:
+                err(
+                    f"Upgrade category collision in ItemAssembly ({iid}): "
+                    "items tagged 'shieldcapacitor' must NOT also carry 'supercapacitor'"
+                )
             for lk in it.iter("link"):
                 wid = lk.attrib.get("w")
                 if wid not in asm_item_ids:

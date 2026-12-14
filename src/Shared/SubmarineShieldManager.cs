@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Barotrauma.Items.Components;
+using Barotrauma.Plugins;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
@@ -111,6 +112,8 @@ namespace AegisEnergyShields
 
         private double _lastScanTime = -10.0;
         private double _lastSignalEmitTime = -10.0;
+        private ISimpleHookService? _simpleHookService;
+        private PluginOnItemReplacedDelegate? _itemReplacedHook;
 #if CLIENT
         private double _lastClientBreachScanTime = -10.0;
 #endif
@@ -134,6 +137,7 @@ namespace AegisEnergyShields
             ShieldControlDispatcher.OnSubmarineControlRequested += HandleSubmarineControlRequest;
 
             RegisterManagerPatches(harmony);
+            RegisterItemReplacedHook();
             Patches.SubmarineDamagePatches.Register(harmony);
             Patches.ProjectileInterceptPatches.Register(harmony);
             Patches.ExteriorMountPatches.Register(harmony);
@@ -153,6 +157,8 @@ namespace AegisEnergyShields
             ShieldEventHub.OnRoundStarted -= HandleRoundStarted;
             ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
             ShieldControlDispatcher.OnSubmarineControlRequested -= HandleSubmarineControlRequest;
+
+            UnregisterItemReplacedHook();
 
             ClearInstanceCaches();
             ClearStaticCaches();
@@ -349,10 +355,388 @@ namespace AegisEnergyShields
                 var st = list[i];
                 if (st?.Item != null && !st.Item.Removed && ReferenceEquals(st.Item.Submarine, __instance))
                 {
-                    st.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(180f - st.FacingAngleDeg);
+                    if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
+                    {
+                        if (!st.HasExplicitMountLimits)
+                        {
+                            GetTurretMountLimits(st, out _, out _, out _, out _);
+                        }
+                        st.MountCenterDeg = ShieldMath.MirrorAngleHorizontalDeg(st.MountCenterDeg);
+                        if (!st.ShieldDef.SupportsSteering)
+                        {
+                            float fixedArc = Math.Clamp(st.ShieldDef.ArcWidthDegrees, 10f, 360f);
+                            st.MountSweepDeg = fixedArc;
+                            st.FacingAngleDeg = st.MountCenterDeg;
+                        }
+                        else
+                        {
+                            st.FacingAngleDeg = ShieldMath.ClampTurretBearing(
+                                ShieldMath.MirrorAngleHorizontalDeg(st.FacingAngleDeg),
+                                st.MountCenterDeg,
+                                st.MountSweepDeg,
+                                st.ShieldDef.ArcWidthDegrees,
+                                out _);
+                        }
+                    }
+                    else
+                    {
+                        st.FacingAngleDeg = ShieldMath.MirrorAngleHorizontalDeg(st.FacingAngleDeg);
+                    }
                     st.MarkDirty();
                 }
             }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void RegisterItemReplacedHook()
+        {
+            if (_itemReplacedHook != null) { return; }
+            try
+            {
+                _simpleHookService = PluginServiceProvider.GetService<ISimpleHookService>();
+                if (_simpleHookService != null)
+                {
+                    _itemReplacedHook = HandleItemReplaced;
+                    _simpleHookService.RegisterHook(_itemReplacedHook);
+                }
+            }
+            catch
+            {
+                // Expected in headless unit-test hosts where PluginLoader is not active
+                _simpleHookService = null;
+                _itemReplacedHook = null;
+            }
+        }
+
+        private void UnregisterItemReplacedHook()
+        {
+            if (_simpleHookService != null && _itemReplacedHook != null)
+            {
+                try
+                {
+                    _simpleHookService.DeregisterHook(_itemReplacedHook);
+                }
+                catch
+                {
+                    // Ignore teardown errors during plugin unload
+                }
+            }
+            _itemReplacedHook = null;
+            _simpleHookService = null;
+        }
+
+        /// <summary>
+        /// Transfers mount limits, wall attachment, <c>AllowSwapping</c>, and operational settings across live
+        /// Shipyard / perk <c>Item.Replace</c> swaps:
+        /// captures <c>oldTurret.RotationLimits</c> when swapping a vanilla turret/hardpoint into a Bastion emitter,
+        /// carries mount limits &amp; settings across emitter/retrofit/core swaps, re-attaches wall-mounted
+        /// <see cref="Holdable"/> cores/retrofits (since <c>Holdable..ctor</c> calls <c>DeattachFromWall</c>),
+        /// and restores <c>newTurret.RotationLimits</c> when uninstalling an emitter back into a vanilla weapon.
+        /// </summary>
+        internal static void HandleItemReplaced(Item? oldItem, Item? newItem)
+        {
+            if (oldItem == null || newItem == null) { return; }
+
+            try
+            {
+                // Case 1: Any item -> submarine shield (turret -> emitter, emitter <-> emitter, core <-> core, retrofit <-> retrofit)
+                if (ShieldDefinitions.TryGet(newItem, out var newDef) && newDef.IsSubmarine)
+                {
+                    // Preserve wall attachment on attachable cores & retrofits (Holdable..ctor calls DeattachFromWall during Item.Replace)
+                    var oldHoldable = oldItem.GetComponent<Holdable>();
+                    var newHoldable = newItem.GetComponent<Holdable>();
+                    if (oldHoldable != null && oldHoldable.Attachable && oldHoldable.Attached &&
+                        newHoldable != null && newHoldable.Attachable && !newHoldable.Attached)
+                    {
+                        newHoldable.AttachToWall();
+                    }
+
+                    newItem.AllowSwapping = oldItem.AllowSwapping;
+
+                    if (newDef.Category == ShieldCategory.SubmarineDirectional)
+                    {
+                        var oldTurret = oldItem.GetComponent<Turret>();
+                        if (oldTurret != null)
+                        {
+                            Vector2 limits = oldTurret.RotationLimits;
+                            ShieldMath.ConvertTurretRotationLimitsToWorld(
+                                limits.X,
+                                limits.Y,
+                                out float mountCenterDeg,
+                                out float mountSweepDeg);
+
+                            var state = ShieldStateStore.GetOrCreate(newItem);
+                            if (state != null)
+                            {
+                                state.MountCenterDeg = mountCenterDeg;
+                                state.MountSweepDeg = mountSweepDeg;
+                                state.HasExplicitMountLimits = true;
+                                state.FacingAngleDeg = mountCenterDeg;
+                                state.MarkDirty();
+                                ShieldEventHub.RaiseShieldStateChanged(state);
+                            }
+                        }
+                        else if (ShieldStateStore.TryGet(oldItem, out var oldEmitterState) &&
+                                 oldEmitterState != null)
+                        {
+                            var newState = ShieldStateStore.GetOrCreate(newItem);
+                            if (newState != null)
+                            {
+                                newState.IsEnabled = oldEmitterState.IsEnabled;
+                                newState.FocusMode = oldEmitterState.FocusMode && newDef.SupportsFocusMode;
+                                newState.FixedMode = oldEmitterState.FixedMode && newDef.SupportsFixedMode;
+                                newState.RechargeRatePct = oldEmitterState.RechargeRatePct;
+
+                                if (oldEmitterState.HasExplicitMountLimits)
+                                {
+                                    newState.MountCenterDeg = oldEmitterState.MountCenterDeg;
+                                    newState.HasExplicitMountLimits = true;
+                                    if (!newDef.SupportsSteering)
+                                    {
+                                        newState.MountSweepDeg = Math.Clamp(newDef.ArcWidthDegrees, 10f, 360f);
+                                        newState.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(newState.MountCenterDeg);
+                                    }
+                                    else
+                                    {
+                                        newState.MountSweepDeg = oldEmitterState.MountSweepDeg;
+                                        newState.FacingAngleDeg = ShieldMath.ClampTurretBearing(
+                                            oldEmitterState.FacingAngleDeg,
+                                            newState.MountCenterDeg,
+                                            newState.MountSweepDeg,
+                                            newDef.ArcWidthDegrees,
+                                            out _);
+                                    }
+                                }
+                                else
+                                {
+                                    newState.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(oldEmitterState.FacingAngleDeg);
+                                }
+
+                                newState.MarkDirty();
+                                ShieldEventHub.RaiseShieldStateChanged(newState);
+                            }
+                        }
+                        return;
+                    }
+
+                    // Non-directional submarine shield swap (e.g., subshield_core_360 <-> subshield_phase_emp):
+                    // preserve operational settings while keeping the new unit's full upgraded HP capacity.
+                    if (ShieldStateStore.TryGet(oldItem, out var oldCoreState) && oldCoreState != null)
+                    {
+                        var newState = ShieldStateStore.GetOrCreate(newItem);
+                        if (newState != null)
+                        {
+                            newState.IsEnabled = oldCoreState.IsEnabled;
+                            newState.FocusMode = oldCoreState.FocusMode && newDef.SupportsFocusMode;
+                            newState.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(oldCoreState.FacingAngleDeg);
+                            newState.RechargeRatePct = oldCoreState.RechargeRatePct;
+                            newState.MarkDirty();
+                            ShieldEventHub.RaiseShieldStateChanged(newState);
+                        }
+                    }
+                    return;
+                }
+
+                // Case 2: Directional shield emitter -> vanilla turret / hardpoint (uninstall preserves original cutout!)
+                if (ShieldDefinitions.TryGet(oldItem, out var oldDef) &&
+                    oldDef.Category == ShieldCategory.SubmarineDirectional)
+                {
+                    var newTurret = newItem.GetComponent<Turret>();
+                    if (newTurret != null && ShieldStateStore.TryGet(oldItem, out var oldState) && oldState != null)
+                    {
+                        float center = oldState.MountCenterDeg;
+                        float sweep = oldState.MountSweepDeg;
+                        if (!oldState.HasExplicitMountLimits)
+                        {
+                            GetTurretMountLimits(oldState, out center, out sweep, out _, out _);
+                        }
+                        ShieldMath.ConvertWorldMountToTurretRotationLimits(center, sweep, out float minCw, out float maxCw);
+                        newTurret.RotationLimits = new Vector2(minCw, maxCw);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"HandleItemReplaced transfer error: {ex.Message}");
+            }
+        }
+
+        /// <summary>Returns the finite local projection radius (px) for a turret-mounted or retrofit directional shield.</summary>
+        public static float GetTurretLocalRadiusPx(ShieldDefinition? def)
+        {
+            if (def == null) { return 480f; }
+            if (float.IsFinite(def.RadiusPx) && def.RadiusPx > 1f) { return def.RadiusPx; }
+            if (def.Identifier.Equals(ShieldDefinitions.IdSubEmitterLarge, StringComparison.OrdinalIgnoreCase)) { return 680f; }
+            if (def.Identifier.Equals(ShieldDefinitions.IdSubRetrofitSmall, StringComparison.OrdinalIgnoreCase)) { return 400f; }
+            if (def.Identifier.Equals(ShieldDefinitions.IdSubRetrofitLarge, StringComparison.OrdinalIgnoreCase)) { return 580f; }
+            return 480f;
+        }
+
+        /// <summary>
+        /// Resolves (and lazily caches) the physical mount center, legal sweep width, effective arc width,
+        /// and turret-local shield radius for <paramref name="state"/>.
+        /// For pre-placed turrets or legacy saves lacking explicit limits, derives outward orientation from the
+        /// nearest outer hull structure normal (falling back to retrofit wall rotation or submarine radial vector).
+        /// </summary>
+        public static void GetTurretMountLimits(
+            ShieldRuntimeState? state,
+            out float mountCenterDeg,
+            out float mountSweepDeg,
+            out float effectiveArcDeg,
+            out float localRadiusPx)
+        {
+            if (state == null || state.ShieldDef == null)
+            {
+                mountCenterDeg = 90f;
+                mountSweepDeg = 180f;
+                effectiveArcDeg = 90f;
+                localRadiusPx = 480f;
+                return;
+            }
+
+            var def = state.ShieldDef;
+            localRadiusPx = GetTurretLocalRadiusPx(def);
+
+            if (def.Category != ShieldCategory.SubmarineDirectional)
+            {
+                mountCenterDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
+                mountSweepDeg = 360f;
+                effectiveArcDeg = ShieldMath.ComputeEffectiveArcWidthDeg(def, state.FocusMode);
+                return;
+            }
+
+            bool fixedOnly = !def.SupportsSteering;
+            float fixedArcDeg = Math.Clamp(def.ArcWidthDegrees, 5f, 360f);
+
+            if (!state.HasExplicitMountLimits)
+            {
+                float defaultSweep = fixedOnly
+                    ? fixedArcDeg
+                    : (def.DefaultSweepDegrees > 1f
+                        ? Math.Clamp(def.DefaultSweepDegrees, 10f, 360f)
+                        : 180f);
+                var item = state.Item;
+                bool isRetrofit = !string.IsNullOrEmpty(def.Mount) &&
+                    def.Mount.Equals("ExteriorRetrofit", StringComparison.OrdinalIgnoreCase);
+                bool isUnmountedRetrofit = isRetrofit &&
+                    (item == null || item.ParentInventory != null ||
+                     (item.GetComponent<Holdable>() is { Attached: false }));
+
+                if (item == null || item.Removed || isUnmountedRetrofit)
+                {
+                    mountCenterDeg = ShieldMath.NormalizeAngleDeg(state.MountCenterDeg);
+                    mountSweepDeg = defaultSweep;
+                    effectiveArcDeg = fixedOnly
+                        ? fixedArcDeg
+                        : ShieldMath.ComputeEffectiveTurretArc(def.ArcWidthDegrees, mountSweepDeg);
+                    return;
+                }
+
+                float derivedCenter = DeriveMountCenterDeg(item, isRetrofit);
+                state.MountCenterDeg = derivedCenter;
+                state.MountSweepDeg = defaultSweep;
+                state.HasExplicitMountLimits = true;
+
+                if (fixedOnly)
+                {
+                    if (Math.Abs(ShieldMath.DeltaAngleDeg(state.FacingAngleDeg, derivedCenter)) > 0.05f)
+                    {
+                        state.FacingAngleDeg = derivedCenter;
+                        if (AegisShieldsMod.IsAuthoritative)
+                        {
+                            state.MarkDirty();
+                        }
+                    }
+                }
+                else
+                {
+                    float clampedFacing = ShieldMath.ClampTurretBearing(
+                        state.FacingAngleDeg,
+                        state.MountCenterDeg,
+                        state.MountSweepDeg,
+                        def.ArcWidthDegrees,
+                        out bool wasClamped);
+                    if (wasClamped)
+                    {
+                        state.FacingAngleDeg = clampedFacing;
+                        if (AegisShieldsMod.IsAuthoritative)
+                        {
+                            state.MarkDirty();
+                        }
+                    }
+                }
+            }
+
+            mountCenterDeg = ShieldMath.NormalizeAngleDeg(state.MountCenterDeg);
+            if (fixedOnly)
+            {
+                effectiveArcDeg = fixedArcDeg;
+                mountSweepDeg = fixedArcDeg;
+                if (Math.Abs(ShieldMath.DeltaAngleDeg(state.FacingAngleDeg, mountCenterDeg)) > 0.05f ||
+                    Math.Abs(state.MountSweepDeg - fixedArcDeg) > 0.05f)
+                {
+                    state.FacingAngleDeg = mountCenterDeg;
+                    state.MountSweepDeg = fixedArcDeg;
+                    if (AegisShieldsMod.IsAuthoritative)
+                    {
+                        state.MarkDirty();
+                    }
+                }
+                return;
+            }
+
+            mountSweepDeg = Math.Clamp(state.MountSweepDeg, 10f, 360f);
+            effectiveArcDeg = ShieldMath.ComputeEffectiveTurretArc(def.ArcWidthDegrees, mountSweepDeg);
+        }
+
+        private static float DeriveMountCenterDeg(Item item, bool isRetrofit)
+        {
+            try
+            {
+                if (Patches.ExteriorMountPatches.TryFindNearestOuterHullStructure(
+                    item.WorldPosition,
+                    item.Submarine?.TeamID,
+                    220f,
+                    out _,
+                    out _,
+                    out Vector2 outwardNormal) &&
+                    outwardNormal.LengthSquared() > 0.01f)
+                {
+                    return ShieldMath.VectorToAngleDeg(outwardNormal);
+                }
+            }
+            catch
+            {
+                // Safe fallback when Structure.WallList is unavailable (e.g. headless tests)
+            }
+
+            if (isRetrofit)
+            {
+                return ShieldMath.NormalizeAngleDeg(90f - item.Rotation);
+            }
+
+            if (item.Submarine != null &&
+                ShieldMath.TryGetSubmarineEnvelope(item.Submarine, 0f, out Vector2 envCenter, out _, out _))
+            {
+                Vector2 radial = item.WorldPosition - envCenter;
+                if (radial.LengthSquared() > 4f)
+                {
+                    return ShieldMath.VectorToAngleDeg(radial);
+                }
+            }
+
+            return item.FlippedY ? 270f : ShieldMath.NormalizeAngleDeg(90f - item.Rotation);
+        }
+
+        internal static float ClampFacingForShield(ShieldRuntimeState? state, float desiredDeg)
+        {
+            float norm = ShieldMath.NormalizeAngleDeg(desiredDeg);
+            if (state?.ShieldDef != null && state.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
+            {
+                GetTurretMountLimits(state, out float mountCenter, out float mountSweep, out _, out _);
+                return ShieldMath.ClampTurretBearing(norm, mountCenter, mountSweep, state.ShieldDef.ArcWidthDegrees, out _);
+            }
+            return norm;
         }
 
 #if CLIENT
@@ -386,6 +770,8 @@ namespace AegisEnergyShields
         private static void SyncClientPoweredActive(ShieldRuntimeState? st)
         {
             if (st?.Item == null || st.Item.Removed) { return; }
+            bool mounted = st.Item.Submarine != null && IsMountedForConsoleDiscovery(st.Item);
+            SyncAttachableAllowSwapping(st.Item, mounted);
             var powered = GetPrimaryPowered(st.Item);
             if (powered == null) { return; }
             bool shouldBeActive = st.IsEnabled && st.Item.ParentInventory == null && st.Item.Condition > 0.1f;
@@ -467,9 +853,14 @@ namespace AegisEnergyShields
 
                 if (ShieldDefinitions.TryGet(id, out var def) && def.IsSubmarine)
                 {
+                    SyncAttachableAllowSwapping(item, item.Submarine != null && IsMountedForConsoleDiscovery(item));
                     var state = ShieldStateStore.GetOrCreate(item);
                     if (state != null)
                     {
+                        if (def.Category == ShieldCategory.SubmarineDirectional && !state.HasExplicitMountLimits)
+                        {
+                            GetTurretMountLimits(state, out _, out _, out _, out _);
+                        }
                         if (!_capacitorCache.TryGetValue(item, out var binding))
                         {
                             binding = new CapacitorBinding();
@@ -514,10 +905,15 @@ namespace AegisEnergyShields
             var rules = ShieldDefinitions.GlobalRules;
             var settings = ShieldDefinitions.Settings;
 
-            // Enforce Focus capability invariant defensively
+            // Enforce Focus & Fixed-Mode capability invariants defensively
             if (!def.SupportsFocusMode && state.FocusMode)
             {
                 state.FocusMode = false;
+                state.MarkDirty();
+            }
+            if (def.Category == ShieldCategory.SubmarineDirectional && !def.SupportsFixedMode && state.FixedMode)
+            {
+                state.FixedMode = false;
                 state.MarkDirty();
             }
 
@@ -528,11 +924,13 @@ namespace AegisEnergyShields
             {
                 mounted = false;
             }
+            SyncAttachableAllowSwapping(item, mounted);
 
             // Read Shipyard upgrade levels (MapEntity.GetUpgrade(Identifier))
-            int capLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeCapacity);
-            int rechargeLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeRecharge);
-            int effLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeEfficiency);
+            int capLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdCapacity);
+            int rechargeLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdRecharge);
+            int effLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdEfficiency);
+            int hardeningLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdHardening);
 
             float effectiveMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, false, capLevel);
 
@@ -706,8 +1104,10 @@ namespace AegisEnergyShields
             }
 
             // Apply active thermal wear (Base Aegis-360 0.10%/s, Heavy Aegis-720 0.18%/s while ON + Overcharge 2.5%/s; 0 while OFF)
+            // Scaled by Phase-Insulated Dampeners (aegis_shield_hardening) station upgrade (-15%/lvl, floor 0.50x)
+            float wearMult = ShieldMath.ComputeHardeningWearMultiplier(hardeningLevel);
             float thermalWearPct = ShieldMath.ComputeActiveThermalWear(
-                def.ActiveWearPerSec,
+                def.ActiveWearPerSec * wearMult,
                 state.IsEnabled,
                 state.IsOperational,
                 state.OverchargeMode && def.SupportsOvercharge,
@@ -807,8 +1207,10 @@ namespace AegisEnergyShields
                 float drain = drainPerSec * dt;
 
                 // Continuous crush-pressure strain drains shield HP & spikes grid demand
+                float crushRebootMult = ShieldMath.ComputeRebootTimeMultiplier(
+                    GetUpgradeLevel(bufferCore.Item, ShieldDefinitions.UpgradeIdReboot));
                 bufferCore.CurrentHp = Math.Max(0f, bufferCore.CurrentHp - drain);
-                bufferCore.RechargeDelayTimer = Math.Max(bufferCore.RechargeDelayTimer, 1.5f);
+                bufferCore.RechargeDelayTimer = Math.Max(bufferCore.RechargeDelayTimer, 1.5f * crushRebootMult);
                 if (_livePowerDemandKw.TryGetValue(bufferCore.Item, out float curKw))
                 {
                     float spikedKw = curKw + bufferCore.ShieldDef.MaxRechargePowerKw * (0.4f + 0.6f * fraction);
@@ -822,7 +1224,7 @@ namespace AegisEnergyShields
                 if (bufferCore.CurrentHp <= 0.01f)
                 {
                     bufferCore.CurrentHp = 0f;
-                    bufferCore.LockoutTimer = Math.Max(bufferCore.LockoutTimer, bufferCore.ShieldDef.CollapseLockout);
+                    bufferCore.LockoutTimer = Math.Max(bufferCore.LockoutTimer, bufferCore.ShieldDef.CollapseLockout * crushRebootMult);
                     TriggerBackEmfSurge(bufferCore);
                     ShieldEventHub.RaiseShieldBreakVfx(new ShieldBreakEventArgs
                     {
@@ -943,7 +1345,9 @@ namespace AegisEnergyShields
                 if (seal.Item.Submarine != null && scope != null && scope.IsSubmarineFullyShielded(seal.Item.Submarine)) { continue; }
                 if (Vector2.DistanceSquared(seal.Item.WorldPosition, worldPosition) > rangeSq) { continue; }
 
-                seal.EmpLockoutTimer = Math.Max(seal.EmpLockoutTimer, seal.ShieldDef.EmpLockoutDuration);
+                float sealRebootMult = ShieldMath.ComputeRebootTimeMultiplier(
+                    GetUpgradeLevel(seal.Item, ShieldDefinitions.UpgradeIdReboot));
+                seal.EmpLockoutTimer = Math.Max(seal.EmpLockoutTimer, seal.ShieldDef.EmpLockoutDuration * sealRebootMult);
                 seal.MarkDirty();
                 seal.Item.SendSignal("1", "overload_out");
                 ShieldEventHub.RaiseShieldStateChanged(seal);
@@ -976,17 +1380,21 @@ namespace AegisEnergyShields
                     depthFactor = Math.Clamp(0.75f + (item.Submarine.RealWorldDepth / item.Submarine.RealWorldCrushDepth) * 1.25f, 0.75f, 2.5f);
                 }
 
-                float condWear = (def.ConditionWearPerSecActive > 0f ? def.ConditionWearPerSecActive : 1.6f) * depthFactor * dt;
+                float sealWearMult = ShieldMath.ComputeHardeningWearMultiplier(
+                    GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdHardening));
+                float sealRebootMult = ShieldMath.ComputeRebootTimeMultiplier(
+                    GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdReboot));
+                float condWear = (def.ConditionWearPerSecActive > 0f ? def.ConditionWearPerSecActive : 1.6f) * sealWearMult * depthFactor * dt;
                 item.Condition = Math.Max(0f, item.Condition - condWear);
 
                 float hpDrain = (10f + 8f * gapCount) * depthFactor * dt;
                 seal.CurrentHp = Math.Max(0f, seal.CurrentHp - hpDrain);
-                seal.RechargeDelayTimer = Math.Max(seal.RechargeDelayTimer, 2.0f);
+                seal.RechargeDelayTimer = Math.Max(seal.RechargeDelayTimer, 2.0f * sealRebootMult);
 
                 if (seal.CurrentHp <= 0.01f)
                 {
                     seal.CurrentHp = 0f;
-                    seal.LockoutTimer = Math.Max(seal.LockoutTimer, def.CollapseLockout);
+                    seal.LockoutTimer = Math.Max(seal.LockoutTimer, def.CollapseLockout * sealRebootMult);
                     ShieldEventHub.RaiseShieldBreakVfx(new ShieldBreakEventArgs
                     {
                         ItemId = item.ID,
@@ -1080,31 +1488,69 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Evaluates whether a directional or 360-deg shield covers an impact at <paramref name="hitWorldPos"/>.
-        /// Directional emitters evaluate angle relative to the emitter (or sub center if centered), matching
-        /// <see cref="ShieldMath.IsAngleInArc"/>.
+        /// Evaluates whether a turret-anchored directional shield or ship-wide 360° core covers an impact at
+        /// <paramref name="worldPoint"/> (convenience overload using <see cref="ShieldRuntimeState.Item"/>'s submarine).
         /// </summary>
         public static bool DoesShieldCoverPoint(
             ShieldRuntimeState state,
-            Submarine sub,
-            Vector2 hitWorldPos,
-            out float impactAngleDeg)
+            Vector2 worldPoint,
+            Vector2? attackOrigin = null)
         {
-            Vector2 origin;
-            if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
+            if (state?.Item == null) { return false; }
+            return DoesShieldCoverPoint(state, state.Item.Submarine, worldPoint, out _, attackOrigin);
+        }
+
+        /// <summary>
+        /// Evaluates whether a directional or 360-deg shield covers an impact at <paramref name="hitWorldPos"/>.
+        /// Directional emitters evaluate turret-anchored local range &amp; arc via <see cref="ShieldMath.TryTestTurretLocalCoverage"/>;
+        /// 360° / Focus cores evaluate against the whole-submarine hull envelope.
+        /// </summary>
+        public static bool DoesShieldCoverPoint(
+            ShieldRuntimeState state,
+            Submarine? sub,
+            Vector2 hitWorldPos,
+            out float impactAngleDeg,
+            Vector2? attackOrigin = null)
+        {
+            if (state == null || state.ShieldDef == null)
             {
-                // Use submarine envelope center for sub-wide directional sectors while respecting emitter side
-                if (!ShieldMath.TryGetSubmarineEnvelope(sub, 0f, out origin, out _, out _))
-                {
-                    origin = state.Item.WorldPosition;
-                }
+                impactAngleDeg = 0f;
+                return false;
             }
-            else
+
+            if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional &&
+                state.Item != null && !state.Item.Removed)
             {
-                if (!ShieldMath.TryGetSubmarineEnvelope(sub, 0f, out origin, out _, out _))
-                {
-                    origin = sub.WorldPosition;
-                }
+                GetTurretMountLimits(
+                    state,
+                    out float mountCenterDeg,
+                    out _,
+                    out float effectiveArcDeg,
+                    out float localRadiusPx);
+
+                Vector2 turretPos = state.Item.WorldPosition;
+                Vector2 angleRef = attackOrigin.HasValue && Vector2.DistanceSquared(attackOrigin.Value, turretPos) >= 1f
+                    ? attackOrigin.Value - turretPos
+                    : hitWorldPos - (turretPos - ShieldMath.AngleDegToVector(mountCenterDeg) * 60f);
+                impactAngleDeg = angleRef.LengthSquared() >= 1f
+                    ? ShieldMath.VectorToAngleDeg(angleRef)
+                    : mountCenterDeg;
+
+                return ShieldMath.TryTestTurretLocalCoverage(
+                    turretPos,
+                    localRadiusPx,
+                    state.FacingAngleDeg,
+                    effectiveArcDeg,
+                    mountCenterDeg,
+                    hitWorldPos,
+                    attackOrigin,
+                    out _);
+            }
+
+            Vector2 origin;
+            if (sub == null || !ShieldMath.TryGetSubmarineEnvelope(sub, 0f, out origin, out _, out _))
+            {
+                origin = sub != null ? sub.WorldPosition : (state.Item?.WorldPosition ?? Vector2.Zero);
             }
 
             Vector2 delta = hitWorldPos - origin;
@@ -1184,7 +1630,10 @@ namespace AegisEnergyShields
                         continue;
                     }
 
-                    if (!DoesShieldCoverPoint(st, sub, hitWorldPos, out float angle))
+                    Vector2? effectiveOrigin = Vector2.DistanceSquared(attackOriginWorldPos, hitWorldPos) > 1f
+                        ? attackOriginWorldPos
+                        : (Vector2?)null;
+                    if (!DoesShieldCoverPoint(st, sub, hitWorldPos, out float angle, effectiveOrigin))
                     {
                         continue;
                     }
@@ -1291,11 +1740,16 @@ namespace AegisEnergyShields
             var def = state.ShieldDef;
             var rules = ShieldDefinitions.GlobalRules;
 
-            float scaleMult = 1.0f;
-            float empMult = ShieldDefinitions.GetEffectiveEmpMultiplier(def);
-            float energyMult = def.EnergyMultiplier;
+            int hardeningLevel = GetUpgradeLevel(state.Item, ShieldDefinitions.UpgradeIdHardening);
+            float hardeningDamageMult = ShieldMath.ComputeHardeningDamageMultiplier(hardeningLevel);
+            int rebootLevel = GetUpgradeLevel(state.Item, ShieldDefinitions.UpgradeIdReboot);
+            float rebootMult = ShieldMath.ComputeRebootTimeMultiplier(rebootLevel);
 
-            // Focus Directional Mode concentrates 360-deg cores into a reinforced 110-deg sector (0.55x / 0.60x drain)
+            float scaleMult = 1.0f;
+            float empMult = ShieldDefinitions.GetEffectiveEmpMultiplier(def) * hardeningDamageMult;
+            float energyMult = def.EnergyMultiplier * hardeningDamageMult;
+
+            // Focus Directional Mode concentrates 360-deg cores into a reinforced 30-deg sector (0.35x drain)
             float focusMult = ShieldMath.ComputeFocusDamageMultiplier(def, state.FocusMode);
             if (focusMult != 1.0f)
             {
@@ -1346,11 +1800,11 @@ namespace AegisEnergyShields
                 }
             }
 
-            // Recharge delay & lockouts
-            state.RechargeDelayTimer = Math.Max(state.RechargeDelayTimer, def.RechargeDelay);
+            // Recharge delay & lockouts (scaled by Rapid Recovery Coils station upgrade)
+            state.RechargeDelayTimer = Math.Max(state.RechargeDelayTimer, def.RechargeDelay * rebootMult);
             if (res.Broke)
             {
-                state.LockoutTimer = Math.Max(state.LockoutTimer, def.CollapseLockout);
+                state.LockoutTimer = Math.Max(state.LockoutTimer, def.CollapseLockout * rebootMult);
                 TriggerBackEmfSurge(state);
             }
             // Standard shields (EmpMultiplier >= 1.0) trip immediately on EMP; EMP-hardened cores
@@ -1359,7 +1813,7 @@ namespace AegisEnergyShields
             bool triggerEmpLockout = isEmp && (def.EmpMultiplier >= 1.0f || res.Broke);
             if (triggerEmpLockout)
             {
-                state.EmpLockoutTimer = Math.Max(state.EmpLockoutTimer, def.EmpLockoutDuration);
+                state.EmpLockoutTimer = Math.Max(state.EmpLockoutTimer, def.EmpLockoutDuration * rebootMult);
             }
 
             // Condition deterioration proportional to absorbed damage
@@ -1586,7 +2040,7 @@ namespace AegisEnergyShields
                 if (def.SupportsSteering && !state.FixedMode &&
                     float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out float angleDeg))
                 {
-                    float norm = ConvertPeriscopeAngleToWorldDeg(angleDeg);
+                    float norm = ClampFacingForShield(state, ConvertPeriscopeAngleToWorldDeg(angleDeg));
                     if (Math.Abs(ShieldMath.DeltaAngleDeg(norm, state.FacingAngleDeg)) > 0.25f)
                     {
                         state.FacingAngleDeg = norm;
@@ -1615,7 +2069,7 @@ namespace AegisEnergyShields
                 if ((def.SupportsSteering || def.SupportsFocusMode) &&
                     float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out float angleDeg))
                 {
-                    float norm = ShieldMath.NormalizeAngleDeg(angleDeg);
+                    float norm = ClampFacingForShield(state, angleDeg);
                     if (Math.Abs(ShieldMath.DeltaAngleDeg(norm, state.FacingAngleDeg)) > 0.25f)
                     {
                         state.FacingAngleDeg = norm;
@@ -1863,7 +2317,8 @@ namespace AegisEnergyShields
                         {
                             var t = targets[i];
                             if (!t.ShieldDef.SupportsSteering && !t.ShieldDef.SupportsFocusMode) { continue; }
-                            t.FacingAngleDeg = angle;
+                            if (t.ShieldDef.Category == ShieldCategory.SubmarineDirectional && t.FixedMode) { continue; }
+                            t.FacingAngleDeg = ClampFacingForShield(t, angle);
                             t.MarkDirty();
                             ShieldEventHub.RaiseShieldStateChanged(t);
                         }
@@ -1945,7 +2400,8 @@ namespace AegisEnergyShields
                 case ShieldControlOp.SetFacingAngle:
                 {
                     if (!def.SupportsSteering && !def.SupportsFocusMode) { return false; }
-                    target.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(value);
+                    if (def.Category == ShieldCategory.SubmarineDirectional && target.FixedMode) { return false; }
+                    target.FacingAngleDeg = ClampFacingForShield(target, value);
                     return true;
                 }
 
@@ -2046,6 +2502,48 @@ namespace AegisEnergyShields
             return idA.CompareTo(idB);
         }
 
+        /// <summary>
+        /// Pure mounted-gating predicate for attachable swappable shields (<c>subshield_core_360</c>,
+        /// <c>subshield_phase_emp</c>, <c>subshield_retrofit_small</c>, <c>subshield_retrofit_large</c>):
+        /// returns true only when the prefab is swappable, attachable, and actively bolted onto a submarine,
+        /// keeping unmounted spares in crates/shelves hidden from Outpost Customize while making mounted units
+        /// on any vanilla submarine swappable automatically.
+        /// </summary>
+        internal static bool ComputeAttachableAllowSwapping(bool hasSwappablePrefab, bool isAttachable, bool isMounted)
+        {
+            return hasSwappablePrefab && isAttachable && isMounted;
+        }
+
+        internal static void SyncAttachableAllowSwapping(Item? item, bool mounted)
+        {
+            if (item == null || item.Removed) { return; }
+            if (item.Prefab?.SwappableItem == null) { return; }
+            var holdable = item.GetComponent<Holdable>();
+            if (holdable == null || !holdable.Attachable) { return; }
+
+            bool desired = ComputeAttachableAllowSwapping(true, holdable.Attachable, mounted);
+            if (item.AllowSwapping != desired)
+            {
+                item.AllowSwapping = desired;
+            }
+        }
+
+        /// <summary>
+        /// Returns true if <paramref name="item"/> is installed in the world (not inside an inventory/crate
+        /// and not an unattached <see cref="Holdable"/> retrofit/breach-seal spare sitting on a shelf).
+        /// </summary>
+        internal static bool IsMountedForConsoleDiscovery(Item? item)
+        {
+            if (item == null || item.Removed) { return false; }
+            if (item.ParentInventory != null) { return false; }
+            var holdable = item.GetComponent<Holdable>();
+            if (holdable != null && holdable.Attachable && !holdable.Attached)
+            {
+                return false;
+            }
+            return true;
+        }
+
         public static void GetConsoleTargetShields(Item console, List<ShieldRuntimeState> results)
         {
             results.Clear();
@@ -2067,13 +2565,17 @@ namespace AegisEnergyShields
 
             if (results.Count == 0 && console.Submarine != null)
             {
-                // Fallback: control all submarine shields on the same submarine/outpost
+                // Fallback: control all installed submarine shields on the same submarine/outpost
+                // (skips unmounted attachable spares carried in inventories or staged on shelves)
                 var sub = console.Submarine;
                 var all = ShieldStateStore.AllTrackedStates;
                 for (int i = 0; i < all.Count; i++)
                 {
                     var st = all[i];
-                    if (st?.Item != null && !st.Item.Removed && st.ShieldDef.IsSubmarine && ReferenceEquals(st.Item.Submarine, sub))
+                    if (st?.Item != null && !st.Item.Removed &&
+                        st.ShieldDef.IsSubmarine &&
+                        ReferenceEquals(st.Item.Submarine, sub) &&
+                        IsMountedForConsoleDiscovery(st.Item))
                     {
                         results.Add(st);
                     }

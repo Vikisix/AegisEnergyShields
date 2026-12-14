@@ -154,8 +154,8 @@ namespace AegisEnergyShields.Client
             float sonarRx = Math.Max(14f, rx * sonar.DisplayScale);
             float sonarRy = Math.Max(10f, ry * sonar.DisplayScale);
 
-            // Skip only if the entire shield ellipse lies outside the circular sonar disc
-            float maxExtent = Math.Max(sonarRx, sonarRy) + 28f;
+            // Skip only if the entire shield ellipse + turret umbrella reach lies outside the circular sonar disc
+            float maxExtent = Math.Max(sonarRx, sonarRy) + Math.Max(28f, 700f * sonar.DisplayScale);
             if (Vector2.Distance(subScreenPos, discCenter) > discRadius + maxExtent)
             {
                 return;
@@ -163,7 +163,6 @@ namespace AegisEnergyShields.Client
 
             var subShields = ShieldStateStore.ActiveSubShields;
             double now = Timing.TotalTime;
-            int directionalIndex = 0;
 
             for (int i = 0; i < subShields.Count; i++)
             {
@@ -197,34 +196,67 @@ namespace AegisEnergyShields.Client
                 bool isFocusedCore = state.FocusMode && state.ShieldDef.SupportsFocusMode;
                 if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
                 {
-                    float ringOffset = 5.5f + (directionalIndex % 3) * 5.0f;
-                    directionalIndex++;
+                    SubmarineShieldManager.GetTurretMountLimits(
+                        state,
+                        out float mountCenterDeg,
+                        out float mountSweepDeg,
+                        out float effectiveArcDeg,
+                        out float localRadiusPx);
 
-                    float outerRx = sonarRx + ringOffset;
-                    float outerRy = sonarRy + ringOffset;
-                    float innerRx = Math.Max(8f, outerRx - 5.5f);
-                    float innerRy = Math.Max(6f, outerRy - 5.5f);
+                    Vector2 relTurretWorld = item.DrawPosition - transducerPos;
+                    Vector2 turretScreenPos = discCenter + new Vector2(relTurretWorld.X, -relTurretWorld.Y) * sonar.DisplayScale;
+                    float sonarR = Math.Max(10f, localRadiusPx * sonar.DisplayScale);
 
-                    float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
-                    float arcDeg = Math.Clamp(ShieldMath.ComputeEffectiveArcWidthDeg(state.ShieldDef, state.FocusMode), 15f, 359f);
+                    if (Vector2.Distance(turretScreenPos, discCenter) > discRadius + sonarR + 12f)
+                    {
+                        continue;
+                    }
 
-                    // Conformal elliptical backing band
-                    DrawSonarEllipticalArcBand(sb, discCenter, discRadius, subScreenPos, innerRx, innerRy, outerRx, outerRy, facingDeg, arcDeg, 28, baseCol * (alpha * 0.24f), 0.02f);
+                    float bandThick = Math.Clamp(sonarR * 0.14f, 3.5f, 6.5f);
+                    float innerR = Math.Max(4f, sonarR - bandThick);
+                    float arcDeg = Math.Clamp(effectiveArcDeg, 10f, 359f);
+                    float facingDeg = state.ShieldDef.SupportsSteering
+                        ? ShieldMath.ClampTurretBearing(
+                            state.FacingAngleDeg,
+                            mountCenterDeg,
+                            mountSweepDeg,
+                            arcDeg,
+                            out _)
+                        : ShieldMath.NormalizeAngleDeg(mountCenterDeg);
+
+                    // Subtle dashed legal turret sweep reference arc + physical stop ticks (steerable turrets only)
+                    if (state.ShieldDef.SupportsSteering && mountSweepDeg < 359f)
+                    {
+                        DrawSonarDashedArcOutline(sb, discCenter, discRadius, turretScreenPos, sonarR, mountCenterDeg, mountSweepDeg, 24, baseCol * (alpha * 0.16f), 1.0f);
+                        float minStopDeg = mountCenterDeg - mountSweepDeg * 0.5f;
+                        float maxStopDeg = mountCenterDeg + mountSweepDeg * 0.5f;
+                        DrawClippedLine(sb, discCenter, discRadius, SampleSonarEllipsePoint(turretScreenPos, Math.Max(3f, innerR - 1f), Math.Max(3f, innerR - 1f), minStopDeg), SampleSonarEllipsePoint(turretScreenPos, sonarR + 2f, sonarR + 2f, minStopDeg), baseCol * (alpha * 0.24f), 1.0f);
+                        DrawClippedLine(sb, discCenter, discRadius, SampleSonarEllipsePoint(turretScreenPos, Math.Max(3f, innerR - 1f), Math.Max(3f, innerR - 1f), maxStopDeg), SampleSonarEllipsePoint(turretScreenPos, sonarR + 2f, sonarR + 2f, maxStopDeg), baseCol * (alpha * 0.24f), 1.0f);
+                    }
+
+                    // Small glowing turret mount dot (when mount lies inside the sonar disc)
+                    if (GUI.WhiteTexture != null && Vector2.DistanceSquared(turretScreenPos, discCenter) <= discRadius * discRadius)
+                    {
+                        sb.Draw(GUI.WhiteTexture, turretScreenPos, null, baseCol * (alpha * 0.90f), 0f, new Vector2(0.5f, 0.5f), 4.0f, SpriteEffects.None, 0.014f);
+                    }
+
+                    // Turret-anchored local backing band
+                    DrawSonarEllipticalArcBand(sb, discCenter, discRadius, turretScreenPos, innerR, innerR, sonarR, sonarR, facingDeg, arcDeg, 24, baseCol * (alpha * 0.24f), 0.02f);
 
                     // Charge-proportional active sector fill centered on facingDeg
                     if (operational && pct > 0.01f)
                     {
-                        float fillArcDeg = Math.Max(4f, arcDeg * pct);
-                        DrawSonarEllipticalArcBand(sb, discCenter, discRadius, subScreenPos, innerRx, innerRy, outerRx, outerRy, facingDeg, fillArcDeg, 28, baseCol * (alpha * 0.86f), 0.015f);
+                        float fillArcDeg = Math.Max(2.5f, arcDeg * pct);
+                        DrawSonarEllipticalArcBand(sb, discCenter, discRadius, turretScreenPos, innerR, innerR, sonarR, sonarR, facingDeg, fillArcDeg, 24, baseCol * (alpha * 0.86f), 0.015f);
                     }
 
                     // Crisp outer rim + radial boundary ticks & center facing pointer
-                    DrawSonarEllipticalArcOutline(sb, discCenter, discRadius, subScreenPos, outerRx, outerRy, facingDeg, arcDeg, 28, baseCol * (alpha * 0.92f), 1.5f);
-                    DrawSonarEllipticalSectorTicks(sb, discCenter, discRadius, subScreenPos, innerRx - 1.5f, innerRy - 1.5f, outerRx + 2.5f, outerRy + 2.5f, facingDeg, arcDeg, baseCol * alpha);
+                    DrawSonarEllipticalArcOutline(sb, discCenter, discRadius, turretScreenPos, sonarR, sonarR, facingDeg, arcDeg, 24, baseCol * (alpha * 0.92f), 1.5f);
+                    DrawSonarEllipticalSectorTicks(sb, discCenter, discRadius, turretScreenPos, innerR - 1.5f, innerR - 1.5f, sonarR + 2.5f, sonarR + 2.5f, facingDeg, arcDeg, baseCol * alpha);
                 }
                 else if (isFocusedCore)
                 {
-                    // Concentrated 110-deg Focus Mode conformal elliptical wedge on a 360-capable core
+                    // Concentrated 30-deg Focus Mode conformal elliptical wedge on a 360-capable core
                     float outerRx = sonarRx + 1.5f;
                     float outerRy = sonarRy + 1.5f;
                     float innerRx = Math.Max(8f, sonarRx - 6.0f);
@@ -240,7 +272,7 @@ namespace AegisEnergyShields.Client
                     DrawSonarEllipticalArcBand(sb, discCenter, discRadius, subScreenPos, innerRx, innerRy, outerRx, outerRy, facingDeg, arcDeg, 28, baseCol * (alpha * 0.28f), 0.022f);
                     if (operational && pct > 0.01f)
                     {
-                        float fillArcDeg = Math.Max(6f, arcDeg * pct);
+                        float fillArcDeg = Math.Max(2.5f, arcDeg * pct);
                         DrawSonarEllipticalArcBand(sb, discCenter, discRadius, subScreenPos, innerRx, innerRy, outerRx, outerRy, facingDeg, fillArcDeg, 28, baseCol * (alpha * 0.92f), 0.016f);
                     }
 
@@ -427,6 +459,33 @@ namespace AegisEnergyShields.Client
             {
                 Vector2 cur = SampleSonarEllipsePoint(center, rx, ry, startDeg + i * stepDeg);
                 DrawClippedLine(sb, discCenter, discRadius, prev, cur, color, thickness);
+                prev = cur;
+            }
+        }
+
+        private static void DrawSonarDashedArcOutline(
+            SpriteBatch sb,
+            Vector2 discCenter,
+            float discRadius,
+            Vector2 center,
+            float radius,
+            float facingDegWorld,
+            float arcWidthDeg,
+            int segments,
+            Color color,
+            float thickness)
+        {
+            int segs = Math.Max(4, segments);
+            float startDeg = facingDegWorld - arcWidthDeg * 0.5f;
+            float stepDeg = arcWidthDeg / segs;
+            Vector2 prev = SampleSonarEllipsePoint(center, radius, radius, startDeg);
+            for (int i = 1; i <= segs; i++)
+            {
+                Vector2 cur = SampleSonarEllipsePoint(center, radius, radius, startDeg + i * stepDeg);
+                if ((i & 1) == 0)
+                {
+                    DrawClippedLine(sb, discCenter, discRadius, prev, cur, color, thickness);
+                }
                 prev = cur;
             }
         }
