@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using Barotrauma.Items.Components;
 using Barotrauma.Networking;
+using FarseerPhysics;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
@@ -26,20 +27,31 @@ namespace AegisEnergyShields
         private static readonly Identifier TagMobileBattery = new Identifier("mobilebattery");
         private static readonly Identifier IdFulguriumBattery = new Identifier("fulguriumbatterycell");
 
+        private const float DomeRimTickIntervalSec = 0.05f; // 20 Hz rim repulsion pass
+        private const double DomeRimContactCooldownSec = 0.40;
+        private const double DomeRimVfxThrottleSec = 0.20; // max 5/s per dome
+        private const double DomeRimPruneIntervalSec = 5.0;
+
         private double _lastWorldScanTime = -999.0;
         private double _lastHudAfflictionSyncTime = -999.0;
+        private float _domeRimAccum;
+        private double _lastDomeRimPruneTime = -999.0;
 
         // Reusable scratch buffers to keep per-tick GC minimal
         private readonly List<ShieldRuntimeState> _scratch360 = new List<ShieldRuntimeState>(4);
         private readonly List<ShieldRuntimeState> _scratchEquipped = new List<ShieldRuntimeState>(4);
         private readonly HashSet<ShieldRuntimeState> _visitedPersonalTick = new HashSet<ShieldRuntimeState>();
         private readonly List<Affliction> _scratchBypassed = new List<Affliction>(4);
+        private readonly Dictionary<uint, double> _domeRimContactCooldowns = new Dictionary<uint, double>();
+        private readonly Dictionary<ushort, double> _domeRimVfxLastTime = new Dictionary<ushort, double>();
+        private readonly List<uint> _scratchExpiredRimKeys = new List<uint>(16);
 
         public void Initialize(Harmony harmony)
         {
             Instance = this;
             Patches.PersonalDamagePatches.Register(harmony);
             ShieldEventHub.OnServerTick += TickServer;
+            ShieldEventHub.OnRoundStarted += HandleRoundStarted;
             ShieldEventHub.OnRoundEnded += HandleRoundEnded;
             ShieldControlDispatcher.OnPersonalControlRequested += HandlePersonalControlRequest;
         }
@@ -52,18 +64,35 @@ namespace AegisEnergyShields
         public void Stop()
         {
             ShieldEventHub.OnServerTick -= TickServer;
+            ShieldEventHub.OnRoundStarted -= HandleRoundStarted;
             ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
             ShieldControlDispatcher.OnPersonalControlRequested -= HandlePersonalControlRequest;
+            ResetDomeRimCaches();
             if (ReferenceEquals(Instance, this))
             {
                 Instance = null;
             }
         }
 
+        private void HandleRoundStarted()
+        {
+            ResetDomeRimCaches();
+        }
+
         private void HandleRoundEnded()
         {
             _lastWorldScanTime = -999.0;
             _lastHudAfflictionSyncTime = -999.0;
+            ResetDomeRimCaches();
+        }
+
+        private void ResetDomeRimCaches()
+        {
+            _domeRimAccum = 0f;
+            _lastDomeRimPruneTime = -999.0;
+            _domeRimContactCooldowns.Clear();
+            _domeRimVfxLastTime.Clear();
+            _scratchExpiredRimKeys.Clear();
         }
 
         /// <summary>
@@ -321,6 +350,14 @@ namespace AegisEnergyShields
                 var dome = domes[i];
                 if (dome == null || dome.Item == null || dome.Item.Removed) { continue; }
                 UpdateSanctuaryDome(dome, dt, now);
+            }
+
+            // 2b. 20 Hz strict anti-cheese rim repulsion pass for operational Sanctuary Domes
+            _domeRimAccum += dt;
+            if (_domeRimAccum >= DomeRimTickIntervalSec)
+            {
+                _domeRimAccum = 0f;
+                TickSanctuaryDomeRimRepulsion(now);
             }
         }
 
@@ -763,11 +800,6 @@ namespace AegisEnergyShields
             UpdateShieldLight(state, operational);
             SyncDomeTrigger(item, state, operational);
 
-            if (operational)
-            {
-                ApplyDomeHostileRepulsion(state, dt);
-            }
-
             // Emit Sanctuary Dome ConnectionPanel telemetry outputs (shield_hp_out, state_out) on a dedicated 4 Hz timer
             if (now - state.LastSignalEmitTime >= 0.25)
             {
@@ -809,45 +841,186 @@ namespace AegisEnergyShields
             }
         }
 
-        private static void ApplyDomeHostileRepulsion(ShieldRuntimeState dome, float dt)
+        private void TickSanctuaryDomeRimRepulsion(double now)
         {
-            var def = dome.ShieldDef;
+            if (now - _lastDomeRimPruneTime >= DomeRimPruneIntervalSec)
+            {
+                _lastDomeRimPruneTime = now;
+                if (_domeRimContactCooldowns.Count > 0)
+                {
+                    _scratchExpiredRimKeys.Clear();
+                    foreach (var kvp in _domeRimContactCooldowns)
+                    {
+                        if (now - kvp.Value > 10.0)
+                        {
+                            _scratchExpiredRimKeys.Add(kvp.Key);
+                        }
+                    }
+                    for (int i = 0; i < _scratchExpiredRimKeys.Count; i++)
+                    {
+                        _domeRimContactCooldowns.Remove(_scratchExpiredRimKeys[i]);
+                    }
+                    _scratchExpiredRimKeys.Clear();
+                }
+            }
+
+            var domes = ShieldStateStore.ActiveDomes;
+            if (domes.Count == 0) { return; }
+
+            for (int i = 0; i < domes.Count; i++)
+            {
+                var dome = domes[i];
+                if (dome?.Item == null || dome.Item.Removed || dome.Item.ParentInventory != null || !dome.IsOperational)
+                {
+                    continue;
+                }
+                ApplyDomeHostileRepulsion(dome, now);
+            }
+        }
+
+        private void ApplyDomeHostileRepulsion(ShieldRuntimeState dome, double now)
+        {
             float radius = GetEffectiveDomeRadius(dome);
             Vector2 domePos = dome.Item.WorldPosition;
             CharacterTeamType domeTeam = ResolveDomeOwnerTeam(dome);
+            Submarine? domeSub = dome.Item.Submarine;
+            Vector2 refVelSim = domeSub != null ? domeSub.Velocity : Vector2.Zero;
+            float innerThreshold = 0.55f * radius;
 
             var chars = Character.CharacterList;
+            if (chars == null || chars.Count == 0) { return; }
+
             for (int i = 0; i < chars.Count; i++)
             {
+                if (!dome.IsOperational) { break; }
+
                 var c = chars[i];
-                if (c == null || c.Removed || c.IsDead) { continue; }
-                // Friendly crew & friendly NPCs (for Team1 domes) move freely inside Sanctuary Dome
-                if (c.TeamID == domeTeam || (domeTeam == CharacterTeamType.Team1 && c.TeamID == CharacterTeamType.FriendlyNPC)) { continue; }
-
-                Vector2 delta = c.WorldPosition - domePos;
-                float distSq = delta.LengthSquared();
-                float maxRange = radius + 28f;
-                if (distSq > maxRange * maxRange) { continue; }
-
-                Vector2 outward = distSq >= 1f
-                    ? delta / (float)Math.Sqrt(distSq)
-                    : (c.AnimController != null && c.AnimController.Dir < 0f ? Vector2.UnitX : -Vector2.UnitX);
+                if (!SubmarineShieldManager.IsHostileToTeam(c, domeTeam)) { continue; }
+                // Indoor domes never push exterior fish through hull walls; EVA domes never push indoor crew
+                if (!ReferenceEquals(c!.Submarine, domeSub)) { continue; }
 
                 var collider = c.AnimController?.Collider;
                 var mainBody = c.AnimController?.MainLimb?.body;
-                var targetBody = (collider != null && !collider.Removed) ? collider : mainBody;
-                if (targetBody == null || targetBody.Removed) { continue; }
+                var refBody = (collider != null && !collider.Removed) ? collider : mainBody;
+                if (refBody == null || refBody.Removed) { continue; }
 
-                // Dampen inward velocity and push hostile creatures/boarders back toward the perimeter
-                float inwardSpeed = -Vector2.Dot(targetBody.LinearVelocity, outward);
-                if (inwardSpeed > 0.1f)
+                float charRadiusPx = Math.Clamp(
+                    ConvertUnits.ToDisplayUnits(Math.Max(refBody.Radius, Math.Max(refBody.Width, refBody.Height) * 0.5f)),
+                    16f,
+                    160f);
+
+                Vector2 delta = c.WorldPosition - domePos;
+                float distSq = delta.LengthSquared();
+                float outerMax = radius + charRadiusPx + 16f;
+                if (distSq > outerMax * outerMax) { continue; }
+
+                float dist = distSq > 1e-4f ? MathF.Sqrt(distSq) : 0f;
+                Vector2 outward = dist >= 1f
+                    ? delta / dist
+                    : (c.AnimController != null && c.AnimController.Dir < 0f ? Vector2.UnitX : -Vector2.UnitX);
+
+                float mass = Math.Max(10f, c.Mass);
+                Vector2 relVelSim = refBody.LinearVelocity - refVelSim;
+                float contactAngleDeg = ShieldMath.VectorToAngleDeg(outward);
+                Vector2 rimHitPos = domePos + outward * radius;
+
+                uint pairKey = ((uint)dome.Item.ID << 16) | c.ID;
+                bool cooldownElapsed = !_domeRimContactCooldowns.TryGetValue(pairKey, out double lastContact) ||
+                                       (now - lastContact) >= DomeRimContactCooldownSec;
+
+                float rimIntensity = mass < 80f
+                    ? Math.Clamp(0.34f + (mass / 80f) * 0.09f, 0.34f, 0.43f)
+                    : Math.Clamp(0.55f + Math.Min(1f, (mass - 80f) / 320f) * 0.30f, 0.55f, 0.85f);
+
+                if (dist >= innerThreshold)
                 {
-                    targetBody.LinearVelocity *= Math.Clamp(def.CreatureSlowFactor, 0.2f, 0.95f);
+                    // Outer rim band: strict anti-cheese contact drain + uniform ragdoll bounce
+                    Vector2 bounceDeltaV = ShieldMath.ComputeRimBounceDeltaV(
+                        relVelSim,
+                        outward,
+                        mass,
+                        boostMult: 1.0f,
+                        maxOutwardSpeedCap: 6.5f,
+                        out float inwardRelSpeedSim);
+
+                    if (cooldownElapsed)
+                    {
+                        _domeRimContactCooldowns[pairKey] = now;
+                        float contactDrain = ShieldMath.ComputeRimContactDrain(mass, inwardRelSpeedSim);
+                        bool allowVfx = !_domeRimVfxLastTime.TryGetValue(dome.Item.ID, out double lastVfx) ||
+                                        (now - lastVfx) >= DomeRimVfxThrottleSec;
+
+                        var res = ApplyDamageToShieldState(
+                            dome,
+                            contactDrain,
+                            isEmp: false,
+                            isEnergy: false,
+                            rimHitPos,
+                            contactAngleDeg,
+                            frontBoostMult: 1.0f,
+                            emitHitVfx: allowVfx,
+                            hitVfxIntensityOverride: rimIntensity);
+
+                        if (allowVfx && (res.Absorbed > 0f || res.Broke))
+                        {
+                            _domeRimVfxLastTime[dome.Item.ID] = now;
+                        }
+
+                        // Strict anti-cheese: if contact collapsed the dome, skip bounce so enemy smashes straight in
+                        if (!dome.IsOperational) { break; }
+
+                        if (bounceDeltaV.LengthSquared() > 1e-4f)
+                        {
+                            SubmarineShieldManager.ApplyUniformRagdollImpulse(c, bounceDeltaV, refVelSim, maxSpeedPad: 5f);
+                        }
+                    }
+                    else if (bounceDeltaV.LengthSquared() > 1e-4f)
+                    {
+                        // Gentle 0.25x anti-creep rim drag between 0.40s drain ticks while operational
+                        SubmarineShieldManager.ApplyUniformRagdollImpulse(c, bounceDeltaV * 0.25f, refVelSim, maxSpeedPad: 3f);
+                    }
                 }
-                targetBody.ApplyLinearImpulse(outward * def.CreaturePushForce * dt * 8f, 6f);
-                if (mainBody != null && !mainBody.Removed && !ReferenceEquals(mainBody, targetBody))
+                else
                 {
-                    mainBody.ApplyLinearImpulse(outward * def.CreaturePushForce * dt * 4f, 6f);
+                    // Deep inside (e.g., boarder caught inside on deploy): gentle 0.4x (<= 3.5 m/s) escort + 0.6x drain
+                    float inwardRelSpeedSim = Math.Max(0f, -Vector2.Dot(relVelSim, outward));
+                    if (cooldownElapsed)
+                    {
+                        _domeRimContactCooldowns[pairKey] = now;
+                        float contactDrain = ShieldMath.ComputeRimContactDrain(mass, inwardRelSpeedSim) * 0.6f;
+                        bool allowVfx = !_domeRimVfxLastTime.TryGetValue(dome.Item.ID, out double lastVfx) ||
+                                        (now - lastVfx) >= DomeRimVfxThrottleSec;
+
+                        var res = ApplyDamageToShieldState(
+                            dome,
+                            contactDrain,
+                            isEmp: false,
+                            isEnergy: false,
+                            rimHitPos,
+                            contactAngleDeg,
+                            frontBoostMult: 1.0f,
+                            emitHitVfx: allowVfx,
+                            hitVfxIntensityOverride: rimIntensity);
+
+                        if (allowVfx && (res.Absorbed > 0f || res.Broke))
+                        {
+                            _domeRimVfxLastTime[dome.Item.ID] = now;
+                        }
+
+                        if (!dome.IsOperational) { break; }
+                    }
+
+                    Vector2 escortDeltaV = ShieldMath.ComputeRimBounceDeltaV(
+                        relVelSim,
+                        outward,
+                        mass,
+                        boostMult: 0.4f,
+                        maxOutwardSpeedCap: 3.5f,
+                        out _);
+                    if (escortDeltaV.LengthSquared() > 1e-4f)
+                    {
+                        SubmarineShieldManager.ApplyUniformRagdollImpulse(c, escortDeltaV, refVelSim, maxSpeedPad: 2f);
+                    }
                 }
             }
         }
@@ -1655,7 +1828,9 @@ namespace AegisEnergyShields
             bool isEnergy,
             Vector2 hitWorldPos,
             float impactAngleDeg,
-            float frontBoostMult)
+            float frontBoostMult,
+            bool emitHitVfx = true,
+            float? hitVfxIntensityOverride = null)
         {
             var def = state.ShieldDef;
             float empMult = ShieldDefinitions.GetEffectiveEmpMultiplier(def);
@@ -1727,24 +1902,28 @@ namespace AegisEnergyShields
 
             state.MarkDirty();
 
-            float intensity = state.MaxHp > 1f ? Math.Clamp(res.Absorbed / (state.MaxHp * 0.35f), 0.25f, 1.5f) : 1f;
+            float intensity = hitVfxIntensityOverride ??
+                              (state.MaxHp > 1f ? Math.Clamp(res.Absorbed / (state.MaxHp * 0.35f), 0.25f, 1.5f) : 1f);
             bool isDome = def.Category == ShieldCategory.DeployableDome;
 
             ushort itemId = state.Item?.ID ?? 0;
 
-            ShieldEventHub.RaiseShieldHitVfx(new ShieldHitEventArgs
+            if (emitHitVfx || res.Broke)
             {
-                ItemId = itemId,
-                HitWorldPos = hitWorldPos,
-                DamageAbsorbed = res.Absorbed,
-                Intensity = intensity,
-                IsEmp = isEmp,
-                Broke = res.Broke,
-                IsSubmarine = def.IsSubmarine,
-                IsDome = isDome,
-                ImpactAngleDeg = state.LastImpactAngleDeg,
-                ShieldColor = def.ShieldColor
-            });
+                ShieldEventHub.RaiseShieldHitVfx(new ShieldHitEventArgs
+                {
+                    ItemId = itemId,
+                    HitWorldPos = hitWorldPos,
+                    DamageAbsorbed = res.Absorbed,
+                    Intensity = intensity,
+                    IsEmp = isEmp,
+                    Broke = res.Broke,
+                    IsSubmarine = def.IsSubmarine,
+                    IsDome = isDome,
+                    ImpactAngleDeg = state.LastImpactAngleDeg,
+                    ShieldColor = def.ShieldColor
+                });
+            }
 
             if (res.Broke)
             {

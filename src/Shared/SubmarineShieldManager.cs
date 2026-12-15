@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using Barotrauma.Items.Components;
 using Barotrauma.Plugins;
+using FarseerPhysics;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
@@ -103,12 +104,23 @@ namespace AegisEnergyShields
         private readonly Dictionary<Item, float> _lastSyncedTelemetryCapPct = new Dictionary<Item, float>();
         private readonly Dictionary<Item, int> _lastSyncedBreachCount = new Dictionary<Item, int>();
         private readonly Dictionary<Item, double> _hitPulseUntil = new Dictionary<Item, double>();
-        private readonly Dictionary<Item, double> _triggerOverchargeUntil = new Dictionary<Item, double>();
-        private readonly HashSet<Item> _triggerHeldOvercharge = new HashSet<Item>();
+        private readonly Dictionary<Item, PeriscopeTriggerState> _periscopeTriggerStates = new Dictionary<Item, PeriscopeTriggerState>();
         private readonly Dictionary<Gap, ShieldRuntimeState> _sealedGaps = new Dictionary<Gap, ShieldRuntimeState>();
         private readonly Dictionary<Gap, float> _sealedGapReduction = new Dictionary<Gap, float>();
         private readonly HashSet<Submarine> _crushBufferedSubs = new HashSet<Submarine>();
         private readonly List<Item> _trackedConsoles = new List<Item>();
+
+        // Strict 20 Hz enemy-only kinetic rim repulsion cooldowns & VFX throttles (ALC-clean value-type maps)
+        private const float RimRepulsionStepSec = 0.05f;
+        private const double RimContactCooldownSec = 0.40;
+        private const double RimVfxCooldownSec = 0.20;
+        private const double RimPruneIntervalSec = 5.0;
+        private readonly Dictionary<uint, double> _rimContactCooldowns = new Dictionary<uint, double>();
+        private readonly Dictionary<ushort, double> _rimVfxLastTime = new Dictionary<ushort, double>();
+        private readonly List<uint> _staleRimKeysScratch = new List<uint>(16);
+        private readonly List<ushort> _staleRimVfxIdsScratch = new List<ushort>(8);
+        private float _rimRepulsionAccum;
+        private double _lastRimPruneTime = -10.0;
 
         private double _lastScanTime = -10.0;
         private double _lastSignalEmitTime = -10.0;
@@ -206,12 +218,17 @@ namespace AegisEnergyShields
             _lastSyncedTelemetryCapPct.Clear();
             _lastSyncedBreachCount.Clear();
             _hitPulseUntil.Clear();
-            _triggerOverchargeUntil.Clear();
-            _triggerHeldOvercharge.Clear();
+            _periscopeTriggerStates.Clear();
             _sealedGaps.Clear();
             _sealedGapReduction.Clear();
             _crushBufferedSubs.Clear();
             _trackedConsoles.Clear();
+            _rimContactCooldowns.Clear();
+            _rimVfxLastTime.Clear();
+            _staleRimKeysScratch.Clear();
+            _staleRimVfxIdsScratch.Clear();
+            _rimRepulsionAccum = 0f;
+            _lastRimPruneTime = -10.0;
 #if CLIENT
             _lastClientBreachScanTime = -10.0;
 #endif
@@ -332,7 +349,24 @@ namespace AegisEnergyShields
                 AegisShieldsMod.LogWarning("SubmarineShieldManager: could not locate Gap.GetWaterFlowFromOutside(Hull, float, bool).");
             }
 
-            // 5. Mirror saved/preset shield FacingAngleDeg when a submarine is horizontally flipped (PvP/pirate/shuttles)
+            // 5. Local 1-click Breach-Seal <Controller> switch guard (mounted-only) & authoritative state sync
+            var controllerPickMethod = AccessTools.Method(
+                typeof(Controller),
+                nameof(Controller.Pick),
+                new[] { typeof(Character) });
+            if (controllerPickMethod != null)
+            {
+                harmony.Patch(
+                    controllerPickMethod,
+                    prefix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(ControllerPickPrefix)),
+                    postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(ControllerPickPostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogWarning("SubmarineShieldManager: could not locate Controller.Pick(Character).");
+            }
+
+            // 6. Mirror saved/preset shield FacingAngleDeg when a submarine is horizontally flipped (PvP/pirate/shuttles)
             var flipXMethod = AccessTools.Method(
                 typeof(Submarine),
                 nameof(Submarine.FlipX),
@@ -772,6 +806,7 @@ namespace AegisEnergyShields
             if (st?.Item == null || st.Item.Removed) { return; }
             bool mounted = st.Item.Submarine != null && IsMountedForConsoleDiscovery(st.Item);
             SyncAttachableAllowSwapping(st.Item, mounted);
+            SyncBreachSealController(st.Item, mounted, st.IsEnabled, syncNetworkEvent: false);
             var powered = GetPrimaryPowered(st.Item);
             if (powered == null) { return; }
             bool shouldBeActive = st.IsEnabled && st.Item.ParentInventory == null && st.Item.Condition > 0.1f;
@@ -821,6 +856,7 @@ namespace AegisEnergyShields
             }
 
             ApplyBreachSealPressureAndRepulsion(dt);
+            TickSubmarineRimRepulsion(dt, now);
             TickCrushDepthBuffers(dt, now);
 
             if (emitSignals)
@@ -853,10 +889,12 @@ namespace AegisEnergyShields
 
                 if (ShieldDefinitions.TryGet(id, out var def) && def.IsSubmarine)
                 {
-                    SyncAttachableAllowSwapping(item, item.Submarine != null && IsMountedForConsoleDiscovery(item));
+                    bool mounted = item.Submarine != null && IsMountedForConsoleDiscovery(item);
+                    SyncAttachableAllowSwapping(item, mounted);
                     var state = ShieldStateStore.GetOrCreate(item);
                     if (state != null)
                     {
+                        SyncBreachSealController(item, mounted, state.IsEnabled, syncNetworkEvent: false);
                         if (def.Category == ShieldCategory.SubmarineDirectional && !state.HasExplicitMountLimits)
                         {
                             GetTurretMountLimits(state, out _, out _, out _, out _);
@@ -891,8 +929,7 @@ namespace AegisEnergyShields
                     _lastSyncedTelemetryCapPct.Remove(rm);
                     _lastSyncedBreachCount.Remove(rm);
                     _hitPulseUntil.Remove(rm);
-                    _triggerOverchargeUntil.Remove(rm);
-                    _triggerHeldOvercharge.Remove(rm);
+                    _periscopeTriggerStates.Remove(rm);
                 }
                 _staleItemScratch.Clear();
             }
@@ -925,6 +962,7 @@ namespace AegisEnergyShields
                 mounted = false;
             }
             SyncAttachableAllowSwapping(item, mounted);
+            SyncBreachSealController(item, mounted, state.IsEnabled, syncNetworkEvent: false);
 
             // Read Shipyard upgrade levels (MapEntity.GetUpgrade(Identifier))
             int capLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdCapacity);
@@ -952,15 +990,35 @@ namespace AegisEnergyShields
                 powered.IsActive = state.IsEnabled && mounted && !broken;
             }
 
-            // Expire periscope hold-to-overcharge window cleanly once trigger_in is released
-            if (_triggerHeldOvercharge.Contains(item) &&
-                (!_triggerOverchargeUntil.TryGetValue(item, out double holdUntil) || now > holdUntil))
+            // Step Hybrid T3 periscope trigger_in state machine (quick tap while ON -> OFF; hold >= 0.45 s -> Overcharge)
+            if (_periscopeTriggerStates.TryGetValue(item, out var trigState))
             {
-                _triggerHeldOvercharge.Remove(item);
-                _triggerOverchargeUntil.Remove(item);
-                if (state.OverchargeMode)
+                bool isEnabled = state.IsEnabled;
+                bool overcharge = state.OverchargeMode;
+                bool trigChanged = StepPeriscopeTriggerTick(
+                    ref trigState,
+                    now,
+                    def.SupportsOvercharge,
+                    ref isEnabled,
+                    ref overcharge);
+
+                if (!trigState.TriggerHeld)
                 {
-                    state.OverchargeMode = false;
+                    _periscopeTriggerStates.Remove(item);
+                }
+                else
+                {
+                    _periscopeTriggerStates[item] = trigState;
+                }
+
+                if (trigChanged)
+                {
+                    state.IsEnabled = isEnabled;
+                    state.OverchargeMode = overcharge;
+                    if (!state.IsEnabled && def.BufferCrushDepth)
+                    {
+                        RefreshCrushBufferStatus(item.Submarine);
+                    }
                     state.MarkDirty();
                     ShieldEventHub.RaiseShieldStateChanged(state);
                     SyncConsolesOnSubmarine(item.Submarine);
@@ -1445,6 +1503,278 @@ namespace AegisEnergyShields
             }
         }
 
+        // ---- Strict Enemy-Only Kinetic Rim Repulsion & Uniform Ragdoll Physics ----
+
+        /// <summary>
+        /// Returns true when <paramref name="character"/> is a living, conscious, hostile target relative to
+        /// <paramref name="shieldTeam"/> (friendly crew, bots, and non-hostile allied NPCs return false;
+        /// monsters and hostile pirates/separatists return true).
+        /// </summary>
+        public static bool IsHostileToTeam(Character? character, CharacterTeamType shieldTeam)
+        {
+            if (character == null || character.Removed || character.IsDead)
+            {
+                return false;
+            }
+            if (character.CharacterHealth != null && (character.IsUnconscious || character.IsIncapacitated))
+            {
+                return false;
+            }
+            if (character.TeamID == shieldTeam)
+            {
+                return false;
+            }
+            if (shieldTeam != CharacterTeamType.None &&
+                Character.IsOnFriendlyTeam(character.TeamID, shieldTeam) &&
+                !character.IsFriendlyNPCTurnedHostile)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Applies an identical velocity change <paramref name="deltaVSim"/> (sim m/s) across the creature's
+        /// main <c>Collider</c> and every intact limb body (<c>deltaV * body.Mass</c>) with a velocity cap
+        /// relative to <paramref name="referenceVelSim"/> (e.g. submarine velocity), preventing joint stretching
+        /// and rubber-banding even on multi-segment bosses (117-limb Endworms).
+        /// </summary>
+        public static void ApplyUniformRagdollImpulse(
+            Character? character,
+            Vector2 deltaVSim,
+            Vector2 referenceVelSim,
+            float maxSpeedPad = 5f)
+        {
+            if (character == null || character.Removed || character.IsDead) { return; }
+            if (!float.IsFinite(deltaVSim.X) || !float.IsFinite(deltaVSim.Y)) { return; }
+            float dvLenSq = deltaVSim.LengthSquared();
+            if (dvLenSq < 1e-6f) { return; }
+
+            var anim = character.AnimController;
+            if (anim == null) { return; }
+
+            float refSpeed = (float.IsFinite(referenceVelSim.X) && float.IsFinite(referenceVelSim.Y))
+                ? referenceVelSim.Length()
+                : 0f;
+            float maxAbsVel = Math.Max(14f, refSpeed + MathF.Sqrt(dvLenSq) + Math.Max(0f, maxSpeedPad));
+
+            var collider = anim.Collider;
+            if (collider != null && !collider.Removed && collider.Enabled && collider.Mass > 0.001f)
+            {
+                collider.ApplyLinearImpulse(deltaVSim * collider.Mass, maxAbsVel);
+            }
+
+            var limbs = anim.Limbs;
+            if (limbs != null)
+            {
+                for (int i = 0; i < limbs.Length; i++)
+                {
+                    var limb = limbs[i];
+                    if (limb == null || limb.Removed || limb.IsSevered) { continue; }
+                    var body = limb.body;
+                    if (body == null || body.Removed || !body.Enabled || body.Mass <= 0.001f) { continue; }
+                    if (ReferenceEquals(body, collider)) { continue; }
+                    body.ApplyLinearImpulse(deltaVSim * body.Mass, maxAbsVel);
+                }
+            }
+        }
+
+        private void TickSubmarineRimRepulsion(float dt, double now)
+        {
+            _rimRepulsionAccum += dt;
+            if (_rimRepulsionAccum < RimRepulsionStepSec) { return; }
+            float stepDt = Math.Min(_rimRepulsionAccum, 0.15f);
+            _rimRepulsionAccum = 0f;
+
+            // Lazy 5-second stale cooldown pruning (zero per-tick allocations)
+            if (now - _lastRimPruneTime >= RimPruneIntervalSec)
+            {
+                _lastRimPruneTime = now;
+                if (_rimContactCooldowns.Count > 0)
+                {
+                    _staleRimKeysScratch.Clear();
+                    foreach (var kvp in _rimContactCooldowns)
+                    {
+                        if (now > kvp.Value + 2.0) { _staleRimKeysScratch.Add(kvp.Key); }
+                    }
+                    for (int i = 0; i < _staleRimKeysScratch.Count; i++)
+                    {
+                        _rimContactCooldowns.Remove(_staleRimKeysScratch[i]);
+                    }
+                    _staleRimKeysScratch.Clear();
+                }
+                if (_rimVfxLastTime.Count > 0)
+                {
+                    _staleRimVfxIdsScratch.Clear();
+                    foreach (var kvp in _rimVfxLastTime)
+                    {
+                        if (now > kvp.Value + 5.0) { _staleRimVfxIdsScratch.Add(kvp.Key); }
+                    }
+                    for (int i = 0; i < _staleRimVfxIdsScratch.Count; i++)
+                    {
+                        _rimVfxLastTime.Remove(_staleRimVfxIdsScratch[i]);
+                    }
+                    _staleRimVfxIdsScratch.Clear();
+                }
+            }
+
+            var chars = Character.CharacterList;
+            var shields = ShieldStateStore.ActiveSubShields;
+            if (chars == null || chars.Count == 0 || shields.Count == 0) { return; }
+
+            float padding = ShieldDefinitions.Settings.OuterEnvelopePaddingPx;
+
+            for (int s = 0; s < shields.Count; s++)
+            {
+                var st = shields[s];
+                if (st?.Item == null || st.Item.Removed || !st.IsOperational) { continue; }
+                var sub = st.Item.Submarine;
+                if (sub == null || sub.Removed) { continue; }
+
+                CharacterTeamType subTeam = sub.TeamID;
+                Vector2 subVel = sub.Velocity;
+                float boost = ((st.OverchargeMode && st.ShieldDef.SupportsOvercharge)
+                    ? (1f + ShieldDefinitions.GlobalRules.OverchargeKnockbackBonus)
+                    : 1.0f) * ShieldMath.ComputeFocusKnockbackMultiplier(st.ShieldDef, st.FocusMode);
+
+                if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
+                {
+                    Vector2 turretPos = st.Item.WorldPosition;
+                    float radius = GetTurretLocalRadiusPx(st.ShieldDef);
+                    GetTurretMountLimits(st, out _, out _, out float effectiveArc, out _);
+                    float bandInner = Math.Min(90f, radius * 0.25f);
+                    float minDistSq = Math.Max(10f, radius - bandInner);
+                    minDistSq *= minDistSq;
+                    float maxAabb = radius + 170f;
+
+                    for (int cIdx = 0; cIdx < chars.Count; cIdx++)
+                    {
+                        var c = chars[cIdx];
+                        if (c == null || c.CurrentHull != null || !IsHostileToTeam(c, subTeam)) { continue; }
+
+                        Vector2 cPos = c.WorldPosition;
+                        float dx = cPos.X - turretPos.X;
+                        float dy = cPos.Y - turretPos.Y;
+                        if (Math.Abs(dx) > maxAabb || Math.Abs(dy) > maxAabb) { continue; }
+
+                        var collider = c.AnimController?.Collider;
+                        if (collider == null || collider.Removed || !collider.Enabled) { continue; }
+
+                        float rChar = Math.Clamp(ConvertUnits.ToDisplayUnits(collider.Radius), 18f, 140f);
+                        float maxDist = radius + rChar + 16f;
+                        float distSq = dx * dx + dy * dy;
+                        if (distSq < minDistSq || distSq > maxDist * maxDist) { continue; }
+
+                        float dist = MathF.Sqrt(distSq);
+                        Vector2 outNormal = dist > 1e-4f ? new Vector2(dx / dist, dy / dist) : Vector2.UnitY;
+                        float bearing = ShieldMath.VectorToAngleDeg(outNormal);
+                        if (!ShieldMath.IsAngleInArc(bearing, st.FacingAngleDeg, effectiveArc)) { continue; }
+
+                        Vector2 contactPoint = turretPos + outNormal * radius;
+                        ProcessSubmarineRimContact(st, c, collider, subVel, contactPoint, outNormal, bearing, boost, stepDt, now);
+                        if (!st.IsOperational) { break; }
+                    }
+                    continue;
+                }
+
+                // Submarine360 & SubmarinePhaseEmp cores on exact Adaptive Rounded Box contour
+                if (!ShieldMath.TryGetSubmarineRoundedBox(sub, padding, out var env)) { continue; }
+                float maxAabbX = env.HalfW + 170f;
+                float maxAabbY = env.HalfH + 170f;
+                bool focused = st.FocusMode && st.ShieldDef.SupportsFocusMode;
+                float focusArc = focused ? ShieldMath.ComputeEffectiveArcWidthDeg(st.ShieldDef, true) : 360f;
+
+                for (int cIdx = 0; cIdx < chars.Count; cIdx++)
+                {
+                    var c = chars[cIdx];
+                    if (c == null || c.CurrentHull != null || !IsHostileToTeam(c, subTeam)) { continue; }
+
+                    Vector2 cPos = c.WorldPosition;
+                    if (Math.Abs(cPos.X - env.Center.X) > maxAabbX || Math.Abs(cPos.Y - env.Center.Y) > maxAabbY) { continue; }
+
+                    var collider = c.AnimController?.Collider;
+                    if (collider == null || collider.Removed || !collider.Enabled) { continue; }
+
+                    float rChar = Math.Clamp(ConvertUnits.ToDisplayUnits(collider.Radius), 18f, 140f);
+                    float sdf = ShieldMath.EvaluateRoundedBoxSdf(cPos, in env, out Vector2 contactPoint, out Vector2 outNormal);
+                    if (sdf > rChar + 16f) { continue; }
+
+                    float bearing = ShieldMath.VectorToAngleDeg(contactPoint - env.Center);
+                    if (focused && !ShieldMath.IsAngleInArc(bearing, st.FacingAngleDeg, focusArc)) { continue; }
+
+                    ProcessSubmarineRimContact(st, c, collider, subVel, contactPoint, outNormal, bearing, boost, stepDt, now);
+                    if (!st.IsOperational) { break; }
+                }
+            }
+        }
+
+        private void ProcessSubmarineRimContact(
+            ShieldRuntimeState st,
+            Character enemy,
+            PhysicsBody collider,
+            Vector2 subVel,
+            Vector2 contactPoint,
+            Vector2 outNormal,
+            float impactAngleDeg,
+            float boost,
+            float stepDt,
+            double now)
+        {
+            float mass = Math.Max(1f, enemy.Mass);
+            Vector2 relVel = collider.LinearVelocity - subVel;
+            Vector2 bounceDeltaV = ShieldMath.ComputeRimBounceDeltaV(
+                relVel,
+                outNormal,
+                mass,
+                boost,
+                maxOutwardSpeedCap: 13.5f,
+                out float inwardRelSpeed);
+
+            uint pairKey = ((uint)st.Item.ID << 16) | enemy.ID;
+            bool cooldownElapsed = !_rimContactCooldowns.TryGetValue(pairKey, out double nextAllowed) || now >= nextAllowed;
+
+            if (cooldownElapsed)
+            {
+                _rimContactCooldowns[pairKey] = now + RimContactCooldownSec;
+
+                // Strict anti-cheese: ALWAYS drain contact HP & reset Recharge Delay (even on slow rim grind)
+                float contactDrain = ShieldMath.ComputeRimContactDrain(mass, inwardRelSpeed);
+                bool allowVfx = !_rimVfxLastTime.TryGetValue(st.Item.ID, out double lastVfx) || (now - lastVfx) >= RimVfxCooldownSec;
+                float rimIntensity = mass < 80f
+                    ? Math.Clamp(0.34f + Math.Min(inwardRelSpeed, 6f) * 0.015f, 0.34f, 0.43f)
+                    : Math.Clamp(0.55f + MathF.Log10(Math.Max(80f, mass) / 80f) * 0.22f + Math.Min(inwardRelSpeed, 8f) * 0.015f, 0.55f, 0.95f);
+
+                var res = ApplySubmarineShieldDamage(
+                    st,
+                    contactDrain,
+                    isEmp: false,
+                    isEnergy: false,
+                    contactPoint,
+                    impactAngleDeg,
+                    emitHitVfx: allowVfx,
+                    vfxIntensityOverride: rimIntensity);
+
+                if (allowVfx && (res.Absorbed > 0f || res.Broke))
+                {
+                    _rimVfxLastTime[st.Item.ID] = now;
+                }
+
+                // If contact shattered the shield, skip the bounce impulse so the monster breaks straight through!
+                if (res.Broke || !st.IsOperational)
+                {
+                    return;
+                }
+
+                ApplyUniformRagdollImpulse(enemy, bounceDeltaV, subVel);
+            }
+            else if (bounceDeltaV.LengthSquared() > 1e-4f)
+            {
+                // Continuous anti-creep drag between 0.40 s bounce/drain ticks while shield remains operational
+                float dragScale = Math.Clamp(0.25f * stepDt * 15f, 0.12f, 0.40f);
+                ApplyUniformRagdollImpulse(enemy, bounceDeltaV * dragScale, subVel);
+            }
+        }
+
         // ---- Submarine Shield Lookup & Interception API ----
 
         /// <summary>Populates <paramref name="results"/> with all operational non-breach-seal shields on <paramref name="sub"/>.</summary>
@@ -1735,7 +2065,9 @@ namespace AegisEnergyShields
             bool isEmp,
             bool isEnergy,
             Vector2 hitWorldPos,
-            float impactAngleDeg)
+            float impactAngleDeg,
+            bool emitHitVfx = true,
+            float? vfxIntensityOverride = null)
         {
             var def = state.ShieldDef;
             var rules = ShieldDefinitions.GlobalRules;
@@ -1836,20 +2168,25 @@ namespace AegisEnergyShields
                 }
             }
 
-            float intensity = state.MaxHp > 1f ? Math.Clamp(res.Absorbed / (state.MaxHp * 0.20f), 0.35f, 1.6f) : 1f;
-            ShieldEventHub.RaiseShieldHitVfx(new ShieldHitEventArgs
+            if (emitHitVfx)
             {
-                ItemId = state.Item?.ID ?? 0,
-                HitWorldPos = hitWorldPos,
-                DamageAbsorbed = res.Absorbed,
-                Intensity = intensity,
-                IsEmp = isEmp,
-                Broke = res.Broke,
-                IsSubmarine = true,
-                IsDome = false,
-                ImpactAngleDeg = state.LastImpactAngleDeg,
-                ShieldColor = def.ShieldColor
-            });
+                float intensity = vfxIntensityOverride.HasValue && float.IsFinite(vfxIntensityOverride.Value)
+                    ? Math.Clamp(vfxIntensityOverride.Value, 0.20f, 2.0f)
+                    : (state.MaxHp > 1f ? Math.Clamp(res.Absorbed / (state.MaxHp * 0.20f), 0.35f, 1.6f) : 1f);
+                ShieldEventHub.RaiseShieldHitVfx(new ShieldHitEventArgs
+                {
+                    ItemId = state.Item?.ID ?? 0,
+                    HitWorldPos = hitWorldPos,
+                    DamageAbsorbed = res.Absorbed,
+                    Intensity = intensity,
+                    IsEmp = isEmp,
+                    Broke = res.Broke,
+                    IsSubmarine = true,
+                    IsDome = false,
+                    ImpactAngleDeg = state.LastImpactAngleDeg,
+                    ShieldColor = def.ShieldColor
+                });
+            }
 
             if (res.Broke)
             {
@@ -2001,6 +2338,7 @@ namespace AegisEnergyShields
                         if (state.OverchargeMode) { state.OverchargeMode = false; }
                         if (def.BufferCrushDepth) { RefreshCrushBufferStatus(item.Submarine); }
                     }
+                    SyncBreachSealController(item, item.Submarine != null && IsMountedForConsoleDiscovery(item), state.IsEnabled, syncNetworkEvent: true);
                     dirty = true;
                 }
             }
@@ -2015,6 +2353,7 @@ namespace AegisEnergyShields
                         if (state.OverchargeMode) { state.OverchargeMode = false; }
                         if (def.BufferCrushDepth) { RefreshCrushBufferStatus(item.Submarine); }
                     }
+                    SyncBreachSealController(item, item.Submarine != null && IsMountedForConsoleDiscovery(item), state.IsEnabled, syncNetworkEvent: true);
                     dirty = true;
                 }
             }
@@ -2050,17 +2389,39 @@ namespace AegisEnergyShields
             }
             else if (pin.Equals("trigger_in", StringComparison.OrdinalIgnoreCase))
             {
-                // Periscope fire trigger emits "1" every frame while LMB is held:
-                // hold temporary Overcharge active while held (0.15 s timeout) instead of strobing at 60 Hz.
-                if (def.SupportsOvercharge && IsTruthySignal(val))
+                // Hybrid T3 Periscope ("Gun Control") state machine:
+                // - Click when OFF -> turns shield ON immediately (0 ms latency).
+                // - Quick tap (< 0.45 s) when ON -> toggles shield OFF on release.
+                // - Hold (>= 0.45 s) when ON -> engages Overcharge Surge until released, keeping shield ON.
+                _periscopeTriggerStates.TryGetValue(item, out var trigState);
+                bool isEnabled = state.IsEnabled;
+                bool overcharge = state.OverchargeMode;
+                bool trigChanged = StepPeriscopeTriggerSignal(
+                    ref trigState,
+                    IsTruthySignal(val),
+                    Timing.TotalTime,
+                    def.SupportsOvercharge,
+                    ref isEnabled,
+                    ref overcharge);
+
+                if (trigState.TriggerHeld)
                 {
-                    _triggerOverchargeUntil[item] = Timing.TotalTime + 0.15;
-                    _triggerHeldOvercharge.Add(item);
-                    if (!state.OverchargeMode)
+                    _periscopeTriggerStates[item] = trigState;
+                }
+                else
+                {
+                    _periscopeTriggerStates.Remove(item);
+                }
+
+                if (trigChanged)
+                {
+                    state.IsEnabled = isEnabled;
+                    state.OverchargeMode = overcharge;
+                    if (!state.IsEnabled && def.BufferCrushDepth)
                     {
-                        state.OverchargeMode = true;
-                        dirty = true;
+                        RefreshCrushBufferStatus(item.Submarine);
                     }
+                    dirty = true;
                 }
             }
             else if (pin.Equals("set_angle", StringComparison.OrdinalIgnoreCase))
@@ -2529,6 +2890,195 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
+        /// Pure state machine for Hybrid T3 Periscope ("Gun Control") <c>trigger_in</c> handling:
+        /// debounces Barotrauma's continuous 60 Hz <c>"1"</c> stream while LMB is held vs. fresh rising-edge presses
+        /// and release timeouts (periscope emits no <c>"0"</c> on release).
+        /// </summary>
+        internal struct PeriscopeTriggerState
+        {
+            public bool TriggerHeld;
+            public bool TriggerStartedFromOff;
+            public bool TriggerHoldOverchargeActive;
+            public double PressStartTime;
+            public double LastSignalTime;
+        }
+
+        internal const double TriggerSignalTimeoutSec = 0.12;
+        internal const double TriggerOverchargeHoldSec = 0.45;
+
+        internal static bool StepPeriscopeTriggerSignal(
+            ref PeriscopeTriggerState ts,
+            bool signalTruthy,
+            double now,
+            bool supportsOvercharge,
+            ref bool isEnabled,
+            ref bool overchargeMode)
+        {
+            if (signalTruthy)
+            {
+                bool isRisingEdge = !ts.TriggerHeld || (now - ts.LastSignalTime) > TriggerSignalTimeoutSec;
+                if (isRisingEdge)
+                {
+                    ts.TriggerHeld = true;
+                    ts.PressStartTime = now;
+                    ts.LastSignalTime = now;
+                    ts.TriggerHoldOverchargeActive = false;
+
+                    if (!isEnabled)
+                    {
+                        isEnabled = true;
+                        ts.TriggerStartedFromOff = true;
+                        return true;
+                    }
+
+                    ts.TriggerStartedFromOff = false;
+                    return false;
+                }
+
+                // Continuation tick while LMB remains held
+                ts.LastSignalTime = now;
+                if (!ts.TriggerStartedFromOff &&
+                    !ts.TriggerHoldOverchargeActive &&
+                    isEnabled &&
+                    supportsOvercharge &&
+                    (now - ts.PressStartTime) >= TriggerOverchargeHoldSec)
+                {
+                    ts.TriggerHoldOverchargeActive = true;
+                    if (!overchargeMode)
+                    {
+                        overchargeMode = true;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            // Explicit "0" / "false" release signal (e.g. lever or switch wired to trigger_in)
+            if (!ts.TriggerHeld) { return false; }
+            return CompletePeriscopeTriggerRelease(ref ts, ref isEnabled, ref overchargeMode);
+        }
+
+        internal static bool StepPeriscopeTriggerTick(
+            ref PeriscopeTriggerState ts,
+            double now,
+            bool supportsOvercharge,
+            ref bool isEnabled,
+            ref bool overchargeMode)
+        {
+            if (!ts.TriggerHeld) { return false; }
+
+            if ((now - ts.LastSignalTime) > TriggerSignalTimeoutSec)
+            {
+                return CompletePeriscopeTriggerRelease(ref ts, ref isEnabled, ref overchargeMode);
+            }
+
+            if (!ts.TriggerStartedFromOff &&
+                !ts.TriggerHoldOverchargeActive &&
+                isEnabled &&
+                supportsOvercharge &&
+                (now - ts.PressStartTime) >= TriggerOverchargeHoldSec)
+            {
+                ts.TriggerHoldOverchargeActive = true;
+                if (!overchargeMode)
+                {
+                    overchargeMode = true;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool CompletePeriscopeTriggerRelease(
+            ref PeriscopeTriggerState ts,
+            ref bool isEnabled,
+            ref bool overchargeMode)
+        {
+            bool changed = false;
+            if (ts.TriggerHoldOverchargeActive)
+            {
+                ts.TriggerHoldOverchargeActive = false;
+                if (overchargeMode)
+                {
+                    overchargeMode = false;
+                    changed = true;
+                }
+            }
+            else if (!ts.TriggerStartedFromOff && isEnabled)
+            {
+                isEnabled = false;
+                if (overchargeMode) { overchargeMode = false; }
+                changed = true;
+            }
+
+            ts.TriggerHeld = false;
+            ts.TriggerStartedFromOff = false;
+            return changed;
+        }
+
+        /// <summary>
+        /// Returns true ONLY for submarine shields managed by the Bridge <c>subshield_console</c>:
+        /// 360° Hull Cores (<c>subshield_core_360</c>, <c>subshield_phase_emp</c>) and Fixed EVA Retrofit Barriers
+        /// (<c>subshield_retrofit_small/large</c>). Steerable Bastion Shield Turrets are operated via their wired
+        /// Periscope ("gun control"), and Breach-Seal Projectors are toggled locally with 1 click (<c>[E]</c>).
+        /// </summary>
+        public static bool IsConsoleManagedShield(ShieldDefinition? def)
+        {
+            if (def == null || !def.IsSubmarine) { return false; }
+            switch (def.Category)
+            {
+                case ShieldCategory.Submarine360:
+                case ShieldCategory.SubmarinePhaseEmp:
+                    return true;
+                case ShieldCategory.SubmarineDirectional:
+                    return !def.SupportsSteering;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Pure mounted-gating predicate for <c>subshield_breachseal</c>'s local 1-click <c>&lt;Controller&gt;</c> switch:
+        /// prevents loose unmounted projectors on shelves/floors from intercepting <c>[E]</c> pickup.
+        /// </summary>
+        internal static bool ComputeBreachSealControllerPickable(bool isBreachSeal, bool isMounted)
+        {
+            return isBreachSeal && isMounted;
+        }
+
+        internal static void SyncBreachSealController(Item? item, bool mounted, bool enabled, bool syncNetworkEvent = false)
+        {
+            if (item == null || item.Removed) { return; }
+            string? id = item.Prefab?.Identifier.Value;
+            if (string.IsNullOrEmpty(id) ||
+                !id.Equals(ShieldDefinitions.IdSubBreachSeal, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var controller = item.GetComponent<Controller>();
+            if (controller == null) { return; }
+
+            bool desiredPickable = ComputeBreachSealControllerPickable(true, mounted);
+            if (controller.CanBePicked != desiredPickable)
+            {
+                controller.CanBePicked = desiredPickable;
+            }
+
+            if (controller.State != enabled)
+            {
+                controller.State = enabled;
+#if SERVER
+                if (syncNetworkEvent && GameMain.NetworkMember is { IsServer: true })
+                {
+                    item.CreateServerEvent(controller);
+                }
+#else
+                _ = syncNetworkEvent;
+#endif
+            }
+        }
+
+        /// <summary>
         /// Returns true if <paramref name="item"/> is installed in the world (not inside an inventory/crate
         /// and not an unattached <see cref="Holdable"/> retrofit/breach-seal spare sitting on a shelf).
         /// </summary>
@@ -2549,13 +3099,13 @@ namespace AegisEnergyShields
             results.Clear();
             if (console == null || console.Removed) { return; }
 
-            // Prefer explicitly linked shield generators/emitters
+            // Prefer explicitly linked console-managed shield units (360° Cores + Fixed EVA Retrofits only)
             if (console.linkedTo != null)
             {
                 for (int i = 0; i < console.linkedTo.Count; i++)
                 {
                     if (console.linkedTo[i] is Item linkedItem && !linkedItem.Removed &&
-                        ShieldDefinitions.TryGet(linkedItem, out var def) && def.IsSubmarine)
+                        ShieldDefinitions.TryGet(linkedItem, out var def) && IsConsoleManagedShield(def))
                     {
                         var st = ShieldStateStore.GetOrCreate(linkedItem);
                         if (st != null && !results.Contains(st)) { results.Add(st); }
@@ -2565,15 +3115,15 @@ namespace AegisEnergyShields
 
             if (results.Count == 0 && console.Submarine != null)
             {
-                // Fallback: control all installed submarine shields on the same submarine/outpost
-                // (skips unmounted attachable spares carried in inventories or staged on shelves)
+                // Fallback: control all installed console-managed shields on the same submarine/outpost
+                // (360° Cores + Fixed EVA Retrofits; excludes Periscope turrets, local Breach-Seals & unmounted spares)
                 var sub = console.Submarine;
                 var all = ShieldStateStore.AllTrackedStates;
                 for (int i = 0; i < all.Count; i++)
                 {
                     var st = all[i];
                     if (st?.Item != null && !st.Item.Removed &&
-                        st.ShieldDef.IsSubmarine &&
+                        IsConsoleManagedShield(st.ShieldDef) &&
                         ReferenceEquals(st.Item.Submarine, sub) &&
                         IsMountedForConsoleDiscovery(st.Item))
                     {
@@ -3017,6 +3567,53 @@ namespace AegisEnergyShields
             int idx = __instance.customInterfaceElementList?.IndexOf(btnElement) ?? -1;
             Instance?.HandleCustomInterfaceButton(__instance.Item, btnElement, user, idx);
             Patches.PersonalDamagePatches.HandleCustomInterfaceButton(__instance, btnElement, user);
+        }
+
+        private static bool ControllerPickPrefix(Controller __instance, ref bool __result)
+        {
+            var item = __instance?.Item;
+            if (item == null || item.Removed) { return true; }
+
+            string? id = item.Prefab?.Identifier.Value;
+            if (string.IsNullOrEmpty(id) ||
+                !id.Equals(ShieldDefinitions.IdSubBreachSeal, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            // Detached/loose Breach-Seal projectors must NOT intercept [E] — let Holdable pick them up cleanly!
+            if (!IsMountedForConsoleDiscovery(item))
+            {
+                __result = false;
+                return false;
+            }
+            return true;
+        }
+
+        private static void ControllerPickPostfix(Controller __instance, bool __result)
+        {
+            if (!AegisShieldsMod.IsAuthoritative || !__result) { return; }
+            var item = __instance?.Item;
+            if (item == null || item.Removed) { return; }
+
+            string? id = item.Prefab?.Identifier.Value;
+            if (string.IsNullOrEmpty(id) ||
+                !id.Equals(ShieldDefinitions.IdSubBreachSeal, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var state = ShieldStateStore.GetOrCreate(item);
+            if (state == null) { return; }
+
+            bool next = __instance!.State;
+            if (state.IsEnabled != next)
+            {
+                state.IsEnabled = next;
+                if (!next && state.OverchargeMode) { state.OverchargeMode = false; }
+                state.MarkDirty();
+                ShieldEventHub.RaiseShieldStateChanged(state);
+            }
         }
 
         private static void GapGetWaterFlowPostfix(Gap __instance, ref float __result)

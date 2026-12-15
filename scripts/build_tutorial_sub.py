@@ -1782,7 +1782,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     dome_cell = sb.add_contained_item("batterycell", -484, UPPER_BOT + 40, 14, 24)
     sb.set_contained(dome_wired, [dome_cell], slots=2, auto_fill=False)
 
-    # Hardlight Breach-Seal Projector mounted cleanly right below dorsal outer hull (ON/Armed standby at 60 kW)
+    # Hardlight Breach-Seal Projector mounted cleanly right below dorsal outer hull (OFF by default; click [E] locally to engage!)
     breach_seal = sb.add_item(
         "subshield_breachseal",
         -500,
@@ -1792,10 +1792,11 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         scale="0.5",
         depth="0.8",
         tags="shieldgenerator,aegis_sub_shield,aegis_breach_seal",
-        extra_attrs={"aegis_enabled": "true"},
+        extra_attrs={"aegis_enabled": "false"},
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
-            ET.Element("Powered", {"PowerConsumption": "60", "MinVoltage": "0.3", "IsActive": "True", "VulnerableToEMP": "True"}),
+            ET.Element("Controller", {"State": "False", "CanBePicked": "True", "Msg": "ItemMsgBreachSealToggle"}),
+            ET.Element("Powered", {"PowerConsumption": "60", "MinVoltage": "0.3", "IsActive": "False", "VulnerableToEMP": "True"}),
         ],
         pins=[
             ("in", "power_in"),

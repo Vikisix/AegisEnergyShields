@@ -392,8 +392,26 @@ namespace AegisEnergyShields.Client
                 Vector2 anchor = ComputeHitAnchor(item, isSubmarine);
                 Vector2 hitWorldPos = anchor + new Vector2(relX, relY);
 
-                float impactAngleDeg = (relX != 0 || relY != 0)
-                    ? ShieldMath.VectorToAngleDeg(new Vector2(relX, relY))
+                // Compute localized glow-lobe bearing relative to the shield's true geometric center:
+                // turret/retrofit umbrellas measure bearing from the emitter item itself; 360° cores from envelope center.
+                Vector2 angleOrigin = anchor;
+                if (state != null)
+                {
+                    if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional &&
+                        state.Item != null && !state.Item.Removed)
+                    {
+                        angleOrigin = state.Item.WorldPosition;
+                    }
+                    else if (isSubmarine && item.Submarine != null &&
+                             ShieldMath.TryGetSubmarineRoundedBox(item.Submarine, ShieldDefinitions.Settings.OuterEnvelopePaddingPx, out var env))
+                    {
+                        angleOrigin = env.Center;
+                    }
+                }
+
+                Vector2 angleDelta = hitWorldPos - angleOrigin;
+                float impactAngleDeg = angleDelta.LengthSquared() > 1e-4f
+                    ? ShieldMath.VectorToAngleDeg(angleDelta)
                     : sector * 22.5f;
 
                 float intensity = Math.Clamp(intensityQuant / 127.5f, 0.2f, 2.0f);
@@ -516,7 +534,7 @@ namespace AegisEnergyShields.Client
 
             string soundEvent = args.IsEmp
                 ? "EmpDisrupt"
-                : (args.IsSubmarine ? "HitHeavy" : "HitLight");
+                : ((args.IsSubmarine && args.Intensity >= 0.45f) ? "HitHeavy" : "HitLight");
             float volScale = Math.Clamp(0.65f + args.Intensity * 0.3f, 0.5f, 1.15f);
             PlayShieldSound(soundEvent, args.HitWorldPos, volScale);
         }

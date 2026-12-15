@@ -1062,6 +1062,12 @@ namespace AegisEnergyShields
                 bool isPrefabSwap = IsPrefabSwapElement(xel, prefabId);
                 LoadStateFromXml(state, xel, isPrefabSwap);
 
+                if (state.ShieldDef.Category == ShieldCategory.SubmarineBreachSeal)
+                {
+                    bool mounted = __result.Submarine != null && SubmarineShieldManager.IsMountedForConsoleDiscovery(__result);
+                    SubmarineShieldManager.SyncBreachSealController(__result, mounted, state.IsEnabled, syncNetworkEvent: false);
+                }
+
                 if (state.ShieldDef.Category == ShieldCategory.DeployableDome)
                 {
                     var trig = __result.GetComponent<TriggerComponent>();

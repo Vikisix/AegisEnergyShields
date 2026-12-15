@@ -1424,5 +1424,617 @@ namespace AegisEnergyShields
             Vector2 centerWorld = torsoWorldPos + axisUp * centerU + axisRight * centerV;
             return new OrientedBodyEnvelope(centerWorld, axisUp, majorR, minorR);
         }
+
+        // ---- Hull-Conformal Submarine 360° Adaptive Rounded Box & Kinetic Rim Repulsion ----
+
+        /// <summary>
+        /// Mild aesthetic corner bevel floor (px) applied only to boxy/rectangular submarines
+        /// (e.g. Dugong, Aegis Proving Ground) so rounded corners look sleek while keeping bow/top
+        /// overhang dramatically tighter than an ellipse (~77 px vs ~547-756 px).
+        /// Tapered submarines (Orca, Winterhalter, Berilia) naturally exceed this floor at exact +pad.
+        /// </summary>
+        public const float DefaultSubmarineMinCornerFloorPx = 65f;
+
+        /// <summary>
+        /// Exact Minkowski-expanded rounded rectangle (inner core box <c>[-InnerHalfW, InnerHalfW] x [-InnerHalfH, InnerHalfH]</c>
+        /// dilated by circle of radius <c>CornerR</c>) used as the single source of truth for submarine 360° core
+        /// projectile/laser/explosion interception, kinetic rim repulsion, world rendering, Sonar, and Console MiniMap.
+        /// </summary>
+        public readonly struct SubmarineEnvelope
+        {
+            public readonly Vector2 Center;
+            public readonly float HalfW;
+            public readonly float HalfH;
+            public readonly float CornerR;
+            public readonly float InnerHalfW;
+            public readonly float InnerHalfH;
+
+            public SubmarineEnvelope(Vector2 center, float halfW, float halfH, float cornerR)
+            {
+                Center = center;
+                HalfW = Math.Max(1f, halfW);
+                HalfH = Math.Max(1f, halfH);
+                CornerR = Math.Clamp(cornerR, 1f, 0.99f * Math.Min(HalfW, HalfH));
+                InnerHalfW = Math.Max(0f, HalfW - CornerR);
+                InnerHalfH = Math.Max(0f, HalfH - CornerR);
+            }
+        }
+
+        /// <summary>
+        /// Closed-form O(N) adaptive rounded-box fit around a submarine's hull bounds and convex hull vertices.
+        /// Guarantees every vertex in <paramref name="hullVerticesWorld"/> has at least <paramref name="paddingPx"/>
+        /// perpendicular clearance outside the hull while eliminating ellipse corner bloat.
+        /// </summary>
+        public static SubmarineEnvelope FitAdaptiveRoundedBox(
+            Vector2 center,
+            float baseHalfW,
+            float baseHalfH,
+            ReadOnlySpan<Vector2> hullVerticesWorld,
+            float paddingPx,
+            float minCornerFloorPx = DefaultSubmarineMinCornerFloorPx)
+        {
+            float hw = float.IsFinite(baseHalfW) ? Math.Max(64f, baseHalfW) : 64f;
+            float hh = float.IsFinite(baseHalfH) ? Math.Max(48f, baseHalfH) : 48f;
+            float pad = float.IsFinite(paddingPx) ? Math.Max(16f, paddingPx) : 50f;
+            float minDim = Math.Min(hw, hh);
+            float maxBevelCap = 0.65f * minDim;
+            float minFloor = float.IsFinite(minCornerFloorPx)
+                ? Math.Clamp(minCornerFloorPx, 0f, maxBevelCap)
+                : 0f;
+
+            // Expand baseHalfW/baseHalfH if any hull vertex lies slightly outside Borders
+            int validVerts = 0;
+            for (int i = 0; i < hullVerticesWorld.Length; i++)
+            {
+                Vector2 v = hullVerticesWorld[i];
+                if (!float.IsFinite(v.X) || !float.IsFinite(v.Y)) { continue; }
+                float ax = Math.Abs(v.X - center.X);
+                float ay = Math.Abs(v.Y - center.Y);
+                if (ax > hw) { hw = ax; }
+                if (ay > hh) { hh = ay; }
+                validVerts++;
+            }
+
+            minDim = Math.Min(hw, hh);
+            maxBevelCap = 0.65f * minDim;
+            minFloor = Math.Min(minFloor, maxBevelCap);
+
+            if (validVerts == 0)
+            {
+                float fallbackCr = Math.Clamp(Math.Max(minFloor, 0.30f * minDim), 1f, maxBevelCap);
+                return new SubmarineEnvelope(center, hw + pad, hh + pad, fallbackCr + pad);
+            }
+
+            // Closed-form maximum corner bevel cr that encloses all hull vertices with ZERO bow/top overhang bloat:
+            // (cr - dx)^2 + (cr - dy)^2 <= cr^2  ==>  cr <= dx + dy + sqrt(2 * dx * dy)
+            float crExact = maxBevelCap;
+            for (int i = 0; i < hullVerticesWorld.Length; i++)
+            {
+                Vector2 v = hullVerticesWorld[i];
+                if (!float.IsFinite(v.X) || !float.IsFinite(v.Y)) { continue; }
+                float dx = Math.Max(0f, hw - Math.Abs(v.X - center.X));
+                float dy = Math.Max(0f, hh - Math.Abs(v.Y - center.Y));
+                float crV = dx + dy + MathF.Sqrt(2f * dx * dy);
+                if (crV < crExact)
+                {
+                    crExact = crV;
+                }
+            }
+
+            float effCr = Math.Max(crExact, minFloor);
+            float innerBx = Math.Max(0f, hw - effCr);
+            float innerBy = Math.Max(0f, hh - effCr);
+
+            // When minCornerFloorPx > crExact (boxy subs), find exact minimum corner radius R_pre >= effCr
+            // that strictly encloses every hull vertex around inner core (innerBx, innerBy) before adding +pad.
+            float preCornerR = effCr;
+            if (effCr > crExact + 1e-3f)
+            {
+                float maxVertDist = effCr;
+                for (int i = 0; i < hullVerticesWorld.Length; i++)
+                {
+                    Vector2 v = hullVerticesWorld[i];
+                    if (!float.IsFinite(v.X) || !float.IsFinite(v.Y)) { continue; }
+                    float qx = Math.Max(0f, Math.Abs(v.X - center.X) - innerBx);
+                    float qy = Math.Max(0f, Math.Abs(v.Y - center.Y) - innerBy);
+                    float d = MathF.Sqrt(qx * qx + qy * qy);
+                    if (d > maxVertDist) { maxVertDist = d; }
+                }
+                preCornerR = maxVertDist;
+            }
+
+            float cornerR = preCornerR + pad;
+            float outerHalfW = innerBx + cornerR;
+            float outerHalfH = innerBy + cornerR;
+            return new SubmarineEnvelope(center, outerHalfW, outerHalfH, cornerR);
+        }
+
+        /// <summary>
+        /// Computes a submarine's tight hull-conformal adaptive rounded-box 360° shield envelope.
+        /// Uses zero-allocation <c>stackalloc</c> for convex hulls up to 64 vertices.
+        /// Pass <paramref name="useDrawPosition"/> = <c>true</c> from client renderers so the shield
+        /// tracks <c>sub.DrawPosition</c> smoothly without sub-motion jitter.
+        /// </summary>
+        public static bool TryGetSubmarineRoundedBox(
+            Submarine? sub,
+            float paddingPx,
+            out SubmarineEnvelope env,
+            bool useDrawPosition = false)
+        {
+            if (sub == null || sub.Removed || sub.SubBody == null)
+            {
+                env = default;
+                return false;
+            }
+
+            Rectangle borders = sub.Borders;
+            if (borders.Width <= 0 || borders.Height <= 0)
+            {
+                env = default;
+                return false;
+            }
+
+            float localCenterX = borders.X + borders.Width * 0.5f;
+            float localCenterY = borders.Y - borders.Height * 0.5f;
+            Vector2 subOrigin = useDrawPosition ? (sub.DrawPosition + sub.HiddenSubPosition) : sub.WorldPosition;
+            Vector2 centerWorld = subOrigin + new Vector2(localCenterX, localCenterY);
+
+            float halfW = Math.Max(64f, borders.Width * 0.5f);
+            float halfH = Math.Max(48f, borders.Height * 0.5f);
+
+            var hullVerts = sub.SubBody.HullVertices;
+            if (hullVerts != null && hullVerts.Count > 0)
+            {
+                int count = hullVerts.Count;
+                Span<Vector2> worldVerts = count <= 64 ? stackalloc Vector2[count] : new Vector2[count];
+                for (int i = 0; i < count; i++)
+                {
+                    worldVerts[i] = subOrigin + ConvertUnits.ToDisplayUnits(hullVerts[i]);
+                }
+                env = FitAdaptiveRoundedBox(centerWorld, halfW, halfH, worldVerts, paddingPx);
+            }
+            else
+            {
+                env = FitAdaptiveRoundedBox(centerWorld, halfW, halfH, ReadOnlySpan<Vector2>.Empty, paddingPx);
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Exact closed-form signed distance function (SDF) for a <see cref="SubmarineEnvelope"/> rounded box:
+        /// returns <c>&lt; 0</c> strictly inside, <c>0</c> on the surface, and <c>&gt; 0</c> outside,
+        /// along with the exact closest point on the shield boundary and unit outward normal.
+        /// </summary>
+        public static float EvaluateRoundedBoxSdf(
+            Vector2 point,
+            in SubmarineEnvelope env,
+            out Vector2 closestSurfacePoint,
+            out Vector2 outwardNormal)
+        {
+            float dx = point.X - env.Center.X;
+            float dy = point.Y - env.Center.Y;
+            float bx = env.InnerHalfW;
+            float by = env.InnerHalfH;
+            float r = env.CornerR;
+
+            float absX = Math.Abs(dx);
+            float absY = Math.Abs(dy);
+
+            // Outside inner core rectangle (always true everywhere near or outside the rim!)
+            if (absX > bx || absY > by)
+            {
+                float clampedX = Math.Clamp(dx, -bx, bx);
+                float clampedY = Math.Clamp(dy, -by, by);
+                float vx = dx - clampedX;
+                float vy = dy - clampedY;
+                float len = MathF.Sqrt(vx * vx + vy * vy);
+                if (len > 1e-6f)
+                {
+                    float invLen = 1f / len;
+                    outwardNormal = new Vector2(vx * invLen, vy * invLen);
+                }
+                else
+                {
+                    outwardNormal = Vector2.UnitY;
+                }
+                closestSurfacePoint = new Vector2(
+                    env.Center.X + clampedX + outwardNormal.X * r,
+                    env.Center.Y + clampedY + outwardNormal.Y * r);
+                return len - r;
+            }
+
+            // Strictly inside inner core rectangle: push toward nearest flat face
+            float qx = absX - bx; // <= 0
+            float qy = absY - by; // <= 0
+            if (qx > qy)
+            {
+                float sx = dx >= 0f ? 1f : -1f;
+                outwardNormal = new Vector2(sx, 0f);
+                closestSurfacePoint = new Vector2(env.Center.X + sx * env.HalfW, point.Y);
+                return qx - r;
+            }
+            else
+            {
+                float sy = dy >= 0f ? 1f : -1f;
+                outwardNormal = new Vector2(0f, sy);
+                closestSurfacePoint = new Vector2(point.X, env.Center.Y + sy * env.HalfH);
+                return qy - r;
+            }
+        }
+
+        /// <summary>Returns true if <paramref name="point"/> lies inside or on the rounded-box boundary.</summary>
+        public static bool IsPointInsideRoundedBox(Vector2 point, in SubmarineEnvelope env)
+        {
+            float dx = Math.Abs(point.X - env.Center.X) - env.InnerHalfW;
+            float dy = Math.Abs(point.Y - env.Center.Y) - env.InnerHalfH;
+            float qx = Math.Max(0f, dx);
+            float qy = Math.Max(0f, dy);
+            return (qx * qx + qy * qy) <= env.CornerR * env.CornerR;
+        }
+
+        private static bool TryIntersectLineAabb(
+            Vector2 a,
+            Vector2 d,
+            float halfX,
+            float halfY,
+            out float tEnter,
+            out float tExit)
+        {
+            tEnter = float.NegativeInfinity;
+            tExit = float.PositiveInfinity;
+
+            if (Math.Abs(d.X) < 1e-8f)
+            {
+                if (a.X < -halfX || a.X > halfX) { return false; }
+            }
+            else
+            {
+                float invX = 1f / d.X;
+                float t1 = (-halfX - a.X) * invX;
+                float t2 = (halfX - a.X) * invX;
+                if (t1 > t2) { (t1, t2) = (t2, t1); }
+                if (t1 > tEnter) { tEnter = t1; }
+                if (t2 < tExit) { tExit = t2; }
+                if (tEnter > tExit) { return false; }
+            }
+
+            if (Math.Abs(d.Y) < 1e-8f)
+            {
+                if (a.Y < -halfY || a.Y > halfY) { return false; }
+            }
+            else
+            {
+                float invY = 1f / d.Y;
+                float t1 = (-halfY - a.Y) * invY;
+                float t2 = (halfY - a.Y) * invY;
+                if (t1 > t2) { (t1, t2) = (t2, t1); }
+                if (t1 > tEnter) { tEnter = t1; }
+                if (t2 < tExit) { tExit = t2; }
+                if (tEnter > tExit) { return false; }
+            }
+
+            return true;
+        }
+
+        private static bool TryIntersectLineDisk(
+            Vector2 a,
+            Vector2 d,
+            float cx,
+            float cy,
+            float radius,
+            out float tEnter,
+            out float tExit)
+        {
+            tEnter = 0f;
+            tExit = 0f;
+            float ox = a.X - cx;
+            float oy = a.Y - cy;
+            float aa = d.X * d.X + d.Y * d.Y;
+            if (aa < 1e-10f) { return false; }
+            float bb = 2f * (ox * d.X + oy * d.Y);
+            float cc = ox * ox + oy * oy - radius * radius;
+            float disc = bb * bb - 4f * aa * cc;
+            if (disc < 0f) { return false; }
+            float sqrtDisc = MathF.Sqrt(disc);
+            float inv2A = 0.5f / aa;
+            tEnter = (-bb - sqrtDisc) * inv2A;
+            tExit = (-bb + sqrtDisc) * inv2A;
+            return true;
+        }
+
+        /// <summary>
+        /// Exact O(1) analytical swept segment intersection against a convex <see cref="SubmarineEnvelope"/> rounded box.
+        /// Decomposes the rounded box into its exact convex union (2 orthogonal slabs + 4 corner disks) so there are
+        /// zero corner seams and zero iterative solvers.
+        /// Returns earliest entry <paramref name="tAlongSegment"/> in [0, 1], or boundary exit if <paramref name="p0"/> starts inside.
+        /// </summary>
+        public static bool TryIntersectSegmentRoundedBox(
+            Vector2 p0,
+            Vector2 p1,
+            in SubmarineEnvelope env,
+            out Vector2 hitPoint,
+            out float tAlongSegment,
+            out Vector2 outwardNormal)
+        {
+            hitPoint = Vector2.Zero;
+            tAlongSegment = 0f;
+            outwardNormal = Vector2.UnitY;
+
+            Vector2 a = p0 - env.Center;
+            Vector2 d = p1 - p0;
+            if (d.LengthSquared() < 1e-10f)
+            {
+                float sdf = EvaluateRoundedBoxSdf(p0, in env, out _, out outwardNormal);
+                if (Math.Abs(sdf) <= 1e-2f)
+                {
+                    hitPoint = p0;
+                    tAlongSegment = 0f;
+                    return true;
+                }
+                return false;
+            }
+
+            float unionEnter = float.PositiveInfinity;
+            float unionExit = float.NegativeInfinity;
+            bool hitAny = false;
+
+            // 1. Horizontal slab [-HalfW, HalfW] x [-InnerHalfH, InnerHalfH]
+            if (TryIntersectLineAabb(a, d, env.HalfW, env.InnerHalfH, out float t0, out float t1))
+            {
+                hitAny = true;
+                if (t0 < unionEnter) { unionEnter = t0; }
+                if (t1 > unionExit) { unionExit = t1; }
+            }
+
+            // 2. Vertical slab [-InnerHalfW, InnerHalfW] x [-HalfH, HalfH]
+            if (TryIntersectLineAabb(a, d, env.InnerHalfW, env.HalfH, out t0, out t1))
+            {
+                hitAny = true;
+                if (t0 < unionEnter) { unionEnter = t0; }
+                if (t1 > unionExit) { unionExit = t1; }
+            }
+
+            // 3. Four corner disks at (+-InnerHalfW, +-InnerHalfH) of radius CornerR
+            float bx = env.InnerHalfW;
+            float by = env.InnerHalfH;
+            float r = env.CornerR;
+
+            if (TryIntersectLineDisk(a, d, bx, by, r, out t0, out t1))
+            {
+                hitAny = true;
+                if (t0 < unionEnter) { unionEnter = t0; }
+                if (t1 > unionExit) { unionExit = t1; }
+            }
+            if (TryIntersectLineDisk(a, d, -bx, by, r, out t0, out t1))
+            {
+                hitAny = true;
+                if (t0 < unionEnter) { unionEnter = t0; }
+                if (t1 > unionExit) { unionExit = t1; }
+            }
+            if (TryIntersectLineDisk(a, d, bx, -by, r, out t0, out t1))
+            {
+                hitAny = true;
+                if (t0 < unionEnter) { unionEnter = t0; }
+                if (t1 > unionExit) { unionExit = t1; }
+            }
+            if (TryIntersectLineDisk(a, d, -bx, -by, r, out t0, out t1))
+            {
+                hitAny = true;
+                if (t0 < unionEnter) { unionEnter = t0; }
+                if (t1 > unionExit) { unionExit = t1; }
+            }
+
+            if (!hitAny) { return false; }
+
+            if (unionEnter >= 0f && unionEnter <= 1f)
+            {
+                tAlongSegment = unionEnter;
+                hitPoint = p0 + d * unionEnter;
+                EvaluateRoundedBoxSdf(hitPoint, in env, out _, out outwardNormal);
+                return true;
+            }
+
+            if (unionExit >= 0f && unionExit <= 1f)
+            {
+                tAlongSegment = unionExit;
+                hitPoint = p0 + d * unionExit;
+                EvaluateRoundedBoxSdf(hitPoint, in env, out _, out outwardNormal);
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Exact O(1) analytical hitscan ray intersection against a <see cref="SubmarineEnvelope"/> rounded box.
+        /// </summary>
+        public static bool TryIntersectRayRoundedBox(
+            Vector2 origin,
+            Vector2 unitDir,
+            float maxRangePx,
+            in SubmarineEnvelope env,
+            out Vector2 hitPoint,
+            out float distanceAlongRay,
+            out Vector2 outwardNormal)
+        {
+            hitPoint = Vector2.Zero;
+            distanceAlongRay = 0f;
+            outwardNormal = Vector2.UnitY;
+
+            if (!float.IsFinite(maxRangePx) || maxRangePx <= Epsilon) { return false; }
+            float lenSq = unitDir.LengthSquared();
+            if (!float.IsFinite(lenSq) || lenSq < 1e-10f) { return false; }
+
+            Vector2 dir = Math.Abs(lenSq - 1f) > 1e-3f ? unitDir / MathF.Sqrt(lenSq) : unitDir;
+            if (!TryIntersectSegmentRoundedBox(origin, origin + dir * maxRangePx, in env, out hitPoint, out float t, out outwardNormal))
+            {
+                return false;
+            }
+
+            distanceAlongRay = t * maxRangePx;
+            return true;
+        }
+
+        /// <summary>
+        /// Samples the exact boundary point and C1-continuous outward unit normal on a <see cref="SubmarineEnvelope"/>
+        /// along polar world bearing <paramref name="bearingDeg"/> (0° bow/+X, 90° dorsal/+Y, 180° stern/-X, 270° ventral/-Y).
+        /// Shared across world 30° Focus Mode arcs, Sonar, Console MiniMap, and hit ticks.
+        /// </summary>
+        public static void SampleRoundedBoxAtBearing(
+            in SubmarineEnvelope env,
+            float bearingDeg,
+            out Vector2 surfacePoint,
+            out Vector2 outwardNormal)
+        {
+            float rad = NormalizeAngleDeg(bearingDeg) * DegToRad;
+            float ux = MathF.Cos(rad);
+            float uy = MathF.Sin(rad);
+            float ax = Math.Abs(ux);
+            float ay = Math.Abs(uy);
+            float bx = env.InnerHalfW;
+            float by = env.InnerHalfH;
+            float r = env.CornerR;
+
+            // 1. Vertical bow/stern flat edge: x = +-HalfW, |y| <= InnerHalfH
+            if (ax > 1e-6f)
+            {
+                float tVert = env.HalfW / ax;
+                if (tVert * ay <= by + 1e-4f)
+                {
+                    surfacePoint = new Vector2(env.Center.X + ux * tVert, env.Center.Y + uy * tVert);
+                    outwardNormal = new Vector2(ux >= 0f ? 1f : -1f, 0f);
+                    return;
+                }
+            }
+
+            // 2. Horizontal dorsal/ventral flat deck: y = +-HalfH, |x| <= InnerHalfW
+            if (ay > 1e-6f)
+            {
+                float tHoriz = env.HalfH / ay;
+                if (tHoriz * ax <= bx + 1e-4f)
+                {
+                    surfacePoint = new Vector2(env.Center.X + ux * tHoriz, env.Center.Y + uy * tHoriz);
+                    outwardNormal = new Vector2(0f, uy >= 0f ? 1f : -1f);
+                    return;
+                }
+            }
+
+            // 3. Corner circular arc centered at (sx * bx, sy * by) with radius CornerR
+            float sx = ux >= 0f ? 1f : -1f;
+            float sy = uy >= 0f ? 1f : -1f;
+            float bDot = ax * bx + ay * by;
+            float c = bx * bx + by * by - r * r;
+            float disc = Math.Max(0f, bDot * bDot - c);
+            float tCorner = bDot + MathF.Sqrt(disc);
+
+            float lx = ux * tCorner;
+            float ly = uy * tCorner;
+            surfacePoint = new Vector2(env.Center.X + lx, env.Center.Y + ly);
+
+            float nx = lx - sx * bx;
+            float ny = ly - sy * by;
+            float nLen = MathF.Sqrt(nx * nx + ny * ny);
+            outwardNormal = nLen > 1e-6f
+                ? new Vector2(nx / nLen, ny / nLen)
+                : new Vector2(ux, uy);
+        }
+
+        /// <summary>
+        /// One-way outward friendly-fire rule for <see cref="SubmarineEnvelope"/> rounded boxes using the exact
+        /// convex outward surface normal at <paramref name="hitPos"/> (and <paramref name="launchPos"/> for outside grazing shots).
+        /// </summary>
+        public static bool IsOutwardFriendlyShot(
+            Vector2 launchPos,
+            Vector2 hitPos,
+            Vector2 vel,
+            in SubmarineEnvelope env,
+            bool originInside,
+            bool isFriendly)
+        {
+            if (!isFriendly) { return false; }
+
+            EvaluateRoundedBoxSdf(hitPos, in env, out _, out Vector2 hitOutward);
+            float dot = Vector2.Dot(vel, hitOutward);
+            if (originInside)
+            {
+                return dot >= -Epsilon;
+            }
+
+            EvaluateRoundedBoxSdf(launchPos, in env, out _, out Vector2 launchOutward);
+            return dot > Epsilon && Vector2.Dot(launchOutward, vel) > 0f;
+        }
+
+        /// <summary>
+        /// Smooth mass-resistance factor for kinetic shield rim repulsion across Barotrauma's creature hierarchy:
+        /// Human/Crawler/Mudraptor (~1.10-1.15), Hammerhead (~0.49), Moloch (~0.29), Latcher/Charybdis/Endworm (~0.16-0.21).
+        /// </summary>
+        public static float ComputeRimRepulsionMassFactor(float mass)
+        {
+            float safeMass = float.IsFinite(mass) ? Math.Max(10f, mass) : 25f;
+            return Math.Clamp(MathF.Pow(25f / safeMass, 0.34f), 0.16f, 1.15f);
+        }
+
+        /// <summary>
+        /// Computes the uniform outward velocity change <c>deltaV</c> (Farseer sim units, m/s) needed to arrest inward
+        /// relative momentum and bounce a hostile creature off a shield rim without boosting retreating targets.
+        /// </summary>
+        public static Vector2 ComputeRimBounceDeltaV(
+            Vector2 relVelSim,
+            Vector2 outwardNormalWorld,
+            float mass,
+            float boostMult,
+            float maxOutwardSpeedCap,
+            out float inwardRelSpeedSim,
+            float baseTargetSpeedSim = 7.0f)
+        {
+            inwardRelSpeedSim = 0f;
+            float nLenSq = outwardNormalWorld.LengthSquared();
+            if (!float.IsFinite(nLenSq) || nLenSq < 1e-8f) { return Vector2.Zero; }
+
+            Vector2 n = Math.Abs(nLenSq - 1f) > 1e-3f ? outwardNormalWorld / MathF.Sqrt(nLenSq) : outwardNormalWorld;
+            Vector2 safeRel = (float.IsFinite(relVelSim.X) && float.IsFinite(relVelSim.Y)) ? relVelSim : Vector2.Zero;
+
+            float outwardRelSpeed = Vector2.Dot(safeRel, n);
+            inwardRelSpeedSim = Math.Max(0f, -outwardRelSpeed);
+
+            float massFactor = ComputeRimRepulsionMassFactor(mass);
+            float safeBoost = float.IsFinite(boostMult) ? Math.Clamp(boostMult, 0.2f, 3.0f) : 1.0f;
+            float safeCap = float.IsFinite(maxOutwardSpeedCap) ? Math.Clamp(maxOutwardSpeedCap, 1.0f, 18.0f) : 13.5f;
+            float safeBase = float.IsFinite(baseTargetSpeedSim) ? Math.Max(0.5f, baseTargetSpeedSim) : 7.0f;
+
+            float targetOutSpeed = Math.Clamp(
+                safeBase * massFactor * safeBoost + inwardRelSpeedSim * (0.35f * massFactor),
+                0.8f,
+                safeCap);
+
+            // Never accelerate a creature that is already retreating faster than targetOutSpeed
+            if (outwardRelSpeed >= targetOutSpeed)
+            {
+                return Vector2.Zero;
+            }
+
+            // Arrest inward speed proportionally to mass resistance so Abyssals grind through momentum naturally
+            float cancelRatio = Math.Clamp(0.30f + 0.70f * massFactor, 0.35f, 1.0f);
+            float cancelInward = inwardRelSpeedSim * cancelRatio;
+            float accelOutward = Math.Max(0f, targetOutSpeed - Math.Max(0f, outwardRelSpeed));
+            float pushMag = Math.Clamp(cancelInward + accelOutward, 0.4f, safeCap + inwardRelSpeedSim);
+            return n * pushMag;
+        }
+
+        /// <summary>
+        /// Strict anti-cheese shield HP drain per rim-contact tick (0.40 s cooldown), scaling with creature mass and
+        /// inward ram velocity so grinding or swarming monsters always consume shield HP and reset Recharge Delay:
+        /// Crawler/Mudraptor (~35-42 HP), Hammerhead (~122 HP), Moloch (~230 HP), Abyssals (260 HP cap).
+        /// </summary>
+        public static float ComputeRimContactDrain(float mass, float inwardRelSpeedSim)
+        {
+            float safeMass = float.IsFinite(mass) ? Math.Max(1f, mass) : 15f;
+            float safeInward = float.IsFinite(inwardRelSpeedSim) ? Math.Max(0f, inwardRelSpeedSim) : 0f;
+            float drain = 12f
+                + 3.0f * MathF.Pow(safeMass, 0.56f)
+                + 2.8f * safeInward * MathF.Sqrt(safeMass / 20f);
+            return Math.Clamp(drain, 14f, 260f);
+        }
     }
 }

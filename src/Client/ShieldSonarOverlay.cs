@@ -19,7 +19,7 @@ namespace AegisEnergyShields.Client
 
         private const double FullChargeFadeDelaySec = 2.5;
         private const double RecentHitHoldSec = 3.5;
-        private const int MaxSonarArcSegments = 48;
+        private const int MaxSonarArcSegments = 64;
 
         private static readonly VertexPositionColorTexture[] SonarArcVerts =
             new VertexPositionColorTexture[MaxSonarArcSegments * 4];
@@ -139,23 +139,27 @@ namespace AegisEnergyShields.Client
         private static void DrawSubmarineShieldOverlayOnSonar(Sonar sonar, SpriteBatch sb, Submarine ownSub)
         {
             float padPx = ShieldDefinitions.Settings.OuterEnvelopePaddingPx;
-            if (!ShieldMath.TryGetSubmarineEnvelope(ownSub, padPx, out Vector2 envCenterWorld, out float rx, out float ry, useDrawPosition: true))
+            if (!ShieldMath.TryGetSubmarineRoundedBox(ownSub, padPx, out ShieldMath.SubmarineEnvelope worldEnv, useDrawPosition: true))
             {
                 return;
             }
 
             Vector2 transducerPos = sonar.GetTransducerPos() + sonar.DisplayOffset;
-            Vector2 relWorld = envCenterWorld - transducerPos;
+            Vector2 relWorld = worldEnv.Center - transducerPos;
             Vector2 discCenter = sonar.center;
             float discRadius = Math.Max(8f, sonar.DisplayRadius - 2f);
-            Vector2 subScreenPos = discCenter + new Vector2(relWorld.X, -relWorld.Y) * sonar.DisplayScale;
+            float scale = sonar.DisplayScale;
+            Vector2 subScreenPos = discCenter + new Vector2(relWorld.X, -relWorld.Y) * scale;
 
             // Keep exact 1:1 sonar display scale even at 3x-4x zoom; clip segments/bands cleanly to the sonar disc bezel
-            float sonarRx = Math.Max(14f, rx * sonar.DisplayScale);
-            float sonarRy = Math.Max(10f, ry * sonar.DisplayScale);
+            float sonarHalfW = Math.Max(14f, worldEnv.HalfW * scale);
+            float sonarHalfH = Math.Max(10f, worldEnv.HalfH * scale);
+            float cornerScale = worldEnv.HalfH > 1f ? (sonarHalfH / worldEnv.HalfH) : scale;
+            float sonarCornerR = Math.Clamp(worldEnv.CornerR * cornerScale, 2f, Math.Min(sonarHalfW, sonarHalfH) * 0.99f);
+            var sonarEnv = new ShieldMath.SubmarineEnvelope(Vector2.Zero, sonarHalfW, sonarHalfH, sonarCornerR);
 
-            // Skip only if the entire shield ellipse + turret umbrella reach lies outside the circular sonar disc
-            float maxExtent = Math.Max(sonarRx, sonarRy) + Math.Max(28f, 700f * sonar.DisplayScale);
+            // Skip only if the entire shield contour + turret umbrella reach lies outside the circular sonar disc
+            float maxExtent = Math.Max(sonarHalfW, sonarHalfH) + Math.Max(28f, 700f * scale);
             if (Vector2.Distance(subScreenPos, discCenter) > discRadius + maxExtent)
             {
                 return;
@@ -256,46 +260,38 @@ namespace AegisEnergyShields.Client
                 }
                 else if (isFocusedCore)
                 {
-                    // Concentrated 30-deg Focus Mode conformal elliptical wedge on a 360-capable core
-                    float outerRx = sonarRx + 1.5f;
-                    float outerRy = sonarRy + 1.5f;
-                    float innerRx = Math.Max(8f, sonarRx - 6.0f);
-                    float innerRy = Math.Max(6f, sonarRy - 6.0f);
-
+                    // Concentrated 30-deg Focus Mode hull-conformal rounded-box wedge on a 360-capable core
                     float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
                     float arcDeg = Math.Clamp(ShieldMath.ComputeEffectiveArcWidthDeg(state.ShieldDef, true), 15f, 359f);
 
-                    // Faint 360-deg conformal reference ellipse showing flanks are unshielded while focused
-                    DrawSonarEllipseOutline(sb, discCenter, discRadius, subScreenPos, sonarRx, sonarRy, 40, baseCol * (alpha * 0.18f), 1.0f);
+                    // Faint 360-deg conformal reference contour showing flanks are unshielded while focused
+                    DrawSonarRoundedBoxOutline(sb, discCenter, discRadius, subScreenPos, in sonarEnv, 0f, 48, baseCol * (alpha * 0.18f), 1.0f);
 
                     // Conformal backing + concentrated charge fill wedge
-                    DrawSonarEllipticalArcBand(sb, discCenter, discRadius, subScreenPos, innerRx, innerRy, outerRx, outerRy, facingDeg, arcDeg, 28, baseCol * (alpha * 0.28f), 0.022f);
+                    DrawSonarRoundedBoxArcBand(sb, discCenter, discRadius, subScreenPos, in sonarEnv, -6.0f, 1.5f, facingDeg, arcDeg, 28, baseCol * (alpha * 0.28f), 0.022f);
                     if (operational && pct > 0.01f)
                     {
                         float fillArcDeg = Math.Max(2.5f, arcDeg * pct);
-                        DrawSonarEllipticalArcBand(sb, discCenter, discRadius, subScreenPos, innerRx, innerRy, outerRx, outerRy, facingDeg, fillArcDeg, 28, baseCol * (alpha * 0.92f), 0.016f);
+                        DrawSonarRoundedBoxArcBand(sb, discCenter, discRadius, subScreenPos, in sonarEnv, -6.0f, 1.5f, facingDeg, fillArcDeg, 28, baseCol * (alpha * 0.92f), 0.016f);
                     }
 
-                    DrawSonarEllipticalArcOutline(sb, discCenter, discRadius, subScreenPos, outerRx, outerRy, facingDeg, arcDeg, 28, baseCol * alpha, 1.8f);
-                    DrawSonarEllipticalSectorTicks(sb, discCenter, discRadius, subScreenPos, innerRx - 2f, innerRy - 2f, outerRx + 3f, outerRy + 3f, facingDeg, arcDeg, baseCol * alpha);
+                    DrawSonarRoundedBoxArcOutline(sb, discCenter, discRadius, subScreenPos, in sonarEnv, 1.5f, facingDeg, arcDeg, 28, baseCol * alpha, 1.8f);
+                    DrawSonarRoundedBoxSectorTicks(sb, discCenter, discRadius, subScreenPos, in sonarEnv, -8.0f, 4.5f, facingDeg, arcDeg, baseCol * alpha);
                 }
                 else
                 {
-                    // 360-deg conformal elliptical Base (Aegis-360) or Heavy (Aegis-720) Shield Core
-                    float innerRx = Math.Max(8f, sonarRx - 4.5f);
-                    float innerRy = Math.Max(6f, sonarRy - 4.5f);
-
+                    // 360-deg hull-conformal rounded-box Base (Aegis-360) or Heavy (Aegis-720) Shield Core
                     // Dim full 360-deg conformal track ring
-                    DrawSonarEllipticalArcBand(sb, discCenter, discRadius, subScreenPos, innerRx, innerRy, sonarRx, sonarRy, 90f, 360f, 40, baseCol * (alpha * 0.22f), 0.025f);
+                    DrawSonarRoundedBoxArcBand(sb, discCenter, discRadius, subScreenPos, in sonarEnv, -4.5f, 0f, 90f, 360f, 48, baseCol * (alpha * 0.22f), 0.025f);
 
                     // Charge-proportional conformal arc centered at dorsal 90°
                     if (operational && pct > 0.01f)
                     {
                         float fillDeg = 360f * Math.Clamp(pct, 0.02f, 1f);
-                        DrawSonarEllipticalArcBand(sb, discCenter, discRadius, subScreenPos, innerRx, innerRy, sonarRx, sonarRy, 90f, fillDeg, 40, baseCol * (alpha * 0.78f), 0.02f);
+                        DrawSonarRoundedBoxArcBand(sb, discCenter, discRadius, subScreenPos, in sonarEnv, -4.5f, 0f, 90f, fillDeg, 48, baseCol * (alpha * 0.78f), 0.02f);
                     }
 
-                    DrawSonarEllipseOutline(sb, discCenter, discRadius, subScreenPos, sonarRx, sonarRy, 40, baseCol * (alpha * 0.88f), 1.4f);
+                    DrawSonarRoundedBoxOutline(sb, discCenter, discRadius, subScreenPos, in sonarEnv, 0f, 48, baseCol * (alpha * 0.88f), 1.4f);
                 }
             }
         }
@@ -490,18 +486,157 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        private static void DrawSonarEllipseOutline(
+        private static void SampleSonarRoundedBoxPointAndNormal(
+            Vector2 center,
+            in ShieldMath.SubmarineEnvelope sonarEnv,
+            float worldBearingDeg,
+            out Vector2 screenPt,
+            out Vector2 screenOutNorm)
+        {
+            ShieldMath.SampleRoundedBoxAtBearing(in sonarEnv, worldBearingDeg, out Vector2 worldPt, out Vector2 worldNorm);
+            screenPt = center + new Vector2(worldPt.X, -worldPt.Y);
+            screenOutNorm = new Vector2(worldNorm.X, -worldNorm.Y);
+        }
+
+        private static float ClampSonarInnerOffset(in ShieldMath.SubmarineEnvelope sonarEnv, float requestedInnerOffset)
+        {
+            if (requestedInnerOffset >= 0f) { return requestedInnerOffset; }
+            float maxInset = Math.Max(1.5f, Math.Min(sonarEnv.CornerR, Math.Min(sonarEnv.HalfW, sonarEnv.HalfH)) - 1.5f);
+            return -Math.Min(-requestedInnerOffset, maxInset);
+        }
+
+        private static void DrawSonarRoundedBoxArcBand(
             SpriteBatch sb,
             Vector2 discCenter,
             float discRadius,
             Vector2 center,
-            float rx,
-            float ry,
+            in ShieldMath.SubmarineEnvelope sonarEnv,
+            float innerOffsetPx,
+            float outerOffsetPx,
+            float facingDegWorld,
+            float arcWidthDeg,
+            int segments,
+            Color color,
+            float depth)
+        {
+            Texture2D? tex = GUI.WhiteTexture;
+            if (tex == null || arcWidthDeg <= 0.1f) { return; }
+
+            int segs = Math.Clamp(segments, 4, MaxSonarArcSegments);
+            float safeInner = ClampSonarInnerOffset(in sonarEnv, innerOffsetPx);
+            // Sweep world bearing DECREASING so draw-space (+Y down) traversal is CW (front-facing under CullCounterClockwiseFace)
+            float startDeg = facingDegWorld + arcWidthDeg * 0.5f;
+            float stepDeg = -arcWidthDeg / segs;
+
+            float discRSq = discRadius * discRadius;
+            SampleSonarRoundedBoxPointAndNormal(center, in sonarEnv, startDeg, out Vector2 p0, out Vector2 n0);
+            Vector2 out0 = p0 + n0 * outerOffsetPx;
+            Vector2 in0 = p0 + n0 * safeInner;
+            int quadCount = 0;
+
+            for (int i = 0; i < segs; i++)
+            {
+                float nextDeg = startDeg + (i + 1) * stepDeg;
+                SampleSonarRoundedBoxPointAndNormal(center, in sonarEnv, nextDeg, out Vector2 p1, out Vector2 n1);
+                Vector2 out1 = p1 + n1 * outerOffsetPx;
+                Vector2 in1 = p1 + n1 * safeInner;
+
+                bool anyInside =
+                    Vector2.DistanceSquared(out0, discCenter) <= discRSq ||
+                    Vector2.DistanceSquared(out1, discCenter) <= discRSq ||
+                    Vector2.DistanceSquared(in0, discCenter) <= discRSq ||
+                    Vector2.DistanceSquared(in1, discCenter) <= discRSq;
+
+                if (anyInside)
+                {
+                    Vector2 cOut0 = ClampPointToDisc(discCenter, discRadius, out0);
+                    Vector2 cOut1 = ClampPointToDisc(discCenter, discRadius, out1);
+                    Vector2 cIn0 = ClampPointToDisc(discCenter, discRadius, in0);
+                    Vector2 cIn1 = ClampPointToDisc(discCenter, discRadius, in1);
+
+                    int q = quadCount * 4;
+                    SonarArcVerts[q + 0] = new VertexPositionColorTexture(new Vector3(cOut0.X, cOut0.Y, 0f), color, new Vector2(0.5f, 0.5f));
+                    SonarArcVerts[q + 1] = new VertexPositionColorTexture(new Vector3(cOut1.X, cOut1.Y, 0f), color, new Vector2(0.5f, 0.5f));
+                    SonarArcVerts[q + 2] = new VertexPositionColorTexture(new Vector3(cIn0.X, cIn0.Y, 0f), color, new Vector2(0.5f, 0.5f));
+                    SonarArcVerts[q + 3] = new VertexPositionColorTexture(new Vector3(cIn1.X, cIn1.Y, 0f), color, new Vector2(0.5f, 0.5f));
+                    quadCount++;
+                }
+
+                out0 = out1;
+                in0 = in1;
+            }
+
+            if (quadCount > 0)
+            {
+                sb.Draw(tex, SonarArcVerts, depth, quadCount);
+            }
+        }
+
+        private static void DrawSonarRoundedBoxArcOutline(
+            SpriteBatch sb,
+            Vector2 discCenter,
+            float discRadius,
+            Vector2 center,
+            in ShieldMath.SubmarineEnvelope sonarEnv,
+            float normalOffsetPx,
+            float facingDegWorld,
+            float arcWidthDeg,
             int segments,
             Color color,
             float thickness)
         {
-            DrawSonarEllipticalArcOutline(sb, discCenter, discRadius, center, rx, ry, 0f, 360f, segments, color, thickness);
+            int segs = Math.Max(4, segments);
+            float startDeg = facingDegWorld - arcWidthDeg * 0.5f;
+            float stepDeg = arcWidthDeg / segs;
+            SampleSonarRoundedBoxPointAndNormal(center, in sonarEnv, startDeg, out Vector2 p0, out Vector2 n0);
+            Vector2 prev = p0 + n0 * normalOffsetPx;
+            for (int i = 1; i <= segs; i++)
+            {
+                SampleSonarRoundedBoxPointAndNormal(center, in sonarEnv, startDeg + i * stepDeg, out Vector2 p1, out Vector2 n1);
+                Vector2 cur = p1 + n1 * normalOffsetPx;
+                DrawClippedLine(sb, discCenter, discRadius, prev, cur, color, thickness);
+                prev = cur;
+            }
+        }
+
+        private static void DrawSonarRoundedBoxOutline(
+            SpriteBatch sb,
+            Vector2 discCenter,
+            float discRadius,
+            Vector2 center,
+            in ShieldMath.SubmarineEnvelope sonarEnv,
+            float normalOffsetPx,
+            int segments,
+            Color color,
+            float thickness)
+        {
+            DrawSonarRoundedBoxArcOutline(sb, discCenter, discRadius, center, in sonarEnv, normalOffsetPx, 0f, 360f, segments, color, thickness);
+        }
+
+        private static void DrawSonarRoundedBoxSectorTicks(
+            SpriteBatch sb,
+            Vector2 discCenter,
+            float discRadius,
+            Vector2 center,
+            in ShieldMath.SubmarineEnvelope sonarEnv,
+            float innerOffsetPx,
+            float outerOffsetPx,
+            float facingDegWorld,
+            float arcWidthDeg,
+            Color color)
+        {
+            float safeInner = ClampSonarInnerOffset(in sonarEnv, innerOffsetPx);
+            float leftDeg = facingDegWorld + arcWidthDeg * 0.5f;
+            float rightDeg = facingDegWorld - arcWidthDeg * 0.5f;
+
+            SampleSonarRoundedBoxPointAndNormal(center, in sonarEnv, leftDeg, out Vector2 pL, out Vector2 nL);
+            DrawClippedLine(sb, discCenter, discRadius, pL + nL * safeInner, pL + nL * outerOffsetPx, color, 1.5f);
+
+            SampleSonarRoundedBoxPointAndNormal(center, in sonarEnv, rightDeg, out Vector2 pR, out Vector2 nR);
+            DrawClippedLine(sb, discCenter, discRadius, pR + nR * safeInner, pR + nR * outerOffsetPx, color, 1.5f);
+
+            SampleSonarRoundedBoxPointAndNormal(center, in sonarEnv, facingDegWorld, out Vector2 pM, out Vector2 nM);
+            DrawClippedLine(sb, discCenter, discRadius, pM + nM * outerOffsetPx, pM + nM * (outerOffsetPx + 4.5f), color, 1.8f);
         }
 
         private static void DrawSonarEllipticalSectorTicks(

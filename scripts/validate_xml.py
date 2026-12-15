@@ -119,6 +119,11 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.upgrades.none",
     "weaponslotformat.shieldcore",
     "weaponslotformat.shieldretrofit",
+    "itemmsgbreachsealtoggle",
+    "shield.periscope.hint",
+    "shield.periscope.stop",
+    "shield.periscope.directgrid",
+    "shield.periscope.capacitor",
 }
 
 EXPECTED_UPGRADE_CATEGORIES = {
@@ -725,11 +730,31 @@ def main() -> int:
                                 f"Shipyard swap regression in Content/Items/{sub_xml_name} ({iid}): "
                                 "<SwappableItem> must include <SchematicSprite texture='...' sourcerect='...' />"
                             )
-                if iid == "subshield_breachseal" and item_el.find("UpgradePreviewSprite") is None:
-                    err(
-                        f"Upgrade UI regression in Content/Items/{sub_xml_name} ({iid}): "
-                        "missing <UpgradePreviewSprite>"
-                    )
+                if iid == "subshield_breachseal":
+                    if item_el.find("UpgradePreviewSprite") is None:
+                        err(
+                            f"Upgrade UI regression in Content/Items/{sub_xml_name} ({iid}): "
+                            "missing <UpgradePreviewSprite>"
+                        )
+                    ctrl_el = item_el.find("Controller")
+                    if ctrl_el is None:
+                        err(
+                            f"Local Breach-Seal regression in Content/Items/{sub_xml_name} ({iid}): "
+                            "subshield_breachseal must define <Controller istoggle='true' canbepicked='true' direction='None'>"
+                        )
+                    else:
+                        if ctrl_el.attrib.get("istoggle", "").lower() != "true":
+                            err(f"Local Breach-Seal regression in {sub_xml_name} ({iid}): <Controller> must set istoggle='true'")
+                        if ctrl_el.attrib.get("canbepicked", "").lower() != "true":
+                            err(f"Local Breach-Seal regression in {sub_xml_name} ({iid}): <Controller> must set canbepicked='true'")
+                        if ctrl_el.attrib.get("direction", "").lower() != "none":
+                            err(f"Local Breach-Seal regression in {sub_xml_name} ({iid}): <Controller> must set direction='None'")
+                if iid in ("subshield_emitter_small", "subshield_emitter_large"):
+                    if item_el.attrib.get("focusonselected", "").lower() != "true":
+                        err(
+                            f"Periscope turret regression in Content/Items/{sub_xml_name} ({iid}): "
+                            "must set focusonselected='true' for periscope gun control"
+                        )
                 item_tags = {t.strip().lower() for t in item_el.attrib.get("tags", "").split(",") if t.strip()}
                 if "shieldcapacitor" in item_tags and "supercapacitor" in item_tags:
                     err(

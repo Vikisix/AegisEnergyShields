@@ -41,7 +41,9 @@ namespace AegisEnergyShields.Client
 
         private const int MaxRipples = 96;
         private const int MaxDischargeRings = 24;
-        private const int EllipseSegments = 60;
+        private const int RoundedBoxEdgeSegments = 6;
+        private const int RoundedBoxCornerSegments = 8;
+        private const int RoundedBoxTotalSegments = (RoundedBoxEdgeSegments + RoundedBoxCornerSegments) * 4;
         private const int MaxMeshQuads = 72;
 
         private enum RippleKind : byte
@@ -670,7 +672,8 @@ namespace AegisEnergyShields.Client
 
             if (ShieldStateStore.AllTrackedStates.Count == 0 &&
                 inst._ripples.Count == 0 &&
-                inst._dischargeRings.Count == 0)
+                inst._dischargeRings.Count == 0 &&
+                Character.Controlled?.ViewTarget is not Item)
             {
                 return;
             }
@@ -696,6 +699,7 @@ namespace AegisEnergyShields.Client
 
                 double now = Timing.TotalTime;
                 inst.DrawSubmarineShields(spriteBatch, cam, now);
+                inst.DrawPeriscopeTurretStops(spriteBatch, cam);
                 inst.DrawBreachSeals(spriteBatch, cam, now);
                 inst.DrawSanctuaryDomes(spriteBatch, cam, now);
                 inst.DrawPersonalShields(spriteBatch, cam, now);
@@ -808,13 +812,13 @@ namespace AegisEnergyShields.Client
                     continue;
                 }
 
-                if (!ShieldMath.TryGetSubmarineEnvelope(sub, padPx, out Vector2 centerWorld, out float rx, out float ry, useDrawPosition: true))
+                if (!ShieldMath.TryGetSubmarineRoundedBox(sub, padPx, out ShieldMath.SubmarineEnvelope env, useDrawPosition: true))
                 {
                     continue;
                 }
 
                 // View-frustum cull with generous padding
-                if (!IsBoundsNearWorldView(centerWorld, rx + 80f, ry + 80f, worldView))
+                if (!IsBoundsNearWorldView(env.Center, env.HalfW + 80f, env.HalfH + 80f, worldView))
                 {
                     continue;
                 }
@@ -822,11 +826,11 @@ namespace AegisEnergyShields.Client
                 bool isFocusedCore = state.FocusMode && state.ShieldDef.SupportsFocusMode;
                 if (isFocusedCore)
                 {
-                    DrawSubmarineFocusArc(sb, state, centerWorld, rx, ry, now);
+                    DrawSubmarineFocusArc(sb, state, in env, now);
                 }
                 else
                 {
-                    DrawSubmarine360Shell(sb, state, centerWorld, rx, ry, now);
+                    DrawSubmarine360Shell(sb, state, in env, now);
                 }
             }
         }
@@ -834,21 +838,22 @@ namespace AegisEnergyShields.Client
         private void DrawSubmarine360Shell(
             SpriteBatch sb,
             ShieldRuntimeState state,
-            Vector2 centerWorld,
-            float rx,
-            float ry,
+            in ShieldMath.SubmarineEnvelope env,
             double now)
         {
-            Vector2 centerDraw = WorldToDraw(centerWorld);
+            Span<Vector2> pts = stackalloc Vector2[RoundedBoxTotalSegments + 1];
+            Span<Vector2> norms = stackalloc Vector2[RoundedBoxTotalSegments + 1];
+            Span<float> bearings = stackalloc float[RoundedBoxTotalSegments + 1];
+            SampleRoundedBoxPerimeterDraw(in env, pts, norms, bearings);
 
-            // Collapsed / EMP-disrupted reboot flicker preview (faint dashed segments)
+            // Collapsed / EMP-disrupted reboot flicker preview (faint dashed contour segments)
             if (!state.IsOperational)
             {
                 if ((state.IsCollapsed || state.IsEmpDisrupted) && state.HasPower)
                 {
                     float pulse = 0.18f + 0.22f * (0.5f + 0.5f * (float)Math.Sin(now * 16.0));
                     Color failCol = (state.IsEmpDisrupted ? new Color(185, 100, 255, 255) : state.ShieldDef.CollapseColor) * pulse;
-                    DrawDashedEllipseOutline(sb, centerDraw, rx, ry, EllipseSegments, failCol, 2.2f);
+                    DrawDashedContourOutline(sb, pts, failCol, 2.2f);
                 }
                 return;
             }
@@ -858,11 +863,11 @@ namespace AegisEnergyShields.Client
             float breath = 0.86f + 0.14f * (0.5f + 0.5f * (float)Math.Sin(now * 1.8));
             float impactAngleDeg = state.LastImpactAngleDeg;
 
-            // Tighter hull-hugging inner fade band + smooth outer atmospheric feather into the ocean
-            float shellBand = Math.Clamp(Math.Min(rx, ry) * 0.12f, 28f, 60f);
-            float outerFeather = Math.Clamp(Math.Min(rx, ry) * 0.06f, 18f, 24f);
-            float innerRx = Math.Max(16f, rx - shellBand);
-            float innerRy = Math.Max(16f, ry - shellBand);
+            // Tighter hull-hugging parallel inner fade band (guarded against corner inversion) + smooth outer ocean feather
+            float minHalf = Math.Min(env.HalfW, env.HalfH);
+            float maxSafeBand = Math.Max(12f, Math.Min(env.CornerR - 6f, minHalf * 0.45f));
+            float shellBand = Math.Clamp(minHalf * 0.12f, 22f, Math.Min(56f, maxSafeBand));
+            float outerFeather = Math.Clamp(minHalf * 0.06f, 18f, 24f);
 
             float mistBasePeak = Math.Clamp((0.10f * breath + hitBoost * 0.20f) * alphaMult, 0.02f, 0.65f);
             float mistLobeBoost = 0.26f * alphaMult;
@@ -871,51 +876,55 @@ namespace AegisEnergyShields.Client
             float crestBaseAlpha = Math.Clamp((0.24f * breath + hitBoost * 0.38f) * alphaMult, 0.06f, 0.92f);
             float crestLobeBoost = 0.34f * alphaMult;
 
-            // 1. Soft 3-stop radial energy mist (0.0 -> peak @ envelope -> 0.0 outer ocean dissolve)
+            // 1. Soft 3-stop parallel energy mist (0.0 -> peak @ envelope -> 0.0 outer ocean dissolve)
             if (GUI.WhiteTexture != null)
             {
-                DrawEllipticalFadingBand(
-                    sb, GUI.WhiteTexture, centerDraw,
-                    innerRx, innerRy, rx, ry,
-                    EllipseSegments, tint, flashTint,
+                DrawContourFadingStrip(
+                    sb, GUI.WhiteTexture, pts, norms, bearings,
+                    innerNormalOffset: -shellBand, outerNormalOffset: 0f,
+                    endpointFeatherFrac: 0f,
+                    tint, flashTint,
                     innerBaseAlpha: 0f, outerBaseAlpha: mistBasePeak,
                     innerLobeBoost: 0f, outerLobeBoost: mistLobeBoost,
                     impactAngleDeg, hitBoost, uvScroll: 0f, invTile: 0f, layerDepth: 0.064f);
 
-                DrawEllipticalFadingBand(
-                    sb, GUI.WhiteTexture, centerDraw,
-                    rx, ry, rx + outerFeather, ry + outerFeather,
-                    EllipseSegments, tint, flashTint,
+                DrawContourFadingStrip(
+                    sb, GUI.WhiteTexture, pts, norms, bearings,
+                    innerNormalOffset: 0f, outerNormalOffset: outerFeather,
+                    endpointFeatherFrac: 0f,
+                    tint, flashTint,
                     innerBaseAlpha: mistBasePeak, outerBaseAlpha: 0f,
                     innerLobeBoost: mistLobeBoost, outerLobeBoost: 0f,
                     impactAngleDeg, hitBoost, uvScroll: 0f, invTile: 0f, layerDepth: 0.062f);
             }
 
-            // 2. Scrolled 3-stop hex lattice (fades smoothly to 0.0 both inward toward hull and outward into water)
+            // 2. Scrolled 3-stop hex lattice (world-space planar UVs — zero stretching along decks or corners)
             if (_hexGridTexture is { IsDisposed: false } hexTex)
             {
                 float uvScroll = (float)(now * 0.045);
                 float hexOuterFeather = outerFeather * 0.85f;
-                DrawEllipticalFadingBand(
-                    sb, hexTex, centerDraw,
-                    innerRx, innerRy, rx, ry,
-                    EllipseSegments, tint, flashTint,
+                DrawContourFadingStrip(
+                    sb, hexTex, pts, norms, bearings,
+                    innerNormalOffset: -shellBand, outerNormalOffset: 0f,
+                    endpointFeatherFrac: 0f,
+                    tint, flashTint,
                     innerBaseAlpha: 0f, outerBaseAlpha: hexBasePeak,
                     innerLobeBoost: 0f, outerLobeBoost: hexLobeBoost,
                     impactAngleDeg, hitBoost, uvScroll, invTile: 1f / 160f, layerDepth: 0.058f);
 
-                DrawEllipticalFadingBand(
-                    sb, hexTex, centerDraw,
-                    rx, ry, rx + hexOuterFeather, ry + hexOuterFeather,
-                    EllipseSegments, tint, flashTint,
+                DrawContourFadingStrip(
+                    sb, hexTex, pts, norms, bearings,
+                    innerNormalOffset: 0f, outerNormalOffset: hexOuterFeather,
+                    endpointFeatherFrac: 0f,
+                    tint, flashTint,
                     innerBaseAlpha: hexBasePeak, outerBaseAlpha: 0f,
                     innerLobeBoost: hexLobeBoost, outerLobeBoost: 0f,
                     impactAngleDeg, hitBoost, uvScroll, invTile: 1f / 160f, layerDepth: 0.056f);
             }
 
-            // 3. Single delicate shimmer crest with localized impact flare (replaces thick flat wireframe rings)
-            DrawEllipticalCrestLine(
-                sb, centerDraw, rx, ry, EllipseSegments,
+            // 3. Single delicate shimmer crest with localized impact flare
+            DrawContourCrestLine(
+                sb, pts, bearings, endpointFeatherFrac: 0f,
                 tint, flashTint, crestBaseAlpha, crestLobeBoost,
                 impactAngleDeg, hitBoost, thickness: 1.8f);
         }
@@ -923,9 +932,7 @@ namespace AegisEnergyShields.Client
         private void DrawSubmarineFocusArc(
             SpriteBatch sb,
             ShieldRuntimeState state,
-            Vector2 centerWorld,
-            float rx,
-            float ry,
+            in ShieldMath.SubmarineEnvelope env,
             double now)
         {
             float effectiveArcDeg = Math.Clamp(
@@ -933,25 +940,40 @@ namespace AegisEnergyShields.Client
                 15f,
                 359f);
 
-            Vector2 centerDraw = WorldToDraw(centerWorld);
             float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
+            const int arcSegments = 32;
+            Span<Vector2> pts = stackalloc Vector2[arcSegments + 1];
+            Span<Vector2> norms = stackalloc Vector2[arcSegments + 1];
+            Span<float> bearings = stackalloc float[arcSegments + 1];
 
-            // Focused 360° cores trace the EXACT outer hull envelope (rx, ry) — literally the 360° shell minus the unused 330°.
+            // Sweep world bearing DECREASING so draw-space (+Y down) traversal is CW (front-facing under CullCounterClockwiseFace)
+            float startWorldDeg = facingDeg + effectiveArcDeg * 0.5f;
+            float stepDeg = -effectiveArcDeg / arcSegments;
+            for (int i = 0; i <= arcSegments; i++)
+            {
+                float deg = startWorldDeg + i * stepDeg;
+                ShieldMath.SampleRoundedBoxAtBearing(in env, deg, out Vector2 worldPt, out Vector2 worldNorm);
+                pts[i] = WorldToDraw(worldPt);
+                norms[i] = new Vector2(worldNorm.X, -worldNorm.Y);
+                bearings[i] = deg;
+            }
+
+            // Focused 360° cores trace the EXACT hull-conformal rounded-box shell minus the unused 330°.
             if (!state.IsOperational)
             {
                 if ((state.IsCollapsed || state.IsEmpDisrupted) && state.HasPower)
                 {
                     float blink = 0.18f + 0.24f * (0.5f + 0.5f * (float)Math.Sin(now * 18.0));
                     Color failCol = (state.IsEmpDisrupted ? new Color(185, 100, 255, 255) : state.ShieldDef.CollapseColor) * blink;
-                    DrawDashedEllipticalArcOutline(sb, centerDraw, rx, ry, facingDeg, effectiveArcDeg, 28, failCol, 2.4f);
+                    DrawDashedContourOutline(sb, pts, failCol, 2.4f);
                 }
                 return;
             }
 
-            float bandWidth = Math.Clamp(Math.Min(rx, ry) * 0.14f, 32f, 56f);
+            float minHalf = Math.Min(env.HalfW, env.HalfH);
+            float maxSafeBand = Math.Max(14f, Math.Min(env.CornerR - 6f, minHalf * 0.45f));
+            float bandWidth = Math.Clamp(minHalf * 0.14f, 26f, Math.Min(56f, maxSafeBand));
             const float outerFeather = 22f;
-            float innerRx = Math.Max(16f, rx - bandWidth);
-            float innerRy = Math.Max(16f, ry - bandWidth);
 
             Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
             Color flashTint = Color.Lerp(tint, new Color(232, 253, 255, 255), 0.60f);
@@ -966,48 +988,46 @@ namespace AegisEnergyShields.Client
             float crestBaseAlpha = Math.Clamp((0.48f * breath + hitBoost * 0.32f) * alphaMult, 0.12f, 0.95f);
             float crestLobeBoost = 0.30f * alphaMult;
 
-            const int arcSegments = 32;
-
-            // 1. Soft 3-stop additive conformal elliptical mist with smoothstep angular endpoint taper (0.0 at ends)
+            // 1. Soft 3-stop additive conformal mist with smoothstep angular endpoint taper (0.0 at ends)
             if (GUI.WhiteTexture != null)
             {
-                DrawFadingEllipticalArcStrip(
-                    sb, GUI.WhiteTexture, centerDraw,
-                    innerRx, innerRy, rx, ry,
-                    facingDeg, effectiveArcDeg, arcSegments, endFeatherFrac,
+                DrawContourFadingStrip(
+                    sb, GUI.WhiteTexture, pts, norms, bearings,
+                    innerNormalOffset: -bandWidth, outerNormalOffset: 0f,
+                    endpointFeatherFrac: endFeatherFrac,
                     tint, flashTint,
                     innerBaseAlpha: 0f, outerBaseAlpha: mistBasePeak,
                     innerLobeBoost: 0f, outerLobeBoost: mistLobeBoost,
                     impactAngleDeg, hitBoost, uvScroll: 0f, invTile: 0f, layerDepth: 0.062f);
 
-                DrawFadingEllipticalArcStrip(
-                    sb, GUI.WhiteTexture, centerDraw,
-                    rx, ry, rx + outerFeather, ry + outerFeather,
-                    facingDeg, effectiveArcDeg, arcSegments, endFeatherFrac,
+                DrawContourFadingStrip(
+                    sb, GUI.WhiteTexture, pts, norms, bearings,
+                    innerNormalOffset: 0f, outerNormalOffset: outerFeather,
+                    endpointFeatherFrac: endFeatherFrac,
                     tint, flashTint,
                     innerBaseAlpha: mistBasePeak, outerBaseAlpha: 0f,
                     innerLobeBoost: mistLobeBoost, outerLobeBoost: 0f,
                     impactAngleDeg, hitBoost, uvScroll: 0f, invTile: 0f, layerDepth: 0.060f);
             }
 
-            // 2. Layered tiled scrolled hex-grid 3-stop strip along the conformal elliptical arc
+            // 2. Layered tiled scrolled hex-grid 3-stop strip along the conformal Focus arc
             if (_hexGridTexture is { IsDisposed: false } hexTex)
             {
                 float uvScroll = (float)(now * 0.08);
                 float hexOuterFeather = outerFeather * 0.82f;
-                DrawFadingEllipticalArcStrip(
-                    sb, hexTex, centerDraw,
-                    innerRx, innerRy, rx, ry,
-                    facingDeg, effectiveArcDeg, arcSegments, endFeatherFrac,
+                DrawContourFadingStrip(
+                    sb, hexTex, pts, norms, bearings,
+                    innerNormalOffset: -bandWidth, outerNormalOffset: 0f,
+                    endpointFeatherFrac: endFeatherFrac,
                     tint, flashTint,
                     innerBaseAlpha: 0f, outerBaseAlpha: hexBasePeak,
                     innerLobeBoost: 0f, outerLobeBoost: hexLobeBoost,
                     impactAngleDeg, hitBoost, uvScroll, invTile: 1f / 150f, layerDepth: 0.056f);
 
-                DrawFadingEllipticalArcStrip(
-                    sb, hexTex, centerDraw,
-                    rx, ry, rx + hexOuterFeather, ry + hexOuterFeather,
-                    facingDeg, effectiveArcDeg, arcSegments, endFeatherFrac,
+                DrawContourFadingStrip(
+                    sb, hexTex, pts, norms, bearings,
+                    innerNormalOffset: 0f, outerNormalOffset: hexOuterFeather,
+                    endpointFeatherFrac: endFeatherFrac,
                     tint, flashTint,
                     innerBaseAlpha: hexBasePeak, outerBaseAlpha: 0f,
                     innerLobeBoost: hexLobeBoost, outerLobeBoost: 0f,
@@ -1015,9 +1035,8 @@ namespace AegisEnergyShields.Client
             }
 
             // 3. Delicate angular-tapered crest line (no harsh radial end-caps in world space)
-            DrawFadingEllipticalArcCrest(
-                sb, centerDraw, rx, ry,
-                facingDeg, effectiveArcDeg, arcSegments, endFeatherFrac,
+            DrawContourCrestLine(
+                sb, pts, bearings, endpointFeatherFrac: endFeatherFrac,
                 tint, flashTint, crestBaseAlpha, crestLobeBoost,
                 impactAngleDeg, hitBoost,
                 thickness: 2.6f);
@@ -1217,6 +1236,202 @@ namespace AegisEnergyShields.Client
             }
         }
 
+        // ---- World-Space Periscope Gunner Traversal Stop Fan ----
+
+        private void DrawPeriscopeTurretStops(SpriteBatch sb, Camera cam)
+        {
+            Character? localChar = Character.Controlled;
+            if (localChar == null || localChar.Removed || localChar.IsDead) { return; }
+            if (localChar.ViewTarget is not Item viewItem || viewItem.Removed || viewItem.ParentInventory != null) { return; }
+            if (!ShieldDefinitions.TryGet(viewItem, out ShieldDefinition? vtDef) || vtDef == null) { return; }
+            if (vtDef.Category != ShieldCategory.SubmarineDirectional || !vtDef.SupportsSteering) { return; }
+
+            ShieldRuntimeState? state = ShieldStateStore.TryGet(viewItem, out var st) ? st : null;
+
+            float mountCenterDeg;
+            float mountSweepDeg;
+            float effectiveArcDeg;
+            float localRadiusPx;
+            float visualFacingDeg;
+
+            if (state != null)
+            {
+                SubmarineShieldManager.GetTurretMountLimits(
+                    state,
+                    out mountCenterDeg,
+                    out mountSweepDeg,
+                    out effectiveArcDeg,
+                    out localRadiusPx);
+                visualFacingDeg = ResolveVisualTurretFacingDeg(state, mountCenterDeg, mountSweepDeg, effectiveArcDeg);
+            }
+            else
+            {
+                mountCenterDeg = ShieldMath.NormalizeAngleDeg((viewItem.FlippedY ? 270f : 90f) - viewItem.Rotation);
+                mountSweepDeg = Math.Clamp(vtDef.DefaultSweepDegrees, 10f, 360f);
+                effectiveArcDeg = ShieldMath.ComputeEffectiveTurretArc(vtDef.ArcWidthDegrees, mountSweepDeg);
+                localRadiusPx = vtDef.RadiusPx > 1f ? vtDef.RadiusPx : 480f;
+                visualFacingDeg = mountCenterDeg;
+            }
+
+            if (!IsBoundsNearWorldView(viewItem.DrawPosition, localRadiusPx + 80f, localRadiusPx + 80f, cam.WorldView))
+            {
+                return;
+            }
+
+            Vector2 turretDraw = WorldToDraw(viewItem.DrawPosition);
+            bool isTurretHardpoint = TryGetTurretBarrelSprite(viewItem, out _, out _, out bool isLargeBarrel);
+            bool isLarge = vtDef.MaxHp >= 1500f;
+
+            // Detect whether cursor or barrel is pressing against a physical hull traversal stop
+            bool cursorClamped = false;
+            float cursorDeltaFromCenter = 0f;
+            Vector2 toCursor = localChar.CursorWorldPosition - viewItem.DrawPosition;
+            if (toCursor.LengthSquared() > 16f)
+            {
+                float cursorDeg = ShieldMath.VectorToAngleDeg(toCursor);
+                ShieldMath.ClampTurretBearing(cursorDeg, mountCenterDeg, mountSweepDeg, effectiveArcDeg, out cursorClamped);
+                cursorDeltaFromCenter = ShieldMath.DeltaAngleDeg(cursorDeg, mountCenterDeg);
+            }
+
+            float halfTravel = Math.Max(0f, (mountSweepDeg - effectiveArcDeg) * 0.5f);
+            float barrelDeltaFromCenter = ShieldMath.DeltaAngleDeg(visualFacingDeg, mountCenterDeg);
+            bool barrelAtStop = mountSweepDeg < 359f && halfTravel > 1f && Math.Abs(barrelDeltaFromCenter) >= halfTravel - 0.8f;
+            bool atStop = cursorClamped || barrelAtStop;
+            float stopSideSign = cursorClamped ? cursorDeltaFromCenter : barrelDeltaFromCenter;
+
+            Color guideCyan = vtDef.ShieldColor;
+            Color stopAmber = new Color(255, 168, 72, 255);
+
+            // 1. Faint dashed circular arc across the turret's legal sweep corridor [mountCenter - sweep/2 .. mountCenter + sweep/2]
+            int sweepSegs = Math.Clamp((int)MathF.Round(mountSweepDeg / 4.5f), 16, 72);
+            DrawDashedCircularArcOutline(
+                sb,
+                turretDraw,
+                localRadiusPx,
+                mountCenterDeg,
+                mountSweepDeg,
+                sweepSegs,
+                WithAdditiveAlpha(guideCyan, 0.20f),
+                1.6f);
+
+            // While the shield is OFF / inactive, draw a subtle inner preview arc showing projected umbrella span
+            if (state == null || !state.IsEnabled || !state.IsOperational)
+            {
+                float previewR = Math.Max(28f, localRadiusPx - 10f);
+                int previewSegs = Math.Clamp((int)MathF.Round(effectiveArcDeg / 4.5f), 12, 36);
+                DrawDashedCircularArcOutline(
+                    sb,
+                    turretDraw,
+                    previewR,
+                    visualFacingDeg,
+                    effectiveArcDeg,
+                    previewSegs,
+                    WithAdditiveAlpha(guideCyan, 0.16f),
+                    1.5f);
+            }
+
+            // 2. Two crisp radial stop spokes + outward stop brackets at minSweep and maxSweep
+            if (mountSweepDeg < 359f)
+            {
+                float minStopDeg = mountCenterDeg - mountSweepDeg * 0.5f;
+                float maxStopDeg = mountCenterDeg + mountSweepDeg * 0.5f;
+                float spokeStartR = Math.Min(localRadiusPx * 0.24f, isLarge ? 115f : 82f);
+
+                bool minStopHit = atStop && stopSideSign < 0f;
+                bool maxStopHit = atStop && stopSideSign > 0f;
+
+                DrawPeriscopeStopBoundary(sb, turretDraw, minStopDeg, spokeStartR, localRadiusPx, inwardTangentSign: +1f, minStopHit ? stopAmber : guideCyan, minStopHit);
+                DrawPeriscopeStopBoundary(sb, turretDraw, maxStopDeg, spokeStartR, localRadiusPx, inwardTangentSign: -1f, maxStopHit ? stopAmber : guideCyan, maxStopHit);
+            }
+
+            // 3. Subtle dashed aim sightline along the live slewed barrel direction (tints amber at physical stop)
+            float barrelLen = isTurretHardpoint
+                ? (isLargeBarrel ? 384f * 0.58f : 256f * 0.54f) * viewItem.Scale
+                : (isLarge ? 22f : 18f);
+            float facingDrawRad = -visualFacingDeg * ShieldMath.DegToRad;
+            Vector2 facingDirDraw = new Vector2(MathF.Cos(facingDrawRad), MathF.Sin(facingDrawRad));
+            Vector2 sightStart = turretDraw + facingDirDraw * barrelLen;
+            Vector2 sightEnd = turretDraw + facingDirDraw * (localRadiusPx + 24f);
+            Color sightCol = atStop ? stopAmber : guideCyan;
+
+            DrawWorldDashedLine(
+                sb,
+                sightStart,
+                sightEnd,
+                dashLen: 14f,
+                gapLen: 12f,
+                WithAdditiveAlpha(sightCol, atStop ? 0.34f : 0.22f),
+                1.4f);
+
+            // Crisp bearing center tick right on the umbrella perimeter
+            Vector2 rimPt = turretDraw + facingDirDraw * localRadiusPx;
+            Vector2 tangentDraw = new Vector2(-facingDirDraw.Y, facingDirDraw.X);
+            ShapeExtensions.DrawLine(
+                sb,
+                rimPt - tangentDraw * 8f,
+                rimPt + tangentDraw * 8f,
+                WithAdditiveAlpha(sightCol, atStop ? 0.50f : 0.34f),
+                1.8f);
+        }
+
+        private static void DrawPeriscopeStopBoundary(
+            SpriteBatch sb,
+            Vector2 turretDraw,
+            float stopDegWorld,
+            float spokeStartR,
+            float radiusPx,
+            float inwardTangentSign,
+            Color tint,
+            bool highlighted)
+        {
+            float drawRad = -stopDegWorld * ShieldMath.DegToRad;
+            Vector2 dirDraw = new Vector2(MathF.Cos(drawRad), MathF.Sin(drawRad));
+            // CCW (+world angle) tangent in draw space (+Y down) is (sin, -cos)
+            Vector2 ccwTangentDraw = new Vector2(MathF.Sin(drawRad), -MathF.Cos(drawRad));
+
+            Vector2 spokeStart = turretDraw + dirDraw * spokeStartR;
+            Vector2 rimPt = turretDraw + dirDraw * radiusPx;
+            DrawWorldDashedLine(
+                sb,
+                spokeStart,
+                rimPt,
+                dashLen: 16f,
+                gapLen: 12f,
+                WithAdditiveAlpha(tint, highlighted ? 0.42f : 0.26f),
+                highlighted ? 1.8f : 1.5f);
+
+            // Solid perimeter stop tick + inward corner cap
+            Vector2 tickInner = turretDraw + dirDraw * Math.Max(spokeStartR, radiusPx - 14f);
+            Vector2 tickOuter = turretDraw + dirDraw * (radiusPx + 18f);
+            Color tickCol = WithAdditiveAlpha(tint, highlighted ? 0.62f : 0.38f);
+            ShapeExtensions.DrawLine(sb, tickInner, tickOuter, tickCol, highlighted ? 2.4f : 2.0f);
+            ShapeExtensions.DrawLine(sb, rimPt, rimPt + ccwTangentDraw * (11f * inwardTangentSign), tickCol, highlighted ? 2.0f : 1.6f);
+        }
+
+        private static void DrawWorldDashedLine(
+            SpriteBatch sb,
+            Vector2 start,
+            Vector2 end,
+            float dashLen,
+            float gapLen,
+            Color color,
+            float thickness)
+        {
+            Vector2 delta = end - start;
+            float totalLen = delta.Length();
+            if (totalLen <= 1f || dashLen <= 0.5f) { return; }
+
+            Vector2 dir = delta / totalLen;
+            float dist = 0f;
+            float step = dashLen + Math.Max(1f, gapLen);
+            while (dist < totalLen)
+            {
+                float segEnd = Math.Min(totalLen, dist + dashLen);
+                ShapeExtensions.DrawLine(sb, start + dir * dist, start + dir * segEnd, color, thickness);
+                dist += step;
+            }
+        }
+
         // ---- Hardlight Breach-Seal Lattice Over Open Gaps ----
 
         private void DrawBreachSeals(SpriteBatch sb, Camera cam, double now)
@@ -1385,12 +1600,48 @@ namespace AegisEnergyShields.Client
                     DrawHexDisc(sb, hexTex, centerDraw, radius, 40, WithAdditiveAlpha(tint, fillAlpha * 0.26f), WithAdditiveAlpha(tint, fillAlpha * 0.85f), (float)(now * 0.06), 0.06f);
                 }
 
-                // 2. Glowing outer containment rim via GUI.DrawDonutSection
+                // 2. Glowing outer containment rim via GUI.DrawDonutSection + localized rim repulsion / impact flare
                 float rimAlpha = Math.Clamp((0.68f + hitBoost * 0.30f) * alphaMult, 0.22f, 1.0f);
                 float domeOuterR = Math.Max(14f, radius);
                 float domeInnerR = Math.Max(2f, domeOuterR - 11f);
                 GUI.DrawDonutSection(sb, centerDraw, new Barotrauma.Range<float>(domeInnerR, domeOuterR), MathHelper.TwoPi, tint * (rimAlpha * 0.45f), 0.055f, 0f);
                 DrawEllipseOutline(sb, centerDraw, radius, radius, 48, tint * rimAlpha, 3.0f);
+
+                if (hitBoost > 0.01f)
+                {
+                    Color flashTint = Color.Lerp(tint, new Color(232, 253, 255, 255), 0.62f);
+                    float impactDeg = state.LastImpactAngleDeg;
+                    const float lobeSpanDeg = 90f; // ±45° localized rim glow around impact / creature bounce-off
+                    float flarePeak = Math.Clamp(hitBoost * 0.56f * alphaMult, 0.06f, 0.78f);
+
+                    if (GUI.WhiteTexture != null)
+                    {
+                        DrawFadingCircularArcStrip(
+                            sb, GUI.WhiteTexture, centerDraw,
+                            Math.Max(4f, radius - 18f), radius,
+                            impactDeg, lobeSpanDeg, 20, endpointFeatherFrac: 0.35f,
+                            tint, flashTint,
+                            innerBaseAlpha: 0f, outerBaseAlpha: flarePeak * 0.65f,
+                            innerLobeBoost: 0f, outerLobeBoost: flarePeak * 0.55f,
+                            impactDeg, hitBoost, uvScroll: 0f, invTile: 0f, layerDepth: 0.048f);
+
+                        DrawFadingCircularArcStrip(
+                            sb, GUI.WhiteTexture, centerDraw,
+                            radius, radius + 14f,
+                            impactDeg, lobeSpanDeg, 20, endpointFeatherFrac: 0.35f,
+                            tint, flashTint,
+                            innerBaseAlpha: flarePeak * 0.65f, outerBaseAlpha: 0f,
+                            innerLobeBoost: flarePeak * 0.55f, outerLobeBoost: 0f,
+                            impactDeg, hitBoost, uvScroll: 0f, invTile: 0f, layerDepth: 0.047f);
+                    }
+
+                    DrawFadingCircularArcCrest(
+                        sb, centerDraw, radius + 1.5f,
+                        impactDeg, lobeSpanDeg, 20, endpointFeatherFrac: 0.35f,
+                        tint, flashTint,
+                        baseAlpha: flarePeak * 0.72f, lobeBoost: 0.42f * alphaMult,
+                        impactDeg, hitBoost, thickness: 3.4f);
+                }
 
                 // 3. Animated outward pulse ring
                 float pulseT = (float)((now * 0.55) % 1.0);
@@ -2413,116 +2664,127 @@ namespace AegisEnergyShields.Client
             return c * c * hitBoost;
         }
 
-        private void DrawEllipticalFadingBand(
-            SpriteBatch sb,
-            Texture2D tex,
-            Vector2 centerDraw,
-            float innerRx,
-            float innerRy,
-            float outerRx,
-            float outerRy,
-            int segments,
-            Color baseTint,
-            Color flashTint,
-            float innerBaseAlpha,
-            float outerBaseAlpha,
-            float innerLobeBoost,
-            float outerLobeBoost,
-            float impactAngleDeg,
-            float hitBoost,
-            float uvScroll,
-            float invTile,
-            float layerDepth)
+        private static void SampleRoundedBoxPerimeterDraw(
+            in ShieldMath.SubmarineEnvelope env,
+            Span<Vector2> pts,
+            Span<Vector2> norms,
+            Span<float> bearings)
         {
-            int segs = Math.Clamp(segments, 8, MaxMeshQuads);
-            float step = MathHelper.TwoPi / segs;
+            Vector2 centerDraw = WorldToDraw(env.Center);
+            float ix = Math.Max(0f, env.InnerHalfW);
+            float iy = Math.Max(0f, env.InnerHalfH);
+            float r = Math.Max(1f, env.CornerR);
 
-            Vector2 out0 = new Vector2(centerDraw.X + outerRx, centerDraw.Y);
-            Vector2 in0 = new Vector2(centerDraw.X + innerRx, centerDraw.Y);
-            float lobe0 = ComputeImpactLobe(0f, impactAngleDeg, hitBoost);
-            Color tint0 = lobe0 > 0.001f ? Color.Lerp(baseTint, flashTint, lobe0 * 0.55f) : baseTint;
-            Color inCol0 = WithAdditiveAlpha(tint0, innerBaseAlpha + lobe0 * innerLobeBoost);
-            Color outCol0 = WithAdditiveAlpha(tint0, outerBaseAlpha + lobe0 * outerLobeBoost);
+            int idx = 0;
+            const int eSegs = RoundedBoxEdgeSegments;
+            const int cSegs = RoundedBoxCornerSegments;
 
-            for (int i = 0; i < segs; i++)
+            // 1. Top flat edge (left -> right, draw normal UP = (0, -1))
+            for (int k = 0; k < eSegs; k++)
             {
-                float a1 = (i + 1) * step;
-                float c1 = (float)Math.Cos(a1), s1 = (float)Math.Sin(a1);
-                Vector2 out1 = new Vector2(centerDraw.X + outerRx * c1, centerDraw.Y + outerRy * s1);
-                Vector2 in1 = new Vector2(centerDraw.X + innerRx * c1, centerDraw.Y + innerRy * s1);
-
-                float bearing1 = ShieldMath.VectorToAngleDeg(new Vector2(outerRx * c1, -outerRy * s1));
-                float lobe1 = ComputeImpactLobe(bearing1, impactAngleDeg, hitBoost);
-                Color tint1 = lobe1 > 0.001f ? Color.Lerp(baseTint, flashTint, lobe1 * 0.55f) : baseTint;
-                Color inCol1 = WithAdditiveAlpha(tint1, innerBaseAlpha + lobe1 * innerLobeBoost);
-                Color outCol1 = WithAdditiveAlpha(tint1, outerBaseAlpha + lobe1 * outerLobeBoost);
-
-                int q = i * 4;
-                if (invTile > 0f)
-                {
-                    _meshVerts[q + 0] = MakeVert(out0, outCol0, out0.X * invTile + uvScroll, out0.Y * invTile);
-                    _meshVerts[q + 1] = MakeVert(out1, outCol1, out1.X * invTile + uvScroll, out1.Y * invTile);
-                    _meshVerts[q + 2] = MakeVert(in0, inCol0, in0.X * invTile + uvScroll, in0.Y * invTile);
-                    _meshVerts[q + 3] = MakeVert(in1, inCol1, in1.X * invTile + uvScroll, in1.Y * invTile);
-                }
-                else
-                {
-                    _meshVerts[q + 0] = MakeVert(out0, outCol0, 0.5f, 0.5f);
-                    _meshVerts[q + 1] = MakeVert(out1, outCol1, 0.5f, 0.5f);
-                    _meshVerts[q + 2] = MakeVert(in0, inCol0, 0.5f, 0.5f);
-                    _meshVerts[q + 3] = MakeVert(in1, inCol1, 0.5f, 0.5f);
-                }
-
-                out0 = out1;
-                in0 = in1;
-                inCol0 = inCol1;
-                outCol0 = outCol1;
+                float t = (float)k / eSegs;
+                Vector2 rel = new Vector2(MathHelper.Lerp(-ix, ix, t), -(iy + r));
+                pts[idx] = centerDraw + rel;
+                norms[idx] = new Vector2(0f, -1f);
+                bearings[idx] = ShieldMath.VectorToAngleDeg(new Vector2(rel.X, -rel.Y));
+                idx++;
             }
 
-            sb.Draw(tex, _meshVerts, layerDepth, segs);
-        }
-
-        private static void DrawEllipticalCrestLine(
-            SpriteBatch sb,
-            Vector2 centerDraw,
-            float rx,
-            float ry,
-            int segments,
-            Color baseTint,
-            Color flashTint,
-            float baseAlpha,
-            float lobeBoost,
-            float impactAngleDeg,
-            float hitBoost,
-            float thickness)
-        {
-            float step = MathHelper.TwoPi / segments;
-            Vector2 prev = new Vector2(centerDraw.X + rx, centerDraw.Y);
-            for (int i = 1; i <= segments; i++)
+            // 2. Top-Right 90° corner arc (-Pi/2 -> 0 CW in draw space)
+            for (int k = 0; k < cSegs; k++)
             {
-                float a = i * step;
-                Vector2 cur = new Vector2(centerDraw.X + rx * (float)Math.Cos(a), centerDraw.Y + ry * (float)Math.Sin(a));
-                float aMid = (i - 0.5f) * step;
-                float bearing = ShieldMath.VectorToAngleDeg(new Vector2(rx * (float)Math.Cos(aMid), -ry * (float)Math.Sin(aMid)));
-                float lobe = ComputeImpactLobe(bearing, impactAngleDeg, hitBoost);
-                Color segTint = lobe > 0.001f ? Color.Lerp(baseTint, flashTint, lobe * 0.65f) : baseTint;
-                float segAlpha = Math.Clamp(baseAlpha + lobe * lobeBoost, 0f, 0.96f);
-                ShapeExtensions.DrawLine(sb, prev, cur, WithAdditiveAlpha(segTint, segAlpha), thickness);
-                prev = cur;
+                float a = -MathHelper.PiOver2 + ((float)k / cSegs) * MathHelper.PiOver2;
+                Vector2 n = new Vector2(MathF.Cos(a), MathF.Sin(a));
+                Vector2 rel = new Vector2(ix, -iy) + n * r;
+                pts[idx] = centerDraw + rel;
+                norms[idx] = n;
+                bearings[idx] = ShieldMath.VectorToAngleDeg(new Vector2(rel.X, -rel.Y));
+                idx++;
             }
+
+            // 3. Right flat edge (top -> bottom, draw normal RIGHT = (+1, 0))
+            for (int k = 0; k < eSegs; k++)
+            {
+                float t = (float)k / eSegs;
+                Vector2 rel = new Vector2(ix + r, MathHelper.Lerp(-iy, iy, t));
+                pts[idx] = centerDraw + rel;
+                norms[idx] = new Vector2(1f, 0f);
+                bearings[idx] = ShieldMath.VectorToAngleDeg(new Vector2(rel.X, -rel.Y));
+                idx++;
+            }
+
+            // 4. Bottom-Right 90° corner arc (0 -> +Pi/2 CW in draw space)
+            for (int k = 0; k < cSegs; k++)
+            {
+                float a = ((float)k / cSegs) * MathHelper.PiOver2;
+                Vector2 n = new Vector2(MathF.Cos(a), MathF.Sin(a));
+                Vector2 rel = new Vector2(ix, iy) + n * r;
+                pts[idx] = centerDraw + rel;
+                norms[idx] = n;
+                bearings[idx] = ShieldMath.VectorToAngleDeg(new Vector2(rel.X, -rel.Y));
+                idx++;
+            }
+
+            // 5. Bottom flat edge (right -> left, draw normal DOWN = (0, +1))
+            for (int k = 0; k < eSegs; k++)
+            {
+                float t = (float)k / eSegs;
+                Vector2 rel = new Vector2(MathHelper.Lerp(ix, -ix, t), iy + r);
+                pts[idx] = centerDraw + rel;
+                norms[idx] = new Vector2(0f, 1f);
+                bearings[idx] = ShieldMath.VectorToAngleDeg(new Vector2(rel.X, -rel.Y));
+                idx++;
+            }
+
+            // 6. Bottom-Left 90° corner arc (+Pi/2 -> +Pi CW in draw space)
+            for (int k = 0; k < cSegs; k++)
+            {
+                float a = MathHelper.PiOver2 + ((float)k / cSegs) * MathHelper.PiOver2;
+                Vector2 n = new Vector2(MathF.Cos(a), MathF.Sin(a));
+                Vector2 rel = new Vector2(-ix, iy) + n * r;
+                pts[idx] = centerDraw + rel;
+                norms[idx] = n;
+                bearings[idx] = ShieldMath.VectorToAngleDeg(new Vector2(rel.X, -rel.Y));
+                idx++;
+            }
+
+            // 7. Left flat edge (bottom -> top, draw normal LEFT = (-1, 0))
+            for (int k = 0; k < eSegs; k++)
+            {
+                float t = (float)k / eSegs;
+                Vector2 rel = new Vector2(-(ix + r), MathHelper.Lerp(iy, -iy, t));
+                pts[idx] = centerDraw + rel;
+                norms[idx] = new Vector2(-1f, 0f);
+                bearings[idx] = ShieldMath.VectorToAngleDeg(new Vector2(rel.X, -rel.Y));
+                idx++;
+            }
+
+            // 8. Top-Left 90° corner arc (+Pi -> +3Pi/2 CW in draw space)
+            for (int k = 0; k < cSegs; k++)
+            {
+                float a = MathHelper.Pi + ((float)k / cSegs) * MathHelper.PiOver2;
+                Vector2 n = new Vector2(MathF.Cos(a), MathF.Sin(a));
+                Vector2 rel = new Vector2(-ix, -iy) + n * r;
+                pts[idx] = centerDraw + rel;
+                norms[idx] = n;
+                bearings[idx] = ShieldMath.VectorToAngleDeg(new Vector2(rel.X, -rel.Y));
+                idx++;
+            }
+
+            // Close loop cleanly back to vertex 0
+            pts[idx] = pts[0];
+            norms[idx] = norms[0];
+            bearings[idx] = bearings[0];
         }
 
-        private void DrawFadingEllipticalArcStrip(
+        private void DrawContourFadingStrip(
             SpriteBatch sb,
             Texture2D tex,
-            Vector2 centerDraw,
-            float innerRx,
-            float innerRy,
-            float outerRx,
-            float outerRy,
-            float facingDegWorld,
-            float arcWidthDeg,
-            int segments,
+            ReadOnlySpan<Vector2> pts,
+            ReadOnlySpan<Vector2> norms,
+            ReadOnlySpan<float> bearings,
+            float innerNormalOffset,
+            float outerNormalOffset,
             float endpointFeatherFrac,
             Color baseTint,
             Color flashTint,
@@ -2536,29 +2798,22 @@ namespace AegisEnergyShields.Client
             float invTile,
             float layerDepth)
         {
-            int segs = Math.Clamp(segments, 4, MaxMeshQuads);
-            // Sweep world bearing DECREASING so draw-space (+Y down) angle increases CW (front-facing under CullCounterClockwiseFace)
-            float startWorldDeg = facingDegWorld + arcWidthDeg * 0.5f;
-            float stepDeg = -arcWidthDeg / segs;
-
-            float deg0 = startWorldDeg;
-            Vector2 out0 = SampleDrawEllipsePoint(centerDraw, outerRx, outerRy, deg0);
-            Vector2 in0 = SampleDrawEllipsePoint(centerDraw, innerRx, innerRy, deg0);
-            float fade0 = ComputeArcEndpointFade(0f, endpointFeatherFrac);
-            float lobe0 = ComputeImpactLobe(deg0, impactAngleDeg, hitBoost);
+            int segs = Math.Clamp(pts.Length - 1, 1, MaxMeshQuads);
+            Vector2 out0 = pts[0] + norms[0] * outerNormalOffset;
+            Vector2 in0 = pts[0] + norms[0] * innerNormalOffset;
+            float fade0 = endpointFeatherFrac > 1e-4f ? ComputeArcEndpointFade(0f, endpointFeatherFrac) : 1f;
+            float lobe0 = ComputeImpactLobe(bearings[0], impactAngleDeg, hitBoost);
             Color tint0 = lobe0 > 0.001f ? Color.Lerp(baseTint, flashTint, lobe0 * 0.55f) : baseTint;
             Color inCol0 = WithAdditiveAlpha(tint0, (innerBaseAlpha + lobe0 * innerLobeBoost) * fade0);
             Color outCol0 = WithAdditiveAlpha(tint0, (outerBaseAlpha + lobe0 * outerLobeBoost) * fade0);
 
             for (int i = 0; i < segs; i++)
             {
-                float u1 = (float)(i + 1) / segs;
-                float deg1 = startWorldDeg + (i + 1) * stepDeg;
-                Vector2 out1 = SampleDrawEllipsePoint(centerDraw, outerRx, outerRy, deg1);
-                Vector2 in1 = SampleDrawEllipsePoint(centerDraw, innerRx, innerRy, deg1);
-
-                float fade1 = ComputeArcEndpointFade(u1, endpointFeatherFrac);
-                float lobe1 = ComputeImpactLobe(deg1, impactAngleDeg, hitBoost);
+                int nextIdx = i + 1;
+                Vector2 out1 = pts[nextIdx] + norms[nextIdx] * outerNormalOffset;
+                Vector2 in1 = pts[nextIdx] + norms[nextIdx] * innerNormalOffset;
+                float fade1 = endpointFeatherFrac > 1e-4f ? ComputeArcEndpointFade((float)nextIdx / segs, endpointFeatherFrac) : 1f;
+                float lobe1 = ComputeImpactLobe(bearings[nextIdx], impactAngleDeg, hitBoost);
                 Color tint1 = lobe1 > 0.001f ? Color.Lerp(baseTint, flashTint, lobe1 * 0.55f) : baseTint;
                 Color inCol1 = WithAdditiveAlpha(tint1, (innerBaseAlpha + lobe1 * innerLobeBoost) * fade1);
                 Color outCol1 = WithAdditiveAlpha(tint1, (outerBaseAlpha + lobe1 * outerLobeBoost) * fade1);
@@ -2588,14 +2843,10 @@ namespace AegisEnergyShields.Client
             sb.Draw(tex, _meshVerts, layerDepth, segs);
         }
 
-        private static void DrawFadingEllipticalArcCrest(
+        private static void DrawContourCrestLine(
             SpriteBatch sb,
-            Vector2 centerDraw,
-            float outerRx,
-            float outerRy,
-            float facingDegWorld,
-            float arcWidthDeg,
-            int segments,
+            ReadOnlySpan<Vector2> pts,
+            ReadOnlySpan<float> bearings,
             float endpointFeatherFrac,
             Color baseTint,
             Color flashTint,
@@ -2605,26 +2856,38 @@ namespace AegisEnergyShields.Client
             float hitBoost,
             float thickness)
         {
-            int segs = Math.Max(4, segments);
-            float startDeg = facingDegWorld - arcWidthDeg * 0.5f;
-            float stepDeg = arcWidthDeg / segs;
+            int segs = pts.Length - 1;
+            if (segs <= 0) { return; }
 
-            Vector2 prevOut = SampleDrawEllipsePoint(centerDraw, outerRx, outerRy, startDeg);
-            for (int i = 1; i <= segs; i++)
+            for (int i = 0; i < segs; i++)
             {
-                float curDeg = startDeg + i * stepDeg;
-                Vector2 curOut = SampleDrawEllipsePoint(centerDraw, outerRx, outerRy, curDeg);
-                float uMid = (i - 0.5f) / segs;
-                float degMid = startDeg + (i - 0.5f) * stepDeg;
-                float angFade = ComputeArcEndpointFade(uMid, endpointFeatherFrac);
-                if (angFade > 0.002f)
+                float angFade = endpointFeatherFrac > 1e-4f
+                    ? ComputeArcEndpointFade((i + 0.5f) / segs, endpointFeatherFrac)
+                    : 1f;
+                if (angFade <= 0.002f) { continue; }
+
+                float midBearing = ShieldMath.NormalizeAngleDeg(
+                    bearings[i] + ShieldMath.DeltaAngleDeg(bearings[i + 1], bearings[i]) * 0.5f);
+                float lobe = ComputeImpactLobe(midBearing, impactAngleDeg, hitBoost);
+                Color segTint = lobe > 0.001f ? Color.Lerp(baseTint, flashTint, lobe * 0.65f) : baseTint;
+                float segAlpha = Math.Clamp((baseAlpha + lobe * lobeBoost) * angFade, 0f, 0.96f);
+                ShapeExtensions.DrawLine(sb, pts[i], pts[i + 1], WithAdditiveAlpha(segTint, segAlpha), thickness);
+            }
+        }
+
+        private static void DrawDashedContourOutline(
+            SpriteBatch sb,
+            ReadOnlySpan<Vector2> pts,
+            Color color,
+            float thickness)
+        {
+            int segs = pts.Length - 1;
+            for (int i = 0; i < segs; i++)
+            {
+                if ((i & 1) == 0)
                 {
-                    float lobe = ComputeImpactLobe(degMid, impactAngleDeg, hitBoost);
-                    Color segTint = lobe > 0.001f ? Color.Lerp(baseTint, flashTint, lobe * 0.65f) : baseTint;
-                    float segAlpha = Math.Clamp((baseAlpha + lobe * lobeBoost) * angFade, 0f, 0.96f);
-                    ShapeExtensions.DrawLine(sb, prevOut, curOut, WithAdditiveAlpha(segTint, segAlpha), thickness);
+                    ShapeExtensions.DrawLine(sb, pts[i], pts[i + 1], color, thickness);
                 }
-                prevOut = curOut;
             }
         }
 
@@ -2708,39 +2971,6 @@ namespace AegisEnergyShields.Client
             }
 
             sb.Draw(tex, _meshVerts, layerDepth, quadIdx);
-        }
-
-        private static void DrawDashedEllipticalArcOutline(
-            SpriteBatch sb,
-            Vector2 centerDraw,
-            float rx,
-            float ry,
-            float facingDegWorld,
-            float arcWidthDeg,
-            int segments,
-            Color color,
-            float thickness)
-        {
-            int segs = Math.Max(4, segments);
-            float startDeg = facingDegWorld - arcWidthDeg * 0.5f;
-            float stepDeg = arcWidthDeg / segs;
-            Vector2 prev = SampleDrawEllipsePoint(centerDraw, rx, ry, startDeg);
-            for (int i = 1; i <= segs; i++)
-            {
-                Vector2 cur = SampleDrawEllipsePoint(centerDraw, rx, ry, startDeg + i * stepDeg);
-                if ((i & 1) == 0)
-                {
-                    ShapeExtensions.DrawLine(sb, prev, cur, color, thickness);
-                }
-                prev = cur;
-            }
-        }
-
-        private static Vector2 SampleDrawEllipsePoint(Vector2 centerDraw, float rx, float ry, float worldBearingDeg)
-        {
-            float r = ShieldMath.ComputeEllipseRadiusAtAngle(rx, ry, worldBearingDeg);
-            float drawRad = -ShieldMath.NormalizeAngleDeg(worldBearingDeg) * ShieldMath.DegToRad;
-            return new Vector2(centerDraw.X + MathF.Cos(drawRad) * r, centerDraw.Y + MathF.Sin(drawRad) * r);
         }
 
         private static void DrawDashedCircularArcOutline(
@@ -2986,22 +3216,6 @@ namespace AegisEnergyShields.Client
                 float a = i * step;
                 Vector2 cur = new Vector2(centerDraw.X + rx * (float)Math.Cos(a), centerDraw.Y + ry * (float)Math.Sin(a));
                 ShapeExtensions.DrawLine(sb, prev, cur, color, thickness);
-                prev = cur;
-            }
-        }
-
-        private static void DrawDashedEllipseOutline(SpriteBatch sb, Vector2 centerDraw, float rx, float ry, int segments, Color color, float thickness)
-        {
-            float step = MathHelper.TwoPi / segments;
-            Vector2 prev = new Vector2(centerDraw.X + rx, centerDraw.Y);
-            for (int i = 1; i <= segments; i++)
-            {
-                float a = i * step;
-                Vector2 cur = new Vector2(centerDraw.X + rx * (float)Math.Cos(a), centerDraw.Y + ry * (float)Math.Sin(a));
-                if ((i & 1) == 0)
-                {
-                    ShapeExtensions.DrawLine(sb, prev, cur, color, thickness);
-                }
                 prev = cur;
             }
         }

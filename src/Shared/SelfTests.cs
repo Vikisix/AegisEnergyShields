@@ -129,12 +129,19 @@ namespace AegisEnergyShields
             RunCase("Turret_MountQuantization_Persistence_And_ConsoleClamp", TestTurretMountQuantizationPersistenceAndConsoleClamp);
             RunCase("Retrofit_FixedBarrier_AutoEnable_Snap_And_ConsoleFilter", TestRetrofitFixedBarrierAutoEnableSnapAndConsoleFilter);
 
-            // Outpost Station Upgrades, Item.Load 5-param / pendingswap persistence, AllowSwapping gating & full-body Personal 360° aura — total 60 tests
+            // Outpost Station Upgrades, Item.Load 5-param / pendingswap persistence, AllowSwapping gating, full-body Personal 360° aura, Adaptive Rounded Box & Strict Rim Repulsion
             RunCase("Persistence_ItemLoad_MultiParam_Binding", TestPersistenceItemLoadMultiParamBinding);
             RunCase("Persistence_PendingSwap_HpReset_And_TurretLimits", TestPersistencePendingSwapHpResetAndTurretLimits);
             RunCase("Upgrades_Reboot_Hardening_And_EfficiencyLv6Floor", TestUpgradesRebootHardeningAndEfficiencyLv6Floor);
             RunCase("Swappable_Attachable_AllowSwapping_MountedGating", TestSwappableAttachableAllowSwappingMountedGating);
             RunCase("Personal360_FullBodyEnvelope_StandingSwimmingCrouching", TestPersonal360FullBodyEnvelopeStandingSwimmingCrouching);
+            RunCase("SubmarineEnvelope_AdaptiveRoundedBox_Overhang_Sdf_And_Intersections", TestSubmarineEnvelopeAdaptiveRoundedBoxOverhangSdfAndIntersections);
+            RunCase("RimRepulsion_StrictAntiCheese_MassCurve_And_TeamGating", TestRimRepulsionStrictAntiCheeseMassCurveAndTeamGating);
+
+            // Local 1-click Breach-Seal switch, Periscope Hybrid T3 turret control & streamlined Bridge Console scope — total 65 tests
+            RunCase("ConsoleScope_CoresAndRetrofitsOnly_ExcludesTurretsAndBreachSeal", TestConsoleScopeCoresAndRetrofitsOnlyExcludesTurretsAndBreachSeal);
+            RunCase("Periscope_HybridT3_TapToggle_HoldOvercharge_And_ButtonPulse", TestPeriscopeHybridT3TapToggleHoldOverchargeAndButtonPulse);
+            RunCase("BreachSeal_LocalSwitch_MountedGating_And_ControllerSync", TestBreachSealLocalSwitchMountedGatingAndControllerSync);
 
             return new TestSummary(passed, failed, logs);
         }
@@ -574,12 +581,14 @@ namespace AegisEnergyShields
             st.EmpLockoutTimer = 5.0f;
             Assert(st.GetStatusKind() == ShieldStatusKind.EmpDisrupted, "EMP-locked core must be EmpDisrupted");
 
-            // Breach-seal ArmedStandby & Sealing
+            // Breach-seal starts OFF by default (local 1-click switch), then ArmedStandby & Sealing once engaged
             var breach = new ShieldRuntimeState(null!, breachDef);
             breach.HasPower = true;
             breach.CurrentHp = breach.MaxHp;
             breach.ActiveSealedBreachCount = 0;
-            Assert(breach.GetStatusKind() == ShieldStatusKind.ArmedStandby, "Idle breach seal must be ArmedStandby");
+            Assert(breach.GetStatusKind() == ShieldStatusKind.Off, "Default breach seal status must be Off");
+            breach.IsEnabled = true;
+            Assert(breach.GetStatusKind() == ShieldStatusKind.ArmedStandby, "Enabled idle breach seal must be ArmedStandby");
             breach.ActiveSealedBreachCount = 2;
             Assert(breach.GetStatusKind() == ShieldStatusKind.Sealing, "Active breach seal must be Sealing");
 
@@ -653,7 +662,8 @@ namespace AegisEnergyShields
                 ShieldDefinitions.IdSubCore360,
                 ShieldDefinitions.IdSubEmitterSmall,
                 ShieldDefinitions.IdSubEmitterLarge,
-                ShieldDefinitions.IdSubPhaseEmp
+                ShieldDefinitions.IdSubPhaseEmp,
+                ShieldDefinitions.IdSubBreachSeal
             };
             foreach (string id in defaultOffSubs)
             {
@@ -665,7 +675,6 @@ namespace AegisEnergyShields
 
             string[] defaultOnSubs =
             {
-                ShieldDefinitions.IdSubBreachSeal,
                 ShieldDefinitions.IdSubRetrofitSmall,
                 ShieldDefinitions.IdSubRetrofitLarge
             };
@@ -2124,24 +2133,16 @@ namespace AegisEnergyShields
                 ShieldStateStore.RegisterStateForTesting(coreItem, coreState);
 
                 var ordered = SubmarineShieldManager.GetConsoleTargetShields(console);
-                Assert(ordered.Count == 5, $"Expected 5 console targets, got {ordered.Count}");
+                Assert(ordered.Count == 3, $"Expected 3 console-managed targets (Cores + Retrofits only), got {ordered.Count}");
                 Assert(ordered[0].Item.ID == 10, "Order[0] must be Aegis-360 Core (ID 10)");
                 Assert(ordered[1].Item.ID == 30, "Order[1] must be Aegis-720 Heavy Core (ID 30)");
-                Assert(ordered[2].Item.ID == 20, "Order[2] must be Directional Emitter (ID 20, lower ID first)");
-                Assert(ordered[3].Item.ID == 40, "Order[3] must be Directional Retrofit (ID 40, higher ID second)");
-                Assert(ordered[4].Item.ID == 50, "Order[4] must be Breach-Seal (ID 50)");
+                Assert(ordered[2].Item.ID == 40, "Order[2] must be Fixed EVA Retrofit (ID 40)");
 
-                // All-Grid SetFixedMode (targetItemId=0) toggles SupportsFixedMode steerable turrets only (not fixed-only retrofits!)
+                // All-Grid SetFixedMode (targetItemId=0) is a clean no-op now that steerable turrets belong to Periscopes
                 bool lockedAll = mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 1f, targetItemId: 0);
-                Assert(lockedAll, "Console All-Grid SetFixedMode(1) must return true when steerable turrets exist");
-                Assert(emitterState.FixedMode, "Steerable emitter must enter FixedMode");
-                Assert(!retrofitState.FixedMode, "Fixed-only retrofit must NOT toggle FixedMode");
-                Assert(!coreState.FixedMode && !phaseState.FixedMode && !breachState.FixedMode,
-                    "Non-fixed-mode shields must not have FixedMode enabled");
-
-                bool unlockedAll = mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 0f, targetItemId: 0);
-                Assert(unlockedAll, "Console All-Grid SetFixedMode(0) must return true");
-                Assert(!emitterState.FixedMode && !retrofitState.FixedMode, "Both directional states must have FixedMode=false");
+                Assert(!lockedAll, "Console All-Grid SetFixedMode(1) must return false when no console-managed unit supports FixedMode");
+                Assert(!emitterState.FixedMode && !retrofitState.FixedMode && !coreState.FixedMode && !phaseState.FixedMode && !breachState.FixedMode,
+                    "No shield should enter FixedMode via Console SetFixedMode");
             }
             finally
             {
@@ -2204,44 +2205,58 @@ namespace AegisEnergyShields
                     return mgr.HandleConsoleControl(consoleA, op, val, targetId);
                 }
 
-                // 1. Per-unit SetEnabled affects ONLY emitterItem
-                Assert(RunConsoleOp(ShieldControlOp.SetEnabled, 1f, emitterItem.ID), "Per-unit SetEnabled on emitter must succeed");
-                Assert(emitterState.IsEnabled, "Targeted emitter must be enabled");
-                Assert(!coreState.IsEnabled && !phaseState.IsEnabled && !retrofitState.IsEnabled && breachState.IsEnabled,
+                // 1. Periscope turrets & local Breach-Seals are strictly rejected by Bridge Console per-unit targeting
+                Assert(!RunConsoleOp(ShieldControlOp.SetEnabled, 1f, emitterItem.ID),
+                    "Console must reject per-unit SetEnabled on Periscope-operated Bastion turret");
+                Assert(!emitterState.IsEnabled, "Rejected Bastion turret must remain disabled");
+                Assert(!RunConsoleOp(ShieldControlOp.SetEnabled, 0f, breachItem.ID),
+                    "Console must reject per-unit SetEnabled on locally toggled Breach-Seal");
+                Assert(breachState.IsEnabled, "Rejected Breach-Seal must remain unchanged");
+
+                // 2. Per-unit SetEnabled affects ONLY retrofitItem
+                Assert(RunConsoleOp(ShieldControlOp.SetEnabled, 1f, retrofitItem.ID), "Per-unit SetEnabled on fixed retrofit must succeed");
+                Assert(retrofitState.IsEnabled, "Targeted fixed retrofit must be enabled");
+                Assert(!coreState.IsEnabled && !phaseState.IsEnabled && !emitterState.IsEnabled && breachState.IsEnabled,
                     "Non-targeted shields must remain unchanged by per-unit SetEnabled");
 
-                // 2. Per-unit SetFixedMode affects ONLY emitterItem and rejects unsupported coreItem
-                Assert(RunConsoleOp(ShieldControlOp.SetFixedMode, 1f, emitterItem.ID), "Per-unit SetFixedMode on emitter must succeed");
-                Assert(emitterState.FixedMode && !retrofitState.FixedMode, "Only targeted emitter should have FixedMode=true");
+                // 3. Per-unit SetFixedMode is cleanly rejected on cores, fixed retrofits, and excluded turrets
                 Assert(!RunConsoleOp(ShieldControlOp.SetFixedMode, 1f, coreItem.ID), "SetFixedMode on 360 core must return false");
+                Assert(!RunConsoleOp(ShieldControlOp.SetFixedMode, 1f, retrofitItem.ID), "SetFixedMode on fixed retrofit must return false");
+                Assert(!RunConsoleOp(ShieldControlOp.SetFixedMode, 1f, emitterItem.ID), "SetFixedMode on excluded turret must return false");
 
-                // 3. Per-unit SetFacingAngle affects ONLY coreItem
+                // 4. Per-unit SetFacingAngle affects ONLY coreItem
                 Assert(RunConsoleOp(ShieldControlOp.SetFacingAngle, 215f, coreItem.ID), "Per-unit SetFacingAngle on core must succeed");
                 AssertNear(coreState.FacingAngleDeg, 215f, 0.01f, "Targeted core angle updated to 215");
-                AssertNear(emitterState.FacingAngleDeg, 90f, 0.01f, "Untargeted emitter angle unchanged");
+                AssertNear(emitterState.FacingAngleDeg, 90f, 0.01f, "Excluded emitter angle unchanged");
                 AssertNear(phaseState.FacingAngleDeg, 0f, 0.01f, "Untargeted phase core angle unchanged");
 
-                // 4. Per-unit SetFocusMode affects ONLY phaseItem
+                // 5. Per-unit SetFocusMode affects ONLY phaseItem
                 Assert(RunConsoleOp(ShieldControlOp.SetFocusMode, 1f, phaseItem.ID), "Per-unit SetFocusMode on phase core must succeed");
                 Assert(phaseState.FocusMode && !coreState.FocusMode, "Only targeted phase core should have FocusMode=true");
 
-                // 5. Per-unit SetRechargeRate affects ONLY coreItem
+                // 6. Per-unit SetRechargeRate affects ONLY coreItem
                 Assert(RunConsoleOp(ShieldControlOp.SetRechargeRate, 0.35f, coreItem.ID), "Per-unit SetRechargeRate on core must succeed");
                 AssertNear(coreState.RechargeRatePct, 0.35f, 0.001f, "Targeted core recharge rate updated");
                 AssertNear(phaseState.RechargeRatePct, 0.60f, 0.001f, "Untargeted phase core recharge rate unchanged");
 
-                // 6. Out-of-grid TargetItemId rejection (foreign submarine shield & unknown ID)
+                // 7. Out-of-grid TargetItemId rejection (foreign submarine shield & unknown ID)
                 Assert(!RunConsoleOp(ShieldControlOp.SetEnabled, 1f, foreignCoreItem.ID),
                     "Console must reject TargetItemId belonging to another submarine");
                 Assert(!foreignState.IsEnabled, "Foreign submarine shield must remain disabled");
                 Assert(!RunConsoleOp(ShieldControlOp.SetEnabled, 1f, 65000),
                     "Console must reject unknown TargetItemId");
 
-                // 7. Explicit linkedTo scoping rejects unlinked shields even on the same submarine
+                // 8. Explicit linkedTo scoping rejects unlinked console-managed units AND ignores linked turrets/breach-seals
                 consoleA.linkedTo.Add(coreItem);
-                Assert(!RunConsoleOp(ShieldControlOp.SetEnabled, 0f, emitterItem.ID),
-                    "Explicitly linked console must reject unlinked shield on the same submarine");
-                Assert(emitterState.IsEnabled, "Unlinked emitter must remain unchanged when rejected");
+                consoleA.linkedTo.Add(emitterItem);
+                consoleA.linkedTo.Add(breachItem);
+                Assert(!RunConsoleOp(ShieldControlOp.SetEnabled, 0f, retrofitItem.ID),
+                    "Explicitly linked console must reject unlinked retrofit on the same submarine");
+                Assert(retrofitState.IsEnabled, "Unlinked retrofit must remain unchanged when rejected");
+                Assert(!RunConsoleOp(ShieldControlOp.SetEnabled, 1f, emitterItem.ID),
+                    "Explicitly linked Bastion turret must still be excluded from Console control");
+                Assert(!RunConsoleOp(ShieldControlOp.SetEnabled, 0f, breachItem.ID),
+                    "Explicitly linked Breach-Seal must still be excluded from Console control");
                 Assert(RunConsoleOp(ShieldControlOp.SetEnabled, 1f, coreItem.ID),
                     "Explicitly linked console must allow controlling linked core");
                 Assert(coreState.IsEnabled, "Linked core must now be enabled");
@@ -2505,11 +2520,11 @@ namespace AegisEnergyShields
             AssertNear(emSmall.RadiusPx, 480f, 0.01f, "Emitter Small radius 480");
             AssertNear(emSmall.ArcWidthDegrees, 90f, 0.01f, "Emitter Small arc 90");
             AssertNear(emSmall.DefaultSweepDegrees, 180f, 0.01f, "Emitter Small sweep 180");
-            Assert(emSmall.SupportsSteering && emSmall.SupportsFixedMode, "Emitter Small remains steerable with Fixed Lock");
+            Assert(emSmall.SupportsSteering && !emSmall.SupportsFixedMode, "Emitter Small is periscope-steerable without Console Fixed Lock");
             AssertNear(emLarge.RadiusPx, 680f, 0.01f, "Emitter Large radius 680");
             AssertNear(emLarge.ArcWidthDegrees, 105f, 0.01f, "Emitter Large arc 105");
             AssertNear(emLarge.DefaultSweepDegrees, 180f, 0.01f, "Emitter Large sweep 180");
-            Assert(emLarge.SupportsSteering && emLarge.SupportsFixedMode, "Emitter Large remains steerable with Fixed Lock");
+            Assert(emLarge.SupportsSteering && !emLarge.SupportsFixedMode, "Emitter Large is periscope-steerable without Console Fixed Lock");
             AssertNear(retSmall.RadiusPx, 400f, 0.01f, "Retrofit Small radius 400");
             AssertNear(retSmall.ArcWidthDegrees, 110f, 0.01f, "Retrofit Small fixed arc 110");
             AssertNear(retSmall.DefaultSweepDegrees, 110f, 0.01f, "Retrofit Small fixed sweep 110");
@@ -3227,6 +3242,459 @@ namespace AegisEnergyShields
             var nanEnv = ShieldMath.FitOrientedBodyEnvelope(nanSamples, torso, torso, torso, hasValidSpine: true);
             AssertNear(nanEnv.MajorRadiusPx, 104f, 0.01f, "NaN-only fallback MajorRadiusPx");
             AssertNear(nanEnv.AxisUpWorld.Y, 1f, 0.01f, "Degenerate spine defaults AxisUpWorld upright");
+        }
+
+        private static void TestSubmarineEnvelopeAdaptiveRoundedBoxOverhangSdfAndIntersections()
+        {
+            Vector2 center = new Vector2(500f, -200f);
+
+            // 1. Boxy submarine (AegisProvingGround 2400x544, sharp corners at (+-1200, +-272)) @ pad = 50 px
+            ReadOnlySpan<Vector2> boxyHull = stackalloc Vector2[]
+            {
+                center + new Vector2(-1200f, -272f),
+                center + new Vector2(1200f, -272f),
+                center + new Vector2(1200f, 272f),
+                center + new Vector2(-1200f, 272f),
+            };
+
+            var boxyPill = ShieldMath.FitAdaptiveRoundedBox(center, 1200f, 272f, boxyHull, paddingPx: 50f);
+            // Soft pill floor (minCr=65) yields ~+77 px overhang (vs +547 px old ellipse) and R ~ 142 px
+            Assert(boxyPill.HalfW > 1270f && boxyPill.HalfW < 1285f,
+                $"Boxy sub HalfW should be ~1277 px (+77 overhang, got {boxyPill.HalfW:F1})");
+            Assert(boxyPill.HalfH > 342f && boxyPill.HalfH < 357f,
+                $"Boxy sub HalfH should be ~349 px (+77 overhang, got {boxyPill.HalfH:F1})");
+            Assert(boxyPill.CornerR > 135f && boxyPill.CornerR < 150f,
+                $"Boxy sub CornerR should be ~142 px (got {boxyPill.CornerR:F1})");
+            for (int i = 0; i < boxyHull.Length; i++)
+            {
+                float cornerSdf = ShieldMath.EvaluateRoundedBoxSdf(boxyHull[i], in boxyPill, out _, out _);
+                Assert(cornerSdf <= -49.5f,
+                    $"Every boxy hull corner must stay >= 50 px inside shield (corner {i} sdf={cornerSdf:F2})");
+            }
+
+            // Exact zero-floor check yields exact +50 px overhang & R = 50 px
+            var boxyExact = ShieldMath.FitAdaptiveRoundedBox(center, 1200f, 272f, boxyHull, paddingPx: 50f, minCornerFloorPx: 0f);
+            AssertNear(boxyExact.HalfW, 1250f, 0.1f, "Zero-floor boxy HalfW = hw + pad");
+            AssertNear(boxyExact.HalfH, 322f, 0.1f, "Zero-floor boxy HalfH = hh + pad");
+            AssertNear(boxyExact.CornerR, 50f, 0.1f, "Zero-floor boxy CornerR = pad");
+
+            // 2. Tapered submarine (Orca-like 4208x1008 with beveled bow/stern corners) stays at exact +50 px overhang
+            ReadOnlySpan<Vector2> taperedHull = stackalloc Vector2[]
+            {
+                center + new Vector2(-2104f, 0f),
+                center + new Vector2(-1750f, 504f),
+                center + new Vector2(1750f, 504f),
+                center + new Vector2(2104f, 0f),
+                center + new Vector2(1750f, -504f),
+                center + new Vector2(-1750f, -504f),
+            };
+            var taperedEnv = ShieldMath.FitAdaptiveRoundedBox(center, 2104f, 504f, taperedHull, paddingPx: 50f);
+            AssertNear(taperedEnv.HalfW, 2154f, 0.2f, "Tapered sub bow overhang stays exact +50 px");
+            AssertNear(taperedEnv.HalfH, 554f, 0.2f, "Tapered sub top overhang stays exact +50 px");
+            Assert(taperedEnv.CornerR > 250f, $"Tapered sub keeps generous aerodynamic CornerR (got {taperedEnv.CornerR:F1})");
+
+            // 3. SDF, closest surface point & unit outward normals
+            float bowSdf = ShieldMath.EvaluateRoundedBoxSdf(center + new Vector2(boxyPill.HalfW + 30f, 10f), in boxyPill, out Vector2 bowPt, out Vector2 bowNorm);
+            AssertNear(bowSdf, 30f, 0.05f, "Bow flat face SDF = +30");
+            AssertNear(bowPt.X, center.X + boxyPill.HalfW, 0.05f, "Bow closest surface X");
+            AssertNear(bowNorm.X, 1f, 0.001f, "Bow outward normal X = +1");
+            AssertNear(bowNorm.Y, 0f, 0.001f, "Bow outward normal Y = 0");
+
+            float invSqrt2 = 1f / MathF.Sqrt(2f);
+            Vector2 diagProbe = center + new Vector2(
+                boxyPill.InnerHalfW + (boxyPill.CornerR + 20f) * invSqrt2,
+                boxyPill.InnerHalfH + (boxyPill.CornerR + 20f) * invSqrt2);
+            float cornerProbeSdf = ShieldMath.EvaluateRoundedBoxSdf(diagProbe, in boxyPill, out _, out Vector2 cornerNorm);
+            AssertNear(cornerProbeSdf, 20f, 0.05f, "45-deg corner probe SDF = +20");
+            AssertNear(cornerNorm.X, invSqrt2, 0.005f, "45-deg corner normal X");
+            AssertNear(cornerNorm.Y, invSqrt2, 0.005f, "45-deg corner normal Y");
+
+            Assert(ShieldMath.IsPointInsideRoundedBox(center, in boxyPill), "Center is inside rounded box");
+            Assert(!ShieldMath.IsPointInsideRoundedBox(diagProbe, in boxyPill), "External corner probe is outside rounded box");
+
+            // 4. Exact O(1) swept segment, hitscan ray & one-way outward friendly-fire checks
+            bool bowHit = ShieldMath.TryIntersectSegmentRoundedBox(
+                center + new Vector2(boxyPill.HalfW + 200f, 0f),
+                center + new Vector2(boxyPill.HalfW - 200f, 0f),
+                in boxyPill,
+                out Vector2 bowHitPt,
+                out float bowT,
+                out Vector2 bowHitNorm);
+            Assert(bowHit, "Inward horizontal bow shot hits rounded box");
+            AssertNear(bowHitPt.X, center.X + boxyPill.HalfW, 0.1f, "Bow hit X matches HalfW");
+            AssertNear(bowT, 0.5f, 0.002f, "Bow hit t = 0.5");
+            AssertNear(bowHitNorm.X, 1f, 0.002f, "Bow hit normal = +X");
+
+            Vector2 diagDir = Vector2.Normalize(center - diagProbe);
+            bool cornerRayHit = ShieldMath.TryIntersectRayRoundedBox(
+                diagProbe,
+                diagDir,
+                200f,
+                in boxyPill,
+                out Vector2 cornerHitPt,
+                out float cornerDist,
+                out Vector2 cornerHitNorm);
+            Assert(cornerRayHit && cornerDist > 15f && cornerDist < 25f,
+                $"Diagonal corner ray hits exact rounded corner arc (hit={cornerRayHit}, dist={cornerDist:F2})");
+            AssertNear(ShieldMath.EvaluateRoundedBoxSdf(cornerHitPt, in boxyPill, out _, out _), 0f, 0.1f,
+                "Diagonal ray hit lies strictly on rounded-box boundary");
+            AssertNear(cornerHitNorm.Length(), 1f, 0.002f, "Corner hit normal is unit length");
+
+            bool cornerMiss = ShieldMath.TryIntersectSegmentRoundedBox(
+                center + new Vector2(boxyPill.HalfW + 120f, boxyPill.HalfH - 40f),
+                center + new Vector2(boxyPill.HalfW - 40f, boxyPill.HalfH + 120f),
+                in boxyPill,
+                out _,
+                out _,
+                out _);
+            Assert(!cornerMiss, "Segment skimming outside rounded corner cleanly misses");
+
+            // Outward shot from inside exits boundary & passes friendly-fire rule
+            Vector2 turretLaunch = center + new Vector2(400f, 120f);
+            Vector2 fireDir = Vector2.Normalize(new Vector2(0.8f, 0.6f));
+            bool exitHit = ShieldMath.TryIntersectRayRoundedBox(
+                turretLaunch, fireDir, 2000f, in boxyPill, out Vector2 exitPt, out _, out _);
+            Assert(exitHit, "Outward shot from inside finds boundary exit");
+            Assert(ShieldMath.IsOutwardFriendlyShot(turretLaunch, exitPt, fireDir * 50f, in boxyPill, originInside: true, isFriendly: true),
+                "Friendly outward shot passes unblocked");
+            Assert(!ShieldMath.IsOutwardFriendlyShot(turretLaunch, exitPt, fireDir * 50f, in boxyPill, originInside: true, isFriendly: false),
+                "Hostile outward shot is NOT bypassed");
+            Assert(!ShieldMath.IsOutwardFriendlyShot(diagProbe, cornerHitPt, diagDir * 50f, in boxyPill, originInside: false, isFriendly: true),
+                "Friendly inward shot from outside is blocked");
+
+            // 5. Polar sampling (0..355 deg) lies strictly on surface with C1 unit normals
+            for (int deg = 0; deg < 360; deg += 5)
+            {
+                ShieldMath.SampleRoundedBoxAtBearing(in boxyPill, deg, out Vector2 sp, out Vector2 sn);
+                float spSdf = ShieldMath.EvaluateRoundedBoxSdf(sp, in boxyPill, out _, out _);
+                Assert(Math.Abs(spSdf) < 0.15f, $"SampleRoundedBoxAtBearing({deg}) lies on surface (sdf={spSdf:F3})");
+                AssertNear(sn.Length(), 1f, 0.002f, $"SampleRoundedBoxAtBearing({deg}) normal unit length");
+                float sampledDeg = ShieldMath.VectorToAngleDeg(sp - boxyPill.Center);
+                Assert(Math.Abs(ShieldMath.DeltaAngleDeg(sampledDeg, deg)) < 0.1f,
+                    $"SampleRoundedBoxAtBearing({deg}) matches requested polar bearing (got {sampledDeg:F2})");
+            }
+        }
+
+        private static void TestRimRepulsionStrictAntiCheeseMassCurveAndTeamGating()
+        {
+            // 1. Mass resistance factor decreases smoothly from small swarmers to Abyssal leviathans
+            float mfHuman = ShieldMath.ComputeRimRepulsionMassFactor(9.5f);
+            float mfCrawler = ShieldMath.ComputeRimRepulsionMassFactor(19f);
+            float mfHammerhead = ShieldMath.ComputeRimRepulsionMassFactor(198f);
+            float mfMoloch = ShieldMath.ComputeRimRepulsionMassFactor(988f);
+            float mfEndworm = ShieldMath.ComputeRimRepulsionMassFactor(5237f);
+
+            Assert(mfHuman >= mfCrawler && mfCrawler > mfHammerhead && mfHammerhead > mfMoloch && mfMoloch > mfEndworm,
+                $"Mass resistance must decrease monotonically across tiers ({mfHuman:F2},{mfCrawler:F2},{mfHammerhead:F2},{mfMoloch:F2},{mfEndworm:F2})");
+            AssertNear(mfEndworm, 0.16f, 0.005f, "Endworm hits 0.16 mass resistance floor");
+
+            // 2. Bounce deltaV cancels inward speed, never boosts retreating targets, scales by mass & Focus 1.50x
+            Vector2 outNormal = Vector2.UnitX;
+            Vector2 crawlerBounce = ShieldMath.ComputeRimBounceDeltaV(
+                relVelSim: new Vector2(-5f, 0f), outNormal, mass: 19f, boostMult: 1.0f, maxOutwardSpeedCap: 13.5f, out float crawlerInward);
+            AssertNear(crawlerInward, 5f, 0.01f, "Charging Crawler inward speed = 5");
+            Assert(crawlerBounce.X > 10f && Math.Abs(crawlerBounce.Y) < 0.01f,
+                $"Charging Crawler gets crisp outward bounce (dv.X={crawlerBounce.X:F2})");
+
+            Vector2 retreating = ShieldMath.ComputeRimBounceDeltaV(
+                relVelSim: new Vector2(15f, 0f), outNormal, mass: 19f, boostMult: 1.0f, maxOutwardSpeedCap: 13.5f, out float retreatInward);
+            AssertNear(retreatInward, 0f, 0.001f, "Retreating creature inward speed = 0");
+            AssertNear(retreating.Length(), 0f, 0.001f, "Already-retreating creature gets zero extra acceleration");
+
+            Vector2 hammerheadBounce = ShieldMath.ComputeRimBounceDeltaV(
+                new Vector2(-5f, 0f), outNormal, mass: 198f, boostMult: 1.0f, maxOutwardSpeedCap: 13.5f, out _);
+            Vector2 endwormBounce = ShieldMath.ComputeRimBounceDeltaV(
+                new Vector2(-5f, 0f), outNormal, mass: 5237f, boostMult: 1.0f, maxOutwardSpeedCap: 13.5f, out _);
+            Assert(crawlerBounce.X > hammerheadBounce.X && hammerheadBounce.X > endwormBounce.X && endwormBounce.X > 1.5f,
+                $"Bounce strength scales cleanly with mass (crawler={crawlerBounce.X:F2}, hh={hammerheadBounce.X:F2}, worm={endwormBounce.X:F2})");
+
+            Vector2 focusBounce = ShieldMath.ComputeRimBounceDeltaV(
+                new Vector2(-3f, 0f), outNormal, mass: 198f, boostMult: 1.50f, maxOutwardSpeedCap: 13.5f, out _);
+            Vector2 normalBounce = ShieldMath.ComputeRimBounceDeltaV(
+                new Vector2(-3f, 0f), outNormal, mass: 198f, boostMult: 1.0f, maxOutwardSpeedCap: 13.5f, out _);
+            Assert(focusBounce.X > normalBounce.X + 1.0f,
+                $"Focus 1.50x knockback boost increases Hammerhead bounce ({normalBounce.X:F2} -> {focusBounce.X:F2})");
+
+            // 3. Strict anti-cheese rim contact shield HP drain (even stationary rim-grinding drains HP!)
+            float stationaryCrawlerDrain = ShieldMath.ComputeRimContactDrain(19f, 0f);
+            float chargingCrawlerDrain = ShieldMath.ComputeRimContactDrain(19f, 5f);
+            float hammerheadDrain = ShieldMath.ComputeRimContactDrain(198f, 6f);
+            float molochDrain = ShieldMath.ComputeRimContactDrain(988f, 4f);
+            float endwormDrain = ShieldMath.ComputeRimContactDrain(5237f, 5f);
+
+            Assert(stationaryCrawlerDrain >= 25f, $"Stationary rim-grinding Crawler still drains >= 25 HP (got {stationaryCrawlerDrain:F1})");
+            Assert(chargingCrawlerDrain >= 35f && chargingCrawlerDrain <= 48f, $"Charging Crawler drain ~41 HP (got {chargingCrawlerDrain:F1})");
+            Assert(hammerheadDrain >= 110f && hammerheadDrain <= 145f, $"Charging Hammerhead drain ~122 HP (got {hammerheadDrain:F1})");
+            Assert(molochDrain >= 200f && molochDrain <= 260f, $"Moloch drain ~230 HP (got {molochDrain:F1})");
+            AssertNear(endwormDrain, 260f, 0.01f, "Endworm hits strict 260 HP per-contact cap");
+
+            // 4. Enemy-only team gating (friendly crew/NPCs pass freely; pirates & monsters repelled; corpses skipped)
+            const BindingFlags instFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var teamField = typeof(Character).GetField("teamID", instFlags);
+            var deadField = typeof(Character).GetField("isDead", instFlags);
+            Assert(teamField != null && deadField != null, "Character.teamID and Character.isDead fields must exist");
+
+            Character MakeMockChar(CharacterTeamType team, bool isDead)
+            {
+                var ch = (Character)RuntimeHelpers.GetUninitializedObject(typeof(Character));
+                teamField!.SetValue(ch, team);
+                deadField!.SetValue(ch, isDead);
+                return ch;
+            }
+
+            Assert(!SubmarineShieldManager.IsHostileToTeam(MakeMockChar(CharacterTeamType.Team1, false), CharacterTeamType.Team1),
+                "Same-team crew must NEVER be repelled");
+            Assert(!SubmarineShieldManager.IsHostileToTeam(MakeMockChar(CharacterTeamType.FriendlyNPC, false), CharacterTeamType.Team1),
+                "Friendly NPC must NEVER be repelled by player sub");
+            Assert(SubmarineShieldManager.IsHostileToTeam(MakeMockChar(CharacterTeamType.Team2, false), CharacterTeamType.Team1),
+                "Hostile pirate human (Team2) MUST be repelled");
+            Assert(SubmarineShieldManager.IsHostileToTeam(MakeMockChar(CharacterTeamType.None, false), CharacterTeamType.Team1),
+                "Hostile Europa monster (None) MUST be repelled");
+            Assert(!SubmarineShieldManager.IsHostileToTeam(MakeMockChar(CharacterTeamType.None, true), CharacterTeamType.Team1),
+                "Dead monster corpse must NOT be repelled or drain shield HP");
+        }
+        private static Controller AttachMockController(Item item, bool canBePicked, bool state)
+        {
+            const BindingFlags instFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var controller = (Controller)RuntimeHelpers.GetUninitializedObject(typeof(Controller));
+            typeof(ItemComponent).GetField("item", instFlags)?.SetValue(controller, item);
+            typeof(ItemComponent).GetField("canBePicked", instFlags)?.SetValue(controller, canBePicked);
+            typeof(Controller).GetField("state", instFlags)?.SetValue(controller, state);
+
+            var compList = typeof(Item).GetField("components", instFlags)?.GetValue(item) as List<ItemComponent>;
+            compList?.Add(controller);
+            var byType = typeof(Item).GetField("componentsByType", instFlags)?.GetValue(item) as Dictionary<Type, List<ItemComponent>>;
+            if (byType != null)
+            {
+                if (!byType.TryGetValue(typeof(Controller), out var typedList))
+                {
+                    typedList = new List<ItemComponent>();
+                    byType[typeof(Controller)] = typedList;
+                }
+                typedList.Add(controller);
+            }
+            return controller;
+        }
+
+        private static void TestConsoleScopeCoresAndRetrofitsOnlyExcludesTurretsAndBreachSeal()
+        {
+            ShieldDefinitions.EnsureLoaded();
+
+            string[] consoleManaged =
+            {
+                ShieldDefinitions.IdSubCore360,
+                ShieldDefinitions.IdSubPhaseEmp,
+                ShieldDefinitions.IdSubRetrofitSmall,
+                ShieldDefinitions.IdSubRetrofitLarge
+            };
+            for (int i = 0; i < consoleManaged.Length; i++)
+            {
+                Assert(ShieldDefinitions.TryGet(consoleManaged[i], out var def), $"Missing def '{consoleManaged[i]}'");
+                Assert(SubmarineShieldManager.IsConsoleManagedShield(def),
+                    $"'{consoleManaged[i]}' MUST be managed by Bridge subshield_console");
+            }
+
+            string[] consoleExcluded =
+            {
+                ShieldDefinitions.IdSubEmitterSmall,
+                ShieldDefinitions.IdSubEmitterLarge,
+                ShieldDefinitions.IdSubBreachSeal,
+                ShieldDefinitions.IdAegisDirectional,
+                ShieldDefinitions.IdHelios360,
+                ShieldDefinitions.IdSanctuaryDome,
+                ShieldDefinitions.IdVanguardHarness,
+                ShieldDefinitions.IdAegisProsthetic
+            };
+            for (int i = 0; i < consoleExcluded.Length; i++)
+            {
+                Assert(ShieldDefinitions.TryGet(consoleExcluded[i], out var def), $"Missing def '{consoleExcluded[i]}'");
+                Assert(!SubmarineShieldManager.IsConsoleManagedShield(def),
+                    $"'{consoleExcluded[i]}' MUST NOT be managed by Bridge subshield_console");
+            }
+            Assert(!SubmarineShieldManager.IsConsoleManagedShield(null), "null ShieldDefinition must return false");
+
+            // Confirm GetConsoleTargetShields filters BOTH explicit linkedTo AND same-sub discovery
+            var snapshot = ShieldStateStore.SnapshotTrackedForTesting();
+            try
+            {
+                ShieldStateStore.ResetAll();
+                var sub = (Submarine)RuntimeHelpers.GetUninitializedObject(typeof(Submarine));
+                var console = CreateTestItem(700, ShieldDefinitions.IdSubConsole, sub);
+
+                Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var coreDef), "Missing core");
+                Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var emSmallDef), "Missing emitter small");
+                Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterLarge, out var emLargeDef), "Missing emitter large");
+                Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubBreachSeal, out var breachDef), "Missing breach seal");
+                Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitSmall, out var retSmallDef), "Missing retrofit small");
+
+                var core = CreateTestItem(701, ShieldDefinitions.IdSubCore360, sub);
+                var emSmall = CreateTestItem(702, ShieldDefinitions.IdSubEmitterSmall, sub);
+                var emLarge = CreateTestItem(703, ShieldDefinitions.IdSubEmitterLarge, sub);
+                var breach = CreateTestItem(704, ShieldDefinitions.IdSubBreachSeal, sub);
+                var retSmall = CreateTestItem(705, ShieldDefinitions.IdSubRetrofitSmall, sub);
+
+                ShieldStateStore.RegisterStateForTesting(core, new ShieldRuntimeState(core, coreDef));
+                ShieldStateStore.RegisterStateForTesting(emSmall, new ShieldRuntimeState(emSmall, emSmallDef));
+                ShieldStateStore.RegisterStateForTesting(emLarge, new ShieldRuntimeState(emLarge, emLargeDef));
+                ShieldStateStore.RegisterStateForTesting(breach, new ShieldRuntimeState(breach, breachDef));
+                ShieldStateStore.RegisterStateForTesting(retSmall, new ShieldRuntimeState(retSmall, retSmallDef));
+
+                var autoTargets = SubmarineShieldManager.GetConsoleTargetShields(console);
+                Assert(autoTargets.Count == 2 && autoTargets[0].Item.ID == 701 && autoTargets[1].Item.ID == 705,
+                    $"Auto-discovery must yield only Core + Retrofit (count={autoTargets.Count})");
+
+                // Even if a legacy sub explicitly links turrets & breach-seals to console, they stay excluded
+                console.linkedTo.Add(emSmall);
+                console.linkedTo.Add(emLarge);
+                console.linkedTo.Add(breach);
+                var filteredLinks = SubmarineShieldManager.GetConsoleTargetShields(console);
+                Assert(filteredLinks.Count == 2 && filteredLinks[0].Item.ID == 701 && filteredLinks[1].Item.ID == 705,
+                    "Legacy console links to turrets/breach-seals must be ignored cleanly");
+            }
+            finally
+            {
+                ShieldStateStore.RestoreSnapshotForTesting(snapshot);
+            }
+        }
+
+        private static void TestPeriscopeHybridT3TapToggleHoldOverchargeAndButtonPulse()
+        {
+            var ts = default(SubmarineShieldManager.PeriscopeTriggerState);
+            bool isEnabled = false;
+            bool overcharge = false;
+
+            // 1. Click LMB when OFF -> turns shield ON immediately (0 ms latency); holding past 0.45 s from OFF never surges
+            bool changed = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 10.00, true, ref isEnabled, ref overcharge);
+            Assert(changed && isEnabled && !overcharge, "Rising edge while OFF must enable shield immediately without overcharge");
+            Assert(ts.TriggerHeld && ts.TriggerStartedFromOff, "State must record TriggerHeld & TriggerStartedFromOff");
+
+            for (int i = 1; i <= 12; i++)
+            {
+                double t = 10.00 + i * 0.05; // up to 10.60 s (0.60 s held)
+                bool cont = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, t, true, ref isEnabled, ref overcharge);
+                Assert(!cont && isEnabled && !overcharge, "Holding from OFF must keep shield ON without triggering overcharge");
+            }
+
+            // Release (> 0.12 s without signal) -> stays ON cleanly
+            bool relFromOff = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 10.75, true, ref isEnabled, ref overcharge);
+            Assert(!relFromOff && isEnabled && !overcharge && !ts.TriggerHeld,
+                "Releasing press that started from OFF must keep shield ON and clear TriggerHeld");
+
+            // 2. Quick tap (< 0.45 s) when ON -> toggles shield OFF cleanly on release
+            bool tapStart = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 12.00, true, ref isEnabled, ref overcharge);
+            Assert(!tapStart && isEnabled && !overcharge && ts.TriggerHeld && !ts.TriggerStartedFromOff,
+                "Rising edge while ON must arm tap/hold without dropping shield prematurely");
+            for (int i = 1; i <= 4; i++)
+            {
+                double t = 12.00 + i * 0.05; // continuous hold through 12.20 s (0.20 s < 0.45 s)
+                bool tapMid = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, t, true, ref isEnabled, ref overcharge);
+                Assert(!tapMid && isEnabled && !overcharge, "Short hold (< 0.45 s) stays ON without overcharge");
+            }
+            bool tapRelease = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 12.35, true, ref isEnabled, ref overcharge);
+            Assert(tapRelease && !isEnabled && !overcharge && !ts.TriggerHeld,
+                "Releasing quick tap (< 0.45 s) while ON must toggle shield OFF");
+
+            // 3. Hold (>= 0.45 s) when ON -> engages Overcharge Surge until release, keeping shield ON!
+            SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 14.00, true, ref isEnabled, ref overcharge);
+            SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 14.15, true, ref isEnabled, ref overcharge);
+            Assert(isEnabled && !overcharge && !ts.TriggerHeld, "Re-enabled for hold-overcharge test");
+
+            SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 15.00, true, ref isEnabled, ref overcharge);
+            for (int i = 1; i <= 8; i++)
+            {
+                double t = 15.00 + i * 0.05; // continuous hold through 15.40 s
+                bool contPre = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, t, true, ref isEnabled, ref overcharge);
+                Assert(!contPre && isEnabled && !overcharge, "Pre-threshold continuous hold must not engage Overcharge early");
+            }
+            bool preThreshold = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 15.44, true, ref isEnabled, ref overcharge);
+            Assert(!preThreshold && isEnabled && !overcharge, "At 0.44 s (< 0.45 s), Overcharge must not engage yet");
+
+            bool hitThreshold = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 15.46, true, ref isEnabled, ref overcharge);
+            Assert(hitThreshold && isEnabled && overcharge && ts.TriggerHoldOverchargeActive,
+                "Holding >= 0.45 s while ON must engage Overcharge Surge");
+
+            // Tick release after holding Overcharge -> disengages Overcharge while keeping shield ON
+            bool releaseOc = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 15.65, true, ref isEnabled, ref overcharge);
+            Assert(releaseOc && isEnabled && !overcharge && !ts.TriggerHeld && !ts.TriggerHoldOverchargeActive,
+                "Releasing after Overcharge Surge must drop Overcharge and keep turret shield ON");
+
+            // 4. StepPeriscopeTriggerTick also engages Overcharge between signal frames & explicit "0" ends immediately
+            SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 18.00, true, ref isEnabled, ref overcharge);
+            for (int i = 1; i <= 8; i++)
+            {
+                double t = 18.00 + i * 0.05; // continuous hold through 18.40 s
+                bool contTick = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, t, true, ref isEnabled, ref overcharge);
+                Assert(!contTick && isEnabled && !overcharge, "Continuous hold up to 0.40 s stays below Overcharge threshold");
+            }
+            bool tickOc = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 18.48, true, ref isEnabled, ref overcharge);
+            Assert(tickOc && isEnabled && overcharge, "Tick crossing 0.45 s while signal still fresh engages Overcharge");
+            bool explicitZero = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, false, 18.50, true, ref isEnabled, ref overcharge);
+            Assert(explicitZero && isEnabled && !overcharge && !ts.TriggerHeld,
+                "Explicit '0' signal drops Overcharge immediately while keeping shield ON");
+
+            // Explicit '0' on quick tap while ON turns shield OFF immediately
+            SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 20.00, true, ref isEnabled, ref overcharge);
+            bool explicitTapOff = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, false, 20.08, true, ref isEnabled, ref overcharge);
+            Assert(explicitTapOff && !isEnabled && !overcharge && !ts.TriggerHeld,
+                "Explicit '0' after short press while ON turns shield OFF immediately");
+
+            // 5. Vanilla single-frame button pulse toggles cleanly ON -> OFF
+            bool btnOn = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 22.00, true, ref isEnabled, ref overcharge);
+            Assert(btnOn && isEnabled, "Single button pulse while OFF turns shield ON");
+            SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 22.15, true, ref isEnabled, ref overcharge);
+            Assert(isEnabled && !ts.TriggerHeld, "Single button pulse release timeout preserves ON");
+
+            SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 24.00, true, ref isEnabled, ref overcharge);
+            bool btnOff = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 24.15, true, ref isEnabled, ref overcharge);
+            Assert(btnOff && !isEnabled && !ts.TriggerHeld, "Second single button pulse turns shield OFF");
+
+            // 6. supportsOvercharge=false never enables Overcharge even when held >= 0.45 s
+            isEnabled = true;
+            SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 26.00, false, ref isEnabled, ref overcharge);
+            for (int i = 1; i <= 12; i++)
+            {
+                double t = 26.00 + i * 0.05; // continuous hold through 26.60 s (0.60 s held)
+                bool noOc = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, t, false, ref isEnabled, ref overcharge);
+                Assert(!noOc && !overcharge, "supportsOvercharge=false must never engage Overcharge");
+            }
+        }
+
+        private static void TestBreachSealLocalSwitchMountedGatingAndControllerSync()
+        {
+            // 1. Pure mounted-gating predicate for subshield_breachseal <Controller>
+            Assert(SubmarineShieldManager.ComputeBreachSealControllerPickable(isBreachSeal: true, isMounted: true),
+                "Mounted subshield_breachseal must allow 1-click local Controller pick");
+            Assert(!SubmarineShieldManager.ComputeBreachSealControllerPickable(isBreachSeal: true, isMounted: false),
+                "Detached/loose subshield_breachseal must disable Controller pick so [E] picks up the item");
+            Assert(!SubmarineShieldManager.ComputeBreachSealControllerPickable(isBreachSeal: false, isMounted: true),
+                "Non-breach-seal item must return false");
+            Assert(!SubmarineShieldManager.ComputeBreachSealControllerPickable(isBreachSeal: false, isMounted: false),
+                "Non-breach-seal unmounted item must return false");
+
+            // 2. SyncBreachSealController mirrors mounted CanBePicked & enabled State on subshield_breachseal only
+            var sub = (Submarine)RuntimeHelpers.GetUninitializedObject(typeof(Submarine));
+            var breachItem = CreateTestItem(801, ShieldDefinitions.IdSubBreachSeal, sub);
+            AttachMockHoldable(breachItem, attachable: true, attached: true);
+            var breachCtrl = AttachMockController(breachItem, canBePicked: false, state: false);
+
+            SubmarineShieldManager.SyncBreachSealController(breachItem, mounted: true, enabled: false, syncNetworkEvent: false);
+            Assert(breachCtrl.CanBePicked && !breachCtrl.State,
+                "Mounted OFF breach seal must set CanBePicked=true and State=false");
+
+            SubmarineShieldManager.SyncBreachSealController(breachItem, mounted: true, enabled: true, syncNetworkEvent: false);
+            Assert(breachCtrl.CanBePicked && breachCtrl.State,
+                "Mounted ON breach seal must sync State=true (e.g. Water Detector / set_state circuit sync)");
+
+            SubmarineShieldManager.SyncBreachSealController(breachItem, mounted: false, enabled: false, syncNetworkEvent: false);
+            Assert(!breachCtrl.CanBePicked && !breachCtrl.State,
+                "Detached breach seal must set CanBePicked=false so loose item pickup works cleanly");
+
+            // 3. Non-breach-seal item with a Controller is never mutated by SyncBreachSealController
+            var otherItem = CreateTestItem(802, ShieldDefinitions.IdSubCore360, sub);
+            var otherCtrl = AttachMockController(otherItem, canBePicked: true, state: true);
+            SubmarineShieldManager.SyncBreachSealController(otherItem, mounted: false, enabled: false, syncNetworkEvent: false);
+            Assert(otherCtrl.CanBePicked && otherCtrl.State,
+                "SyncBreachSealController must leave non-breach-seal items completely untouched");
         }
     }
 }

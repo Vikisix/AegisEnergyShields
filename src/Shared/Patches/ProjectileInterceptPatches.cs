@@ -566,7 +566,7 @@ namespace AegisEnergyShields.Patches
             var subMgr = SubmarineShieldManager.Instance;
             if (ShieldStateStore.ActiveSubShields.Count > 0)
             {
-                // 3a. Whole-submarine 360 / Phase-EMP Core envelopes
+                // 3a. Whole-submarine 360 / Phase-EMP Core adaptive rounded-box envelopes
                 var subs = Submarine.Loaded;
                 float padding = ShieldDefinitions.Settings.OuterEnvelopePaddingPx;
                 if (subs != null)
@@ -575,16 +575,16 @@ namespace AegisEnergyShields.Patches
                     {
                         var sub = subs[i];
                         if (sub == null || sub.Removed || !HasOperationalCoreShield(sub)) { continue; }
-                        if (!ShieldMath.TryGetSubmarineEnvelope(sub, padding, out Vector2 center, out float rx, out float ry)) { continue; }
+                        if (!ShieldMath.TryGetSubmarineRoundedBox(sub, padding, out ShieldMath.SubmarineEnvelope env)) { continue; }
 
-                        if (!ShieldMath.TryIntersectRayEllipse(startWorldPos, unitDir, maxRange, center, rx, ry, out Vector2 hitPos, out float t))
+                        if (!ShieldMath.TryIntersectRayRoundedBox(startWorldPos, unitDir, maxRange, in env, out Vector2 hitPos, out float t, out _))
                         {
                             continue;
                         }
                         if (t >= bestT) { continue; }
 
-                        bool originInside = ShieldMath.IsPointInsideEllipse(startWorldPos, center, rx, ry);
-                        if (IsFriendlyOutwardToSub(startWorldPos, hitPos, unitDir, center, rx, ry, sub, attacker, launchSub))
+                        bool originInside = ShieldMath.IsPointInsideRoundedBox(startWorldPos, in env);
+                        if (IsFriendlyOutwardToSub(startWorldPos, hitPos, unitDir, in env, sub, attacker, launchSub))
                         {
                             continue;
                         }
@@ -1049,7 +1049,7 @@ namespace AegisEnergyShields.Patches
                 hitWorldPos = candidateHit;
             }
 
-            // 2. Test whole-submarine Submarine360 / SubmarinePhaseEmp envelopes (never directional turrets!)
+            // 2. Test whole-submarine Submarine360 / SubmarinePhaseEmp adaptive rounded-box envelopes (never directional turrets!)
             var subs = Submarine.Loaded;
             if (subs != null && subs.Count > 0)
             {
@@ -1060,15 +1060,15 @@ namespace AegisEnergyShields.Patches
                     if (sub == null || sub.Removed) { continue; }
                     if (skipCoreSubs != null && skipCoreSubs.Contains(sub)) { continue; }
                     if (!HasOperationalCoreShield(sub)) { continue; }
-                    if (!ShieldMath.TryGetSubmarineEnvelope(sub, padding, out Vector2 center, out float rx, out float ry)) { continue; }
+                    if (!ShieldMath.TryGetSubmarineRoundedBox(sub, padding, out ShieldMath.SubmarineEnvelope env)) { continue; }
 
-                    if (!ShieldMath.TryIntersectSegmentEllipse(p0, p1, center, rx, ry, out Vector2 candidateHit, out float t))
+                    if (!ShieldMath.TryIntersectSegmentRoundedBox(p0, p1, in env, out Vector2 candidateHit, out float t, out _))
                     {
                         continue;
                     }
                     if (t < minT || t >= bestT) { continue; }
 
-                    if (IsFriendlyOutwardToSub(launchWorldPos, candidateHit, vel, center, rx, ry, sub, attacker, launchSub))
+                    if (IsFriendlyOutwardToSub(launchWorldPos, candidateHit, vel, in env, sub, attacker, launchSub))
                     {
                         continue;
                     }
@@ -1173,12 +1173,12 @@ namespace AegisEnergyShields.Patches
 
             // Friendly turret/crew shots launched from the same submarine heading outward away from the sub hull pass freely
             float padding = ShieldDefinitions.Settings.OuterEnvelopePaddingPx;
-            if (ShieldMath.TryGetSubmarineEnvelope(sub, padding, out Vector2 envCenter, out float rx, out float ry))
+            if (ShieldMath.TryGetSubmarineRoundedBox(sub, padding, out ShieldMath.SubmarineEnvelope env))
             {
-                bool insideSubEnv = ShieldMath.IsPointInsideEllipse(launchWorldPos, envCenter, rx, ry);
+                bool insideSubEnv = ShieldMath.IsPointInsideRoundedBox(launchWorldPos, in env);
                 if (insideSubEnv || ReferenceEquals(launchSub, sub))
                 {
-                    if (ShieldMath.IsOutwardFriendlyShot(launchWorldPos, hitPos, vel, envCenter, rx, ry, insideSubEnv, true))
+                    if (ShieldMath.IsOutwardFriendlyShot(launchWorldPos, hitPos, vel, in env, insideSubEnv, true))
                     {
                         return true;
                     }
@@ -1192,9 +1192,7 @@ namespace AegisEnergyShields.Patches
             Vector2 launchWorldPos,
             Vector2 hitPos,
             Vector2 vel,
-            Vector2 envCenter,
-            float rx,
-            float ry,
+            in ShieldMath.SubmarineEnvelope env,
             Submarine sub,
             Character? attacker,
             Submarine? launchSub)
@@ -1207,8 +1205,8 @@ namespace AegisEnergyShields.Patches
 
             if (!isFriendly) { return false; }
 
-            bool originInside = ShieldMath.IsPointInsideEllipse(launchWorldPos, envCenter, rx, ry);
-            return ShieldMath.IsOutwardFriendlyShot(launchWorldPos, hitPos, vel, envCenter, rx, ry, originInside, true);
+            bool originInside = ShieldMath.IsPointInsideRoundedBox(launchWorldPos, in env);
+            return ShieldMath.IsOutwardFriendlyShot(launchWorldPos, hitPos, vel, in env, originInside, true);
         }
 
         private static bool HasOperationalCoreShield(Submarine sub)

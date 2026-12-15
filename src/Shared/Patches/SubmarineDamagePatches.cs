@@ -653,79 +653,56 @@ namespace AegisEnergyShields.Patches
                         continue;
                     }
 
-                    // 3a-ii. Evaluate whole-submarine Submarine360 / SubmarinePhaseEmp cores against outer envelope
+                    // 3a-ii. Evaluate whole-submarine Submarine360 / SubmarinePhaseEmp cores against adaptive rounded-box envelope
                     bool evaluatedCore = false;
-                    if (ShieldMath.TryGetSubmarineEnvelope(sub, padding, out Vector2 center, out float rx, out float ry))
+                    if (ShieldMath.TryGetSubmarineRoundedBox(sub, padding, out ShieldMath.SubmarineEnvelope env))
                     {
-                        Vector2 delta = worldPosition - center;
-                        float distToCenter = delta.Length();
-                        float maxR = Math.Max(rx, ry);
-                        if (distToCenter <= maxR + range)
+                        float sdf = ShieldMath.EvaluateRoundedBoxSdf(worldPosition, in env, out Vector2 closestSurfacePt, out _);
+                        float distToBoundary = Math.Max(0f, sdf);
+                        Vector2 boundaryPoint = sdf <= 0f ? worldPosition : closestSurfacePt;
+
+                        if (distToBoundary <= range)
                         {
-                            Vector2 boundaryPoint;
-                            float distToBoundary;
-                            bool hasBoundary = false;
-                            if (ShieldMath.IsPointInsideEllipse(worldPosition, center, rx, ry))
-                            {
-                                boundaryPoint = worldPosition;
-                                distToBoundary = 0f;
-                                hasBoundary = true;
-                            }
-                            else if (ShieldMath.TryIntersectSegmentEllipse(worldPosition, center, center, rx, ry, out Vector2 hitPt, out _))
-                            {
-                                boundaryPoint = hitPt;
-                                distToBoundary = Vector2.Distance(worldPosition, hitPt);
-                                hasBoundary = true;
-                            }
-                            else
-                            {
-                                boundaryPoint = worldPosition;
-                                distToBoundary = float.MaxValue;
-                            }
+                            scope.EvaluatedSubmarines.Add(sub);
 
-                            if (hasBoundary && distToBoundary <= range)
+                            // Avoid double-draining a 360 Core when turret(s) already absorbed 100% right at boundaryPoint
+                            bool boundaryCoveredByFullTurret = turretEngaged &&
+                                                               turretCombinedOverflow <= 0.001f &&
+                                                               TryGetTurretBlastOverflowForPoint(scope, sub, boundaryPoint, out float bpOverflow) &&
+                                                               bpOverflow <= 0.001f;
+
+                            if (!boundaryCoveredByFullTurret)
                             {
-                                scope.EvaluatedSubmarines.Add(sub);
-
-                                // Avoid double-draining a 360 Core when turret(s) already absorbed 100% right at boundaryPoint
-                                bool boundaryCoveredByFullTurret = turretEngaged &&
-                                                                   turretCombinedOverflow <= 0.001f &&
-                                                                   TryGetTurretBlastOverflowForPoint(scope, sub, boundaryPoint, out float bpOverflow) &&
-                                                                   bpOverflow <= 0.001f;
-
-                                if (!boundaryCoveredByFullTurret)
+                                float coreDamageScale = turretEngaged ? turretRemainingRatio : 1.0f;
+                                if (coreDamageScale > 0.001f)
                                 {
-                                    float coreDamageScale = turretEngaged ? turretRemainingRatio : 1.0f;
-                                    if (coreDamageScale > 0.001f)
-                                    {
-                                        float falloff = Math.Clamp(1f - (distToBoundary / Math.Max(1f, range)) * 0.75f, 0.25f, 1.0f);
-                                        float effectiveBlast = baseDmg * falloff * coreDamageScale;
+                                    float falloff = Math.Clamp(1f - (distToBoundary / Math.Max(1f, range)) * 0.75f, 0.25f, 1.0f);
+                                    float effectiveBlast = baseDmg * falloff * coreDamageScale;
 
-                                        if (TryInterceptExplosionCoreShields(
-                                            mgr,
-                                            sub,
-                                            boundaryPoint,
-                                            worldPosition,
-                                            effectiveBlast,
-                                            isEmp,
-                                            isEnergy,
-                                            out float coreOverflow))
+                                    if (TryInterceptExplosionCoreShields(
+                                        mgr,
+                                        sub,
+                                        boundaryPoint,
+                                        worldPosition,
+                                        effectiveBlast,
+                                        isEmp,
+                                        isEnergy,
+                                        out float coreOverflow))
+                                    {
+                                        evaluatedCore = true;
+                                        float combinedOverflow = Math.Clamp(coreOverflow * coreDamageScale * scope.ProjectileOverflowScale, 0f, 1f);
+                                        if (combinedOverflow <= 0.001f)
                                         {
-                                            evaluatedCore = true;
-                                            float combinedOverflow = Math.Clamp(coreOverflow * coreDamageScale * scope.ProjectileOverflowScale, 0f, 1f);
-                                            if (combinedOverflow <= 0.001f)
+                                            scope.AbsorbedSubmarines.Add(sub);
+                                            if (__instance.IgnoredSubmarines != null && __instance.IgnoredSubmarines.Add(sub))
                                             {
-                                                scope.AbsorbedSubmarines.Add(sub);
-                                                if (__instance.IgnoredSubmarines != null && __instance.IgnoredSubmarines.Add(sub))
-                                                {
-                                                    scopeState.AddedIgnoredSubs ??= new List<Submarine>();
-                                                    scopeState.AddedIgnoredSubs.Add(sub);
-                                                }
+                                                scopeState.AddedIgnoredSubs ??= new List<Submarine>();
+                                                scopeState.AddedIgnoredSubs.Add(sub);
                                             }
-                                            else if (combinedOverflow < 0.999f)
-                                            {
-                                                scope.SubOverflowRatios[sub] = combinedOverflow;
-                                            }
+                                        }
+                                        else if (combinedOverflow < 0.999f)
+                                        {
+                                            scope.SubOverflowRatios[sub] = combinedOverflow;
                                         }
                                     }
                                 }
@@ -1168,40 +1145,36 @@ namespace AegisEnergyShields.Patches
 
         private static void ApplyMeleeRepulsion(Character attacker, Submarine sub, Vector2 hitWorldPos, ShieldRuntimeState shield)
         {
-            if (attacker == null || attacker.Removed || attacker.IsDead) { return; }
-            // Never knock back friendly crew swimming outside their own submarine (audit #14 edge case #2)
-            if (attacker.TeamID == sub.TeamID || attacker.TeamID == CharacterTeamType.FriendlyNPC) { return; }
+            if (attacker == null || shield == null || !shield.IsOperational) { return; }
+            if (!SubmarineShieldManager.IsHostileToTeam(attacker, sub.TeamID)) { return; }
             // Only apply melee repulsion to attackers outside the hull within close melee/ram range
             if (attacker.CurrentHull != null) { return; }
             if (Vector2.DistanceSquared(attacker.WorldPosition, hitWorldPos) > 420f * 420f) { return; }
 
             var collider = attacker.AnimController?.Collider;
-            if (collider == null) { return; }
+            var mainBody = attacker.AnimController?.MainLimb?.body;
+            var refBody = (collider != null && !collider.Removed) ? collider : mainBody;
+            if (refBody == null || refBody.Removed) { return; }
 
-            Vector2 origin = sub.WorldPosition;
+            Vector2 outward;
             if (shield.ShieldDef.Category == ShieldCategory.SubmarineDirectional &&
                 shield.Item != null &&
                 !shield.Item.Removed)
             {
-                origin = shield.Item.WorldPosition;
+                outward = attacker.WorldPosition - shield.Item.WorldPosition;
+                if (outward.LengthSquared() < 1f) { outward = hitWorldPos - shield.Item.WorldPosition; }
+                outward = outward.LengthSquared() >= 1f ? Vector2.Normalize(outward) : Vector2.UnitY;
             }
-            else if (ShieldMath.TryGetSubmarineEnvelope(sub, 0f, out Vector2 envCenter, out _, out _))
+            else if (ShieldMath.TryGetSubmarineRoundedBox(sub, ShieldDefinitions.Settings.OuterEnvelopePaddingPx, out ShieldMath.SubmarineEnvelope env))
             {
-                origin = envCenter;
-            }
-
-            Vector2 outward = attacker.WorldPosition - origin;
-            if (outward.LengthSquared() < 1f)
-            {
-                outward = hitWorldPos - origin;
-            }
-            if (outward.LengthSquared() < 1f)
-            {
-                outward = Vector2.UnitY;
+                ShieldMath.EvaluateRoundedBoxSdf(attacker.WorldPosition, in env, out _, out outward);
+                if (outward.LengthSquared() < 1e-4f) { outward = Vector2.UnitY; }
             }
             else
             {
-                outward.Normalize();
+                outward = attacker.WorldPosition - sub.WorldPosition;
+                if (outward.LengthSquared() < 1f) { outward = hitWorldPos - sub.WorldPosition; }
+                outward = outward.LengthSquared() >= 1f ? Vector2.Normalize(outward) : Vector2.UnitY;
             }
 
             float boost = (shield.OverchargeMode && shield.ShieldDef.SupportsOvercharge)
@@ -1209,7 +1182,22 @@ namespace AegisEnergyShields.Patches
                 : 1.0f;
             boost *= ShieldMath.ComputeFocusKnockbackMultiplier(shield.ShieldDef, shield.FocusMode);
 
-            collider.ApplyLinearImpulse(outward * (28f * boost), maxVelocity: 14f * boost);
+            Vector2 refVelSim = sub.Velocity;
+            Vector2 relVelSim = refBody.LinearVelocity - refVelSim;
+            float mass = Math.Max(10f, attacker.Mass);
+
+            Vector2 deltaV = ShieldMath.ComputeRimBounceDeltaV(
+                relVelSim,
+                outward,
+                mass,
+                boost,
+                maxOutwardSpeedCap: 10.5f * boost,
+                out _);
+
+            if (deltaV.LengthSquared() > 1e-4f)
+            {
+                SubmarineShieldManager.ApplyUniformRagdollImpulse(attacker, deltaV, refVelSim, maxSpeedPad: 5f);
+            }
         }
 
         private static void ClassifyAttack(Attack attack, out bool isEmp, out bool isEnergy)
