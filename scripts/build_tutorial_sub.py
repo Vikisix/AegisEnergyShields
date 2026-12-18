@@ -949,7 +949,7 @@ class SubBuilder:
                 "tags": "0",
                 "outposttags": "",
                 "triggeroutpostmissionevents": "",
-                "gameversion": "1.15.34.1",
+                "gameversion": "1.15.40.0",
                 "dimensions": f"{dims_w},{dims_h}",
                 "cargocapacity": "8",
                 "recommendedcrewsizemin": "1",
@@ -1633,7 +1633,12 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     p_vanguard_1 = sb.add_contained_item("vanguard_phase_harness", -350, UPPER_BOT + 100, 44, 62, scale="0.35")
     p_vanguard_2 = sb.add_contained_item("vanguard_phase_harness", -350, UPPER_BOT + 100, 44, 62, scale="0.35")
     p_prosth_1 = sb.add_contained_item("aegis_prosthetic_arm", -350, UPPER_BOT + 100, 17, 48, scale="0.55")
+    p_prosth_1_cell = sb.add_contained_item("batterycell", -350, UPPER_BOT + 100, 14, 24)
+    sb.set_contained(p_prosth_1, [p_prosth_1_cell], slots=1, auto_fill=False)
+
     p_prosth_2 = sb.add_contained_item("aegis_prosthetic_arm", -350, UPPER_BOT + 100, 17, 48, scale="0.55")
+    p_prosth_2_cell = sb.add_contained_item("batterycell", -350, UPPER_BOT + 100, 14, 24)
+    sb.set_contained(p_prosth_2, [p_prosth_2_cell], slots=1, auto_fill=False)
     p_dome_spare = sb.add_contained_item(
         "sanctuary_dome_projector",
         -350,
@@ -1689,9 +1694,26 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         173,
         scale="0.5",
         depth="0.84",
-        tags="container,medcab",
+        tags="container,medcontainer,medcab",
     )
-    sb.set_contained(med_cabinet, [], slots=35, auto_fill=True)
+    med_items: List[int] = []
+    # Bone Saws (for amputating Left/Right arms in Health Interface to test prosthetic installation)
+    for _ in range(2):
+        med_items.append(sb.add_contained_item("bonesaw", -140, UPPER_BOT + 100, 56, 16, scale="0.5"))
+    # Surgical recovery & anesthesia supplies (18/35 slots used, 17 free)
+    for _ in range(4):
+        med_items.append(sb.add_contained_item("antibleeding2", -140, UPPER_BOT + 100, 13, 21, scale="0.5"))
+    for _ in range(4):
+        med_items.append(sb.add_contained_item("antidama1", -140, UPPER_BOT + 100, 18, 34, scale="0.5"))
+    for _ in range(2):
+        med_items.append(sb.add_contained_item("antibloodloss2", -140, UPPER_BOT + 100, 41, 22, scale="0.5"))
+    for _ in range(2):
+        med_items.append(sb.add_contained_item("antibloodloss1", -140, UPPER_BOT + 100, 42, 23, scale="0.5"))
+    for _ in range(2):
+        med_items.append(sb.add_contained_item("chloralhydrate", -140, UPPER_BOT + 100, 18, 34, scale="0.5"))
+    for _ in range(2):
+        med_items.append(sb.add_contained_item("antinarc", -140, UPPER_BOT + 100, 19, 34, scale="0.5"))
+    sb.set_contained(med_cabinet, med_items, slots=35, auto_fill=False)
 
     # Right of middle hatch (+72..+416): Fabricator (+76..+244) + Deconstructor (+252..+380) + Terminal above Deconstructor
     fabricator = sb.add_item("fabricator", 76, UPPER_BOT + 200, 168, 200, scale="0.5", depth="0.83", tags="fabricator", pins=[("in", "power_in"), ("out", "condition_out")])

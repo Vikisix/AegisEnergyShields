@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Barotrauma.Items.Components;
 using HarmonyLib;
@@ -52,13 +53,45 @@ namespace AegisEnergyShields.Patches
         private static readonly ConditionalWeakTable<ExplosionContextScope, List<TurretBlastRecord>> TurretBlastTable =
             new ConditionalWeakTable<ExplosionContextScope, List<TurretBlastRecord>>();
 
-        public static void Register(Harmony harmony)
-        {
-            // 1a. Structure.AddDamage Overload 1: (int, float, Character, bool, bool)
-            var structDmg1 = AccessTools.Method(
+        internal static MethodInfo? FindStructureAddDamageIndexMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
                 typeof(Structure),
                 nameof(Structure.AddDamage),
-                new[] { typeof(int), typeof(float), typeof(Character), typeof(bool), typeof(bool) });
+                new[] { typeof(int), typeof(float), typeof(Character) },
+                preferredExactLength: 5);
+
+        internal static MethodInfo? FindStructureAddDamageAttackMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Structure),
+                nameof(Structure.AddDamage),
+                new[] { typeof(Character), typeof(Vector2), typeof(Attack), typeof(Vector2), typeof(float) },
+                preferredExactLength: 6);
+
+        internal static MethodInfo? FindItemAddDamageMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Item),
+                nameof(Item.AddDamage),
+                new[] { typeof(Character), typeof(Vector2), typeof(Attack), typeof(Vector2), typeof(float) },
+                preferredExactLength: 6);
+
+        internal static MethodInfo? FindExplosionExplodeMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Explosion),
+                nameof(Explosion.Explode),
+                new[] { typeof(Vector2), typeof(Entity), typeof(Character) },
+                preferredExactLength: 3);
+
+        internal static MethodInfo? FindExplosionDamageCharactersMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Explosion),
+                nameof(Explosion.DamageCharacters),
+                new[] { typeof(Vector2), typeof(Attack), typeof(float), typeof(Entity), typeof(Character), typeof(float) },
+                preferredExactLength: 6);
+
+        public static void Register(Harmony harmony)
+        {
+            // 1a. Structure.AddDamage Overload 1: (int, float, Character, ...)
+            var structDmg1 = FindStructureAddDamageIndexMethod();
             if (structDmg1 != null)
             {
                 harmony.Patch(
@@ -67,14 +100,11 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("SubmarineDamagePatches: failed to locate Structure.AddDamage(int, float, Character, bool, bool).");
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineDamagePatches: failed to locate Structure.AddDamage(int, float, Character, ...).");
             }
 
-            // 1b. Structure.AddDamage Overload 2: (Character, Vector2, Attack, Vector2, float, bool) -> AttackResult
-            var structDmg2 = AccessTools.Method(
-                typeof(Structure),
-                nameof(Structure.AddDamage),
-                new[] { typeof(Character), typeof(Vector2), typeof(Attack), typeof(Vector2), typeof(float), typeof(bool) });
+            // 1b. Structure.AddDamage Overload 2: (Character, Vector2, Attack, Vector2, float, ...) -> AttackResult
+            var structDmg2 = FindStructureAddDamageAttackMethod();
             if (structDmg2 != null)
             {
                 harmony.Patch(
@@ -84,14 +114,11 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("SubmarineDamagePatches: failed to locate Structure.AddDamage(Character, Vector2, Attack, Vector2, float, bool).");
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineDamagePatches: failed to locate Structure.AddDamage(Character, Vector2, Attack, Vector2, float, ...).");
             }
 
-            // 2. Item.AddDamage: (Character, Vector2, Attack, Vector2, float, bool) -> AttackResult
-            var itemDmg = AccessTools.Method(
-                typeof(Item),
-                nameof(Item.AddDamage),
-                new[] { typeof(Character), typeof(Vector2), typeof(Attack), typeof(Vector2), typeof(float), typeof(bool) });
+            // 2. Item.AddDamage: (Character, Vector2, Attack, Vector2, float, ...) -> AttackResult
+            var itemDmg = FindItemAddDamageMethod();
             if (itemDmg != null)
             {
                 harmony.Patch(
@@ -101,14 +128,11 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("SubmarineDamagePatches: failed to locate Item.AddDamage(Character, Vector2, Attack, Vector2, float, bool).");
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineDamagePatches: failed to locate Item.AddDamage(Character, Vector2, Attack, Vector2, float, ...).");
             }
 
             // 3. Explosion.Explode (NEVER blanket return false; push/pop scoped context via Finalizer)
-            var explodeMethod = AccessTools.Method(
-                typeof(Explosion),
-                nameof(Explosion.Explode),
-                new[] { typeof(Vector2), typeof(Entity), typeof(Character) });
+            var explodeMethod = FindExplosionExplodeMethod();
             if (explodeMethod != null)
             {
                 harmony.Patch(
@@ -118,20 +142,21 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("SubmarineDamagePatches: failed to locate Explosion.Explode(Vector2, Entity, Character).");
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineDamagePatches: failed to locate Explosion.Explode(Vector2, Entity, Character, ...).");
             }
 
             // 4. Explosion.DamageCharacters (protect interior crew & Sanctuary Dome occupants during absorbed blasts)
-            var dmgCharsMethod = AccessTools.Method(
-                typeof(Explosion),
-                nameof(Explosion.DamageCharacters),
-                new[] { typeof(Vector2), typeof(Attack), typeof(float), typeof(Entity), typeof(Character), typeof(float) });
+            var dmgCharsMethod = FindExplosionDamageCharactersMethod();
             if (dmgCharsMethod != null)
             {
                 harmony.Patch(
                     dmgCharsMethod,
                     prefix: new HarmonyMethod(typeof(SubmarineDamagePatches), nameof(ExplosionDamageCharactersPrefix)),
                     finalizer: new HarmonyMethod(typeof(SubmarineDamagePatches), nameof(ExplosionDamageCharactersFinalizer)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineDamagePatches: failed to locate Explosion.DamageCharacters(Vector2, Attack, float, Entity, Character, float, ...).");
             }
 
             // 5. Item.set_Condition & PowerContainer.set_Charge scoped guards during absorbed Explosion.Explode
@@ -142,6 +167,10 @@ namespace AegisEnergyShields.Patches
                     setCondMethod,
                     prefix: new HarmonyMethod(typeof(SubmarineDamagePatches), nameof(ItemSetConditionPrefix)));
             }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineDamagePatches: failed to locate Item.set_Condition.");
+            }
 
             var setChargeMethod = AccessTools.PropertySetter(typeof(PowerContainer), nameof(PowerContainer.Charge));
             if (setChargeMethod != null)
@@ -149,6 +178,10 @@ namespace AegisEnergyShields.Patches
                 harmony.Patch(
                     setChargeMethod,
                     prefix: new HarmonyMethod(typeof(SubmarineDamagePatches), nameof(PowerContainerSetChargePrefix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineDamagePatches: failed to locate PowerContainer.set_Charge.");
             }
 
             // 6. SubmarineBody.UpdateDepthDamage(float) Prefix: cleanly suppresses crush-depth damage
@@ -166,7 +199,7 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogWarning("SubmarineDamagePatches: could not locate SubmarineBody.UpdateDepthDamage(float).");
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineDamagePatches: could not locate SubmarineBody.UpdateDepthDamage(float).");
             }
         }
 

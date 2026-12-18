@@ -94,7 +94,31 @@ def load_known_prefabs(mod_dir: Path) -> Tuple[Set[str], Dict[str, Set[str]], Se
             if ident:
                 structure_ids.add(ident)
 
-    # 2. Vanilla Items (exclude Assemblies)
+    def iter_item_prefabs(root_el: ET.Element):
+        rtag = root_el.tag.lower()
+        if rtag == "item" and "identifier" in root_el.attrib:
+            yield root_el
+        elif rtag == "items":
+            for child in root_el:
+                if child.tag.lower() == "override":
+                    for sub in child:
+                        if "identifier" in sub.attrib:
+                            yield sub
+                elif "identifier" in child.attrib:
+                    yield child
+
+    def iter_structure_prefabs(root_el: ET.Element):
+        rtag = root_el.tag.lower()
+        if rtag in ("prefabs", "structures"):
+            for child in root_el:
+                if child.tag.lower() == "override":
+                    for sub in child:
+                        if sub.tag.lower() == "structure" and "identifier" in sub.attrib:
+                            yield sub
+                elif child.tag.lower() == "structure" and "identifier" in child.attrib:
+                    yield child
+
+    # 2. Vanilla Items (exclude Assemblies; catch custom medical/item tags inside <Items> and root <Item>)
     items_root = BARO_ROOT / "Content" / "Items"
     if items_root.is_dir():
         for xf in glob.glob(str(items_root / "**" / "*.xml"), recursive=True):
@@ -104,21 +128,20 @@ def load_known_prefabs(mod_dir: Path) -> Tuple[Set[str], Dict[str, Set[str]], Se
                 r = ET.parse(xf).getroot()
             except Exception:
                 continue
-            for it in r.iter():
-                if it.tag.lower() == "item" and "identifier" in it.attrib:
-                    ident = it.attrib["identifier"]
-                    pins = item_pins.setdefault(ident, set())
-                    loaded_vanilla_items = True
-                    cp = it.find("ConnectionPanel")
-                    if cp is not None:
-                        for c in cp:
-                            if c.tag in ("input", "output") and "name" in c.attrib:
-                                pins.add(c.attrib["name"])
+            for it in iter_item_prefabs(r):
+                ident = it.attrib["identifier"]
+                pins = item_pins.setdefault(ident, set())
+                loaded_vanilla_items = True
+                cp = it.find("ConnectionPanel")
+                if cp is not None:
+                    for c in cp:
+                        if c.tag in ("input", "output") and "name" in c.attrib:
+                            pins.add(c.attrib["name"])
 
     # 3. Mod Base Items (exclude DLC_HomeAndHarbor)
     for xf in sorted((mod_dir / "Content" / "Items").glob("*.xml")):
         r = ET.parse(xf).getroot()
-        for it in r.findall("Item"):
+        for it in iter_item_prefabs(r):
             ident = it.attrib.get("identifier")
             if not ident:
                 continue
@@ -135,7 +158,7 @@ def load_known_prefabs(mod_dir: Path) -> Tuple[Set[str], Dict[str, Set[str]], Se
         for xf in dlc_mod_dir.glob("*.xml"):
             try:
                 r = ET.parse(xf).getroot()
-                for it in r.findall(".//Item"):
+                for it in iter_item_prefabs(r):
                     if "identifier" in it.attrib:
                         dlc_ids.add(it.attrib["identifier"])
             except Exception:
@@ -145,13 +168,16 @@ def load_known_prefabs(mod_dir: Path) -> Tuple[Set[str], Dict[str, Set[str]], Se
         for xf in glob.glob(str(DLC_ROOT / "Content" / "**" / "*.xml"), recursive=True):
             try:
                 r = ET.parse(xf).getroot()
-                for it in r.iter():
-                    if it.tag.lower() in ("item", "structure") and "identifier" in it.attrib:
-                        ident = it.attrib["identifier"]
-                        if ident not in item_pins and ident not in structure_ids:
-                            dlc_ids.add(ident)
             except Exception:
-                pass
+                continue
+            for it in iter_item_prefabs(r):
+                ident = it.attrib["identifier"]
+                if ident not in item_pins and ident not in structure_ids:
+                    dlc_ids.add(ident)
+            for st in iter_structure_prefabs(r):
+                ident = st.attrib["identifier"]
+                if ident not in item_pins and ident not in structure_ids:
+                    dlc_ids.add(ident)
 
     # 5. Localization keys (Mod English.xml + Vanilla EnglishVanilla.xml)
     mod_txt = mod_dir / "Content" / "Texts" / "English.xml"

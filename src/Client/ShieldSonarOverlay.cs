@@ -73,7 +73,7 @@ namespace AegisEnergyShields.Client
 
         // ---- Harmony Patch Registration ----
 
-        private static void RegisterPatches(Harmony harmony)
+        internal static void RegisterPatches(Harmony harmony)
         {
             var drawSonar = AccessTools.Method(
                 typeof(Sonar),
@@ -87,7 +87,7 @@ namespace AegisEnergyShields.Client
             }
             else
             {
-                AegisShieldsMod.LogError("ShieldSonarOverlay: Failed to locate Sonar.DrawSonar(SpriteBatch, Rectangle)!");
+                AegisShieldsMod.LogPatchLookupMiss("ShieldSonarOverlay: Failed to locate Sonar.DrawSonar(SpriteBatch, Rectangle).");
             }
         }
 
@@ -159,7 +159,7 @@ namespace AegisEnergyShields.Client
             var sonarEnv = new ShieldMath.SubmarineEnvelope(Vector2.Zero, sonarHalfW, sonarHalfH, sonarCornerR);
 
             // Skip only if the entire shield contour + turret umbrella reach lies outside the circular sonar disc
-            float maxExtent = Math.Max(sonarHalfW, sonarHalfH) + Math.Max(28f, 700f * scale);
+            float maxExtent = Math.Max(sonarHalfW, sonarHalfH) + Math.Max(28f, 520f * scale);
             if (Vector2.Distance(subScreenPos, discCenter) > discRadius + maxExtent)
             {
                 return;

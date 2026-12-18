@@ -20,15 +20,20 @@ namespace AegisCoreClrRunner
 
         protected override Assembly? Load(AssemblyName assemblyName)
         {
-            // Delegate Barotrauma, MonoGame, Farseer, Harmony, and BCL assemblies to Default ALC
-            // (exact mirror of Barotrauma's PluginLoadContext behavior).
+            // Delegate Barotrauma, DedicatedServer, BarotraumaCore, MonoGame, Farseer,
+            // 0Harmony, MonoMod.*, and BCL assemblies to AssemblyLoadContext.Default
+            // (exact mirror of Barotrauma's PluginLoadContext behavior so MonoMod/Harmony
+            // static caches never load into or pin this collectible plugin ALC).
             return null;
         }
     }
 
     public static class Runner
     {
-        private const int DefaultMinSelfTests = 44;
+        private const int DefaultMinSelfTests = 67;
+        private const int MinClientPatchedMethods = 43;
+        private const int MinServerPatchedMethods = 36;
+        private const string GateHarmonyId = "aegis.energy.shields.coreclr_gate";
         private const int MaxUnloadGcPasses = 10;
 
         public static int RunFromNative(IntPtr modePtr, IntPtr pluginDllPtr, IntPtr repoRootPtr, IntPtr baroDirPtr)
@@ -71,11 +76,15 @@ namespace AegisCoreClrRunner
                     minTests = parsedMin;
                 }
 
-                // 1. Load real unpublicized game assemblies into Default ALC
+                // 1. Load real unpublicized game assemblies + 0Harmony into Default ALC
+                //    (ensuring 0Harmony and MonoMod.* always resolve in Default ALC, never the collectible plugin ALC)
                 string hostAsmName = mode == "client" ? "Barotrauma" : "DedicatedServer";
                 Assembly hostAsm = AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName(hostAsmName));
                 Assembly coreAsm = AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName("BarotraumaCore"));
-                Console.WriteLine($"[CoreCLR] Loaded real unpublicized host: {hostAsm.GetName().Name} {hostAsm.GetName().Version} + {coreAsm.GetName().Name}");
+                Assembly harmonyAsm = AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName("0Harmony"));
+                Console.WriteLine(
+                    $"[CoreCLR] Loaded real unpublicized host: {hostAsm.GetName().Name} {hostAsm.GetName().Version} + " +
+                    $"{coreAsm.GetName().Name} + {harmonyAsm.GetName().Name} {harmonyAsm.GetName().Version}");
 
                 // 2. Client-pass real Barotrauma.SubmarineInfo validation (outside collectible ALC)
                 if (mode == "client")
@@ -86,7 +95,7 @@ namespace AegisCoreClrRunner
                     }
                 }
 
-                // 3. Load plugin into a collectible AssemblyLoadContext, run JIT + Definitions + SelfTests + Dispose + Unload
+                // 3. Load plugin into a collectible AssemblyLoadContext, run JIT + Definitions + SelfTests + Harmony + Dispose + Unload
                 var (alcWeakRef, gateExit) = ExecuteInCollectibleAlc(mode, pluginDll, repoRoot, minTests);
                 if (gateExit != 0)
                 {
@@ -304,6 +313,13 @@ namespace AegisCoreClrRunner
 
                 // Gate 3: SelfTests.RunAll()
                 if (!RunSelfTestsGate(pluginAsm, minTests))
+                {
+                    exitCode = 1;
+                    return (alcWeakRef, exitCode);
+                }
+
+                // Gate 3b: Live 0Harmony Patch + UnpatchSelf verification (Client & Server)
+                if (!RunHarmonyPatchAndUnpatchGate(pluginAsm, mode))
                 {
                     exitCode = 1;
                     return (alcWeakRef, exitCode);
@@ -532,6 +548,156 @@ namespace AegisCoreClrRunner
                 return false;
             }
             return true;
+        }
+
+        private static bool RunHarmonyPatchAndUnpatchGate(Assembly pluginAsm, string mode)
+        {
+            bool isClient = string.Equals(mode, "client", StringComparison.OrdinalIgnoreCase);
+            int minPatchedMethods = isClient ? MinClientPatchedMethods : MinServerPatchedMethods;
+
+            Type? modType = pluginAsm.GetType("AegisEnergyShields.AegisShieldsMod", throwOnError: false);
+            if (modType == null)
+            {
+                Console.Error.WriteLine("[HarmonyGate] FAIL: Type AegisEnergyShields.AegisShieldsMod not found.");
+                return false;
+            }
+
+            MethodInfo? probeMethod = modType.GetMethod(
+                "RunHarmonyPatchGateProbe",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+                binder: null,
+                types: new[] { typeof(string), typeof(int).MakeByRefType(), typeof(int).MakeByRefType() },
+                modifiers: null);
+
+            if (probeMethod == null)
+            {
+                Console.Error.WriteLine(
+                    "[HarmonyGate] FAIL: Static method AegisShieldsMod.RunHarmonyPatchGateProbe(string, out int, out int) not found.");
+                return false;
+            }
+
+            object?[] args = new object?[] { GateHarmonyId, 0, 0 };
+            object? rawResult;
+            try
+            {
+                rawResult = probeMethod.Invoke(null, args);
+            }
+            catch (TargetInvocationException tie)
+            {
+                Exception inner = tie.InnerException ?? tie;
+                Console.Error.WriteLine(
+                    $"[HarmonyGate] FAIL: RunHarmonyPatchGateProbe threw {inner.GetType().FullName}: {inner.Message}");
+                Console.Error.WriteLine(inner.StackTrace);
+                return false;
+            }
+
+            if (rawResult is not string[] missingHooks)
+            {
+                Console.Error.WriteLine(
+                    $"[HarmonyGate] FAIL: RunHarmonyPatchGateProbe returned '{rawResult?.GetType().FullName ?? "<null>"}', expected System.String[].");
+                return false;
+            }
+
+            int patchedMethodCount = Convert.ToInt32(args[1] ?? 0);
+            int unpatchedRemainingCount = Convert.ToInt32(args[2] ?? -1);
+
+            // Verify 0Harmony.dll resolved in AssemblyLoadContext.Default and that no MonoMod.*.dll
+            // assembly resolved inside the collectible plugin ALC (or any collectible ALC), while
+            // permitting MonoMod's runtime-emitted MonoMod.Utils.Cil.ILGeneratorProxy loaded in a
+            // non-collectible IndividualAssemblyLoadContext.
+            AssemblyLoadContext? pluginAlc = AssemblyLoadContext.GetLoadContext(pluginAsm);
+            bool harmonyInDefaultAlc = false;
+            int monoModDefaultCount = 0;
+            int monoModNonCollectibleHelperCount = 0;
+            var leakedAlcs = new List<string>();
+            foreach (Assembly loadedAsm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (loadedAsm.IsDynamic)
+                {
+                    continue;
+                }
+
+                string? asmName = loadedAsm.GetName().Name;
+                if (string.IsNullOrEmpty(asmName))
+                {
+                    continue;
+                }
+
+                bool isHarmony = string.Equals(asmName, "0Harmony", StringComparison.OrdinalIgnoreCase);
+                bool isMonoMod = asmName.StartsWith("MonoMod.", StringComparison.OrdinalIgnoreCase);
+                if (!isHarmony && !isMonoMod)
+                {
+                    continue;
+                }
+
+                AssemblyLoadContext? loadCtx = AssemblyLoadContext.GetLoadContext(loadedAsm);
+                if (isHarmony)
+                {
+                    if (loadCtx == AssemblyLoadContext.Default)
+                    {
+                        harmonyInDefaultAlc = true;
+                    }
+                    else
+                    {
+                        leakedAlcs.Add($"{asmName} (ALC={loadCtx?.Name ?? "<null>"}, collectible={loadCtx?.IsCollectible})");
+                    }
+                }
+                else
+                {
+                    if (loadCtx == null || ReferenceEquals(loadCtx, pluginAlc) || loadCtx.IsCollectible)
+                    {
+                        leakedAlcs.Add($"{asmName} (ALC={loadCtx?.Name ?? "<null>"}, collectible={loadCtx?.IsCollectible})");
+                    }
+                    else if (loadCtx == AssemblyLoadContext.Default)
+                    {
+                        monoModDefaultCount++;
+                    }
+                    else
+                    {
+                        monoModNonCollectibleHelperCount++;
+                    }
+                }
+            }
+
+            Console.WriteLine(
+                $"[HarmonyGate] Mode={mode}, PatchedMethods={patchedMethodCount} (required >= {minPatchedMethods}), " +
+                $"UnpatchedRemaining={unpatchedRemainingCount}, MissingHooks={missingHooks.Length}, " +
+                $"ALC(0HarmonyInDefault={harmonyInDefaultAlc}, MonoModDefault={monoModDefaultCount}, MonoModHelper={monoModNonCollectibleHelperCount})");
+
+            bool ok = true;
+
+            if (!harmonyInDefaultAlc || leakedAlcs.Count > 0)
+            {
+                Console.Error.WriteLine(
+                    $"[HarmonyGate] FAIL: 0Harmony/MonoMod ALC isolation check failed (0HarmonyInDefault={harmonyInDefaultAlc}, non-default=[{string.Join(", ", leakedAlcs)}]).");
+                ok = false;
+            }
+
+            if (missingHooks.Length > 0)
+            {
+                Console.Error.WriteLine($"[HarmonyGate] FAIL: {missingHooks.Length} missing Harmony hook(s):");
+                foreach (string hook in missingHooks)
+                {
+                    Console.Error.WriteLine($"  [MISSING] {hook}");
+                }
+                ok = false;
+            }
+
+            if (patchedMethodCount < minPatchedMethods)
+            {
+                Console.Error.WriteLine(
+                    $"[HarmonyGate] FAIL: Patched method count {patchedMethodCount} is below minimum {minPatchedMethods} for {mode} mode.");
+                ok = false;
+            }
+
+            if (unpatchedRemainingCount != 0)
+            {
+                Console.Error.WriteLine(
+                    $"[HarmonyGate] FAIL: Expected 0 patched methods remaining after UnpatchSelf(), got {unpatchedRemainingCount}.");
+                ok = false;
+            }
+
+            return ok;
         }
 
         private static bool RunNativePluginDisposeGate(Assembly pluginAsm)

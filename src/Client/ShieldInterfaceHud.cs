@@ -167,6 +167,7 @@ namespace AegisEnergyShields.Client
             public int CacheFleetRetrofits = int.MinValue;
             public int CacheUpgradeLevelKey = int.MinValue;
             public int CacheUpgradeTipMaxHpInt = int.MinValue;
+            public int CacheUpgradeTipRechTenths = int.MinValue;
         }
 
         private static readonly List<ShieldRuntimeState> ConsoleTargetScratch = new List<ShieldRuntimeState>(8);
@@ -341,6 +342,7 @@ namespace AegisEnergyShields.Client
                 panel.FixedBarrierBearingDeg = 0f;
                 panel.CacheUpgradeLevelKey = int.MinValue;
                 panel.CacheUpgradeTipMaxHpInt = int.MinValue;
+                panel.CacheUpgradeTipRechTenths = int.MinValue;
                 panel.CacheTargetTooltip = string.Empty;
                 panel.CacheIntegrityTooltip = string.Empty;
                 panel.CachePowerLoadTooltip = string.Empty;
@@ -407,7 +409,7 @@ namespace AegisEnergyShields.Client
 
         // ---- Harmony Patch Registration ----
 
-        private static void RegisterPatches(Harmony harmony)
+        internal static void RegisterPatches(Harmony harmony)
         {
             var createGui = AccessTools.Method(typeof(CustomInterface), "CreateGUI", Type.EmptyTypes);
             if (createGui != null)
@@ -418,7 +420,7 @@ namespace AegisEnergyShields.Client
             }
             else
             {
-                AegisShieldsMod.LogError("ShieldInterfaceHud: Failed to locate CustomInterface.CreateGUI()!");
+                AegisShieldsMod.LogPatchLookupMiss("ShieldInterfaceHud: Failed to locate CustomInterface.CreateGUI().");
             }
 
             var updateHud = AccessTools.Method(
@@ -433,7 +435,7 @@ namespace AegisEnergyShields.Client
             }
             else
             {
-                AegisShieldsMod.LogError("ShieldInterfaceHud: Failed to locate CustomInterface.UpdateHUDComponentSpecific!");
+                AegisShieldsMod.LogPatchLookupMiss("ShieldInterfaceHud: Failed to locate CustomInterface.UpdateHUDComponentSpecific(Character, float, Camera).");
             }
 
             var controllerDrawHud = AccessTools.Method(
@@ -448,7 +450,7 @@ namespace AegisEnergyShields.Client
             }
             else
             {
-                AegisShieldsMod.LogError("ShieldInterfaceHud: Failed to locate Controller.DrawHUD(SpriteBatch, Character)!");
+                AegisShieldsMod.LogPatchLookupMiss("ShieldInterfaceHud: Failed to locate Controller.DrawHUD(SpriteBatch, Character).");
             }
         }
 
@@ -2433,6 +2435,15 @@ namespace AegisEnergyShields.Client
                         panel.IsDraggingAim = false;
                         return;
                     }
+
+                    // Offset Right prosthetic strip beside Left prosthetic strip when both arms are installed
+                    if (panel.Archetype == PanelArchetype.PersonalDirectional &&
+                        __instance.GuiFrame.RectTransform != null &&
+                        panel.Item.Prefab != null &&
+                        panel.Item.Prefab.Identifier.Value.Equals(ShieldDefinitions.IdAegisProsthetic, StringComparison.OrdinalIgnoreCase))
+                    {
+                        UpdateProstheticHudOffset(panel.Item, __instance.GuiFrame);
+                    }
                 }
 
                 inst.RefreshPanelState(panel, allowMiniMapBuild: true);
@@ -2605,6 +2616,7 @@ namespace AegisEnergyShields.Client
             panel.CacheFleetRetrofits = int.MinValue;
             panel.CacheUpgradeLevelKey = int.MinValue;
             panel.CacheUpgradeTipMaxHpInt = int.MinValue;
+            panel.CacheUpgradeTipRechTenths = int.MinValue;
         }
 
         private static void CycleConsoleTarget(DiegeticPanel panel, int delta)
@@ -2971,8 +2983,14 @@ namespace AegisEnergyShields.Client
 
             if (panel.RechargeSlider != null) { panel.RechargeSlider.Enabled = rateCount > 0; }
             float avgRate = rateCount > 0 ? Math.Clamp(rateSum / rateCount, 0.1f, 1.0f) : 1.0f;
-            SyncRechargeSliderVisual(panel, avgRate, now, dimmed: rateCount == 0);
-            UpdateConsoleUpgradeTooltips(panel, unitItem: null, allTargets: validTargets, effectiveMaxHpInt: maxHpInt);
+            float displayRate = SyncRechargeSliderVisual(panel, avgRate, now, out bool sliderDragging, dimmed: rateCount == 0);
+            UpdateConsoleUpgradeTooltips(
+                panel,
+                unitState: null,
+                allTargets: validTargets,
+                effectiveMaxHpInt: maxHpInt,
+                displayRechargeRate: displayRate,
+                isSliderDragging: sliderDragging);
         }
 
         private static void RefreshConsoleSelectedUnit(DiegeticPanel panel, ShieldRuntimeState unit, double now)
@@ -3224,8 +3242,14 @@ namespace AegisEnergyShields.Client
 
             // Recharge Slider
             if (panel.RechargeSlider != null) { panel.RechargeSlider.Enabled = true; }
-            SyncRechargeSliderVisual(panel, unit.RechargeRatePct, now, dimmed: false);
-            UpdateConsoleUpgradeTooltips(panel, unitItem: unit.Item, allTargets: null, effectiveMaxHpInt: maxHpInt);
+            float displayRate = SyncRechargeSliderVisual(panel, unit.RechargeRatePct, now, out bool sliderDragging, dimmed: false);
+            UpdateConsoleUpgradeTooltips(
+                panel,
+                unitState: unit,
+                allTargets: null,
+                effectiveMaxHpInt: maxHpInt,
+                displayRechargeRate: displayRate,
+                isSliderDragging: sliderDragging);
         }
 
         private static void ReadConsoleUpgradeLevels(
@@ -3305,8 +3329,9 @@ namespace AegisEnergyShields.Client
             }
             if (recLvl > 0)
             {
-                int recPct = (int)Math.Round(ShieldDefinitions.GlobalRules.UpgradeRechargeBonusPerLevel * recLvl * 100f);
-                AppendPart(sb, ref first, $"Recharge Lv.{recLvl} (+{recPct}%)");
+                float recMult = ShieldMath.ComputeRechargeRateMultiplier(recLvl, ShieldDefinitions.GlobalRules.UpgradeRechargeBonusPerLevel);
+                int recPct = (int)Math.Round((recMult - 1f) * 100f);
+                AppendPart(sb, ref first, $"Shield Recharge Lv.{recLvl} (+{recPct}%)");
             }
             if (rebLvl > 0)
             {
@@ -3330,13 +3355,54 @@ namespace AegisEnergyShields.Client
             }
         }
 
+        private static float ComputeEffectiveRechargeHpPerSec(
+            ShieldRuntimeState? unitState,
+            IReadOnlyList<ShieldRuntimeState>? allTargets,
+            float displayRechargeRate,
+            bool isSliderDragging)
+        {
+            float bonusPerLevel = ShieldDefinitions.GlobalRules.UpgradeRechargeBonusPerLevel;
+            float clampedSlider = Math.Clamp(displayRechargeRate, 0.10f, 1.0f);
+
+            if (unitState?.ShieldDef != null)
+            {
+                int recLvl = unitState.Item != null && !unitState.Item.Removed
+                    ? SubmarineShieldManager.GetUpgradeLevel(unitState.Item, ShieldDefinitions.UpgradeIdRecharge)
+                    : 0;
+                return unitState.ShieldDef.RechargeRate
+                    * ShieldMath.ComputeRechargeRateMultiplier(recLvl, bonusPerLevel)
+                    * clampedSlider;
+            }
+
+            if (allTargets == null || allTargets.Count == 0) { return 0f; }
+
+            float totalHpPerSec = 0f;
+            for (int i = 0; i < allTargets.Count; i++)
+            {
+                var st = allTargets[i];
+                if (st?.Item == null || st.Item.Removed || st.ShieldDef == null) { continue; }
+                int recLvl = SubmarineShieldManager.GetUpgradeLevel(st.Item, ShieldDefinitions.UpgradeIdRecharge);
+                float unitSlider = isSliderDragging ? clampedSlider : Math.Clamp(st.RechargeRatePct, 0.10f, 1.0f);
+                totalHpPerSec += st.ShieldDef.RechargeRate
+                    * ShieldMath.ComputeRechargeRateMultiplier(recLvl, bonusPerLevel)
+                    * unitSlider;
+            }
+            return totalHpPerSec;
+        }
+
         private static void UpdateConsoleUpgradeTooltips(
             DiegeticPanel panel,
-            Item? unitItem,
+            ShieldRuntimeState? unitState,
             IReadOnlyList<ShieldRuntimeState>? allTargets,
-            int effectiveMaxHpInt)
+            int effectiveMaxHpInt,
+            float displayRechargeRate,
+            bool isSliderDragging)
         {
+            Item? unitItem = unitState?.Item;
             ReadConsoleUpgradeLevels(unitItem, allTargets, out int capLvl, out int effLvl, out int recLvl, out int rebLvl, out int hardLvl);
+
+            float effRechHpPerSec = ComputeEffectiveRechargeHpPerSec(unitState, allTargets, displayRechargeRate, isSliderDragging);
+            int effRechTenths = (int)Math.Round(Math.Max(0f, effRechHpPerSec) * 10f);
 
             bool isGrid = unitItem == null;
             int levelKey = ((isGrid ? 1 : 0) << 20)
@@ -3346,12 +3412,15 @@ namespace AegisEnergyShields.Client
                 | (Math.Clamp(rebLvl, 0, 15) << 4)
                 | Math.Clamp(hardLvl, 0, 15);
 
-            if (levelKey == panel.CacheUpgradeLevelKey && effectiveMaxHpInt == panel.CacheUpgradeTipMaxHpInt)
+            if (levelKey == panel.CacheUpgradeLevelKey &&
+                effectiveMaxHpInt == panel.CacheUpgradeTipMaxHpInt &&
+                effRechTenths == panel.CacheUpgradeTipRechTenths)
             {
                 return;
             }
             panel.CacheUpgradeLevelKey = levelKey;
             panel.CacheUpgradeTipMaxHpInt = effectiveMaxHpInt;
+            panel.CacheUpgradeTipRechTenths = effRechTenths;
 
             string noneStr = GetLoc("shield.ui.upgrades.none", "No Outpost upgrades installed");
 
@@ -3399,17 +3468,21 @@ namespace AegisEnergyShields.Client
             }
             SetToolTipIfChanged(panel.PowerLoadTileFrame, ref panel.CachePowerLoadTooltip, powerTip);
 
-            // 4) Recharge Rate Slider (track + thumb): Recharge (+X%) & Reboot (-X% Delay)
+            // 4) Recharge Rate Slider (track + thumb): Live HP/s + Shield Recharge (+X%) & Reboot (-X% Delay)
             string rechargeLbl = GetLoc("rechargerate", "Recharge rate");
+            string ratePrefix = effRechTenths > 0
+                ? $"{(effRechTenths / 10f).ToString("F1", CultureInfo.InvariantCulture)} HP/s"
+                : "--";
             string rechargeTip;
             if (recLvl > 0 || rebLvl > 0)
             {
-                var rsb = new StringBuilder(96);
-                rsb.Append(rechargeLbl).Append(": ");
+                var rsb = new StringBuilder(112);
+                rsb.Append(rechargeLbl).Append(": ").Append(ratePrefix).Append(" · ");
                 if (recLvl > 0)
                 {
-                    int recPct = (int)Math.Round(ShieldDefinitions.GlobalRules.UpgradeRechargeBonusPerLevel * recLvl * 100f);
-                    rsb.Append($"Recharge Lv.{recLvl} (+{recPct}%)");
+                    float recMult = ShieldMath.ComputeRechargeRateMultiplier(recLvl, ShieldDefinitions.GlobalRules.UpgradeRechargeBonusPerLevel);
+                    int recPct = (int)Math.Round((recMult - 1f) * 100f);
+                    rsb.Append($"Shield Recharge Lv.{recLvl} (+{recPct}%)");
                 }
                 if (rebLvl > 0)
                 {
@@ -3421,7 +3494,7 @@ namespace AegisEnergyShields.Client
             }
             else
             {
-                rechargeTip = $"{rechargeLbl}: {noneStr}";
+                rechargeTip = $"{rechargeLbl}: {ratePrefix} · {noneStr}";
             }
             if (SetToolTipIfChanged(panel.RechargeSlider, ref panel.CacheRechargeTooltip, rechargeTip) &&
                 panel.RechargeSlider?.Bar != null)
@@ -4903,6 +4976,40 @@ namespace AegisEnergyShields.Client
                    !ReferenceEquals(charInv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic), item);
         }
 
+        private static void UpdateProstheticHudOffset(Item item, GUIFrame guiFrame)
+        {
+            bool shiftBesideLeft = false;
+            if (item.ParentInventory is CharacterInventory charInv &&
+                ReferenceEquals(charInv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic), item))
+            {
+                var leftItem = charInv.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic);
+                if (leftItem != null && !leftItem.Removed && !ReferenceEquals(leftItem, item) &&
+                    ShieldDefinitions.TryGet(leftItem, out var leftDef) &&
+                    leftDef.Category == ShieldCategory.PersonalDirectional)
+                {
+                    shiftBesideLeft = true;
+                }
+            }
+
+            Vector2 targetOffset;
+            if (shiftBesideLeft)
+            {
+                float screenW = Math.Max(640f, GameMain.GraphicsWidth);
+                float stripW = guiFrame.Rect.Width > 0 ? guiFrame.Rect.Width : 220f;
+                float rightX = Math.Max(0.154f, 0.006f + (stripW + 10f) / screenW);
+                targetOffset = new Vector2(rightX, -0.44f);
+            }
+            else
+            {
+                targetOffset = new Vector2(0.006f, -0.44f);
+            }
+
+            if (Vector2.DistanceSquared(guiFrame.RectTransform.RelativeOffset, targetOffset) > 1e-5f)
+            {
+                guiFrame.RectTransform.RelativeOffset = targetOffset;
+            }
+        }
+
         // ---- Control Toggle & Slider Sync Helpers ----
 
         private static void HandleLeftConsoleSwitchClick(DiegeticPanel panel)
@@ -5040,13 +5147,17 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        private static void SyncRechargeSliderVisual(DiegeticPanel panel, float authRate, double now, bool dimmed = false)
+        private static float SyncRechargeSliderVisual(DiegeticPanel panel, float authRate, double now, out bool userDragging, bool dimmed = false)
         {
-            var slider = panel.RechargeSlider;
-            if (slider == null) { return; }
-
-            bool userDragging = !dimmed && (ReferenceEquals(GUIScrollBar.DraggingBar, slider) || now < panel.SliderLockUntil);
             float clamped = Math.Clamp(authRate, 0.10f, 1.00f);
+            var slider = panel.RechargeSlider;
+            if (slider == null)
+            {
+                userDragging = false;
+                return clamped;
+            }
+
+            userDragging = !dimmed && (ReferenceEquals(GUIScrollBar.DraggingBar, slider) || now < panel.SliderLockUntil);
 
             if (!userDragging)
             {
@@ -5066,6 +5177,7 @@ namespace AegisEnergyShields.Client
 
             float displayRate = userDragging ? Math.Clamp(slider.BarScrollValue, 0.10f, 1.00f) : clamped;
             UpdateSliderTrackVisual(panel, displayRate, dimmed);
+            return displayRate;
         }
 
         private static void UpdateSliderTrackVisual(DiegeticPanel panel, float rate, bool dimmed = false)

@@ -7,7 +7,13 @@ using System.Xml.Linq;
 using Barotrauma.Items.Components;
 using Barotrauma.Networking;
 using Barotrauma.Plugins;
+using FarseerPhysics.Dynamics;
+using HarmonyLib;
 using Microsoft.Xna.Framework;
+#if CLIENT
+using Barotrauma.Lights;
+using Microsoft.Xna.Framework.Graphics;
+#endif
 
 namespace AegisEnergyShields
 {
@@ -138,10 +144,16 @@ namespace AegisEnergyShields
             RunCase("SubmarineEnvelope_AdaptiveRoundedBox_Overhang_Sdf_And_Intersections", TestSubmarineEnvelopeAdaptiveRoundedBoxOverhangSdfAndIntersections);
             RunCase("RimRepulsion_StrictAntiCheese_MassCurve_And_TeamGating", TestRimRepulsionStrictAntiCheeseMassCurveAndTeamGating);
 
-            // Local 1-click Breach-Seal switch, Periscope Hybrid T3 turret control & streamlined Bridge Console scope — total 65 tests
+            // Local 1-click Breach-Seal switch, Periscope Hybrid T3 turret control & streamlined Bridge Console scope
             RunCase("ConsoleScope_CoresAndRetrofitsOnly_ExcludesTurretsAndBreachSeal", TestConsoleScopeCoresAndRetrofitsOnlyExcludesTurretsAndBreachSeal);
             RunCase("Periscope_HybridT3_TapToggle_HoldOvercharge_And_ButtonPulse", TestPeriscopeHybridT3TapToggleHoldOverchargeAndButtonPulse);
             RunCase("BreachSeal_LocalSwitch_MountedGating_And_ControllerSync", TestBreachSealLocalSwitchMountedGatingAndControllerSync);
+
+            // Ambidextrous Left+Right Aegis-Link prosthetic arm & compact forearm-anchored shield arc
+            RunCase("Personal_ProstheticAmbidextrousAndCompactArc", TestPersonalProstheticAmbidextrousAndCompactArc);
+
+            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 67 tests
+            RunCase("Harmony_AllTargetsResolveAndBindParameters", TestAllHarmonyTargetsResolveAndBindParameters);
 
             return new TestSummary(passed, failed, logs);
         }
@@ -804,10 +816,10 @@ namespace AegisEnergyShields
             Assert(!heavyAbs.Broke, "Heavy Core Focus must survive 4800 raw damage (~5143 eff HP)");
             AssertNear(ShieldMath.ComputeFocusKnockbackMultiplier(heavyCore, true), 1.50f, 0.001f, "Heavy Core Focus +50% knockback");
 
-            // Dedicated Bastion Small directional keeps its 90 deg local umbrella arc (480 px, 180 deg sweep) and does not toggle Focus Mode
+            // Dedicated Bastion Small directional keeps its 90 deg local umbrella arc (360 px, 180 deg sweep) and does not toggle Focus Mode
             Assert(!bastion.SupportsFocusMode, "Bastion Small SupportsFocusMode must be false");
             AssertNear(bastion.ArcWidthDegrees, 90f, 0.01f, "Bastion Small keeps 90 deg directional arc");
-            AssertNear(bastion.RadiusPx, 480f, 0.01f, "Bastion Small local umbrella radius 480 px");
+            AssertNear(bastion.RadiusPx, 360f, 0.01f, "Bastion Small local umbrella radius 360 px");
             AssertNear(bastion.DefaultSweepDegrees, 180f, 0.01f, "Bastion Small default sweep 180 deg");
             AssertNear(ShieldMath.ComputeFocusDamageMultiplier(bastion, true), 1.0f, 0.001f, "Bastion unaffected by focus flag");
         }
@@ -853,15 +865,15 @@ namespace AegisEnergyShields
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var heavyCore), "Missing subshield_phase_emp");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdVanguardHarness, out var vanguard), "Missing vanguard_phase_harness");
 
-            // Two-tier progression: Heavy Core has 2x HP, 2x sustain kW, higher regen, stronger crush buffer, and EMP hardening
+            // Two-tier progression: Heavy Core has 2x HP, 2x sustain kW, 2x regen, stronger crush buffer, and EMP hardening
             AssertNear(baseCore.MaxHp, 900f, 0.5f, "Base Core MaxHp = 900");
-            AssertNear(baseCore.RechargeRate, 75f, 0.5f, "Base Core RechargeRate = 75");
+            AssertNear(baseCore.RechargeRate, 20f, 0.5f, "Base Core RechargeRate = 20");
             AssertNear(baseCore.IdlePowerConsumptionKw, 1200f, 0.5f, "Base Core IdlePower = 1200 kW");
             AssertNear(baseCore.MaxRechargePowerKw, 1600f, 0.5f, "Base Core MaxRechargePower = 1600 kW");
             AssertNear(baseCore.CrushDrainPerSecAtMaxDepth, 75f, 0.5f, "Base Core CrushDrain = 75 HP/s");
 
             AssertNear(heavyCore.MaxHp, 1800f, 0.5f, "Heavy Core MaxHp = 1800");
-            AssertNear(heavyCore.RechargeRate, 130f, 0.5f, "Heavy Core RechargeRate = 130");
+            AssertNear(heavyCore.RechargeRate, 40f, 0.5f, "Heavy Core RechargeRate = 40");
             AssertNear(heavyCore.IdlePowerConsumptionKw, 2400f, 0.5f, "Heavy Core IdlePower = 2400 kW");
             AssertNear(heavyCore.MaxRechargePowerKw, 2800f, 0.5f, "Heavy Core MaxRechargePower = 2800 kW");
             AssertNear(heavyCore.CrushDrainPerSecAtMaxDepth, 90f, 0.5f, "Heavy Core CrushDrain = 90 HP/s");
@@ -2512,27 +2524,40 @@ namespace AegisEnergyShields
         {
             // Verify all 4 directional definitions carry exact approved radii, arcs, and default sweeps
             ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSanctuaryDome, out var domeDef), "Missing sanctuary_dome_projector");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var emSmall), "Missing subshield_emitter_small");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterLarge, out var emLarge), "Missing subshield_emitter_large");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitSmall, out var retSmall), "Missing subshield_retrofit_small");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitLarge, out var retLarge), "Missing subshield_retrofit_large");
 
-            AssertNear(emSmall.RadiusPx, 480f, 0.01f, "Emitter Small radius 480");
+            AssertNear(emSmall.RadiusPx, 360f, 0.01f, "Emitter Small radius 360");
             AssertNear(emSmall.ArcWidthDegrees, 90f, 0.01f, "Emitter Small arc 90");
             AssertNear(emSmall.DefaultSweepDegrees, 180f, 0.01f, "Emitter Small sweep 180");
             Assert(emSmall.SupportsSteering && !emSmall.SupportsFixedMode, "Emitter Small is periscope-steerable without Console Fixed Lock");
-            AssertNear(emLarge.RadiusPx, 680f, 0.01f, "Emitter Large radius 680");
+            AssertNear(emLarge.RadiusPx, 500f, 0.01f, "Emitter Large radius 500");
             AssertNear(emLarge.ArcWidthDegrees, 105f, 0.01f, "Emitter Large arc 105");
             AssertNear(emLarge.DefaultSweepDegrees, 180f, 0.01f, "Emitter Large sweep 180");
             Assert(emLarge.SupportsSteering && !emLarge.SupportsFixedMode, "Emitter Large is periscope-steerable without Console Fixed Lock");
-            AssertNear(retSmall.RadiusPx, 400f, 0.01f, "Retrofit Small radius 400");
+            AssertNear(retSmall.RadiusPx, 300f, 0.01f, "Retrofit Small radius 300");
             AssertNear(retSmall.ArcWidthDegrees, 110f, 0.01f, "Retrofit Small fixed arc 110");
             AssertNear(retSmall.DefaultSweepDegrees, 110f, 0.01f, "Retrofit Small fixed sweep 110");
             Assert(!retSmall.SupportsSteering && !retSmall.SupportsFixedMode, "Retrofit Small must be fixed-only");
-            AssertNear(retLarge.RadiusPx, 580f, 0.01f, "Retrofit Large radius 580");
+            AssertNear(retLarge.RadiusPx, 440f, 0.01f, "Retrofit Large radius 440");
             AssertNear(retLarge.ArcWidthDegrees, 120f, 0.01f, "Retrofit Large fixed arc 120");
             AssertNear(retLarge.DefaultSweepDegrees, 120f, 0.01f, "Retrofit Large fixed sweep 120");
             Assert(!retLarge.SupportsSteering && !retLarge.SupportsFixedMode, "Retrofit Large must be fixed-only");
+
+            // Monotonic umbrella hierarchy: SanctuaryMax (280) < SmallRetrofit (300) < SmallTurret (360) < HeavyRetrofit (440) < HeavyTurret (500)
+            Assert(domeDef.MaxRadiusPx < retSmall.RadiusPx &&
+                   retSmall.RadiusPx < emSmall.RadiusPx &&
+                   emSmall.RadiusPx < retLarge.RadiusPx &&
+                   retLarge.RadiusPx < emLarge.RadiusPx,
+                "Directional shield radii must follow monotonic hierarchy: SanctuaryMax < SmallRetrofit < SmallTurret < HeavyRetrofit < HeavyTurret");
+            AssertNear(SubmarineShieldManager.GetTurretLocalRadiusPx(null), 360f, 0.01f, "Null fallback turret radius 360");
+            AssertNear(SubmarineShieldManager.GetTurretLocalRadiusPx(new ShieldDefinition { Identifier = ShieldDefinitions.IdSubEmitterSmall }), 360f, 0.01f, "Small Turret fallback radius 360");
+            AssertNear(SubmarineShieldManager.GetTurretLocalRadiusPx(new ShieldDefinition { Identifier = ShieldDefinitions.IdSubEmitterLarge }), 500f, 0.01f, "Heavy Turret fallback radius 500");
+            AssertNear(SubmarineShieldManager.GetTurretLocalRadiusPx(new ShieldDefinition { Identifier = ShieldDefinitions.IdSubRetrofitSmall }), 300f, 0.01f, "Small Retrofit fallback radius 300");
+            AssertNear(SubmarineShieldManager.GetTurretLocalRadiusPx(new ShieldDefinition { Identifier = ShieldDefinitions.IdSubRetrofitLarge }), 440f, 0.01f, "Heavy Retrofit fallback radius 440");
 
             // 1. Dorsal 180 deg sweep with 90 deg arc -> halfTravel = +/-45 deg -> legal bearing [45, 135]
             float bIn = ShieldMath.ClampTurretBearing(115f, 90f, 180f, 90f, out bool clamped);
@@ -2829,7 +2854,7 @@ namespace AegisEnergyShields
             AssertNear(mc, 270f, 0.01f, "Heavy retrofit mountCenter = 270");
             AssertNear(ms, 120f, 0.01f, "Heavy retrofit mountSweep locks to 120");
             AssertNear(effArc, 120f, 0.01f, "Heavy retrofit effectiveArc = 120");
-            AssertNear(radiusPx, 580f, 0.01f, "Heavy retrofit radius = 580");
+            AssertNear(radiusPx, 440f, 0.01f, "Heavy retrofit radius = 440");
             AssertNear(heavyRetState.FacingAngleDeg, 270f, 0.01f, "GetTurretMountLimits snaps stale retrofit facing to mountCenter");
 
             // 3. Console discovery excludes unmounted spares (shelf/inventory), includes installed barriers,
@@ -3048,6 +3073,36 @@ namespace AegisEnergyShields
             AssertNear(lv5Kw, baseKw * 0.50f, 0.05f, "Efficiency Lv.5 scales kW to 0.50x");
             AssertNear(lv6Kw, baseKw * 0.40f, 0.05f, "Efficiency Lv.6 (Transport +1) hits exact 0.40x floor");
             AssertNear(lv8Kw, baseKw * 0.40f, 0.05f, "Efficiency Lv.8 remains clamped at 0.40x floor");
+
+            // 5. Shield Recharge Rate (aegis_shield_recharge): +35%/lvl across Lv.0..6 + all 7 lowered submarine base rates
+            float bonusPerLvl = ShieldDefinitions.GlobalRules.UpgradeRechargeBonusPerLevel;
+            AssertNear(bonusPerLvl, 0.35f, 0.0001f, "GlobalRules.UpgradeRechargeBonusPerLevel = 0.35");
+            AssertNear(ShieldMath.ComputeRechargeRateMultiplier(-1, bonusPerLvl), 1.00f, 0.0001f, "Recharge mult lv -1");
+            AssertNear(ShieldMath.ComputeRechargeRateMultiplier(0, bonusPerLvl), 1.00f, 0.0001f, "Recharge mult lv 0");
+            AssertNear(ShieldMath.ComputeRechargeRateMultiplier(1, bonusPerLvl), 1.35f, 0.0001f, "Recharge mult lv 1");
+            AssertNear(ShieldMath.ComputeRechargeRateMultiplier(2, bonusPerLvl), 1.70f, 0.0001f, "Recharge mult lv 2 (T1)");
+            AssertNear(ShieldMath.ComputeRechargeRateMultiplier(3, bonusPerLvl), 2.05f, 0.0001f, "Recharge mult lv 3 (T2)");
+            AssertNear(ShieldMath.ComputeRechargeRateMultiplier(4, bonusPerLvl), 2.40f, 0.0001f, "Recharge mult lv 4");
+            AssertNear(ShieldMath.ComputeRechargeRateMultiplier(5, bonusPerLvl), 2.75f, 0.0001f, "Recharge mult lv 5 (T3)");
+            AssertNear(ShieldMath.ComputeRechargeRateMultiplier(6, bonusPerLvl), 3.10f, 0.0001f, "Recharge mult lv 6 (Scout +1)");
+            AssertNear(ShieldMath.ComputeRechargeRateMultiplier(3, float.NaN), 1.00f, 0.0001f, "Recharge mult NaN bonus safe");
+            AssertNear(ShieldMath.ComputeRechargeRateMultiplier(3, -0.5f), 1.00f, 0.0001f, "Recharge mult negative bonus safe");
+
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var emSmallDef), "Missing subshield_emitter_small");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterLarge, out var emLargeDef), "Missing subshield_emitter_large");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitSmall, out var retSmallDef), "Missing subshield_retrofit_small");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitLarge, out var retLargeDef), "Missing subshield_retrofit_large");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubBreachSeal, out var breachDef), "Missing subshield_breachseal");
+
+            AssertNear(coreDef.RechargeRate, 20f, 0.01f, "Base Core base RechargeRate = 20 HP/s");
+            AssertNear(heavyDef.RechargeRate, 40f, 0.01f, "Heavy Core base RechargeRate = 40 HP/s");
+            AssertNear(emSmallDef.RechargeRate, 30f, 0.01f, "Small Turret base RechargeRate = 30 HP/s");
+            AssertNear(emLargeDef.RechargeRate, 55f, 0.01f, "Heavy Turret base RechargeRate = 55 HP/s");
+            AssertNear(retSmallDef.RechargeRate, 25f, 0.01f, "Small Retrofit base RechargeRate = 25 HP/s");
+            AssertNear(retLargeDef.RechargeRate, 45f, 0.01f, "Heavy Retrofit base RechargeRate = 45 HP/s");
+            AssertNear(breachDef.RechargeRate, 25f, 0.01f, "Breach-Seal base RechargeRate = 25 HP/s");
+            AssertNear(coreDef.RechargeRate * ShieldMath.ComputeRechargeRateMultiplier(5, bonusPerLvl), 55f, 0.01f, "Base Core Lv.5 effective RechargeRate = 55 HP/s");
+            AssertNear(heavyDef.RechargeRate * ShieldMath.ComputeRechargeRateMultiplier(5, bonusPerLvl), 110f, 0.01f, "Heavy Core Lv.5 effective RechargeRate = 110 HP/s");
         }
 
         private static void TestSwappableAttachableAllowSwappingMountedGating()
@@ -3695,6 +3750,372 @@ namespace AegisEnergyShields
             SubmarineShieldManager.SyncBreachSealController(otherItem, mounted: false, enabled: false, syncNetworkEvent: false);
             Assert(otherCtrl.CanBePicked && otherCtrl.State,
                 "SyncBreachSealController must leave non-breach-seal items completely untouched");
+        }
+
+        private static void TestPersonalProstheticAmbidextrousAndCompactArc()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisProsthetic, out var prostDef),
+                "Missing aegis_prosthetic_arm definition");
+
+            Assert(prostDef.Category == ShieldCategory.PersonalDirectional,
+                "aegis_prosthetic_arm must use PersonalDirectional category");
+            Assert(prostDef.Slot.IndexOf("LeftHandProsthetic", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                   prostDef.Slot.IndexOf("RightHandProsthetic", StringComparison.OrdinalIgnoreCase) >= 0,
+                $"aegis_prosthetic_arm Slot must list both LeftHandProsthetic and RightHandProsthetic (got '{prostDef.Slot}')");
+
+            Assert(PersonalShieldManager.IsValidActiveEquipSlot(prostDef, InvSlotType.LeftHandProsthetic),
+                "aegis_prosthetic_arm must be valid in LeftHandProsthetic");
+            Assert(PersonalShieldManager.IsValidActiveEquipSlot(prostDef, InvSlotType.RightHandProsthetic),
+                "aegis_prosthetic_arm must be valid in RightHandProsthetic");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(prostDef, InvSlotType.LeftHand),
+                "Uninstalled aegis_prosthetic_arm held in LeftHand must not activate");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(prostDef, InvSlotType.RightHand),
+                "Uninstalled aegis_prosthetic_arm held in RightHand must not activate");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(prostDef, InvSlotType.Bag),
+                "aegis_prosthetic_arm stowed in Bag must not activate");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(prostDef, InvSlotType.OuterClothes),
+                "aegis_prosthetic_arm in OuterClothes must not activate");
+
+            Assert(prostDef.AutoActivateOnAim, "aegis_prosthetic_arm must project only on right-click aim");
+            AssertNear(prostDef.ArcWidthDegrees, 110f, 0.01f, "aegis_prosthetic_arm arc width must remain 110 deg");
+            Assert(Patches.PersonalDamagePatches.FindAnimUpdateAfterPhysicsMethod() != null,
+                "AnimController.UpdateAnimationsAfterPhysicsStep() must resolve for prosthetic HandIK arm raise");
+
+            // Option B tactical forearm-projected dish invariants (shared across Client & Server via ShieldMath)
+            const float innerR = ShieldMath.ProstheticArcInnerRadiusPx;
+            const float outerR = ShieldMath.ProstheticArcOuterRadiusPx;
+            const float featherR = ShieldMath.ProstheticArcOuterFeatherPx;
+            const float backOff = ShieldMath.ProstheticArcCenterBackOffsetPx;
+            float halfArcRad = prostDef.ArcWidthDegrees * 0.5f * ShieldMath.DegToRad;
+
+            Assert(innerR > 0f && innerR < outerR && outerR < featherR,
+                $"Prosthetic forearm dish radii must satisfy 0 < inner < outer < feather (got {innerR}/{outerR}/{featherR})");
+            Assert(backOff > 0f && backOff < innerR * MathF.Cos(halfArcRad),
+                $"Prosthetic arc back-offset ({backOff}) must keep all inner mist and tips strictly ahead of forearm emitter (< {innerR * MathF.Cos(halfArcRad):F2})");
+
+            float chordPx = 2f * outerR * MathF.Sin(halfArcRad);
+            float aegisCoreHeightPx = 2f * (ShieldMath.AegisStraightBarrierSpriteHeightPx * 0.5f * 0.5f - 4f);
+            Assert(chordPx >= 50f && chordPx <= 85f && chordPx < aegisCoreHeightPx,
+                $"Prosthetic dish chord ({chordPx:F1} px) must sit in [50, 85] px and stay well below Aegis-IV core ({aegisCoreHeightPx:F1} px)");
+
+            // Verify shared forearm arc center & hit-VFX projection helper
+            Vector2 emitter = new Vector2(100f, 50f);
+            Vector2 aimDir = Vector2.UnitX;
+            Vector2 arcCenter = ShieldMath.ComputeProstheticArcCenter(emitter, aimDir);
+            AssertNear(arcCenter.X, emitter.X - backOff, 1e-3f, "Prosthetic arcCenter.X offset behind emitter");
+            AssertNear(arcCenter.Y, emitter.Y, 1e-3f, "Prosthetic arcCenter.Y aligned with emitter");
+
+            Vector2 apexPt = ShieldMath.ProjectPointOntoProstheticArc(emitter, aimDir, aimDir, prostDef.ArcWidthDegrees);
+            AssertNear(apexPt.X, emitter.X + (outerR - backOff), 1e-3f, "Prosthetic apex X standoff ahead of emitter");
+            AssertNear(apexPt.Y, emitter.Y, 1e-3f, "Prosthetic apex Y aligned with aim");
+
+            Vector2 diagDir = ShieldMath.AngleDegToVector(30f);
+            Vector2 diagPt = ShieldMath.ProjectPointOntoProstheticArc(emitter, aimDir, diagDir, prostDef.ArcWidthDegrees);
+            AssertNear(Vector2.Distance(diagPt, arcCenter), outerR, 1e-3f, "Projected 30 deg hit sits on outerR crest");
+            Assert(diagPt.X > emitter.X, "Projected 30 deg hit sits strictly ahead of forearm emitter");
+
+            Vector2 clampedPt = ShieldMath.ProjectPointOntoProstheticArc(emitter, aimDir, ShieldMath.AngleDegToVector(85f), prostDef.ArcWidthDegrees);
+            Vector2 expectedTip = arcCenter + ShieldMath.AngleDegToVector(55f) * outerR;
+            AssertNear(clampedPt.X, expectedTip.X, 1e-3f, "Out-of-arc hit clamps X cleanly to +55 deg tip");
+            AssertNear(clampedPt.Y, expectedTip.Y, 1e-3f, "Out-of-arc hit clamps Y cleanly to +55 deg tip");
+            Assert(clampedPt.X > emitter.X, "Clamped +55 deg outer tip stays strictly ahead of forearm emitter");
+
+            Vector2 zeroFallbackPt = ShieldMath.ProjectPointOntoProstheticArc(emitter, aimDir, Vector2.Zero, prostDef.ArcWidthDegrees);
+            AssertNear(zeroFallbackPt.X, apexPt.X, 1e-3f, "Zero hitDir falls back to prosthetic apex X");
+            AssertNear(zeroFallbackPt.Y, apexPt.Y, 1e-3f, "Zero hitDir falls back to prosthetic apex Y");
+
+#if CLIENT
+            AssertNear(Client.ShieldWorldRenderer.ProstheticArcCenterBackOffsetPx, backOff, 1e-4f, "Renderer back-offset matches ShieldMath");
+            AssertNear(Client.ShieldWorldRenderer.ProstheticArcInnerRadiusPx, innerR, 1e-4f, "Renderer innerR matches ShieldMath");
+            AssertNear(Client.ShieldWorldRenderer.ProstheticArcOuterRadiusPx, outerR, 1e-4f, "Renderer outerR matches ShieldMath");
+            AssertNear(Client.ShieldWorldRenderer.ProstheticArcOuterFeatherPx, featherR, 1e-4f, "Renderer featherR matches ShieldMath");
+#endif
+        }
+
+        private static void DummyBadParamNamePatch(Character __instance, float nonExistentParamName) { }
+        private static void DummyBadParamTypePatch(Character __instance, string stun) { }
+
+        private static void TestAllHarmonyTargetsResolveAndBindParameters()
+        {
+            const BindingFlags PatchMethodFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            var distinctTargets = new HashSet<MethodInfo>();
+            int totalHandlersValidated = 0;
+
+            void VerifyHook(string label, MethodInfo? target, Type patchDeclaringType, params string[] patchMethodNames)
+            {
+                Assert(target != null, $"Harmony target lookup returned null for {label}");
+                distinctTargets.Add(target!);
+                Assert(patchMethodNames != null && patchMethodNames.Length > 0, $"No patch handlers listed for {label}");
+
+                for (int i = 0; i < patchMethodNames!.Length; i++)
+                {
+                    string patchName = patchMethodNames[i];
+                    MethodInfo? patchMethod = patchDeclaringType.GetMethod(patchName, PatchMethodFlags);
+                    Assert(patchMethod != null, $"Patch handler {patchDeclaringType.Name}.{patchName} not found for {label}");
+                    bool valid = Patches.HarmonyTargetResolver.ValidatePatchParameters(target!, patchMethod!, out string err);
+                    Assert(valid, $"Harmony parameter binding failed for {label} -> {patchDeclaringType.Name}.{patchName}: {err}");
+                    totalHandlersValidated++;
+                }
+            }
+
+            // 1. AegisShieldsMod lifecycle hooks (4 distinct targets, 4 handlers)
+            VerifyHook(
+                "GameSession.Update(float)",
+                AccessTools.Method(typeof(GameSession), nameof(GameSession.Update), new[] { typeof(float) }),
+                typeof(AegisShieldsMod),
+                "GameSessionUpdatePostfix");
+            VerifyHook(
+                "GameSession.StartRound(LevelData, bool, ...)",
+                AegisShieldsMod.FindStartRoundMethod(),
+                typeof(AegisShieldsMod),
+                "GameSessionStartRoundPostfix");
+
+            var endRoundMethods = Patches.HarmonyTargetResolver.FindAllDeclaredMethods(
+                typeof(GameSession),
+                nameof(GameSession.EndRound),
+                BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+            Assert(endRoundMethods.Count > 0, "GameSession.EndRound must resolve at least 1 overload");
+            for (int i = 0; i < endRoundMethods.Count; i++)
+            {
+                VerifyHook(
+                    $"GameSession.EndRound[{i}]",
+                    endRoundMethods[i],
+                    typeof(AegisShieldsMod),
+                    "GameSessionEndRoundPostfix");
+            }
+
+            VerifyHook(
+                "Submarine.Unload()",
+                AccessTools.Method(typeof(Submarine), nameof(Submarine.Unload), Type.EmptyTypes),
+                typeof(AegisShieldsMod),
+                "SubmarineUnloadPostfix");
+
+            // 2. ShieldStateStore persistence hooks (2 distinct targets, 2 handlers)
+            VerifyHook(
+                "Item.Save(XElement)",
+                AccessTools.Method(typeof(Item), nameof(Item.Save), new[] { typeof(XElement) }),
+                typeof(ShieldStateStore),
+                "ItemSavePostfix");
+            VerifyHook(
+                "Item.Load(ContentXElement, Submarine, IdRemap, ...)",
+                ShieldStateStore.FindItemLoadMethod(),
+                typeof(ShieldStateStore),
+                "ItemLoadPostfix");
+
+            // 3. PersonalDamagePatches hooks (5 distinct targets, 6 handlers)
+            MethodInfo? damageLimbTarget = Patches.PersonalDamagePatches.FindDamageLimbMethod();
+            VerifyHook(
+                "Character.ApplyAttack(...)",
+                Patches.PersonalDamagePatches.FindApplyAttackMethod(),
+                typeof(Patches.PersonalDamagePatches),
+                "ApplyAttackPrefix", "ApplyAttackFinalizer");
+            VerifyHook(
+                "Character.DamageLimb(...)",
+                damageLimbTarget,
+                typeof(Patches.PersonalDamagePatches),
+                "DamageLimbPrefix");
+            VerifyHook(
+                "MeleeWeapon.HandleImpact(Fixture)",
+                AccessTools.Method(typeof(MeleeWeapon), "HandleImpact", new[] { typeof(Fixture) }),
+                typeof(Patches.PersonalDamagePatches),
+                "MeleeWeaponHandleImpactPostfix");
+            VerifyHook(
+                "MeleeWeapon.Update(float, Camera)",
+                AccessTools.Method(typeof(MeleeWeapon), nameof(MeleeWeapon.Update), new[] { typeof(float), typeof(Camera) }),
+                typeof(Patches.PersonalDamagePatches),
+                "MeleeWeaponUpdatePrefix");
+            VerifyHook(
+                "AnimController.UpdateAnimationsAfterPhysicsStep()",
+                Patches.PersonalDamagePatches.FindAnimUpdateAfterPhysicsMethod(),
+                typeof(Patches.PersonalDamagePatches),
+                "AnimControllerUpdateAfterPhysicsPostfix");
+
+            // 4. SubmarineShieldManager hooks (8 distinct targets, 9 handlers)
+            VerifyHook(
+                "Powered.GetCurrentPowerConsumption(Connection)",
+                AccessTools.Method(typeof(Powered), nameof(Powered.GetCurrentPowerConsumption), new[] { typeof(Connection) }),
+                typeof(SubmarineShieldManager),
+                "PoweredGetConsumptionPostfix");
+            VerifyHook(
+                "ConnectionPanel.ReceiveSignal(Signal, Connection)",
+                AccessTools.Method(typeof(ConnectionPanel), nameof(ConnectionPanel.ReceiveSignal), new[] { typeof(Signal), typeof(Connection) }),
+                typeof(SubmarineShieldManager),
+                "ConnectionPanelReceiveSignalPostfix");
+            VerifyHook(
+                "CustomInterface.ReceiveSignal(Signal, Connection)",
+                AccessTools.Method(typeof(CustomInterface), nameof(CustomInterface.ReceiveSignal), new[] { typeof(Signal), typeof(Connection) }),
+                typeof(SubmarineShieldManager),
+                "CustomInterfaceReceiveSignalPrefix");
+            VerifyHook(
+                "CustomInterface.TickBoxToggled(CustomInterfaceElement, bool)",
+                AccessTools.Method(typeof(CustomInterface), nameof(CustomInterface.TickBoxToggled), new[] { typeof(CustomInterface.CustomInterfaceElement), typeof(bool) }),
+                typeof(SubmarineShieldManager),
+                "CustomInterfaceTickBoxPostfix");
+            VerifyHook(
+                "CustomInterface.ButtonClicked(CustomInterfaceElement, Character)",
+                AccessTools.Method(typeof(CustomInterface), nameof(CustomInterface.ButtonClicked), new[] { typeof(CustomInterface.CustomInterfaceElement), typeof(Character) }),
+                typeof(SubmarineShieldManager),
+                "CustomInterfaceButtonPostfix");
+            VerifyHook(
+                "Gap.GetWaterFlowFromOutside(Hull, float, ...)",
+                SubmarineShieldManager.FindGapWaterFlowMethod(),
+                typeof(SubmarineShieldManager),
+                "GapGetWaterFlowPostfix");
+            VerifyHook(
+                "Controller.Pick(Character)",
+                AccessTools.Method(typeof(Controller), nameof(Controller.Pick), new[] { typeof(Character) }),
+                typeof(SubmarineShieldManager),
+                "ControllerPickPrefix", "ControllerPickPostfix");
+            VerifyHook(
+                "Submarine.FlipX(List<Submarine>)",
+                AccessTools.Method(typeof(Submarine), nameof(Submarine.FlipX), new[] { typeof(List<Submarine>) }),
+                typeof(SubmarineShieldManager),
+                "SubmarineFlipXPostfix");
+
+            // 5. SubmarineDamagePatches hooks (8 distinct targets, 12 handlers)
+            VerifyHook(
+                "Structure.AddDamage(int, float, Character, ...)",
+                Patches.SubmarineDamagePatches.FindStructureAddDamageIndexMethod(),
+                typeof(Patches.SubmarineDamagePatches),
+                "StructureAddDamageIndexPrefix");
+            VerifyHook(
+                "Structure.AddDamage(Character, Vector2, Attack, Vector2, float, ...)",
+                Patches.SubmarineDamagePatches.FindStructureAddDamageAttackMethod(),
+                typeof(Patches.SubmarineDamagePatches),
+                "StructureAddDamageAttackPrefix", "AttackMultiplierFinalizer");
+            VerifyHook(
+                "Item.AddDamage(Character, Vector2, Attack, Vector2, float, ...)",
+                Patches.SubmarineDamagePatches.FindItemAddDamageMethod(),
+                typeof(Patches.SubmarineDamagePatches),
+                "ItemAddDamagePrefix", "AttackMultiplierFinalizer");
+            VerifyHook(
+                "Explosion.Explode(Vector2, Entity, Character, ...)",
+                Patches.SubmarineDamagePatches.FindExplosionExplodeMethod(),
+                typeof(Patches.SubmarineDamagePatches),
+                "ExplosionExplodePrefix", "ExplosionExplodeFinalizer");
+            VerifyHook(
+                "Explosion.DamageCharacters(Vector2, Attack, float, Entity, Character, float, ...)",
+                Patches.SubmarineDamagePatches.FindExplosionDamageCharactersMethod(),
+                typeof(Patches.SubmarineDamagePatches),
+                "ExplosionDamageCharactersPrefix", "ExplosionDamageCharactersFinalizer");
+            VerifyHook(
+                "Item.set_Condition",
+                AccessTools.PropertySetter(typeof(Item), nameof(Item.Condition)),
+                typeof(Patches.SubmarineDamagePatches),
+                "ItemSetConditionPrefix");
+            VerifyHook(
+                "PowerContainer.set_Charge",
+                AccessTools.PropertySetter(typeof(PowerContainer), nameof(PowerContainer.Charge)),
+                typeof(Patches.SubmarineDamagePatches),
+                "PowerContainerSetChargePrefix");
+            VerifyHook(
+                "SubmarineBody.UpdateDepthDamage(float)",
+                AccessTools.Method(typeof(SubmarineBody), "UpdateDepthDamage", new[] { typeof(float) }),
+                typeof(Patches.SubmarineDamagePatches),
+                "SubmarineBodyUpdateDepthDamagePrefix");
+
+            // 6. ProjectileInterceptPatches hooks (5 distinct targets, 6 handlers)
+            VerifyHook(
+                "Projectile.Launch(Character, Vector2, float, float, float, ...)",
+                Patches.ProjectileInterceptPatches.FindProjectileLaunchMethod(),
+                typeof(Patches.ProjectileInterceptPatches),
+                "ProjectileLaunchPrefix");
+            VerifyHook(
+                "Projectile.Use(Character, float, ...)",
+                Patches.ProjectileInterceptPatches.FindProjectileUseMethod(),
+                typeof(Patches.ProjectileInterceptPatches),
+                "ProjectileUsePrefix");
+            VerifyHook(
+                "Projectile.DoLaunch(Vector2)",
+                AccessTools.Method(typeof(Projectile), "DoLaunch", new[] { typeof(Vector2) }),
+                typeof(Patches.ProjectileInterceptPatches),
+                "ProjectileDoLaunchPostfix");
+            VerifyHook(
+                "Projectile.Update(float, Camera)",
+                AccessTools.Method(typeof(Projectile), nameof(Projectile.Update), new[] { typeof(float), typeof(Camera) }),
+                typeof(Patches.ProjectileInterceptPatches),
+                "ProjectileUpdatePrefix");
+            VerifyHook(
+                "Projectile.DoHitscan(Vector2)",
+                AccessTools.Method(typeof(Projectile), "DoHitscan", new[] { typeof(Vector2) }),
+                typeof(Patches.ProjectileInterceptPatches),
+                "ProjectileDoHitscanPrefix", "ProjectileDoHitscanFinalizer");
+
+            // 7. ExteriorMountPatches hooks (4 distinct targets, 5 handlers)
+            VerifyHook(
+                "Holdable.CanBeAttached(Character, bool, ...)",
+                Patches.ExteriorMountPatches.FindCanBeAttachedDirectMethod(),
+                typeof(Patches.ExteriorMountPatches),
+                "CanBeAttachedPostfix");
+            VerifyHook(
+                "Holdable.CanBeAttached(Character, ref IEnumerable<Item>, ...)",
+                Patches.ExteriorMountPatches.FindCanBeAttachedOverlapMethod(),
+                typeof(Patches.ExteriorMountPatches),
+                "CanBeAttachedPostfix");
+            VerifyHook(
+                "Holdable.CanBeDeattached()",
+                AccessTools.Method(typeof(Holdable), nameof(Holdable.CanBeDeattached), Type.EmptyTypes),
+                typeof(Patches.ExteriorMountPatches),
+                "CanBeDeattachedPostfix");
+            VerifyHook(
+                "Holdable.AttachToWall()",
+                AccessTools.Method(typeof(Holdable), nameof(Holdable.AttachToWall), Type.EmptyTypes),
+                typeof(Patches.ExteriorMountPatches),
+                "AttachToWallPrefix", "AttachToWallPostfix");
+
+#if CLIENT
+            // 8. Client-only renderer, sonar & HUD hooks (7 distinct targets, 7 handlers)
+            VerifyHook(
+                "LightManager.DebugDrawVertices(SpriteBatch)",
+                AccessTools.Method(typeof(LightManager), nameof(LightManager.DebugDrawVertices), new[] { typeof(SpriteBatch) }),
+                typeof(Client.ShieldWorldRenderer),
+                "LightManagerDebugDrawVerticesPostfix");
+            VerifyHook(
+                "CharacterHUD.Draw(SpriteBatch, Character, Camera)",
+                AccessTools.Method(typeof(CharacterHUD), nameof(CharacterHUD.Draw), new[] { typeof(SpriteBatch), typeof(Character), typeof(Camera) }),
+                typeof(Client.ShieldWorldRenderer),
+                "CharacterHudDrawPostfix");
+            VerifyHook(
+                "Item.Draw(SpriteBatch, bool, bool, Color?, float?, ...)",
+                Client.ShieldWorldRenderer.FindItemDrawMethod(),
+                typeof(Client.ShieldWorldRenderer),
+                "ItemDrawPostfix");
+            VerifyHook(
+                "Sonar.DrawSonar(SpriteBatch, Rectangle)",
+                AccessTools.Method(typeof(Sonar), "DrawSonar", new[] { typeof(SpriteBatch), typeof(Rectangle) }),
+                typeof(Client.ShieldSonarOverlay),
+                "DrawSonarPostfix");
+            VerifyHook(
+                "CustomInterface.CreateGUI()",
+                AccessTools.Method(typeof(CustomInterface), "CreateGUI", Type.EmptyTypes),
+                typeof(Client.ShieldInterfaceHud),
+                "CreateGuiPostfix");
+            VerifyHook(
+                "CustomInterface.UpdateHUDComponentSpecific(Character, float, Camera)",
+                AccessTools.Method(typeof(CustomInterface), nameof(CustomInterface.UpdateHUDComponentSpecific), new[] { typeof(Character), typeof(float), typeof(Camera) }),
+                typeof(Client.ShieldInterfaceHud),
+                "UpdateHudPostfix");
+            VerifyHook(
+                "Controller.DrawHUD(SpriteBatch, Character)",
+                AccessTools.Method(typeof(Controller), nameof(Controller.DrawHUD), new[] { typeof(SpriteBatch), typeof(Character) }),
+                typeof(Client.ShieldInterfaceHud),
+                "ControllerDrawHudPostfix");
+
+            Assert(distinctTargets.Count == 43, $"Expected 43 distinct Client Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 51, $"Expected 51 Client Harmony patch handlers, validated {totalHandlersValidated}");
+#else
+            Assert(distinctTargets.Count == 36, $"Expected 36 distinct Server Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 44, $"Expected 44 Server Harmony patch handlers, validated {totalHandlersValidated}");
+#endif
+
+            // Negative validator checks: confirm misspelled parameter name and incompatible type are rejected
+            MethodInfo badNameMethod = typeof(SelfTests).GetMethod(nameof(DummyBadParamNamePatch), PatchMethodFlags)!;
+            MethodInfo badTypeMethod = typeof(SelfTests).GetMethod(nameof(DummyBadParamTypePatch), PatchMethodFlags)!;
+            Assert(!Patches.HarmonyTargetResolver.ValidatePatchParameters(damageLimbTarget!, badNameMethod, out _),
+                "ValidatePatchParameters must reject misspelled parameter names");
+            Assert(!Patches.HarmonyTargetResolver.ValidatePatchParameters(damageLimbTarget!, badTypeMethod, out _),
+                "ValidatePatchParameters must reject incompatible parameter types");
         }
     }
 }

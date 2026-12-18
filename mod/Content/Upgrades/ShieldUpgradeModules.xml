@@ -12,6 +12,15 @@
     <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,0,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
+  <UpgradeModule identifier="aegis_shield_recharge" maxlevel="5" categories="shieldgenerators" increaseontooltip="35">
+    <Price baseprice="1800" increaselow="+0%" increasehigh="+300%" />
+    <MaxLevel tier="1" level="2" />
+    <MaxLevel tier="2" level="3" />
+    <MaxLevel class="scout" level="+1" />
+    <Repairable fixdurationlowskill="-10%" />
+    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" origin="0.5,0.5" />
+  </UpgradeModule>
+
   <UpgradeModule identifier="aegis_shield_efficiency" maxlevel="5" categories="shieldgenerators" increaseontooltip="-10">
     <Price baseprice="1800" increaselow="+0%" increasehigh="+300%" />
     <MaxLevel tier="1" level="2" />
@@ -19,15 +28,6 @@
     <MaxLevel class="transport" level="+1" />
     <Powered powerconsumption="-10%" />
     <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="0,0,128,128" origin="0.5,0.5" />
-  </UpgradeModule>
-
-  <UpgradeModule identifier="aegis_shield_recharge" maxlevel="5" categories="shieldgenerators" increaseontooltip="15">
-    <Price baseprice="1800" increaselow="+0%" increasehigh="+300%" />
-    <MaxLevel tier="1" level="2" />
-    <MaxLevel tier="2" level="3" />
-    <MaxLevel class="scout" level="+1" />
-    <Repairable fixdurationlowskill="-10%" />
-    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
   <UpgradeModule identifier="aegis_shield_reboot" maxlevel="3" categories="shieldgenerators" increaseontooltip="-10">

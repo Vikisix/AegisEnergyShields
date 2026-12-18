@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Barotrauma.Items.Components;
+using FarseerPhysics;
 using FarseerPhysics.Dynamics;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
@@ -25,10 +27,8 @@ namespace AegisEnergyShields.Patches
             public float OriginalStun;
         }
 
-        public static void Register(Harmony harmony)
-        {
-            // 1. Character.ApplyAttack
-            var applyAttackMethod = AccessTools.Method(
+        internal static MethodInfo? FindApplyAttackMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
                 typeof(Character),
                 nameof(Character.ApplyAttack),
                 new[]
@@ -39,24 +39,12 @@ namespace AegisEnergyShields.Patches
                     typeof(float),
                     typeof(Vector2),
                     typeof(bool),
-                    typeof(Limb),
-                    typeof(float)
-                });
+                    typeof(Limb)
+                },
+                preferredExactLength: 8);
 
-            if (applyAttackMethod != null)
-            {
-                harmony.Patch(
-                    applyAttackMethod,
-                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(ApplyAttackPrefix)),
-                    finalizer: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(ApplyAttackFinalizer)));
-            }
-            else
-            {
-                AegisShieldsMod.LogError("Could not locate Character.ApplyAttack overload for PersonalDamagePatches!");
-            }
-
-            // 2. Character.DamageLimb
-            var damageLimbMethod = AccessTools.Method(
+        internal static MethodInfo? FindDamageLimbMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
                 typeof(Character),
                 nameof(Character.DamageLimb),
                 new[]
@@ -69,13 +57,33 @@ namespace AegisEnergyShields.Patches
                     typeof(Vector2),
                     typeof(Character),
                     typeof(float),
-                    typeof(bool),
-                    typeof(float),
-                    typeof(bool),
-                    typeof(bool),
                     typeof(bool)
                 });
 
+        internal static MethodInfo? FindAnimUpdateAfterPhysicsMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(AnimController),
+                nameof(AnimController.UpdateAnimationsAfterPhysicsStep),
+                Type.EmptyTypes);
+
+        public static void Register(Harmony harmony)
+        {
+            // 1. Character.ApplyAttack (version-resilient prefix match across 8+ params)
+            var applyAttackMethod = FindApplyAttackMethod();
+            if (applyAttackMethod != null)
+            {
+                harmony.Patch(
+                    applyAttackMethod,
+                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(ApplyAttackPrefix)),
+                    finalizer: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(ApplyAttackFinalizer)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate Character.ApplyAttack overload.");
+            }
+
+            // 2. Character.DamageLimb (version-resilient prefix match: supports 13-param 1.15.38.1 & 14-param 1.15.40.0+)
+            var damageLimbMethod = FindDamageLimbMethod();
             if (damageLimbMethod != null)
             {
                 harmony.Patch(
@@ -84,7 +92,7 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("Could not locate Character.DamageLimb overload for PersonalDamagePatches!");
+                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate Character.DamageLimb overload.");
             }
 
             // 3. MeleeWeapon.HandleImpact (Aegis-IV Kinetic Repulse Bash charge spend)
@@ -101,6 +109,10 @@ namespace AegisEnergyShields.Patches
                     meleeImpactMethod,
                     postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(MeleeWeaponHandleImpactPostfix)));
             }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate MeleeWeapon.HandleImpact(Fixture).");
+            }
 
             // 4. MeleeWeapon.Update (Aegis-IV cursor-aimed vertical/horizontal Holdable pose on RMB, including dual-wield sidearm)
             var meleeUpdateMethod = AccessTools.Method(
@@ -116,7 +128,20 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("Could not locate MeleeWeapon.Update(float, Camera) for PersonalDamagePatches!");
+                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate MeleeWeapon.Update(float, Camera).");
+            }
+
+            // 5. AnimController.UpdateAnimationsAfterPhysicsStep (raise free Aegis-Link prosthetic arm toward cursor on RMB)
+            var animAfterPhysicsMethod = FindAnimUpdateAfterPhysicsMethod();
+            if (animAfterPhysicsMethod != null)
+            {
+                harmony.Patch(
+                    animAfterPhysicsMethod,
+                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(AnimControllerUpdateAfterPhysicsPostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate AnimController.UpdateAnimationsAfterPhysicsStep().");
             }
         }
 
@@ -429,6 +454,90 @@ namespace AegisEnergyShields.Patches
             }
 
             PersonalShieldManager.Instance?.TrySpendBashCharge(__instance.User, __instance.Item, hitChar, hitLimb, hitWorldPos);
+        }
+
+        private static void AnimControllerUpdateAfterPhysicsPostfix(AnimController __instance)
+        {
+            if (__instance is not HumanoidAnimController anim) { return; }
+            if (anim.SimplePhysicsEnabled || anim.IsUsingItem || anim.Anim == AnimController.Animation.CPR) { return; }
+
+            var c = anim.Character;
+            if (c == null || c.Removed || c.IsDead || !c.IsHuman ||
+                c.IsIncapacitated || c.IsRagdolled || c.Stun > 0f ||
+                c.LockHands || c.SelectedBy != null ||
+                c.IsClimbing || c.SelectedCharacter != null || c.PickingItem != null ||
+                c.Inventory == null)
+            {
+                return;
+            }
+
+            if (c.SelectedItem?.GetComponent<Controller>()?.ControlCharacterPose == true ||
+                c.SelectedSecondaryItem?.GetComponent<Controller>()?.ControlCharacterPose == true)
+            {
+                return;
+            }
+
+            TryRaiseProstheticArm(anim, c, InvSlotType.LeftHandProsthetic, InvSlotType.LeftHand, LimbType.LeftHand, anim.leftShoulder);
+            TryRaiseProstheticArm(anim, c, InvSlotType.RightHandProsthetic, InvSlotType.RightHand, LimbType.RightHand, anim.rightShoulder);
+        }
+
+        private static void TryRaiseProstheticArm(
+            HumanoidAnimController anim,
+            Character c,
+            InvSlotType prostheticSlot,
+            InvSlotType matchingHandSlot,
+            LimbType handLimbType,
+            LimbJoint? shoulder)
+        {
+            if (shoulder == null || shoulder.IsSevered) { return; }
+
+            var inv = c.Inventory;
+            if (inv == null) { return; }
+
+            // Never override a hand currently holding a 1H or 2H item/weapon
+            if (inv.GetItemInLimbSlot(matchingHandSlot) != null) { return; }
+
+            var item = inv.GetItemInLimbSlot(prostheticSlot);
+            if (item == null || item.Removed) { return; }
+            if (!ShieldStateStore.TryGet(item, out var st) || st == null) { return; }
+            if (st.ShieldDef.Category != ShieldCategory.PersonalDirectional ||
+                !st.IsOperational ||
+                !PersonalShieldManager.IsValidActiveEquipSlot(st.ShieldDef, prostheticSlot))
+            {
+                return;
+            }
+
+            bool isAiming =
+#if CLIENT
+                ReferenceEquals(c, Character.Controlled)
+                    ? ShieldControlDispatcher.IsCharacterAiming(c)
+                    : (ShieldControlDispatcher.IsCharacterAiming(c) || st.IsAimProjecting);
+#else
+                ShieldControlDispatcher.IsCharacterAiming(c);
+#endif
+            if (!isAiming) { return; }
+
+            var hand = anim.GetLimb(handLimbType, excludeSevered: true);
+            if (hand == null || hand.Removed || hand.IsSevered || hand.Disabled) { return; }
+
+            Vector2 shoulderSim = shoulder.WorldAnchorA;
+            Vector2 cursorSim = ConvertUnits.ToSimUnits(c.SmoothedCursorPosition);
+            Vector2 delta = cursorSim - shoulderSim;
+            float lenSq = delta.LengthSquared();
+            Vector2 dir = lenSq > 1e-4f
+                ? (delta / MathF.Sqrt(lenSq))
+                : new Vector2(anim.Dir < 0f ? -1f : 1f, 0f);
+
+            float reach = Math.Max(0.25f, anim.ArmLength * 0.80f);
+            Vector2 targetSim = shoulderSim + dir * reach;
+            if (!float.IsFinite(targetSim.X) || !float.IsFinite(targetSim.Y)) { return; }
+
+            var animParams = anim.CurrentAnimationParams;
+            float armTorque = animParams != null ? animParams.ArmIKStrength : 10f;
+            float handTorque = animParams != null ? animParams.HandIKStrength : 10f;
+
+            hand.Disabled = true;
+            anim.HandIK(hand, targetSim, armTorque, handTorque, 15f);
         }
 
         internal static void HandleConnectionSignal(

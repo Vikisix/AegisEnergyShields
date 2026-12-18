@@ -12,7 +12,7 @@
     <PublicizedDir>$(MSBuildThisFileDirectory).publicized</PublicizedDir>
     <ModBinDir>$(MSBuildThisFileDirectory)mod/bin</ModBinDir>
 
-    <!-- Native Barotrauma v1.15.34.1 Plugin build settings -->
+    <!-- Native Barotrauma v1.15.40.0 Plugin build settings -->
     <TargetFramework>net8.0</TargetFramework>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <LangVersion>latest</LangVersion>
@@ -30,7 +30,7 @@
     <Authors>AegisEnergyShields</Authors>
     <Product>Aegis Energy Shields</Product>
     <RepositoryUrl>https://github.com/Vikisix/AegisEnergyShields</RepositoryUrl>
-    <GameVersion>1.15.34.1</GameVersion>
+    <GameVersion>1.15.40.0</GameVersion>
 
     <!-- Keep mod/bin/ clean: emit ONLY the plugin .dll (no .pdb, .deps.json, ref asm, or copied game DLLs) -->
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>

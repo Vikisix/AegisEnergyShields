@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Barotrauma.Items.Components;
 using Barotrauma.Plugins;
@@ -265,7 +266,14 @@ namespace AegisEnergyShields
 
         // ---- Harmony Registration for Wiring, Power & Breach-Seal ----
 
-        private static void RegisterManagerPatches(Harmony harmony)
+        internal static MethodInfo? FindGapWaterFlowMethod() =>
+            Patches.HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Gap),
+                nameof(Gap.GetWaterFlowFromOutside),
+                new[] { typeof(Hull), typeof(float) },
+                preferredExactLength: 3);
+
+        internal static void RegisterManagerPatches(Harmony harmony)
         {
             // 1. Dynamic live kW consumption on submarine electrical grid
             var getPowerMethod = AccessTools.Method(
@@ -280,7 +288,7 @@ namespace AegisEnergyShields
             }
             else
             {
-                AegisShieldsMod.LogWarning("SubmarineShieldManager: could not locate Powered.GetCurrentPowerConsumption(Connection).");
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate Powered.GetCurrentPowerConsumption(Connection).");
             }
 
             // 2. ConnectionPanel signal inputs for submarine shields & console
@@ -293,6 +301,10 @@ namespace AegisEnergyShields
                 harmony.Patch(
                     receiveSignalMethod,
                     postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(ConnectionPanelReceiveSignalPostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate ConnectionPanel.ReceiveSignal(Signal, Connection).");
             }
 
             // 3. CustomInterface signal suppression (Bug 1B) + toggles & buttons for submarine shields & console
@@ -308,7 +320,7 @@ namespace AegisEnergyShields
             }
             else
             {
-                AegisShieldsMod.LogWarning("SubmarineShieldManager: could not locate CustomInterface.ReceiveSignal(Signal, Connection).");
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate CustomInterface.ReceiveSignal(Signal, Connection).");
             }
 
             var tickBoxMethod = AccessTools.Method(
@@ -321,6 +333,10 @@ namespace AegisEnergyShields
                     tickBoxMethod,
                     postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(CustomInterfaceTickBoxPostfix)));
             }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate CustomInterface.TickBoxToggled(CustomInterfaceElement, bool).");
+            }
 
             var buttonMethod = AccessTools.Method(
                 typeof(CustomInterface),
@@ -332,12 +348,13 @@ namespace AegisEnergyShields
                     buttonMethod,
                     postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(CustomInterfaceButtonPostfix)));
             }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate CustomInterface.ButtonClicked(CustomInterfaceElement, Character).");
+            }
 
             // 4. Hardlight Breach-Seal water ingress reduction (85%)
-            var gapFlowMethod = AccessTools.Method(
-                typeof(Gap),
-                nameof(Gap.GetWaterFlowFromOutside),
-                new[] { typeof(Hull), typeof(float), typeof(bool) });
+            var gapFlowMethod = FindGapWaterFlowMethod();
             if (gapFlowMethod != null)
             {
                 harmony.Patch(
@@ -346,7 +363,7 @@ namespace AegisEnergyShields
             }
             else
             {
-                AegisShieldsMod.LogWarning("SubmarineShieldManager: could not locate Gap.GetWaterFlowFromOutside(Hull, float, bool).");
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate Gap.GetWaterFlowFromOutside(Hull, float, ...).");
             }
 
             // 5. Local 1-click Breach-Seal <Controller> switch guard (mounted-only) & authoritative state sync
@@ -363,7 +380,7 @@ namespace AegisEnergyShields
             }
             else
             {
-                AegisShieldsMod.LogWarning("SubmarineShieldManager: could not locate Controller.Pick(Character).");
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate Controller.Pick(Character).");
             }
 
             // 6. Mirror saved/preset shield FacingAngleDeg when a submarine is horizontally flipped (PvP/pirate/shuttles)
@@ -376,6 +393,10 @@ namespace AegisEnergyShields
                 harmony.Patch(
                     flipXMethod,
                     postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(SubmarineFlipXPostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate Submarine.FlipX(List<Submarine>).");
             }
         }
 
@@ -598,12 +619,12 @@ namespace AegisEnergyShields
         /// <summary>Returns the finite local projection radius (px) for a turret-mounted or retrofit directional shield.</summary>
         public static float GetTurretLocalRadiusPx(ShieldDefinition? def)
         {
-            if (def == null) { return 480f; }
+            if (def == null) { return 360f; }
             if (float.IsFinite(def.RadiusPx) && def.RadiusPx > 1f) { return def.RadiusPx; }
-            if (def.Identifier.Equals(ShieldDefinitions.IdSubEmitterLarge, StringComparison.OrdinalIgnoreCase)) { return 680f; }
-            if (def.Identifier.Equals(ShieldDefinitions.IdSubRetrofitSmall, StringComparison.OrdinalIgnoreCase)) { return 400f; }
-            if (def.Identifier.Equals(ShieldDefinitions.IdSubRetrofitLarge, StringComparison.OrdinalIgnoreCase)) { return 580f; }
-            return 480f;
+            if (def.Identifier.Equals(ShieldDefinitions.IdSubEmitterLarge, StringComparison.OrdinalIgnoreCase)) { return 500f; }
+            if (def.Identifier.Equals(ShieldDefinitions.IdSubRetrofitSmall, StringComparison.OrdinalIgnoreCase)) { return 300f; }
+            if (def.Identifier.Equals(ShieldDefinitions.IdSubRetrofitLarge, StringComparison.OrdinalIgnoreCase)) { return 440f; }
+            return 360f;
         }
 
         /// <summary>
@@ -624,7 +645,7 @@ namespace AegisEnergyShields
                 mountCenterDeg = 90f;
                 mountSweepDeg = 180f;
                 effectiveArcDeg = 90f;
-                localRadiusPx = 480f;
+                localRadiusPx = 360f;
                 return;
             }
 
@@ -1067,7 +1088,9 @@ namespace AegisEnergyShields
 
             // Compute recharge readiness & unified ShieldMath power demand (single source of truth)
             float rechargeSlider = Math.Clamp(state.RechargeRatePct, 0.10f, 1.0f);
-            float rechargeRate = def.RechargeRate * (1f + rules.UpgradeRechargeBonusPerLevel * rechargeLevel) * rechargeSlider;
+            float rechargeRate = def.RechargeRate
+                * ShieldMath.ComputeRechargeRateMultiplier(rechargeLevel, rules.UpgradeRechargeBonusPerLevel)
+                * rechargeSlider;
 
             bool wantsRecharge = hasPower &&
                 state.CurrentHp < state.MaxHp - 0.05f &&

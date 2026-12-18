@@ -78,6 +78,14 @@ namespace AegisEnergyShields
         public const float AegisStraightBarrierWingExtPx = 42f;
         public const float AegisStraightBarrierSpriteWidthPx = 64f;
         public const float AegisStraightBarrierSpriteHeightPx = 296f;
+
+        // Tactical forearm-projected dish geometry for aegis_prosthetic_arm (shared across renderer, hit-VFX projection, and self-tests)
+        public const float ProstheticEmitterForwardOffsetPx = 4f;
+        public const float ProstheticArcCenterBackOffsetPx = 14f;
+        public const float ProstheticArcInnerRadiusPx = 26f;
+        public const float ProstheticArcOuterRadiusPx = 40f;
+        public const float ProstheticArcOuterFeatherPx = 48f;
+        public const float ProstheticArcHexOuterExtendPx = 7f;
         private const float Epsilon = 1e-5f;
 
         /// <summary>Normalizes any angle in degrees into [0, 360).</summary>
@@ -594,6 +602,57 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
+        /// Computes the forearm-projected prosthetic shield's center of curvature behind
+        /// <paramref name="emitterWorld"/> along <c>-aimDir</c> so the curved hardlight dish
+        /// hovers cleanly ahead of the hand while keeping all inner mist and arc tips strictly in front of the emitter.
+        /// </summary>
+        public static Vector2 ComputeProstheticArcCenter(Vector2 emitterWorld, Vector2 aimDir)
+        {
+            float lenSq = aimDir.LengthSquared();
+            if (!float.IsFinite(lenSq) || lenSq < 1e-8f)
+            {
+                return emitterWorld;
+            }
+            Vector2 unitAim = MathF.Abs(lenSq - 1f) > 1e-4f ? (aimDir / MathF.Sqrt(lenSq)) : aimDir;
+            return emitterWorld - unitAim * ProstheticArcCenterBackOffsetPx;
+        }
+
+        /// <summary>
+        /// Projects a world-space threat/hit direction onto the outer crest of the prosthetic forearm
+        /// hardlight dish centered at <see cref="ComputeProstheticArcCenter"/>, clamping the angular offset
+        /// within <c>±arcWidthDeg / 2</c> of <paramref name="aimDir"/> so hit ripples and crest glints
+        /// always land directly on the rendered forearm arc.
+        /// </summary>
+        public static Vector2 ProjectPointOntoProstheticArc(
+            Vector2 emitterWorld,
+            Vector2 aimDir,
+            Vector2 hitDir,
+            float arcWidthDeg,
+            float radiusPx = ProstheticArcOuterRadiusPx)
+        {
+            float aimLenSq = aimDir.LengthSquared();
+            Vector2 unitAim = (float.IsFinite(aimLenSq) && aimLenSq >= 1e-8f)
+                ? (MathF.Abs(aimLenSq - 1f) > 1e-4f ? (aimDir / MathF.Sqrt(aimLenSq)) : aimDir)
+                : Vector2.UnitX;
+
+            Vector2 arcCenter = emitterWorld - unitAim * ProstheticArcCenterBackOffsetPx;
+            float safeRadius = (float.IsFinite(radiusPx) && radiusPx > 0f) ? radiusPx : ProstheticArcOuterRadiusPx;
+            float halfArcDeg = Math.Clamp(float.IsFinite(arcWidthDeg) ? arcWidthDeg : 110f, 10f, 240f) * 0.5f;
+
+            float aimDeg = VectorToAngleDeg(unitAim);
+            float hitLenSq = hitDir.LengthSquared();
+            float clampedDeg = aimDeg;
+            if (float.IsFinite(hitLenSq) && hitLenSq >= 1e-8f)
+            {
+                float hitDeg = VectorToAngleDeg(hitDir);
+                float delta = Math.Clamp(DeltaAngleDeg(hitDeg, aimDeg), -halfArcDeg, halfArcDeg);
+                clampedDeg = NormalizeAngleDeg(aimDeg + delta);
+            }
+
+            return arcCenter + AngleDegToVector(clampedDeg) * safeRadius;
+        }
+
+        /// <summary>
         /// Evaluates the one-way outward friendly-fire rule for circular barriers (e.g., Sanctuary Deployable Domes).
         /// Returns true if the shot should pass through UNBLOCKED.
         /// </summary>
@@ -938,6 +997,17 @@ namespace AegisEnergyShields
         }
 
         // ---- Outpost Station Upgrade Multipliers ----
+
+        /// <summary>
+        /// Returns the multiplier applied to submarine shield recharge speed (HP/s) from the
+        /// <c>aegis_shield_recharge</c> (Shield Recharge Rate) station upgrade:
+        /// <c>1 + max(0, bonusPerLevel) * max(0, rechargeLevel)</c> (default +35% per level).
+        /// </summary>
+        public static float ComputeRechargeRateMultiplier(int rechargeLevel, float bonusPerLevel)
+        {
+            float safeBonus = float.IsFinite(bonusPerLevel) ? Math.Max(0f, bonusPerLevel) : 0f;
+            return 1f + safeBonus * Math.Max(0, rechargeLevel);
+        }
 
         /// <summary>
         /// Returns the multiplier applied to post-hit recharge delay, collapse lockout, and EMP lockout durations

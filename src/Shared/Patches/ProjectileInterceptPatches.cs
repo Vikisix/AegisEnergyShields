@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Barotrauma.Items.Components;
 using FarseerPhysics;
@@ -86,13 +87,24 @@ namespace AegisEnergyShields.Patches
             }
         }
 
+        internal static MethodInfo? FindProjectileLaunchMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Projectile),
+                nameof(Projectile.Launch),
+                new[] { typeof(Character), typeof(Vector2), typeof(float), typeof(float), typeof(float) },
+                preferredExactLength: 5);
+
+        internal static MethodInfo? FindProjectileUseMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Projectile),
+                nameof(Projectile.Use),
+                new[] { typeof(Character), typeof(float) },
+                preferredExactLength: 2);
+
         public static void Register(Harmony harmony)
         {
             // 1a. Projectile.Launch Prefix: clear prior scaled flag so Launch()'s freshly assigned DamageMultiplier is preserved
-            var launchMethod = AccessTools.Method(
-                typeof(Projectile),
-                nameof(Projectile.Launch),
-                new[] { typeof(Character), typeof(Vector2), typeof(float), typeof(float), typeof(float) });
+            var launchMethod = FindProjectileLaunchMethod();
             if (launchMethod != null)
             {
                 harmony.Patch(
@@ -101,14 +113,11 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("ProjectileInterceptPatches: failed to locate Projectile.Launch overload.");
+                AegisShieldsMod.LogPatchLookupMiss("ProjectileInterceptPatches: failed to locate Projectile.Launch overload.");
             }
 
-            // 1b. Projectile.Use(Character, float) Prefix: restore overflow scaling for re-fired recoverable projectiles launched via Use()
-            var useMethod = AccessTools.Method(
-                typeof(Projectile),
-                nameof(Projectile.Use),
-                new[] { typeof(Character), typeof(float) });
+            // 1b. Projectile.Use(Character, float, ...) Prefix: restore overflow scaling for re-fired recoverable projectiles launched via Use()
+            var useMethod = FindProjectileUseMethod();
             if (useMethod != null)
             {
                 harmony.Patch(
@@ -117,7 +126,7 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogWarning("ProjectileInterceptPatches: failed to locate Projectile.Use(Character, float).");
+                AegisShieldsMod.LogPatchLookupMiss("ProjectileInterceptPatches: failed to locate Projectile.Use(Character, float, ...).");
             }
 
             // 1c. Projectile.DoLaunch(Vector2) Postfix: covers handheld Launch, turret Launch->Use, and thrown projectiles
@@ -133,7 +142,7 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("ProjectileInterceptPatches: failed to locate Projectile.DoLaunch(Vector2).");
+                AegisShieldsMod.LogPatchLookupMiss("ProjectileInterceptPatches: failed to locate Projectile.DoLaunch(Vector2).");
             }
 
             // 2. Projectile.Update Prefix: swept-segment outer-envelope intercept for physical projectiles
@@ -149,7 +158,7 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("ProjectileInterceptPatches: failed to locate Projectile.Update(float, Camera).");
+                AegisShieldsMod.LogPatchLookupMiss("ProjectileInterceptPatches: failed to locate Projectile.Update(float, Camera).");
             }
 
             // 3. Projectile.DoHitscan Prefix (private method — patch by string name!)
@@ -166,7 +175,7 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("ProjectileInterceptPatches: failed to locate Projectile.DoHitscan(Vector2).");
+                AegisShieldsMod.LogPatchLookupMiss("ProjectileInterceptPatches: failed to locate Projectile.DoHitscan(Vector2).");
             }
         }
 

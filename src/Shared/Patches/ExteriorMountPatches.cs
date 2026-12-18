@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Barotrauma.Items.Components;
 using FarseerPhysics;
 using HarmonyLib;
@@ -27,13 +28,24 @@ namespace AegisEnergyShields.Patches
             public CharacterTeamType? PickerTeam;
         }
 
-        public static void Register(Harmony harmony)
-        {
-            // 1a. Holdable.CanBeAttached(Character, bool)
-            var canAttach1 = AccessTools.Method(
+        internal static MethodInfo? FindCanBeAttachedDirectMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
                 typeof(Holdable),
                 nameof(Holdable.CanBeAttached),
-                new[] { typeof(Character), typeof(bool) });
+                new[] { typeof(Character), typeof(bool) },
+                preferredExactLength: 2);
+
+        internal static MethodInfo? FindCanBeAttachedOverlapMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Holdable),
+                nameof(Holdable.CanBeAttached),
+                new[] { typeof(Character), typeof(IEnumerable<Item>).MakeByRefType() },
+                preferredExactLength: 3);
+
+        public static void Register(Harmony harmony)
+        {
+            // 1a. Holdable.CanBeAttached(Character, bool, ...)
+            var canAttach1 = FindCanBeAttachedDirectMethod();
             if (canAttach1 != null)
             {
                 harmony.Patch(
@@ -42,14 +54,11 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("ExteriorMountPatches: failed to locate Holdable.CanBeAttached(Character, bool).");
+                AegisShieldsMod.LogPatchLookupMiss("ExteriorMountPatches: failed to locate Holdable.CanBeAttached(Character, bool, ...).");
             }
 
-            // 1b. Holdable.CanBeAttached(Character, ref IEnumerable<Item>, bool)
-            var canAttach2 = AccessTools.Method(
-                typeof(Holdable),
-                nameof(Holdable.CanBeAttached),
-                new[] { typeof(Character), typeof(IEnumerable<Item>).MakeByRefType(), typeof(bool) });
+            // 1b. Holdable.CanBeAttached(Character, ref IEnumerable<Item>, ...)
+            var canAttach2 = FindCanBeAttachedOverlapMethod();
             if (canAttach2 != null)
             {
                 harmony.Patch(
@@ -58,7 +67,7 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("ExteriorMountPatches: failed to locate Holdable.CanBeAttached(Character, ref IEnumerable<Item>, bool).");
+                AegisShieldsMod.LogPatchLookupMiss("ExteriorMountPatches: failed to locate Holdable.CanBeAttached(Character, ref IEnumerable<Item>, ...).");
             }
 
             // 2. Holdable.CanBeDeattached() Postfix — allows wrenching bolted exterior retrofit kits off solid outer hulls
@@ -74,7 +83,7 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("ExteriorMountPatches: failed to locate Holdable.CanBeDeattached().");
+                AegisShieldsMod.LogPatchLookupMiss("ExteriorMountPatches: failed to locate Holdable.CanBeDeattached().");
             }
 
             // 3. Holdable.AttachToWall() Prefix + Postfix — captures Picker before Drop() clears it,
@@ -93,7 +102,7 @@ namespace AegisEnergyShields.Patches
             }
             else
             {
-                AegisShieldsMod.LogError("ExteriorMountPatches: failed to locate Holdable.AttachToWall().");
+                AegisShieldsMod.LogPatchLookupMiss("ExteriorMountPatches: failed to locate Holdable.AttachToWall().");
             }
         }
 

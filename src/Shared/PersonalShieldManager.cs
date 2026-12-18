@@ -27,6 +27,14 @@ namespace AegisEnergyShields
         private static readonly Identifier TagMobileBattery = new Identifier("mobilebattery");
         private static readonly Identifier IdFulguriumBattery = new Identifier("fulguriumbatterycell");
 
+        private static readonly InvSlotType[] DirectionalSlots =
+        {
+            InvSlotType.LeftHand,
+            InvSlotType.RightHand,
+            InvSlotType.LeftHandProsthetic,
+            InvSlotType.RightHandProsthetic
+        };
+
         private const float DomeRimTickIntervalSec = 0.05f; // 20 Hz rim repulsion pass
         private const double DomeRimContactCooldownSec = 0.40;
         private const double DomeRimVfxThrottleSec = 0.20; // max 5/s per dome
@@ -1111,13 +1119,39 @@ namespace AegisEnergyShields
                 }
             }
 
-            // Check synced Directional Shield (read-only TryGet; straight planar barrier for Aegis-IV, 110° arc for Prosthetic Arm)
-            var dirShield = GetActiveDirectionalShieldReadOnly(target);
-            if (dirShield != null && CanAbsorbPersonalHit(dirShield) &&
-                dirShield.CurrentHp >= estimatedDamage &&
-                IsDirectionalShieldBlockingHit(dirShield, target, attackOrigin, limbHitPos, impulseDir, dirShield.FacingAngleDeg, out _, out _))
+            // Check synced Directional Shield(s) (read-only TryGet; straight planar barrier for Aegis-IV, 110° arc for Prosthetic Arm(s))
+            var inv = target.Inventory;
+            if (inv != null)
             {
-                return true;
+                float blockingDirHp = 0f;
+                ShieldRuntimeState? seen0 = null, seen1 = null, seen2 = null;
+                for (int i = 0; i < DirectionalSlots.Length; i++)
+                {
+                    InvSlotType slot = DirectionalSlots[i];
+                    var item = inv.GetItemInLimbSlot(slot);
+                    if (!TryGetOperationalPersonalReadOnly(item, ShieldCategory.PersonalDirectional, out var dirShield) ||
+                        !IsValidActiveEquipSlot(dirShield.ShieldDef, slot) ||
+                        !CanAbsorbPersonalHit(dirShield))
+                    {
+                        continue;
+                    }
+                    if (ReferenceEquals(dirShield, seen0) || ReferenceEquals(dirShield, seen1) || ReferenceEquals(dirShield, seen2))
+                    {
+                        continue;
+                    }
+                    if (seen0 == null) { seen0 = dirShield; }
+                    else if (seen1 == null) { seen1 = dirShield; }
+                    else if (seen2 == null) { seen2 = dirShield; }
+
+                    if (IsDirectionalShieldBlockingHit(dirShield, target, slot, attackOrigin, limbHitPos, impulseDir, dirShield.FacingAngleDeg, out _, out _))
+                    {
+                        blockingDirHp += dirShield.CurrentHp;
+                        if (blockingDirHp >= estimatedDamage)
+                        {
+                            return true;
+                        }
+                    }
+                }
             }
 
             // Check synced 360 Shield (read-only TryGet)
@@ -1131,9 +1165,72 @@ namespace AegisEnergyShields
         }
 #endif
 
+        private static bool TryResolveProstheticEmitterWorld(
+            Character bearer,
+            Item? item,
+            InvSlotType equippedSlot,
+            float aimAngleDeg,
+            out Vector2 emitterWorld,
+            out Vector2 aimDir)
+        {
+            emitterWorld = Vector2.Zero;
+            aimDir = ShieldMath.AngleDegToVector(aimAngleDeg);
+            if (bearer == null || bearer.Removed || bearer.AnimController is not { SimplePhysicsEnabled: false } anim)
+            {
+                return false;
+            }
+
+            InvSlotType resolvedSlot = equippedSlot;
+            if (resolvedSlot != InvSlotType.LeftHandProsthetic && resolvedSlot != InvSlotType.RightHandProsthetic)
+            {
+                var inv = bearer.Inventory;
+                if (inv != null && item != null)
+                {
+                    if (ReferenceEquals(inv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic), item))
+                    {
+                        resolvedSlot = InvSlotType.RightHandProsthetic;
+                    }
+                    else if (ReferenceEquals(inv.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic), item))
+                    {
+                        resolvedSlot = InvSlotType.LeftHandProsthetic;
+                    }
+                }
+            }
+
+            if (resolvedSlot != InvSlotType.LeftHandProsthetic && resolvedSlot != InvSlotType.RightHandProsthetic)
+            {
+                return false;
+            }
+
+            bool isRight = resolvedSlot == InvSlotType.RightHandProsthetic;
+            var forearm = anim.GetLimb(isRight ? LimbType.RightForearm : LimbType.LeftForearm, excludeSevered: true);
+            var hand = anim.GetLimb(isRight ? LimbType.RightHand : LimbType.LeftHand, excludeSevered: true);
+
+            bool hasForearm = forearm != null && !forearm.Removed && !forearm.IsSevered && forearm.body != null;
+            bool hasHand = hand != null && !hand.Removed && !hand.IsSevered && hand.body != null;
+            if (!hasForearm && !hasHand)
+            {
+                return false;
+            }
+
+            Vector2 baseEmitter = (hasForearm && hasHand)
+                ? Vector2.Lerp(forearm!.WorldPosition, hand!.WorldPosition, 0.35f)
+                : (hasForearm ? forearm!.WorldPosition : hand!.WorldPosition);
+
+            if (!float.IsFinite(baseEmitter.X) || !float.IsFinite(baseEmitter.Y) ||
+                Vector2.DistanceSquared(baseEmitter, bearer.WorldPosition) > 220f * 220f)
+            {
+                return false;
+            }
+
+            emitterWorld = baseEmitter + aimDir * ShieldMath.ProstheticEmitterForwardOffsetPx;
+            return true;
+        }
+
         private static bool IsDirectionalShieldBlockingHit(
             ShieldRuntimeState dirShield,
             Character bearer,
+            InvSlotType equippedSlot,
             Vector2 attackOrigin,
             Vector2 limbHitPos,
             Vector2 fallbackImpulseDir,
@@ -1147,7 +1244,7 @@ namespace AegisEnergyShields
             impactAngleDeg = ShieldMath.VectorToAngleDeg(toThreat);
 
             // Aegis-IV projects a straight planar barrier anchored to the handheld shield item;
-            // Aegis-Link Cybernetic Arm retains its compact 110° curved forearm arc.
+            // Aegis-Link Cybernetic Arm retains its 110° full-body frontal arc and projects hit VFX onto the forearm dish.
             if (dirShield.ShieldDef.Identifier.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase))
             {
                 if (!ShieldMath.TryGetPersonalStraightBarrier(
@@ -1185,8 +1282,19 @@ namespace AegisEnergyShields
                 return false;
             }
 
-            return toThreat.LengthSquared() > 1f &&
-                   ShieldMath.IsAngleInArc(impactAngleDeg, aimAngleDeg, dirShield.ShieldDef.ArcWidthDegrees);
+            bool blocked = toThreat.LengthSquared() > 1f &&
+                           ShieldMath.IsAngleInArc(impactAngleDeg, aimAngleDeg, dirShield.ShieldDef.ArcWidthDegrees);
+            if (blocked &&
+                dirShield.ShieldDef.Identifier.Equals(ShieldDefinitions.IdAegisProsthetic, StringComparison.OrdinalIgnoreCase) &&
+                TryResolveProstheticEmitterWorld(bearer, dirShield.Item, equippedSlot, aimAngleDeg, out Vector2 emitterWorld, out Vector2 aimDir))
+            {
+                shieldHitPos = ShieldMath.ProjectPointOntoProstheticArc(
+                    emitterWorld,
+                    aimDir,
+                    toThreat,
+                    dirShield.ShieldDef.ArcWidthDegrees);
+            }
+            return blocked;
         }
 
         /// <summary>
@@ -1250,36 +1358,10 @@ namespace AegisEnergyShields
                 remainingRatio *= domeOverflow;
             }
 
-            // 4. Layer 2: Personal Directional Shield (LeftHand Aegis-IV straight barrier or LeftHandProsthetic Aegis-Link 110° arc)
+            // 4. Layer 2: Personal Directional Shield(s) (LeftHand/RightHand Aegis-IV straight barrier, Left/Right Prosthetic Aegis-Link 110° arcs)
             if (remainingRatio > 0.001f)
             {
-                var dirShield = GetActiveDirectionalShield(target);
-                if (dirShield != null && CanAbsorbPersonalHit(dirShield))
-                {
-                    float aimAngle = GetCharacterAimAngleDeg(target);
-                    dirShield.FacingAngleDeg = aimAngle;
-
-                    if (IsDirectionalShieldBlockingHit(
-                            dirShield,
-                            target,
-                            attackOrigin,
-                            worldPosition,
-                            impulseDirection,
-                            aimAngle,
-                            out Vector2 shieldHitPos,
-                            out float impactAngle))
-                    {
-                        var res = ApplyDamageToShieldState(
-                            dirShield,
-                            absorbableDamage * remainingRatio,
-                            hasEmp,
-                            hasEnergy,
-                            shieldHitPos,
-                            impactAngle,
-                            1.0f);
-                        remainingRatio *= res.OverflowRatio;
-                    }
-                }
+                remainingRatio = AbsorbWithPersonalDirectionalLayers(target, attackOrigin, worldPosition, impulseDirection, absorbableDamage, remainingRatio, hasEmp, hasEnergy);
             }
 
             // 5. Layer 3: Personal 360-degree Shield(s) (OuterClothes Vanguard Harness, Bag Helios-360)
@@ -1313,6 +1395,65 @@ namespace AegisEnergyShields
             }
 
             return fullyAbsorbed;
+        }
+
+        private float AbsorbWithPersonalDirectionalLayers(
+            Character target,
+            Vector2 attackOrigin,
+            Vector2 worldPosition,
+            Vector2 fallbackDir,
+            float baseAbsorbableDamage,
+            float remainingRatio,
+            bool hasEmp,
+            bool hasEnergy)
+        {
+            var inv = target.Inventory;
+            if (inv == null || remainingRatio <= 0.001f) { return remainingRatio; }
+
+            float aimAngle = GetCharacterAimAngleDeg(target);
+            ShieldRuntimeState? seen0 = null, seen1 = null, seen2 = null;
+
+            for (int i = 0; i < DirectionalSlots.Length && remainingRatio > 0.001f; i++)
+            {
+                InvSlotType slot = DirectionalSlots[i];
+                var item = inv.GetItemInLimbSlot(slot);
+                if (!TryGetOperationalDirectional(target, item, slot, out var dirShield))
+                {
+                    continue;
+                }
+                if (ReferenceEquals(dirShield, seen0) || ReferenceEquals(dirShield, seen1) || ReferenceEquals(dirShield, seen2))
+                {
+                    continue;
+                }
+                if (seen0 == null) { seen0 = dirShield; }
+                else if (seen1 == null) { seen1 = dirShield; }
+                else if (seen2 == null) { seen2 = dirShield; }
+
+                dirShield.FacingAngleDeg = aimAngle;
+                if (IsDirectionalShieldBlockingHit(
+                        dirShield,
+                        target,
+                        slot,
+                        attackOrigin,
+                        worldPosition,
+                        fallbackDir,
+                        aimAngle,
+                        out Vector2 shieldHitPos,
+                        out float impactAngle))
+                {
+                    var res = ApplyDamageToShieldState(
+                        dirShield,
+                        baseAbsorbableDamage * remainingRatio,
+                        hasEmp,
+                        hasEnergy,
+                        shieldHitPos,
+                        impactAngle,
+                        1.0f);
+                    remainingRatio *= res.OverflowRatio;
+                }
+            }
+
+            return remainingRatio;
         }
 
         private float AbsorbWithPersonal360Layers(
@@ -1463,28 +1604,10 @@ namespace AegisEnergyShields
                 remainingRatio *= domeOverflow;
             }
 
-            // Layer 2: Directional Personal Shield (straight barrier for Aegis-IV, 110° arc for Prosthetic Arm)
+            // Layer 2: Directional Personal Shield(s) (straight barrier for Aegis-IV, 110° arc for Prosthetic Arm(s))
             if (remainingRatio > 0.001f)
             {
-                var dirShield = GetActiveDirectionalShield(target);
-                if (dirShield != null && CanAbsorbPersonalHit(dirShield))
-                {
-                    float aimAngle = GetCharacterAimAngleDeg(target);
-                    dirShield.FacingAngleDeg = aimAngle;
-                    if (IsDirectionalShieldBlockingHit(
-                            dirShield,
-                            target,
-                            origin,
-                            worldPosition,
-                            worldPosition - origin,
-                            aimAngle,
-                            out Vector2 shieldHitPos,
-                            out float impactAngle))
-                    {
-                        var res = ApplyDamageToShieldState(dirShield, absorbableDamage * remainingRatio, hasEmp, hasEnergy, shieldHitPos, impactAngle, 1.0f);
-                        remainingRatio *= res.OverflowRatio;
-                    }
-                }
+                remainingRatio = AbsorbWithPersonalDirectionalLayers(target, origin, worldPosition, worldPosition - origin, absorbableDamage, remainingRatio, hasEmp, hasEnergy);
             }
 
             // Layer 3: 360-degree Personal Shield(s)
@@ -2638,23 +2761,35 @@ namespace AegisEnergyShields
         {
             // On clients (Singleplayer & MP Client), ShieldWorldRenderer.SyncClientShieldLights is the single
             // owner of LightComponent pulse/color so 60 Hz server ticks don't overwrite hit-flash/critical pulses.
+            if (state.Item == null) { return; }
+
 #if CLIENT
-            var light = state.Item?.GetComponent<LightComponent>();
-            if (light != null && !shouldBeOn)
+            foreach (var light in state.Item.GetComponents<LightComponent>())
             {
-                light.IsOn = false;
+                if (light == null) { continue; }
+                bool lightAllowed = shouldBeOn && (light.Parent is not Wearable || light.ParentBody != null);
+                if (!lightAllowed)
+                {
+                    light.IsOn = false;
+                }
             }
 #else
-            var light = state.Item?.GetComponent<LightComponent>();
-            if (light == null) { return; }
-
-            light.IsOn = shouldBeOn;
-            if (!shouldBeOn) { return; }
-
             float pct = state.NormalizedCharge;
-            light.LightColor = pct <= 0.25f ? state.ShieldDef.LowColor : state.ShieldDef.ShieldColor;
-            light.PulseFrequency = pct <= 0.25f ? 4.0f : 0.6f;
-            light.PulseAmount = pct <= 0.25f ? 0.55f : 0.15f;
+            Color lightColor = pct <= 0.25f ? state.ShieldDef.LowColor : state.ShieldDef.ShieldColor;
+            float pulseFreq = pct <= 0.25f ? 4.0f : 0.6f;
+            float pulseAmt = pct <= 0.25f ? 0.55f : 0.15f;
+
+            foreach (var light in state.Item.GetComponents<LightComponent>())
+            {
+                if (light == null) { continue; }
+                bool lightAllowed = shouldBeOn && (light.Parent is not Wearable || light.ParentBody != null);
+                light.IsOn = lightAllowed;
+                if (!lightAllowed) { continue; }
+
+                light.LightColor = lightColor;
+                light.PulseFrequency = pulseFreq;
+                light.PulseAmount = pulseAmt;
+            }
 #endif
         }
 

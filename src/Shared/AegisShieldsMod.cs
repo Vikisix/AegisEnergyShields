@@ -70,6 +70,9 @@ namespace AegisEnergyShields
         private bool _commandRegistered;
         private bool _stopped;
 
+        [ThreadStatic]
+        private static List<string>? _activePatchMissCollector;
+
         public IReadOnlyList<IAegisSharedModule> LoadedModules => _modules;
 
         /// <summary>
@@ -270,7 +273,14 @@ namespace AegisEnergyShields
             }
         }
 
-        private void RegisterLifecyclePatches(Harmony harmony)
+        internal static MethodInfo? FindStartRoundMethod() =>
+            Patches.HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(GameSession),
+                nameof(GameSession.StartRound),
+                new[] { typeof(LevelData), typeof(bool) },
+                preferredExactLength: 2);
+
+        internal static void RegisterLifecyclePatches(Harmony harmony)
         {
             var updateMethod = AccessTools.Method(typeof(GameSession), nameof(GameSession.Update), new[] { typeof(float) });
             if (updateMethod != null)
@@ -281,14 +291,11 @@ namespace AegisEnergyShields
             }
             else
             {
-                LogError("Failed to patch GameSession.Update(float)!");
+                LogPatchLookupMiss("AegisShieldsMod: Failed to locate GameSession.Update(float).");
             }
 
-            // Patch only StartRound(LevelData, bool) because StartRound(string, ...) delegates to it
-            var startRoundMethod = AccessTools.Method(
-                typeof(GameSession),
-                nameof(GameSession.StartRound),
-                new[] { typeof(LevelData), typeof(bool) });
+            // Patch only StartRound(LevelData, bool, ...) because StartRound(string, ...) delegates to it
+            var startRoundMethod = FindStartRoundMethod();
             if (startRoundMethod != null)
             {
                 harmony.Patch(
@@ -297,17 +304,24 @@ namespace AegisEnergyShields
             }
             else
             {
-                LogWarning("Failed to patch GameSession.StartRound(LevelData, bool).");
+                LogPatchLookupMiss("AegisShieldsMod: Failed to locate GameSession.StartRound(LevelData, bool, ...).");
             }
 
-            foreach (var m in typeof(GameSession).GetMethods(BindingFlags.Public | BindingFlags.Instance))
+            int endRoundPatched = 0;
+            var endRoundMethods = Patches.HarmonyTargetResolver.FindAllDeclaredMethods(
+                typeof(GameSession),
+                nameof(GameSession.EndRound),
+                BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+            for (int i = 0; i < endRoundMethods.Count; i++)
             {
-                if (m.Name == nameof(GameSession.EndRound))
-                {
-                    harmony.Patch(
-                        m,
-                        postfix: new HarmonyMethod(typeof(AegisShieldsMod), nameof(GameSessionEndRoundPostfix)));
-                }
+                harmony.Patch(
+                    endRoundMethods[i],
+                    postfix: new HarmonyMethod(typeof(AegisShieldsMod), nameof(GameSessionEndRoundPostfix)));
+                endRoundPatched++;
+            }
+            if (endRoundPatched == 0)
+            {
+                LogPatchLookupMiss("AegisShieldsMod: Failed to locate any GameSession.EndRound overload.");
             }
 
             // Reset shield state only when Submarine.Unload runs (after campaign DoLevelTransition saves!)
@@ -320,8 +334,78 @@ namespace AegisEnergyShields
             }
             else
             {
-                LogWarning("Failed to patch Submarine.Unload() for post-save state reset.");
+                LogPatchLookupMiss("AegisShieldsMod: Failed to locate Submarine.Unload() for post-save state reset.");
             }
+        }
+
+        /// <summary>
+        /// Headless verification entry point invoked by <c>AegisCoreClrRunner</c> Gate 3b to execute every
+        /// production Harmony patch registration against the live game assembly and immediately unpatch cleanly,
+        /// with zero non-Harmony game-service or lifecycle side effects.
+        /// </summary>
+        internal static string[] RunHarmonyPatchGateProbe(
+            string harmonyId,
+            out int patchedMethodCount,
+            out int unpatchedRemainingCount)
+        {
+            string id = string.IsNullOrWhiteSpace(harmonyId)
+                ? "aegis.energy.shields.coreclr_gate"
+                : harmonyId;
+            var misses = new List<string>();
+            var prevCollector = _activePatchMissCollector;
+            _activePatchMissCollector = misses;
+            Harmony? harmony = null;
+            patchedMethodCount = 0;
+            unpatchedRemainingCount = 0;
+
+            try
+            {
+                harmony = new Harmony(id);
+
+                RegisterLifecyclePatches(harmony);
+                ShieldStateStore.RegisterPersistencePatches(harmony);
+                Patches.PersonalDamagePatches.Register(harmony);
+                SubmarineShieldManager.RegisterManagerPatches(harmony);
+                Patches.SubmarineDamagePatches.Register(harmony);
+                Patches.ProjectileInterceptPatches.Register(harmony);
+                Patches.ExteriorMountPatches.Register(harmony);
+#if CLIENT
+                Client.ShieldWorldRenderer.RegisterPatches(harmony);
+                Client.ShieldSonarOverlay.RegisterPatches(harmony);
+                Client.ShieldInterfaceHud.RegisterPatches(harmony);
+#endif
+
+                patchedMethodCount = harmony.GetPatchedMethods().Count();
+            }
+            finally
+            {
+                try
+                {
+                    if (harmony != null)
+                    {
+                        harmony.UnpatchSelf();
+                        unpatchedRemainingCount = harmony.GetPatchedMethods().Count();
+                    }
+                }
+                finally
+                {
+                    _activePatchMissCollector = prevCollector;
+                }
+            }
+
+            return misses.ToArray();
+        }
+
+        /// <summary>
+        /// Logs a missing Harmony target lookup as a warning (NEVER <see cref="LogError"/> /
+        /// <c>DebugConsole.ThrowError</c>, which trips Barotrauma's <c>ContentPackage.LoadContentEnumerable</c>
+        /// <c>ErrorCatcher</c> and forces an immediate plugin unload during startup) and records it into the
+        /// active CoreCLR gate collector when running under <see cref="RunHarmonyPatchGateProbe"/>.
+        /// </summary>
+        internal static void LogPatchLookupMiss(string message)
+        {
+            _activePatchMissCollector?.Add(message);
+            LogWarning(message);
         }
 
         private static void GameSessionUpdatePostfix(float deltaTime)

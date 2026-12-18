@@ -234,7 +234,7 @@
     </LightComponent>
   </Item>
 
-  <!-- 5. Aegis-Link Cybernetic Shield Arm (Tier 2/3 Vanilla v1.15+ & DLC LeftHandProsthetic) -->
+  <!-- 5. Aegis-Link Cybernetic Shield Arm (Tier 2/3 Vanilla v1.15+ & DLC Ambidextrous Left/Right Arm Prosthetic) -->
   <Item name="" description="" identifier="aegis_prosthetic_arm" category="Equipment" subcategory="Security"
         tags="smallitem,prosthetic,defensiveitem,energyshield,aegis_personal_shield,aegis_directional,aegis_prosthetic"
         scale="0.55" cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_light">
@@ -267,7 +267,21 @@
     <Wearable limbtype="LeftForearm" prostheticslimbtypes="LeftForearm,LeftHand" slots="Any,LeftHandProsthetic" msg="ItemMsgPickUpSelect">
       <sprite name="Aegis-Link Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="36,304,24,56" limb="LeftForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.1" hideotherwearables="true" hidewearablesoftype="Item" origin="0.52,0.60" />
       <sprite name="Aegis-Link Hand" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="64,304,24,24" limb="LeftHand" hidelimb="true" hideotherwearables="true" scale="0.6" origin="0.4,0.5" depthlimb="LeftForearm" />
-      <sprite name="Aegis-Link Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="92,304,24,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false" />
+      <sprite name="Aegis-Link Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="92,304,24,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+        <LightComponent range="95" lightcolor="126,242,255,140" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+          <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
+        </LightComponent>
+      </sprite>
+      <Sound file="Content/Items/Jobgear/OTHER_prostheticsInstall.ogg" range="500" type="OnEquippedAsProsthetic" />
+    </Wearable>
+    <Wearable limbtype="RightForearm" prostheticslimbtypes="RightForearm,RightHand" slots="Any,RightHandProsthetic" msg="ItemMsgPickUpSelect">
+      <sprite name="Aegis-Link Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="36,304,24,56" limb="RightForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.1" hideotherwearables="true" hidewearablesoftype="Item" origin="0.52,0.60" />
+      <sprite name="Aegis-Link Hand" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="64,304,24,24" limb="RightHand" hidelimb="true" hideotherwearables="true" scale="0.6" origin="0.4,0.5" depthlimb="RightForearm" />
+      <sprite name="Aegis-Link Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="92,304,24,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+        <LightComponent range="95" lightcolor="126,242,255,140" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+          <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
+        </LightComponent>
+      </sprite>
       <Sound file="Content/Items/Jobgear/OTHER_prostheticsInstall.ogg" range="500" type="OnEquippedAsProsthetic" />
     </Wearable>
     <ItemContainer capacity="1" maxstacksize="1" hideitems="true" showcontainedstateindicator="true" containedstateindicatorstyle="battery">
@@ -280,8 +294,5 @@
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
     </CustomInterface>
-    <LightComponent range="110" lightcolor="126,242,255,110" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
-      <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="92,304,24,56" origin="0.5,0.5" alpha="1.0" />
-    </LightComponent>
   </Item>
 </Items>

@@ -788,6 +788,7 @@ def main() -> int:
 
     # Check Upgrades
     upg_path = mod_dir / "Content/Upgrades/ShieldUpgradeModules.xml"
+    recharge_upgrade_tooltip: str | None = None
     if upg_path in parsed:
         for cat in parsed[upg_path].findall("UpgradeCategory"):
             cid = cat.attrib.get("identifier", "")
@@ -799,6 +800,8 @@ def main() -> int:
             mid = mod.attrib.get("identifier", "")
             if mid:
                 upgrade_mod_ids.add(mid)
+            if mid == "aegis_shield_recharge":
+                recharge_upgrade_tooltip = mod.attrib.get("increaseontooltip", "").strip()
             if mid == "aegis_shield_efficiency":
                 inc_tip = mod.attrib.get("increaseontooltip", "").strip()
                 if inc_tip != "-10":
@@ -858,6 +861,23 @@ def main() -> int:
         err("Missing or invalid mod/Content/ShieldDefinitions.xml")
     else:
         sdef_root = parsed[sdef_path]
+        gr_el = sdef_root.find("GlobalRules")
+        if gr_el is not None and recharge_upgrade_tooltip is not None:
+            raw_bonus = gr_el.attrib.get("UpgradeRechargeBonusPerLevel", "").strip()
+            try:
+                expected_tip = round(float(raw_bonus) * 100.0)
+                actual_tip = round(float(recharge_upgrade_tooltip))
+                if actual_tip != expected_tip:
+                    err(
+                        f"Upgrade tooltip parity regression: ShieldUpgradeModules.xml aegis_shield_recharge "
+                        f"increaseontooltip='{recharge_upgrade_tooltip}' must match "
+                        f"round(ShieldDefinitions.xml UpgradeRechargeBonusPerLevel * 100) = '{expected_tip}'"
+                    )
+            except ValueError as exc:
+                err(
+                    f"Invalid numeric recharge upgrade config (UpgradeRechargeBonusPerLevel='{raw_bonus}', "
+                    f"increaseontooltip='{recharge_upgrade_tooltip}'): {exc}"
+                )
         for group_tag in ("PersonalShields", "SubmarineShields"):
             grp = sdef_root.find(group_tag)
             if grp is None:

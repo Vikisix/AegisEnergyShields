@@ -758,7 +758,7 @@ namespace AegisEnergyShields
             }
             else
             {
-                AegisShieldsMod.LogWarning("Could not locate Item.Save(XElement) for shield persistence.");
+                AegisShieldsMod.LogPatchLookupMiss("ShieldStateStore: Could not locate Item.Save(XElement) for shield persistence.");
             }
 
             var loadMethod = FindItemLoadMethod();
@@ -770,7 +770,7 @@ namespace AegisEnergyShields
             }
             else
             {
-                AegisShieldsMod.LogWarning("Could not locate Item.Load(ContentXElement, Submarine, IdRemap, ...) for shield persistence.");
+                AegisShieldsMod.LogPatchLookupMiss("ShieldStateStore: Could not locate Item.Load(ContentXElement, Submarine, IdRemap, ...) for shield persistence.");
             }
         }
 
