@@ -63,12 +63,28 @@ Designed around the Descendants' electromagnetic containment aesthetic, each shi
 - **Optional:** *Barotrauma: Home & Harbor Expansion* (Steam App ID `3714450`)
 
 ### Setup & Enabling the Native Plugin
-1. **Build & deploy locally** *(if developing from source; Steam Workshop subscribers skip to step 2)*:
-   ```bash
-   ./scripts/build_and_test.sh
-   ./scripts/deploy_local.sh
-   ```
-   `build_and_test.sh` compiles the `net8.0` Client & Server plugins, generates cross-platform macOS/Windows/Linux Client DLLs under `mod/bin/`, and runs the Barotrauma CoreCLR JIT + `65/65` `SelfTests` + collectible ALC unload gate (on macOS) and static validators. `deploy_local.sh` mirrors `mod/` into `<BarotraumaDir>/LocalMods/AegisEnergyShields/`.
+1. **Deploy locally** *(Steam Workshop subscribers skip to step 2)*:
+   - **Windows (no `.NET` SDK required — uses prebuilt DLLs):**
+     Double-click **`scripts\deploy_local.cmd`** in File Explorer (or drag-and-drop your Barotrauma install folder onto it), or run from PowerShell / Command Prompt:
+     ```powershell
+     # Default clean install (auto-discovers Steam library, mirrors mod/ into LocalMods\, unblocks DLLs)
+     scripts\deploy_local.cmd
+     # Or invoke the PowerShell 5.1/7+ installer directly:
+     .\scripts\deploy_local.ps1
+
+     # Optional flags (supported by both deploy_local.cmd and deploy_local.ps1):
+     .\scripts\deploy_local.ps1 -BarotraumaDir "D:\SteamLibrary\steamapps\common\Barotrauma"
+     .\scripts\deploy_local.ps1 -Link       # Create an NTFS directory junction (live local dev, no Admin required)
+     .\scripts\deploy_local.ps1 -WhatIf     # Preview changes without modifying LocalMods\
+     .\scripts\deploy_local.ps1 -Uninstall  # Safely remove installed copy or junction
+     ```
+     `deploy_local.ps1` uses the prebuilt Windows/Server assemblies already tracked in `mod/bin/` (no `.NET` SDK or `LuaCsForBarotrauma` needed), auto-discovers Barotrauma via `-BarotraumaDir` → `BARO_DIR` → `UserBuildData.props` (`<BarotraumaDir>`) → Steam Registry / `libraryfolders.vdf` (`appmanifest_602960.acf`, AppID `602960`) → default Steam Program Files path, unblocks Mark-of-the-Web on deployed DLLs, and checks that `Barotrauma` / `DedicatedServer` are closed first (pass `-Force` to bypass).
+   - **macOS / Linux (build from source & deploy):**
+     ```bash
+     ./scripts/build_and_test.sh
+     ./scripts/deploy_local.sh
+     ```
+     `build_and_test.sh` compiles the `net8.0` Client & Server plugins, generates cross-platform macOS/Windows/Linux Client DLLs under `mod/bin/`, and runs the Barotrauma CoreCLR JIT + `65/65` `SelfTests` + collectible ALC unload gate (on macOS) and static validators. `deploy_local.sh` mirrors `mod/` into `<BarotraumaDir>/LocalMods/AegisEnergyShields/`.
 2. **Mod Load Order:** Open Barotrauma → **Mods** and enable **Aegis Energy Shields** (plus **Home & Harbor Expansion** if owned, placing **Aegis Energy Shields** above **Home & Harbor Expansion** per `order="Above"` in [`mod/filelist.xml`](mod/filelist.xml)). `LuaCsForBarotrauma` does not need to be installed or enabled.
 3. **Approve Native Community Plugin & Restart:** On first enable, Barotrauma displays a one-time security prompt for unsigned community native plugins (`AegisEnergyShieldsClient.dll` / `AegisEnergyShieldsServer.dll`, since `assemblies.sig` is reserved for official FakeFish DLC). Accept the prompt and **restart Barotrauma** so the plugin assemblies load.
 4. **Verify in-game (`aegis_selftest`):** Press `F3` and run:
@@ -100,7 +116,7 @@ All 8 settings are registered natively via `Barotrauma.Plugins.ISettingsService`
 
 ### Local Development, Migration & Load-Order Notes
 - **Upgrading from v1.0 (`LuaCsForBarotrauma`):** v2.0.0 switches to native `IBarotraumaPlugin`. You can disable or remove `LuaCsForBarotrauma` (unless another mod requires it); v1.0 campaign saves, custom submarines, `AEV-01 Aegis Proving Ground`, and `aegis_*` save attributes remain backwards-compatible.
-- **Full Game Restart After Adding, Renaming, or Rebuilding Files in `LocalMods/`:** Barotrauma caches `LocalMods/` file manifests and native plugin paths at launch. Whenever `./scripts/deploy_local.sh` adds, moves, renames files, or updates compiled DLLs under `mod/bin/`, **fully quit and relaunch Barotrauma**—toggling the mod in the in-game Mods menu alone will not discover new file paths.
+- **Full Game Restart After Adding, Renaming, or Rebuilding Files in `LocalMods/`:** Barotrauma caches `LocalMods/` file manifests and native plugin paths at launch. Whenever `./scripts/deploy_local.sh` or `scripts\deploy_local.ps1` / `scripts\deploy_local.cmd` adds, moves, renames files, or updates compiled DLLs under `mod/bin/`, **fully quit and relaunch Barotrauma**—toggling the mod in the in-game Mods menu alone will not discover new file paths. On **Windows**, Barotrauma (and `DedicatedServer`, if running) **must be closed before redeploying** so loaded plugin DLLs in `LocalMods\AegisEnergyShields\bin\` are not file-locked (`deploy_local.ps1` checks for running game processes automatically).
 - **Standalone Talent Load Order (Without Home & Harbor):** When **Home & Harbor Expansion** is not active, [`mod/Content/Standalone/ShieldTalents_Standalone.xml`](mod/Content/Standalone/ShieldTalents_Standalone.xml) uses `<Override><Talent>` entries on 5 vanilla Security, Engineer, and Mechanic talents (`weaponsmith`, `pacificationkit`, `submarineofthings`, `lightningwizard`, `retrofit`) to unlock Aegis recipes while preserving all vanilla effects. If you run another vanilla-talent overhaul mod in Standalone mode, place the mod whose talent definitions should take precedence **above** the other in Barotrauma's Mods list (overrides apply bottom-to-top; with **Home & Harbor** enabled, `ShieldTalents_Standalone.xml` is skipped automatically in favor of the Research Tree).
 - **One-Time Native Plugin Security Prompt:** Barotrauma's native plugin loader flags unsigned community DLLs (packages without FakeFish's `assemblies.sig`) with a one-time approval prompt. Accept it and restart Barotrauma once; verify `aegis_selftest` reports `65/65` passing in the `F3` console.
 

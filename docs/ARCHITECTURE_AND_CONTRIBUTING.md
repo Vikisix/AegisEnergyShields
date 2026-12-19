@@ -14,6 +14,7 @@ AegisEnergyShields/
 ├── AegisEnergyShields.sln                   # .NET solution (Client, Server, AegisBuildTool, AegisCoreClrRunner)
 ├── BuildData.props                          # Shared MSBuild config, Barotrauma paths & IgnoresAccessChecksTo
 ├── UserBuildData.props.example              # Optional local BarotraumaDir override template (gitignored copy)
+├── .gitattributes                           # Line-ending rules (LF *.sh, CRLF *.ps1/*.cmd/*.bat) & binary .dll/assets
 ├── docs/                                    # Player, sub-builder & developer documentation
 │   ├── SUBMARINE_INTEGRATION.md
 │   ├── SHIELD_CATALOG_AND_BALANCE.md
@@ -55,7 +56,9 @@ AegisEnergyShields/
 │   ├── validate_xml.py                      # Full v2.0 Barotrauma XML / PluginInfo / pin / dependency / ID / upgrade validator
 │   ├── build_tutorial_sub.py                # Procedural builder for AEV-01 Aegis Proving Ground tutorial sub
 │   ├── validate_sub.py                      # Tutorial sub hull, propeller, dimensions & waypoint validator
-│   └── deploy_local.sh                      # Clean rsync deployment into Barotrauma LocalMods/
+│   ├── deploy_local.sh                      # Clean rsync deployment into Barotrauma LocalMods/ (macOS/Linux)
+│   ├── deploy_local.ps1                     # Native Windows PowerShell 5.1/7+ installer (Steam discovery, robocopy/junction, MOTW unblock)
+│   └── deploy_local.cmd                     # Double-clickable Windows launcher forwarding args/drag-and-drop to deploy_local.ps1
 └── mod/                                     # Distributable Barotrauma content package (zero stray dev files or assemblies.sig)
     ├── filelist.xml                         # modversion="2.0.0", optional DLC dep, <PluginInfo>, base XMLs & <FileGroup>s
     ├── bin/                                 # Prebuilt cross-platform net8.0 native plugin assemblies
@@ -190,9 +193,9 @@ All 7 power-of-two RGBA8 PNG atlases in `mod/Content/Textures/` are built reprod
 
 ## 7. Build, Validation, Deployment & Testing Workflow
 
-> **Custom Barotrauma Install Path:** If Barotrauma is installed outside the default macOS Steam path, copy `UserBuildData.props.example` to `UserBuildData.props` (gitignored) and set `<BarotraumaDir>`.
+> **Custom Barotrauma Install Path:** If Barotrauma is installed outside the default Steam path, copy `UserBuildData.props.example` to `UserBuildData.props` (gitignored) and set `<BarotraumaDir>`, or set `BARO_DIR`. On Windows, `scripts\deploy_local.ps1` automatically resolves `-BarotraumaDir` → `BARO_DIR` → `UserBuildData.props` (`<BarotraumaDir>`) → Steam Registry + `libraryfolders.vdf` / `appmanifest_602960.acf` (AppID `602960`) → default Steam Program Files path.
 
-Run the full native v2.0 build, real CoreCLR verification, and validator suite before every commit:
+Run the full native v2.0 build, real CoreCLR verification, and validator suite before every commit (macOS / Linux):
 
 ```bash
 # 1. Publicize refs, build net8.0 Client+Server DLLs, retarget Mac/Windows/Linux Client DLLs,
@@ -215,5 +218,28 @@ python3 scripts/validate_sub.py
 # 6. Sync clean mod/ package (incl. mod/bin/**/*.dll & Content/PluginInfo.xml) into Barotrauma LocalMods/
 ./scripts/deploy_local.sh
 ```
+
+### Windows Local Deployment (`scripts\deploy_local.cmd` & `scripts\deploy_local.ps1`)
+
+Windows users and testers can deploy the prebuilt `mod/bin/` assemblies directly into `<BarotraumaDir>\LocalMods\AegisEnergyShields` without installing the `.NET` SDK or `LuaCsForBarotrauma` (PowerShell 5.1 or PowerShell 7+):
+
+```powershell
+# Double-click scripts\deploy_local.cmd in Explorer (or drag-and-drop a Barotrauma folder onto it),
+# or run from Command Prompt / PowerShell:
+scripts\deploy_local.cmd
+.\scripts\deploy_local.ps1
+
+# Override Barotrauma path explicitly (otherwise checks BARO_DIR, UserBuildData.props, then Steam libraries):
+.\scripts\deploy_local.ps1 -BarotraumaDir "D:\SteamLibrary\steamapps\common\Barotrauma"
+
+# Local dev mode: create an NTFS directory junction to mod\ (no Administrator privileges required):
+.\scripts\deploy_local.ps1 -Link
+
+# Dry run or clean removal (safely deletes either a mirrored copy or an NTFS junction):
+.\scripts\deploy_local.ps1 -WhatIf
+.\scripts\deploy_local.ps1 -Uninstall
+```
+
+By default, `deploy_local.ps1` performs a clean mirror copy (`robocopy /MIR`, excluding `.DS_Store`, `Thumbs.db`, and `desktop.ini`), unblocks Mark-of-the-Web on deployed DLLs, and aborts if `Barotrauma` or `DedicatedServer` is currently running so Windows file locks on loaded plugin DLLs do not break deployment (pass `-Force` to bypass). `deploy_local.cmd` launches `deploy_local.ps1` with `-NoProfile -ExecutionPolicy Bypass`, forwards CLI arguments and drag-and-drop folder paths, and pauses only when opened from Explorer.
 
 After deploying, launch Barotrauma (or fully restart it if files or DLLs were added/renamed/rebuilt in `LocalMods/`), approve the one-time community plugin prompt if shown, press `F3`, and run `aegis_selftest` to confirm all **65 unit tests** pass with zero F3 errors.
