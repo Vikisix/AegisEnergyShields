@@ -467,17 +467,26 @@ func rotate90CCW(_ src: RGBAImage) -> RGBAImage {
     return out
 }
 
-func composeFoldedSuit(torsoSide: RGBAImage, standing: RGBAImage, helmet: RGBAImage) -> RGBAImage {
-    // Matches vanilla Combat/Abyss_DivingSuit_Items.png (160x120):
-    // tucked hips+boots extending right seamlessly under a horizontal armored torso+backpack, with helmet perched top-left
+func scaleRGB(_ src: RGBAImage, factor: Double) -> RGBAImage {
+    var out = src
+    for p in 0..<(src.width * src.height) {
+        let i = p * 4
+        if out.data[i + 3] == 0 { continue }
+        out.data[i]     = UInt8(max(0, min(255, Int((Double(out.data[i]) * factor).rounded()))))
+        out.data[i + 1] = UInt8(max(0, min(255, Int((Double(out.data[i + 1]) * factor).rounded()))))
+        out.data[i + 2] = UInt8(max(0, min(255, Int((Double(out.data[i + 2]) * factor).rounded()))))
+    }
+    return out
+}
+
+func composeFoldedSuit(torsoSide: RGBAImage, helmet: RGBAImage) -> RGBAImage {
+    // Compact folded diving suit bundle (160x120):
+    // horizontal armored torso+backpack carapace resting cleanly on the deck with helmet perched snugly atop the collar
     var out = RGBAImage(width: 160, height: 120)
-    let legsOnly   = cropFraction(standing, yStart: 0.42, yEnd: 1.0)
-    let legsHoriz  = trimAndFit(rotate90CCW(legsOnly), targetW: 104, targetH: 58, pad: 1)
-    let torsoHoriz = trimAndFit(rotate90CCW(torsoSide), targetW: 112, targetH: 72, pad: 1)
-    let helmFit    = trimAndFit(helmet, targetW: 72, targetH: 72, pad: 1)
-    blit(legsHoriz,  into: &out, x: 52, y: 58)
-    blit(torsoHoriz, into: &out, x: 8,  y: 46)
-    blit(helmFit,    into: &out, x: 18, y: 2)
+    let torsoHoriz = trimAndFit(rotate90CCW(torsoSide), targetW: 138, targetH: 78, pad: 1)
+    let helmFit    = trimAndFit(helmet, targetW: 74, targetH: 74, pad: 1)
+    blit(torsoHoriz, into: &out, x: 11, y: 40)
+    blit(helmFit,    into: &out, x: 22, y: 2)
     return out
 }
 
@@ -1608,6 +1617,53 @@ func fallbackHardware(_ name: String) -> RGBAImage {
             drawMetalRect(ctx, CGRect(x: 136, y: 452, width: 62, height: 42), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 10, lw: 3.5)
         }
 
+    case "aegis_combat_suit_leg_side", "aegis_abyss_suit_leg_side":
+        let isAbyss = (name == "aegis_abyss_suit_leg_side")
+        let accent = isAbyss ? Palette.violet : Palette.cyan
+        let topPlate = isAbyss ? Palette.slate : Palette.ceramicWhite
+        let botPlate = isAbyss ? Palette.deepRecess : Palette.slate
+        return renderTopLeft(width: 180, height: 480) { ctx in
+            // RIGHT-facing armored diving suit leg: thigh (0..44%), knee/greave (42..84%), heavy boot (80..100%)
+            drawMetalRect(ctx, CGRect(x: 42, y: 12, width: 92, height: 196), topHex: topPlate, botHex: botPlate, radius: 26, lw: 4)
+            // Knee joint guard facing right
+            drawMetalRect(ctx, CGRect(x: 52, y: 196, width: 88, height: 52), topHex: isAbyss ? Palette.brass : Palette.titanium, botHex: Palette.darkSteel, radius: 14, lw: 3.5)
+            // Armored shin/greave
+            drawMetalRect(ctx, CGRect(x: 52, y: 238, width: 76, height: 158), topHex: topPlate, botHex: Palette.darkSteel, radius: 18, lw: 4)
+            ctx.setFillColor(hexColor(accent, 0.90))
+            ctx.fill(CGRect(x: 112, y: 266, width: 8, height: 84))
+            // Heavy weighted diving boot facing right
+            drawMetalRect(ctx, CGRect(x: 34, y: 386, width: 126, height: 78), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 18, lw: 4)
+            drawMetalRect(ctx, CGRect(x: 30, y: 446, width: 134, height: 20), topHex: Palette.slate, botHex: Palette.outline, radius: 6, lw: 3)
+        }
+
+    case "aegis_combat_suit_arm_side", "aegis_abyss_suit_arm_side":
+        let isAbyss = (name == "aegis_abyss_suit_arm_side")
+        let accent = isAbyss ? Palette.violet : Palette.cyan
+        let topPlate = isAbyss ? Palette.slate : Palette.ceramicWhite
+        let botPlate = isAbyss ? Palette.deepRecess : Palette.slate
+        return renderTopLeft(width: 160, height: 420) { ctx in
+            // RIGHT-facing armored diving suit arm: pauldron+upper arm (0..46%), forearm (44..78%), gauntlet (76..100%)
+            drawMetalRect(ctx, CGRect(x: 30, y: 12, width: 100, height: 176), topHex: topPlate, botHex: botPlate, radius: 28, lw: 4)
+            drawMetalRect(ctx, CGRect(x: 42, y: 176, width: 76, height: 142), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 18, lw: 3.5)
+            ctx.setFillColor(hexColor(accent, 0.90))
+            ctx.fill(CGRect(x: 100, y: 196, width: 8, height: 86))
+            // Articulated diving gauntlet/glove
+            drawMetalRect(ctx, CGRect(x: 48, y: 314, width: 64, height: 92), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 16, lw: 3.5)
+        }
+
+    case "aegis_combat_suit_waist_side", "aegis_abyss_suit_waist_side":
+        let isAbyss = (name == "aegis_abyss_suit_waist_side")
+        let accent = isAbyss ? Palette.violet : Palette.cyan
+        let topPlate = isAbyss ? Palette.slate : Palette.ceramicWhite
+        let botPlate = isAbyss ? Palette.deepRecess : Palette.slate
+        return renderTopLeft(width: 240, height: 140) { ctx in
+            // RIGHT-facing armored pelvic belt / hip seal assembly
+            drawMetalRect(ctx, CGRect(x: 24, y: 18, width: 192, height: 104), topHex: topPlate, botHex: botPlate, radius: 26, lw: 4)
+            drawMetalRect(ctx, CGRect(x: 34, y: 26, width: 172, height: 34), topHex: isAbyss ? Palette.brass : Palette.titanium, botHex: Palette.darkSteel, radius: 10, lw: 3)
+            ctx.setFillColor(hexColor(accent, 0.90))
+            ctx.fill(CGRect(x: 156, y: 36, width: 32, height: 14))
+        }
+
     default:
         return RGBAImage(width: 128, height: 128)
     }
@@ -1658,7 +1714,7 @@ func fetch(_ name: String, hint: ChromaHint = .magenta) -> RGBAImage {
     return res.img
 }
 
-// Fetch all 29 hardware sprites (17 base/frontal + 2 side-profile wearables + 4 prosthetic weapons + 6 diving suit sprites)
+// Fetch all 35 hardware sprites (17 base/frontal + 2 side-profile wearables + 4 prosthetic weapons + 12 diving suit sprites)
 let sAegisDir      = fetch("aegis_directional_shield", hint: .magenta)
 let sHelios        = fetch("helios_personal_shield", hint: .magenta)
 let sHeliosSide    = fetch("helios_personal_shield_side", hint: .magenta)
@@ -1673,9 +1729,15 @@ let sArcEmitter    = fetch("aegis_arc_emitter", hint: .green)
 let sCombatHelm    = fetch("aegis_combat_suit_helmet", hint: .magenta)
 let sCombatTorso   = fetch("aegis_combat_suit_torso_side", hint: .magenta)
 let sCombatStand   = fetch("aegis_combat_suit_standing", hint: .magenta)
+let sCombatLeg     = fetch("aegis_combat_suit_leg_side", hint: .magenta)
+let sCombatArm     = fetch("aegis_combat_suit_arm_side", hint: .magenta)
+let sCombatWaist   = fetch("aegis_combat_suit_waist_side", hint: .magenta)
 let sAbyssHelm     = fetch("aegis_abyss_suit_helmet", hint: .green)
 let sAbyssTorso    = fetch("aegis_abyss_suit_torso_side", hint: .green)
 let sAbyssStand    = fetch("aegis_abyss_suit_standing", hint: .green)
+let sAbyssLeg      = fetch("aegis_abyss_suit_leg_side", hint: .green)
+let sAbyssArm      = fetch("aegis_abyss_suit_arm_side", hint: .green)
+let sAbyssWaist    = fetch("aegis_abyss_suit_waist_side", hint: .green)
 let sDataDrive     = fetch("aegis_data_blueprint", hint: .magenta)
 let sCore360       = fetch("subshield_core_360", hint: .magenta)
 let sPhaseEmp      = fetch("subshield_phase_emp", hint: .green)
@@ -1990,7 +2052,113 @@ hexGrid.savePNG(to: (outDir as NSString).appendingPathComponent("hex_grid.png"))
 record("hex_grid.png", "hex_grid_tile", 0, 0, 256, 256)
 
 // -----------------------------------------------------------------------------
-// 8. ShieldDivingSuits.png (1024x512 — Row 0 Tier 1 Combat, Row 1 Tier 2 Abyssal)
+// 8 & 9. Full-Body 512x256 Barotrauma-Native Limb Spritesheets
+//        (AegisCombatSuitLimbs.png & AegisAbyssSuitLimbs.png)
+//        Exact HumanDefaultRagdoll.xml 14-limb layout + vanilla opaque sub-boxes
+// -----------------------------------------------------------------------------
+struct LimbBox {
+    let lx: Int, ly: Int, lw: Int, lh: Int
+}
+
+struct SuitLimbLayout {
+    let thigh:   LimbBox
+    let leg:     LimbBox
+    let torso:   LimbBox
+    let waist:   LimbBox
+    let arm:     LimbBox
+    let forearm: LimbBox
+    let hand:    LimbBox
+    let foot:    LimbBox
+}
+
+let combatLimbLayout = SuitLimbLayout(
+    thigh:   LimbBox(lx: 14, ly: 14, lw: 55, lh: 102),
+    leg:     LimbBox(lx: 21, ly: 12, lw: 37, lh: 108),
+    torso:   LimbBox(lx: 12, ly: 15, lw: 75, lh: 136),
+    waist:   LimbBox(lx: 25, ly: 6,  lw: 62, lh: 51),
+    arm:     LimbBox(lx: 6,  ly: 6,  lw: 47, lh: 86),
+    forearm: LimbBox(lx: 17, ly: 2,  lw: 29, lh: 61),
+    hand:    LimbBox(lx: 19, ly: 2,  lw: 24, lh: 37),
+    foot:    LimbBox(lx: 5,  ly: 1,  lw: 56, lh: 44)
+)
+
+let abyssLimbLayout = SuitLimbLayout(
+    thigh:   LimbBox(lx: 8,  ly: 0,  lw: 60, lh: 121),
+    leg:     LimbBox(lx: 21, ly: 11, lw: 41, lh: 91),
+    torso:   LimbBox(lx: 13, ly: 27, lw: 79, lh: 125),
+    waist:   LimbBox(lx: 19, ly: 3,  lw: 71, lh: 51),
+    arm:     LimbBox(lx: 6,  ly: 9,  lw: 49, lh: 87),
+    forearm: LimbBox(lx: 16, ly: 0,  lw: 33, lh: 64),
+    hand:    LimbBox(lx: 21, ly: 0,  lw: 29, lh: 39),
+    foot:    LimbBox(lx: 2,  ly: 0,  lw: 60, lh: 44)
+)
+
+func packDivingSuitLimbSheet(
+    atlasName: String,
+    torsoSide: RGBAImage,
+    waistSide: RGBAImage,
+    legSide: RGBAImage,
+    armSide: RGBAImage,
+    layout: SuitLimbLayout
+) -> RGBAImage {
+    var sheet = RGBAImage(width: 512, height: 256)
+    let farShade = 0.88
+
+    func placeLimb(_ src: RGBAImage, name: String, cx: Int, cy: Int, cw: Int, ch: Int, box: LimbBox, shaded: Bool = false) -> RGBAImage {
+        let fitted = trimAndFit(src, targetW: box.lw, targetH: box.lh, pad: 0)
+        let finalImg = shaded ? scaleRGB(fitted, factor: farShade) : fitted
+        var cell = RGBAImage(width: cw, height: ch)
+        blit(finalImg, into: &cell, x: box.lx, y: box.ly)
+        blit(cell, into: &sheet, x: cx, y: cy)
+        record(atlasName, name, cx, cy, cw, ch)
+        return cell
+    }
+
+    let thighSrc   = cropFraction(legSide, yStart: 0.00, yEnd: 0.51)
+    let legSrc     = cropFraction(legSide, yStart: 0.44, yEnd: 0.86)
+    let footSrc    = cropFraction(legSide, yStart: 0.80, yEnd: 1.00)
+    let armSrc     = cropFraction(armSide, yStart: 0.00, yEnd: 0.48)
+    let forearmSrc = cropFraction(armSide, yStart: 0.42, yEnd: 0.77)
+    let handSrc    = cropFraction(armSide, yStart: 0.72, yEnd: 1.00)
+
+    _ = placeLimb(thighSrc,   name: "RightThigh",   cx: 0,   cy: 0,   cw: 80,  ch: 128, box: layout.thigh)
+    _ = placeLimb(thighSrc,   name: "LeftThigh",    cx: 80,  cy: 0,   cw: 80,  ch: 128, box: layout.thigh,   shaded: true)
+    _ = placeLimb(legSrc,     name: "RightLeg",     cx: 0,   cy: 128, cw: 80,  ch: 128, box: layout.leg)
+    _ = placeLimb(legSrc,     name: "LeftLeg",      cx: 80,  cy: 128, cw: 80,  ch: 128, box: layout.leg,     shaded: true)
+    let torsoCell = placeLimb(torsoSide, name: "Torso", cx: 160, cy: 0, cw: 112, ch: 192, box: layout.torso)
+    _ = placeLimb(waistSide,  name: "Waist",        cx: 160, cy: 192, cw: 112, ch: 64,  box: layout.waist)
+    _ = placeLimb(armSrc,     name: "RightArm",     cx: 272, cy: 0,   cw: 64,  ch: 96,  box: layout.arm)
+    _ = placeLimb(armSrc,     name: "LeftArm",      cx: 336, cy: 0,   cw: 64,  ch: 96,  box: layout.arm,     shaded: true)
+    _ = placeLimb(forearmSrc, name: "RightForearm", cx: 272, cy: 96,  cw: 64,  ch: 64,  box: layout.forearm)
+    _ = placeLimb(forearmSrc, name: "LeftForearm",  cx: 336, cy: 96,  cw: 64,  ch: 64,  box: layout.forearm, shaded: true)
+    _ = placeLimb(handSrc,    name: "RightHand",    cx: 272, cy: 160, cw: 64,  ch: 48,  box: layout.hand)
+    _ = placeLimb(handSrc,    name: "LeftHand",     cx: 336, cy: 160, cw: 64,  ch: 48,  box: layout.hand,    shaded: true)
+    _ = placeLimb(footSrc,    name: "RightFoot",    cx: 272, cy: 208, cw: 64,  ch: 48,  box: layout.foot)
+    _ = placeLimb(footSrc,    name: "LeftFoot",     cx: 336, cy: 208, cw: 64,  ch: 48,  box: layout.foot,    shaded: true)
+
+    sheet.savePNG(to: (outDir as NSString).appendingPathComponent(atlasName))
+    return torsoCell
+}
+
+let combatPackedTorsoCell = packDivingSuitLimbSheet(
+    atlasName: "AegisCombatSuitLimbs.png",
+    torsoSide: sCombatTorso,
+    waistSide: sCombatWaist,
+    legSide: sCombatLeg,
+    armSide: sCombatArm,
+    layout: combatLimbLayout
+)
+let abyssPackedTorsoCell = packDivingSuitLimbSheet(
+    atlasName: "AegisAbyssSuitLimbs.png",
+    torsoSide: sAbyssTorso,
+    waistSide: sAbyssWaist,
+    legSide: sAbyssLeg,
+    armSide: sAbyssArm,
+    layout: abyssLimbLayout
+)
+
+// -----------------------------------------------------------------------------
+// 10. ShieldDivingSuits.png (1024x512 — Row 0 Tier 1 Combat, Row 1 Tier 2 Abyssal)
 // -----------------------------------------------------------------------------
 var suitAtlas = RGBAImage(width: 1024, height: 512)
 
@@ -2000,6 +2168,7 @@ func packDivingSuitRow(
     helmet: RGBAImage,
     torsoSide: RGBAImage,
     standing: RGBAImage,
+    packedTorsoCell: RGBAImage,
     accentHex: UInt32
 ) {
     let helmFit  = trimAndFit(helmet, targetW: 112, targetH: 112, pad: 2)
@@ -2010,19 +2179,23 @@ func packDivingSuitRow(
     blit(torsoFit, into: &torsoCell, x: (128 - 114) / 2, y: (180 - 174) / 2)
     let torsoGlow = makeEmissiveGlow(torsoCell, accentHex: accentHex)
 
-    let worldFold = composeFoldedSuit(torsoSide: torsoSide, standing: standing, helmet: helmet)
+    // 1:1 112x192 torso emissive derived directly from the limb sheet's Torso cell (160,0,112,192)
+    let torsoGlow1to1 = makeEmissiveGlow(packedTorsoCell, accentHex: accentHex)
+
+    let worldFold = composeFoldedSuit(torsoSide: torsoSide, helmet: helmet)
     let lockerV   = trimAndFit(standing, targetW: 76, targetH: 192, pad: 2)
     let lockerWin = trimAndFit(standing, targetW: 80, targetH: 208, pad: 2)
     let lockerH   = trimAndFit(rotate90CCW(standing), targetW: 224, targetH: 64, pad: 2)
 
-    blit(helmFit,   into: &suitAtlas, x: 0,   y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_helmet",          0,   yBase,       112, 112)
-    blit(helmGlow,  into: &suitAtlas, x: 120, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_helmet_emissive", 120, yBase,       112, 112)
-    blit(lockerH,   into: &suitAtlas, x: 0,   y: yBase + 184); record("ShieldDivingSuits.png", "\(prefix)_locker_h",        0,   yBase + 184, 224, 64)
-    blit(torsoCell, into: &suitAtlas, x: 240, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_torso_side",      240, yBase,       128, 180)
-    blit(torsoGlow, into: &suitAtlas, x: 376, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_torso_emissive",  376, yBase,       128, 180)
-    blit(worldFold, into: &suitAtlas, x: 512, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_world",           512, yBase,       160, 120)
-    blit(lockerV,   into: &suitAtlas, x: 680, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_locker_v",        680, yBase,       76,  192)
-    blit(lockerWin, into: &suitAtlas, x: 764, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_locker_win",      764, yBase,       80,  208)
+    blit(helmFit,       into: &suitAtlas, x: 0,   y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_helmet",              0,   yBase,       112, 112)
+    blit(helmGlow,      into: &suitAtlas, x: 120, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_helmet_emissive",     120, yBase,       112, 112)
+    blit(lockerH,       into: &suitAtlas, x: 0,   y: yBase + 184); record("ShieldDivingSuits.png", "\(prefix)_locker_h",            0,   yBase + 184, 224, 64)
+    blit(torsoCell,     into: &suitAtlas, x: 240, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_torso_side",          240, yBase,       128, 180)
+    blit(torsoGlow,     into: &suitAtlas, x: 376, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_torso_emissive",      376, yBase,       128, 180)
+    blit(worldFold,     into: &suitAtlas, x: 512, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_world",               512, yBase,       160, 120)
+    blit(lockerV,       into: &suitAtlas, x: 680, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_locker_v",            680, yBase,       76,  192)
+    blit(lockerWin,     into: &suitAtlas, x: 764, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_locker_win",          764, yBase,       80,  208)
+    blit(torsoGlow1to1, into: &suitAtlas, x: 856, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_torso_emissive_1to1", 856, yBase,       112, 192)
 }
 
 packDivingSuitRow(
@@ -2031,6 +2204,7 @@ packDivingSuitRow(
     helmet: sCombatHelm,
     torsoSide: sCombatTorso,
     standing: sCombatStand,
+    packedTorsoCell: combatPackedTorsoCell,
     accentHex: Palette.cyan
 )
 packDivingSuitRow(
@@ -2039,6 +2213,7 @@ packDivingSuitRow(
     helmet: sAbyssHelm,
     torsoSide: sAbyssTorso,
     standing: sAbyssStand,
+    packedTorsoCell: abyssPackedTorsoCell,
     accentHex: Palette.violet
 )
 suitAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("ShieldDivingSuits.png"))
@@ -2050,4 +2225,4 @@ if let jsonData = try? JSONSerialization.data(withJSONObject: manifest, options:
     try? jsonData.write(to: URL(fileURLWithPath: manifestPath))
 }
 
-print("DONE: Packed 8 atlases (raw ingested=\(rawCount), procedural fallback=\(fallbackCount)).")
+print("DONE: Packed 10 atlases (raw ingested=\(rawCount), procedural fallback=\(fallbackCount)).")

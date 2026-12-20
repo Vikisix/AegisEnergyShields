@@ -19,7 +19,7 @@ AegisEnergyShields/
 │   ├── SUBMARINE_INTEGRATION.md
 │   ├── SHIELD_CATALOG_AND_BALANCE.md
 │   └── ARCHITECTURE_AND_CONTRIBUTING.md
-├── art_raw/                                 # 29 raw chroma-keyed hardware source images (.jpg) + sprite_manifest.json
+├── art_raw/                                 # 35 raw chroma-keyed hardware source images (.jpg) + sprite_manifest.json
 ├── src/                                     # C# plugin source (compiled into net8.0 DLLs under mod/bin/)
 │   ├── AegisEnergyShields.Client.csproj     # Target=net8.0, DefineConstants=CLIENT -> mod/bin/Client/Mac/
 │   ├── AegisEnergyShields.Server.csproj     # Target=net8.0, DefineConstants=SERVER -> mod/bin/Server/
@@ -78,7 +78,7 @@ AegisEnergyShields/
         ├── Submarines/AegisProvingGround.sub
         ├── Standalone/ShieldTalents_Standalone.xml
         ├── DLC_HomeAndHarbor/               # 4 separate ContentFile XMLs (Technology, Unlocks, Swappables, Blueprints)
-        └── Textures/                        # 8 power-of-two RGBA8 PNG atlases
+        └── Textures/                        # 10 power-of-two RGBA8 PNG atlases
 ```
 
 ---
@@ -179,9 +179,9 @@ All multiplayer traffic uses Barotrauma's native `IGameNetwork` (`ClientPacketHe
 
 ## 6. Art & Sprite Pipeline (macOS CoreGraphics)
 
-All 8 power-of-two RGBA8 PNG atlases in `mod/Content/Textures/` are built reproducibly from the **29** chroma-keyed hardware sources in `art_raw/` (17 base/frontal sprites + 2 dedicated RIGHT-facing side-profile worn sprites + 4 prosthetic weapon sprites + 6 diving suit sprites) plus procedural vector/hologram generators via `scripts/sprite_packer.swift`:
+All 10 power-of-two RGBA8 PNG atlases in `mod/Content/Textures/` are built reproducibly from the **35** chroma-keyed hardware sources in `art_raw/` (17 base/frontal sprites + 2 dedicated RIGHT-facing side-profile worn sprites + 4 prosthetic weapon sprites + 12 diving suit sprites) plus procedural vector/hologram generators via `scripts/sprite_packer.swift`:
 
-- **Atlases Produced:** `AegisIconsAtlas.png` (`512×256`), `PersonalShields.png` (`1024×512` — left half `0..512` frontal floor/storage sprites; middle-right `512..752` dedicated RIGHT-facing side-profile worn sprites for `vanguard_phase_harness` at `512,0,128,180` and `helios_personal_shield` at `640,0,112,56` matching Vanilla `toolbelt` & DLC `bodyarmordescendant`; far-right `768..1016` toggleable `aegis_blade_arm` / `aegis_energy_blade` & `aegis_arc_arm` / `aegis_arc_emitter` sprites), `ShieldDivingSuits.png` (`1024×512` — Row 0 Tier-1 `aegis_combat_divingsuit` and Row 1 Tier-2 `aegis_abyss_divingsuit`: helmets + emissives, side-profile torso shield carapaces + emissives, folded floor/crate, vertical/window/horizontal locker sprites), `SubShieldDevices.png` (`1024×1024`), `SubShieldTurrets.png` (`1024×1024`), `AegisSchematics.png` (`1024×512`), `AegisUIAtlas.png` (`512×512`), and seamless tileable `hex_grid.png` (`256×256`).
+- **Atlases Produced:** `AegisIconsAtlas.png` (`512×256`), `PersonalShields.png` (`1024×512` — left half `0..512` frontal floor/storage sprites; middle-right `512..752` dedicated RIGHT-facing side-profile worn sprites for `vanguard_phase_harness` at `512,0,128,180` and `helios_personal_shield` at `640,0,112,56` matching Vanilla `toolbelt` & DLC `bodyarmordescendant`; far-right `768..1016` toggleable `aegis_blade_arm` / `aegis_energy_blade` & `aegis_arc_arm` / `aegis_arc_emitter` sprites), `ShieldDivingSuits.png` (`1024×512` — Row 0 Tier-1 `aegis_combat_divingsuit` and Row 1 Tier-2 `aegis_abyss_divingsuit`: helmets + emissives, 1:1 `112×192` torso emissives at `856,0`/`856,256`, folded floor/crate, vertical/window/horizontal locker sprites), `AegisCombatSuitLimbs.png` (`512×256` — full 14-limb `HumanDefaultRagdoll.xml` spritesheet for `aegis_combat_divingsuit` with `0.88×` far-limb depth shading), `AegisAbyssSuitLimbs.png` (`512×256` — full 14-limb `HumanDefaultRagdoll.xml` spritesheet for `aegis_abyss_divingsuit` with `0.88×` far-limb depth shading), `SubShieldDevices.png` (`1024×1024`), `SubShieldTurrets.png` (`1024×1024`), `AegisSchematics.png` (`1024×512`), `AegisUIAtlas.png` (`512×512`), and seamless tileable `hex_grid.png` (`256×256`).
 - **Rebuild All Atlases (zero external dependencies beyond macOS Xcode Command Line Tools):**
   ```bash
   swiftc -O scripts/sprite_packer.swift -o /tmp/aegis_sprite_packer && \

@@ -17,11 +17,31 @@ EXPECTED_ATLASES = {
     "AegisIconsAtlas.png": (512, 256),
     "PersonalShields.png": (1024, 512),
     "ShieldDivingSuits.png": (1024, 512),
+    "AegisCombatSuitLimbs.png": (512, 256),
+    "AegisAbyssSuitLimbs.png": (512, 256),
     "SubShieldDevices.png": (1024, 1024),
     "SubShieldTurrets.png": (1024, 1024),
     "AegisSchematics.png": (1024, 512),
     "AegisUIAtlas.png": (512, 512),
     "hex_grid.png": (256, 256),
+}
+
+# Canonical HumanDefaultRagdoll.xml body limb SourceRects for inheritsourcerect="true" wearables
+HUMAN_RAGDOLL_LIMB_RECTS = {
+    "rightthigh": (0, 0, 80, 128),
+    "leftthigh": (80, 0, 80, 128),
+    "rightleg": (0, 128, 80, 128),
+    "leftleg": (80, 128, 80, 128),
+    "torso": (160, 0, 112, 192),
+    "waist": (160, 192, 112, 64),
+    "rightarm": (272, 0, 64, 96),
+    "leftarm": (336, 0, 64, 96),
+    "rightforearm": (272, 96, 64, 64),
+    "leftforearm": (336, 96, 64, 64),
+    "righthand": (272, 160, 64, 48),
+    "lefthand": (336, 160, 64, 48),
+    "rightfoot": (272, 208, 64, 48),
+    "leftfoot": (336, 208, 64, 48),
 }
 
 
@@ -152,7 +172,7 @@ def main() -> int:
 
     loaded_pngs: dict[str, tuple[dict, bytearray]] = {}
 
-    # 1. Verify all 7 expected PNG atlases
+    # 1. Verify all expected PNG atlases
     for fname, (exp_w, exp_h) in EXPECTED_ATLASES.items():
         fpath = tex_dir / fname
         if not fpath.is_file():
@@ -286,6 +306,24 @@ def main() -> int:
                             errors.append(
                                 f"{xfile.relative_to(mod_dir)} <{elem.tag}> sheetindex {ix},{iy} in {fname} is BLANK"
                             )
+                elif attrs.get("inheritsourcerect", "").lower() == "true" and "limb" in attrs:
+                    limb_key = attrs["limb"].strip().lower()
+                    if limb_key not in HUMAN_RAGDOLL_LIMB_RECTS:
+                        errors.append(
+                            f"{xfile.relative_to(mod_dir)} <{elem.tag}> inheritsourcerect='true' references unknown Human ragdoll limb '{attrs['limb']}'"
+                        )
+                    else:
+                        rx, ry, rw, rh = HUMAN_RAGDOLL_LIMB_RECTS[limb_key]
+                        if rx < 0 or ry < 0 or rx + rw > w or ry + rh > h:
+                            errors.append(
+                                f"{xfile.relative_to(mod_dir)} <{elem.tag}> inherited limb '{attrs['limb']}' rect {rx},{ry},{rw},{rh} exceeds {fname} ({w}x{h})"
+                            )
+                        elif pixels is not None:
+                            opaque, _, _, _ = rect_stats(pixels, w, (rx, ry, rw, rh))
+                            if opaque == 0:
+                                errors.append(
+                                    f"{xfile.relative_to(mod_dir)} <{elem.tag}> inherited limb '{attrs['limb']}' rect {rx},{ry},{rw},{rh} in {fname} is BLANK"
+                                )
         print(f"  Verified {xml_refs_checked} %ModDir% XML texture references.")
     else:
         print("\nNo XML files found yet in mod/Content/ (skipped XML cross-check).")

@@ -766,6 +766,63 @@ def main() -> int:
                         err(f"Diving suit regression in {ipath.name} ({iid}): missing native headlamp <LightComponent powerconsumption='10' castshadows='true'>")
                     if not has_shield_light:
                         err(f"Diving suit regression in {ipath.name} ({iid}): missing shield status <LightComponent powerconsumption='0' castshadows='false'>")
+                    expected_limb_tex = (
+                        "%ModDir%/Content/Textures/AegisAbyssSuitLimbs.png"
+                        if is_abyss
+                        else "%ModDir%/Content/Textures/AegisCombatSuitLimbs.png"
+                    )
+                    required_body_limbs = {
+                        "Torso", "RightHand", "LeftHand", "RightArm", "LeftArm",
+                        "RightForearm", "LeftForearm", "Waist", "RightThigh", "LeftThigh",
+                        "RightLeg", "LeftLeg", "LeftFoot", "RightFoot",
+                    }
+                    found_body_limbs: set[str] = set()
+                    base_torso_count = 0
+                    for sp in wear.findall("sprite"):
+                        sp_limb = sp.attrib.get("limb", "")
+                        sp_tex = sp.attrib.get("texture", "")
+                        sp_hide = sp.attrib.get("hidelimb", "").lower() == "true"
+                        if sp_limb == "Torso" and sp_hide:
+                            base_torso_count += 1
+                        if sp_limb in required_body_limbs and sp_hide:
+                            found_body_limbs.add(sp_limb)
+                            if sp_tex != expected_limb_tex:
+                                err(
+                                    f"Diving suit limb regression in {ipath.name} ({iid}): limb '{sp_limb}' "
+                                    f"must use '{expected_limb_tex}', got '{sp_tex}'"
+                                )
+                            if sp.attrib.get("inheritsourcerect", "").lower() != "true":
+                                err(
+                                    f"Diving suit limb regression in {ipath.name} ({iid}): limb '{sp_limb}' "
+                                    "must set inheritsourcerect='true'"
+                                )
+                            if "color" in sp.attrib:
+                                err(
+                                    f"Diving suit limb regression in {ipath.name} ({iid}): bespoke limb '{sp_limb}' "
+                                    "must not apply vanilla tint color attribute"
+                                )
+                        elif sp_limb == "Torso" and not sp_hide:
+                            # Only 1:1 emissive light overlays may stack on Torso (no redundant opaque carapace)
+                            if sp.find("LightComponent") is None:
+                                err(
+                                    f"Diving suit limb regression in {ipath.name} ({iid}): redundant non-emissive Torso overlay "
+                                    f"'{sp.attrib.get('name', '<unnamed>')}' causes double torso"
+                                )
+                            expected_emissive_rect = "856,256,112,192" if is_abyss else "856,0,112,192"
+                            if sp.attrib.get("sourcerect", "") != expected_emissive_rect:
+                                err(
+                                    f"Diving suit limb regression in {ipath.name} ({iid}): Torso emissive must use "
+                                    f"1:1 sourcerect='{expected_emissive_rect}', got '{sp.attrib.get('sourcerect', '')}'"
+                                )
+                    missing_limbs = sorted(required_body_limbs - found_body_limbs)
+                    if missing_limbs:
+                        err(
+                            f"Diving suit limb regression in {ipath.name} ({iid}): missing base limb <sprite>s: {missing_limbs}"
+                        )
+                    if base_torso_count != 1:
+                        err(
+                            f"Diving suit limb regression in {ipath.name} ({iid}): expected exactly 1 base Torso (hidelimb='true') sprite, got {base_torso_count}"
+                        )
             # Check ItemCatalogBlueprint targets later
 
     # Standard UI, XML Prompt & Removed-Stealth/Silent Regression Checks (Content/**/*.xml)

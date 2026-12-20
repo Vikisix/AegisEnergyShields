@@ -1,4 +1,176 @@
 {
+  "AegisAbyssSuitLimbs.png" : {
+    "LeftArm" : [
+      336,
+      0,
+      64,
+      96
+    ],
+    "LeftFoot" : [
+      336,
+      208,
+      64,
+      48
+    ],
+    "LeftForearm" : [
+      336,
+      96,
+      64,
+      64
+    ],
+    "LeftHand" : [
+      336,
+      160,
+      64,
+      48
+    ],
+    "LeftLeg" : [
+      80,
+      128,
+      80,
+      128
+    ],
+    "LeftThigh" : [
+      80,
+      0,
+      80,
+      128
+    ],
+    "RightArm" : [
+      272,
+      0,
+      64,
+      96
+    ],
+    "RightFoot" : [
+      272,
+      208,
+      64,
+      48
+    ],
+    "RightForearm" : [
+      272,
+      96,
+      64,
+      64
+    ],
+    "RightHand" : [
+      272,
+      160,
+      64,
+      48
+    ],
+    "RightLeg" : [
+      0,
+      128,
+      80,
+      128
+    ],
+    "RightThigh" : [
+      0,
+      0,
+      80,
+      128
+    ],
+    "Torso" : [
+      160,
+      0,
+      112,
+      192
+    ],
+    "Waist" : [
+      160,
+      192,
+      112,
+      64
+    ]
+  },
+  "AegisCombatSuitLimbs.png" : {
+    "LeftArm" : [
+      336,
+      0,
+      64,
+      96
+    ],
+    "LeftFoot" : [
+      336,
+      208,
+      64,
+      48
+    ],
+    "LeftForearm" : [
+      336,
+      96,
+      64,
+      64
+    ],
+    "LeftHand" : [
+      336,
+      160,
+      64,
+      48
+    ],
+    "LeftLeg" : [
+      80,
+      128,
+      80,
+      128
+    ],
+    "LeftThigh" : [
+      80,
+      0,
+      80,
+      128
+    ],
+    "RightArm" : [
+      272,
+      0,
+      64,
+      96
+    ],
+    "RightFoot" : [
+      272,
+      208,
+      64,
+      48
+    ],
+    "RightForearm" : [
+      272,
+      96,
+      64,
+      64
+    ],
+    "RightHand" : [
+      272,
+      160,
+      64,
+      48
+    ],
+    "RightLeg" : [
+      0,
+      128,
+      80,
+      128
+    ],
+    "RightThigh" : [
+      0,
+      0,
+      80,
+      128
+    ],
+    "Torso" : [
+      160,
+      0,
+      112,
+      192
+    ],
+    "Waist" : [
+      160,
+      192,
+      112,
+      64
+    ]
+  },
   "AegisIconsAtlas.png" : {
     "aegis_abyss_divingsuit" : [
       192,
@@ -508,6 +680,12 @@
       128,
       180
     ],
+    "abyss_suit_torso_emissive_1to1" : [
+      856,
+      256,
+      112,
+      192
+    ],
     "abyss_suit_torso_side" : [
       240,
       256,
@@ -555,6 +733,12 @@
       0,
       128,
       180
+    ],
+    "combat_suit_torso_emissive_1to1" : [
+      856,
+      0,
+      112,
+      192
     ],
     "combat_suit_torso_side" : [
       240,
