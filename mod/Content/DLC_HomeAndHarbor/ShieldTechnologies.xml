@@ -17,6 +17,9 @@
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.aegis_blade_arm" />
     </Unlock>
+    <Unlock tag="technologyunlock.recipe">
+      <Replace tag="[item]" value="entityname.aegis_combat_divingsuit" />
+    </Unlock>
     <Unlock tag="technologyunlock.catalogitem">
       <Replace tag="[item]" value="entityname.sanctuary_dome_projector" />
     </Unlock>
@@ -69,6 +72,9 @@
     </Unlock>
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.aegis_arc_arm" />
+    </Unlock>
+    <Unlock tag="technologyunlock.recipe">
+      <Replace tag="[item]" value="entityname.aegis_abyss_divingsuit" />
     </Unlock>
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.subshield_phase_emp" />

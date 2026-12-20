@@ -148,6 +148,54 @@
       color="#7EF2FF"
       lowColor="#FF9E3D"
       collapseColor="#FF3B4E" />
+
+    <Shield
+      identifier="aegis_combat_divingsuit"
+      archetype="Full360"
+      slot="OuterClothes"
+      defaultEnabled="true"
+      maxHp="170"
+      arcWidthDeg="360"
+      rechargeDelay="5.0"
+      collapseLockout="9.0"
+      empLockout="7.5"
+      rechargeRate="20.0"
+      idleBatteryDrainPerSec="0.95"
+      rechargeBatteryCostPerHp="0.22"
+      impactBatteryCostPerHp="0.04"
+      empMultiplier="3.5"
+      energyMultiplier="1.5"
+      emergencyPressureDepthMeters="6000"
+      underwaterSealed="true"
+      interferencePriority="2"
+      color="#7EF2FF"
+      lowColor="#FF9E3D"
+      collapseColor="#FF3B4E" />
+
+    <Shield
+      identifier="aegis_abyss_divingsuit"
+      archetype="Full360"
+      slot="OuterClothes"
+      defaultEnabled="true"
+      maxHp="280"
+      arcWidthDeg="360"
+      frontBoostArcDeg="180"
+      frontDrainMultiplier="0.75"
+      rechargeDelay="4.5"
+      collapseLockout="8.5"
+      empLockout="6.0"
+      rechargeRate="26.0"
+      idleBatteryDrainPerSec="1.25"
+      rechargeBatteryCostPerHp="0.20"
+      impactBatteryCostPerHp="0.04"
+      empMultiplier="2.0"
+      energyMultiplier="1.5"
+      emergencyPressureDepthMeters="10000"
+      underwaterSealed="true"
+      interferencePriority="2"
+      color="#FFA5FF"
+      lowColor="#FF9E3D"
+      collapseColor="#FF3B4E" />
   </PersonalShields>
 
   <SubmarineShields>

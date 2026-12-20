@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -72,7 +73,7 @@ namespace AegisEnergyShields
             RunCase("StateStep_Delay_Lockout_EmpLockout_Recharge", TestStateStepTimers);
             RunCase("Stacking_Double360_Interference_And_Override", TestDouble360Stacking);
             RunCase("Afflictions_Bypass_Emp_Energy_Classification", TestAfflictionClassification);
-            RunCase("Definitions_All12Shields_Valid", TestDefinitionsCompleteness);
+            RunCase("Definitions_All14Shields_Valid", TestDefinitionsCompleteness);
 
             // Dedicated regression tests for UI, PowerContainer, Grid Load, and Power Balance fixes
             RunCase("Bug1B_CustomInterfaceSignalSuppression", TestBug1BCustomInterfaceSignalSuppression);
@@ -162,7 +163,14 @@ namespace AegisEnergyShields
             RunCase("ProstheticWeapon_CyberArcPacket_RoundTrip_Flags_And_Bounds", TestProstheticWeaponCyberArcPacketRoundTripAndBounds);
             RunCase("ProstheticWeapon_DualProstheticPairing_AllowsBulwarkPlusWeaponArm", TestProstheticWeaponDualProstheticPairingAllowsBulwarkPlusWeaponArm);
 
-            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 75 tests
+            // 2-tier Combat Shielded Diving Suits: UnderwaterSealed, PressureProtection instant clamp, headlamp preservation, battery filter & stacking
+            RunCase("Personal_DivingSuit_UnderwaterSealed_BypassDrainAndEmp_KeepCooling", TestPersonalDivingSuitUnderwaterSealedBypassDrainAndEmpKeepCooling);
+            RunCase("Personal_DivingSuit_PressureBoost_And_InstantClampOnCollapse", TestPersonalDivingSuitPressureBoostAndInstantClampOnCollapse);
+            RunCase("Personal_DivingSuit_IsShieldStatusLight_PreservesHeadlamp", TestPersonalDivingSuitIsShieldStatusLightPreservesHeadlamp);
+            RunCase("Personal_DivingSuit_BatteryFilter_IgnoresOxygenTank", TestPersonalDivingSuitBatteryFilterIgnoresOxygenTank);
+            RunCase("Personal_DivingSuit_StackingAndPairing_WithHeliosBulwarkAndWeaponArms", TestPersonalDivingSuitStackingAndPairingWithHeliosBulwarkAndWeaponArms);
+
+            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 80 tests
             RunCase("Harmony_AllTargetsResolveAndBindParameters", TestAllHarmonyTargetsResolveAndBindParameters);
 
             return new TestSummary(passed, failed, logs);
@@ -503,6 +511,8 @@ namespace AegisEnergyShields
                 ShieldDefinitions.IdSanctuaryDome,
                 ShieldDefinitions.IdVanguardHarness,
                 ShieldDefinitions.IdAegisProsthetic,
+                ShieldDefinitions.IdAegisCombatDivingSuit,
+                ShieldDefinitions.IdAegisAbyssDivingSuit,
                 ShieldDefinitions.IdSubCore360,
                 ShieldDefinitions.IdSubEmitterSmall,
                 ShieldDefinitions.IdSubEmitterLarge,
@@ -519,6 +529,26 @@ namespace AegisEnergyShields
                 Assert(def.ArcWidthDegrees > 0f && def.ArcWidthDegrees <= 360f, $"{id} ArcWidthDegrees valid");
                 Assert(def.RechargeRate > 0f, $"{id} RechargeRate must be > 0");
             }
+
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisCombatDivingSuit, out var combatSuit), "Combat diving suit def exists");
+            Assert(combatSuit.Category == ShieldCategory.Personal360 && combatSuit.Slot == "OuterClothes", "Combat diving suit Personal360/OuterClothes");
+            AssertNear(combatSuit.MaxHp, 170f, 1e-4f, "Combat diving suit MaxHp == 170");
+            AssertNear(combatSuit.EmergencyPressureProtectionMeters, 6000f, 1e-4f, "Combat diving suit pressure boost == 6000m");
+            Assert(combatSuit.UnderwaterSealed, "Combat diving suit UnderwaterSealed == true");
+            Assert(combatSuit.InterferencePriority == 2, "Combat diving suit InterferencePriority == 2");
+            AssertNear(combatSuit.FrontEfficiencyMultiplier, 1.0f, 1e-4f, "Combat diving suit has no frontal reduction");
+            AssertNear(combatSuit.PhaseDischargeRadiusPx, 0f, 1e-4f, "Combat diving suit has no phase discharge");
+
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisAbyssDivingSuit, out var abyssSuit), "Abyssal diving suit def exists");
+            Assert(abyssSuit.Category == ShieldCategory.Personal360 && abyssSuit.Slot == "OuterClothes", "Abyssal diving suit Personal360/OuterClothes");
+            AssertNear(abyssSuit.MaxHp, 280f, 1e-4f, "Abyssal diving suit MaxHp == 280");
+            AssertNear(abyssSuit.FrontArcDegrees, 180f, 1e-4f, "Abyssal diving suit FrontArcDegrees == 180");
+            AssertNear(abyssSuit.FrontEfficiencyMultiplier, 0.75f, 1e-4f, "Abyssal diving suit FrontEfficiencyMultiplier == 0.75");
+            AssertNear(abyssSuit.EmpMultiplier, 2.0f, 1e-4f, "Abyssal diving suit EmpMultiplier == 2.0");
+            AssertNear(abyssSuit.EmergencyPressureProtectionMeters, 10000f, 1e-4f, "Abyssal diving suit pressure boost == 10000m");
+            Assert(abyssSuit.UnderwaterSealed, "Abyssal diving suit UnderwaterSealed == true");
+            Assert(abyssSuit.InterferencePriority == 2, "Abyssal diving suit InterferencePriority == 2");
+            AssertNear(abyssSuit.PhaseDischargeRadiusPx, 0f, 1e-4f, "Abyssal diving suit has no phase discharge");
         }
 
         private static void TestBug1BCustomInterfaceSignalSuppression()
@@ -551,7 +581,9 @@ namespace AegisEnergyShields
                 ShieldDefinitions.IdHelios360,
                 ShieldDefinitions.IdSanctuaryDome,
                 ShieldDefinitions.IdVanguardHarness,
-                ShieldDefinitions.IdAegisProsthetic
+                ShieldDefinitions.IdAegisProsthetic,
+                ShieldDefinitions.IdAegisCombatDivingSuit,
+                ShieldDefinitions.IdAegisAbyssDivingSuit
             };
             foreach (string id in shouldNotSuppress)
             {
@@ -2086,7 +2118,9 @@ namespace AegisEnergyShields
                 ShieldDefinitions.IdAegisDirectional,
                 ShieldDefinitions.IdHelios360,
                 ShieldDefinitions.IdVanguardHarness,
-                ShieldDefinitions.IdAegisProsthetic
+                ShieldDefinitions.IdAegisProsthetic,
+                ShieldDefinitions.IdAegisCombatDivingSuit,
+                ShieldDefinitions.IdAegisAbyssDivingSuit
             };
 
             for (int i = 0; i < hardwareOnlyIds.Length; i++)
@@ -2439,8 +2473,10 @@ namespace AegisEnergyShields
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdVanguardHarness, out var vanguardDef), "Missing vanguard_phase_harness");
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSanctuaryDome, out var domeDef), "Missing sanctuary_dome_projector");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisCombatDivingSuit, out var combatSuitDef), "Missing aegis_combat_divingsuit");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisAbyssDivingSuit, out var abyssSuitDef), "Missing aegis_abyss_divingsuit");
 
-            // 1. Verify tuned continuous active drain & immediate impact battery cost across all 5 battery items
+            // 1. Verify tuned continuous active drain & immediate impact battery cost across all 7 battery items
             AssertNear(aegisDef.IdleBatteryDrainPerSec, 1.00f, 1e-4f, "Aegis-IV active drain 1.00/s");
             AssertNear(aegisDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Aegis-IV impact cost 0.05/HP");
             AssertNear(prostDef.IdleBatteryDrainPerSec, 1.10f, 1e-4f, "Aegis-Link active drain 1.10/s");
@@ -2451,6 +2487,10 @@ namespace AegisEnergyShields
             AssertNear(vanguardDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Vanguard impact cost 0.05/HP");
             AssertNear(domeDef.IdleBatteryDrainPerSec, 1.40f, 1e-4f, "Sanctuary Dome active drain 1.40/s");
             AssertNear(domeDef.ImpactBatteryCostPerHp, 0.04f, 1e-4f, "Sanctuary Dome impact cost 0.04/HP");
+            AssertNear(combatSuitDef.IdleBatteryDrainPerSec, 0.95f, 1e-4f, "Combat Diving Suit active drain 0.95/s");
+            AssertNear(combatSuitDef.ImpactBatteryCostPerHp, 0.04f, 1e-4f, "Combat Diving Suit impact cost 0.04/HP");
+            AssertNear(abyssSuitDef.IdleBatteryDrainPerSec, 1.25f, 1e-4f, "Abyssal Diving Suit active drain 1.25/s");
+            AssertNear(abyssSuitDef.ImpactBatteryCostPerHp, 0.04f, 1e-4f, "Abyssal Diving Suit impact cost 0.04/HP");
 
             // 2. Verify active continuous idle drain rules (RMB-only for directional, always-on for 360)
             var heliosState = new ShieldRuntimeState(null!, heliosDef) { IsEnabled = true, HasPower = true, IsUnderwater = false };
@@ -2497,6 +2537,17 @@ namespace AegisEnergyShields
             Assert(PersonalShieldManager.IsValidActiveEquipSlot(vanguardDef, InvSlotType.OuterClothes), "Vanguard valid in OuterClothes");
             Assert(!PersonalShieldManager.IsValidActiveEquipSlot(vanguardDef, InvSlotType.LeftHand), "Hand-held Vanguard must NOT drain");
             Assert(!PersonalShieldManager.IsValidActiveEquipSlot(vanguardDef, InvSlotType.Bag), "Vanguard invalid in Bag");
+
+            Assert(PersonalShieldManager.IsValidActiveEquipSlot(combatSuitDef, InvSlotType.OuterClothes), "Combat Diving Suit valid in OuterClothes");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(combatSuitDef, InvSlotType.LeftHand), "Hand-held Combat Diving Suit must NOT drain");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(combatSuitDef, InvSlotType.Bag), "Combat Diving Suit invalid in Bag");
+
+            Assert(PersonalShieldManager.IsValidActiveEquipSlot(abyssSuitDef, InvSlotType.OuterClothes), "Abyssal Diving Suit valid in OuterClothes");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(abyssSuitDef, InvSlotType.LeftHand), "Hand-held Abyssal Diving Suit must NOT drain");
+            Assert(!PersonalShieldManager.IsValidActiveEquipSlot(abyssSuitDef, InvSlotType.Bag), "Abyssal Diving Suit invalid in Bag");
+
+            AssertNear(PersonalShieldManager.ComputeImpactBatteryCost(combatSuitDef, 100f, onGridPower: false), 4.0f, 1e-4f, "Combat Diving Suit 100 HP impact -> 4.0 battery");
+            AssertNear(PersonalShieldManager.ComputeImpactBatteryCost(abyssSuitDef, 100f, onGridPower: false), 4.0f, 1e-4f, "Abyssal Diving Suit 100 HP impact -> 4.0 battery");
 
             Assert(!PersonalShieldManager.IsValidActiveEquipSlot(domeDef, InvSlotType.LeftHand), "Sanctuary Dome must never activate via character hand slot");
             Assert(!PersonalShieldManager.IsValidActiveEquipSlot(domeDef, InvSlotType.RightHand), "Sanctuary Dome must never activate via character hand slot");
@@ -3593,7 +3644,9 @@ namespace AegisEnergyShields
                 ShieldDefinitions.IdHelios360,
                 ShieldDefinitions.IdSanctuaryDome,
                 ShieldDefinitions.IdVanguardHarness,
-                ShieldDefinitions.IdAegisProsthetic
+                ShieldDefinitions.IdAegisProsthetic,
+                ShieldDefinitions.IdAegisCombatDivingSuit,
+                ShieldDefinitions.IdAegisAbyssDivingSuit
             };
             for (int i = 0; i < consoleExcluded.Length; i++)
             {
@@ -4431,6 +4484,292 @@ namespace AegisEnergyShields
                 "Installing Bulwark Shield Arm in Left alongside Blade/Arc arm in Right must be ALLOWED");
             Assert(PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.RightHandProsthetic, isItemProstheticShield: true, oppositeSlotHasDifferentProstheticShield: true),
                 "Installing two Bulwark Shield Arms simultaneously must remain REJECTED");
+        }
+
+        private static void TestPersonalDivingSuitUnderwaterSealedBypassDrainAndEmpKeepCooling()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisCombatDivingSuit, out var combatDef), "Missing aegis_combat_divingsuit");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisAbyssDivingSuit, out var abyssDef), "Missing aegis_abyss_divingsuit");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdVanguardHarness, out var vanguardDef), "Missing vanguard_phase_harness");
+
+            Assert(combatDef.UnderwaterSealed, "Combat Diving Suit must be UnderwaterSealed");
+            Assert(abyssDef.UnderwaterSealed, "Abyssal Diving Suit must be UnderwaterSealed");
+            Assert(!heliosDef.UnderwaterSealed, "Helios-360 must NOT be UnderwaterSealed");
+            Assert(!vanguardDef.UnderwaterSealed, "Vanguard Harness must NOT be UnderwaterSealed");
+
+            // 1. Underwater idle drain: diving suits stay at 1.0x underwater while unsealed shields pay 1.25x
+            var combatState = new ShieldRuntimeState(null!, combatDef) { IsEnabled = true, HasPower = true, IsUnderwater = false };
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(combatState), 0.95f, 1e-4f, "Combat suit dry drain == 0.95/s");
+            combatState.IsUnderwater = true;
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(combatState), 0.95f, 1e-4f, "Combat suit underwater drain stays 0.95/s (no 1.25x penalty)");
+
+            var abyssState = new ShieldRuntimeState(null!, abyssDef) { IsEnabled = true, HasPower = true, IsUnderwater = false };
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(abyssState), 1.25f, 1e-4f, "Abyssal suit dry drain == 1.25/s");
+            abyssState.IsUnderwater = true;
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(abyssState), 1.25f, 1e-4f, "Abyssal suit underwater drain stays 1.25/s (no 1.25x penalty)");
+
+            // 2. Underwater EMP & Energy damage bypass underwater 1.25x/1.15x penalties, while KEEPING -0.5s water-cooling recharge delay bonus
+            var mgr = new PersonalShieldManager();
+
+            var combatEmpState = new ShieldRuntimeState(null!, combatDef) { IsEnabled = true, HasPower = true, IsUnderwater = true, CurrentHp = 170f, MaxHp = 170f };
+            var combatEmpRes = mgr.ApplyDamageToShieldState(combatEmpState, rawDamage: 20f, isEmp: true, isEnergy: false, Vector2.Zero, 0f, 1.0f, emitHitVfx: false);
+            // 20 * 3.5 = 70 (no 1.25x underwater EMP penalty)
+            AssertNear(combatEmpRes.Absorbed, 70f, 0.01f, "Combat suit underwater EMP skips 1.25x penalty (70 dmg)");
+            AssertNear(combatEmpState.CurrentHp, 100f, 0.01f, "Combat suit HP after underwater EMP == 100");
+            AssertNear(combatEmpState.EmpLockoutTimer, 7.5f, 0.01f, "Combat suit underwater EMP lockout stays 7.5s (no 1.25x penalty)");
+            AssertNear(combatEmpState.RechargeDelayTimer, 4.5f, 0.01f, "Combat suit underwater water-cooling keeps -0.5s bonus (5.0 -> 4.5s)");
+
+            var combatEnergyState = new ShieldRuntimeState(null!, combatDef) { IsEnabled = true, HasPower = true, IsUnderwater = true, CurrentHp = 170f, MaxHp = 170f };
+            var combatEnergyRes = mgr.ApplyDamageToShieldState(combatEnergyState, rawDamage: 40f, isEmp: false, isEnergy: true, Vector2.Zero, 0f, 1.0f, emitHitVfx: false);
+            // 40 * 1.5 = 60 (no 1.15x underwater energy penalty)
+            AssertNear(combatEnergyRes.Absorbed, 60f, 0.01f, "Combat suit underwater energy skips 1.15x penalty (60 dmg)");
+            AssertNear(combatEnergyState.CurrentHp, 110f, 0.01f, "Combat suit HP after underwater energy == 110");
+            AssertNear(combatEnergyState.RechargeDelayTimer, 4.5f, 0.01f, "Combat suit underwater energy hit keeps -0.5s cooling");
+
+            var abyssEmpState = new ShieldRuntimeState(null!, abyssDef) { IsEnabled = true, HasPower = true, IsUnderwater = true, CurrentHp = 280f, MaxHp = 280f };
+            var abyssEmpRes = mgr.ApplyDamageToShieldState(abyssEmpState, rawDamage: 20f, isEmp: true, isEnergy: false, Vector2.Zero, 0f, 1.0f, emitHitVfx: false);
+            // 20 * 2.0 = 40 (hardened EMP mult, no 1.25x underwater EMP penalty)
+            AssertNear(abyssEmpRes.Absorbed, 40f, 0.01f, "Abyssal suit underwater EMP uses hardened 2.0x without 1.25x penalty (40 dmg)");
+            AssertNear(abyssEmpState.CurrentHp, 240f, 0.01f, "Abyssal suit HP after underwater EMP == 240");
+            AssertNear(abyssEmpState.EmpLockoutTimer, 6.0f, 0.01f, "Abyssal suit underwater EMP lockout stays 6.0s");
+            AssertNear(abyssEmpState.RechargeDelayTimer, 4.0f, 0.01f, "Abyssal suit underwater water-cooling keeps -0.5s bonus (4.5 -> 4.0s)");
+
+            var abyssFrontState = new ShieldRuntimeState(null!, abyssDef) { IsEnabled = true, HasPower = true, IsUnderwater = true, CurrentHp = 280f, MaxHp = 280f };
+            var abyssFrontRes = mgr.ApplyDamageToShieldState(abyssFrontState, rawDamage: 100f, isEmp: false, isEnergy: false, Vector2.Zero, 0f, abyssDef.FrontEfficiencyMultiplier, emitHitVfx: false);
+            AssertNear(abyssFrontRes.Absorbed, 75f, 0.01f, "Abyssal suit 180-deg frontal arc takes 0.75x damage (75 dmg)");
+            AssertNear(abyssFrontState.CurrentHp, 205f, 0.01f, "Abyssal suit HP after frontal hit == 205");
+
+            // 3. Contrast unsealed Vanguard underwater: still pays 1.25x EMP damage & 1.25x EMP lockout duration
+            var vangEmpState = new ShieldRuntimeState(null!, vanguardDef) { IsEnabled = true, HasPower = true, IsUnderwater = true, CurrentHp = 260f, MaxHp = 260f };
+            var vangEmpRes = mgr.ApplyDamageToShieldState(vangEmpState, rawDamage: 20f, isEmp: true, isEnergy: false, Vector2.Zero, 0f, 1.0f, emitHitVfx: false);
+            AssertNear(vangEmpRes.Absorbed, 87.5f, 0.01f, "Unsealed Vanguard still pays 1.25x underwater EMP (20 * 3.5 * 1.25 = 87.5)");
+            AssertNear(vangEmpState.EmpLockoutTimer, 10.0f, 0.01f, "Unsealed Vanguard underwater EMP lockout pays 1.25x (8.0 * 1.25 = 10.0s)");
+        }
+
+        private static Item CreateTestWearableItem(ushort id, string prefabId, float wearablePressureProtection)
+        {
+            const BindingFlags instFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var item = CreateTestItem(id, prefabId);
+            if (wearablePressureProtection > 0f)
+            {
+                var wearable = (Wearable)RuntimeHelpers.GetUninitializedObject(typeof(Wearable));
+                typeof(Wearable).GetField("PressureProtection", instFlags)?.SetValue(wearable, wearablePressureProtection);
+                var comps = (List<ItemComponent>)typeof(Item).GetField("components", instFlags)!.GetValue(item)!;
+                var compsByType = (Dictionary<Type, List<ItemComponent>>)typeof(Item).GetField("componentsByType", instFlags)!.GetValue(item)!;
+                comps.Add(wearable);
+                compsByType[typeof(Wearable)] = new List<ItemComponent> { wearable };
+            }
+            return item;
+        }
+
+        private static void TestPersonalDivingSuitPressureBoostAndInstantClampOnCollapse()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisCombatDivingSuit, out var combatDef), "Missing aegis_combat_divingsuit");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisAbyssDivingSuit, out var abyssDef), "Missing aegis_abyss_divingsuit");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdVanguardHarness, out var vanguardDef), "Missing vanguard_phase_harness");
+
+            // 1. Combat EVA Suit: 4000m base XML hull -> 6000m shield-boosted -> instant clamp back to 4000m on collapse/EMP/unpowered/OFF
+            var character = (Character)RuntimeHelpers.GetUninitializedObject(typeof(Character));
+            var combatItem = CreateTestWearableItem(910, ShieldDefinitions.IdAegisCombatDivingSuit, 4000f);
+            var combatState = new ShieldRuntimeState(combatItem, combatDef)
+            {
+                IsEnabled = true,
+                HasPower = true,
+                CurrentHp = 170f,
+                MaxHp = 170f,
+                OwnerCharacter = character
+            };
+
+            character.PressureProtection = 4000f;
+            PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
+            AssertNear(character.PressureProtection, 6000f, 0.01f, "Operational Combat Suit boosts PressureProtection to 6000m");
+            Assert(combatState.AppliedPressureBoost, "AppliedPressureBoost set true when Combat Suit boosts pressure");
+
+            // Confirm Barotrauma's monotonic setter alone would stay latched at 6000m even after XML OnWearing writes 4000m
+            character.PressureProtection = 4000f;
+            AssertNear(character.PressureProtection, 6000f, 0.01f, "Barotrauma PressureProtection setter is monotonic (stays latched at 6000m)");
+
+            // Shield collapses -> must IMMEDIATELY clamp character.pressureProtection back to 4000m
+            combatState.CurrentHp = 0f;
+            combatState.LockoutTimer = combatDef.CollapseLockout;
+            PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
+            AssertNear(character.PressureProtection, 4000f, 0.01f, "Collapsed Combat Suit clamps pressureProtection immediately to 4000m");
+            Assert(!combatState.AppliedPressureBoost, "AppliedPressureBoost cleared after collapse clamp");
+
+            // Re-enable -> EMP lockout clamps back to 4000m
+            combatState.CurrentHp = 170f;
+            combatState.LockoutTimer = 0f;
+            PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
+            AssertNear(character.PressureProtection, 6000f, 0.01f, "Recovered Combat Suit restores 6000m boost");
+            combatState.EmpLockoutTimer = 7.5f;
+            PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
+            AssertNear(character.PressureProtection, 4000f, 0.01f, "EMP-locked Combat Suit clamps immediately to 4000m");
+            Assert(!combatState.AppliedPressureBoost, "AppliedPressureBoost cleared after EMP clamp");
+
+            // Re-enable -> battery drained clamps back to 4000m
+            combatState.EmpLockoutTimer = 0f;
+            PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
+            AssertNear(character.PressureProtection, 6000f, 0.01f, "Post-EMP Combat Suit restores 6000m boost");
+            combatState.HasPower = false;
+            PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
+            AssertNear(character.PressureProtection, 4000f, 0.01f, "Unpowered Combat Suit clamps immediately to 4000m");
+
+            // Re-enable -> toggle OFF clamps back to 4000m
+            combatState.HasPower = true;
+            PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
+            AssertNear(character.PressureProtection, 6000f, 0.01f, "Re-powered Combat Suit restores 6000m boost");
+            combatState.IsEnabled = false;
+            PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
+            AssertNear(character.PressureProtection, 4000f, 0.01f, "Disabled Combat Suit clamps immediately to 4000m");
+
+            // 2. Abyssal Aegis Suit: 5750m base hull -> 10000m shield-boosted -> instant clamp back to 5750m; Husk/gene immunity untouched!
+            var abyssChar = (Character)RuntimeHelpers.GetUninitializedObject(typeof(Character));
+            abyssChar.abilityFlags = AbilityFlags.ImmuneToPressure;
+            var abyssItem = CreateTestWearableItem(911, ShieldDefinitions.IdAegisAbyssDivingSuit, 5750f);
+            var abyssState = new ShieldRuntimeState(abyssItem, abyssDef)
+            {
+                IsEnabled = true,
+                HasPower = true,
+                CurrentHp = 280f,
+                MaxHp = 280f,
+                OwnerCharacter = abyssChar
+            };
+
+            abyssChar.PressureProtection = 5750f;
+            PersonalShieldManager.SyncPressureProtectionForState(abyssChar, abyssState);
+            AssertNear(abyssChar.PressureProtection, 10000f, 0.01f, "Operational Abyssal Suit boosts PressureProtection to 10000m");
+            Assert(abyssState.AppliedPressureBoost, "Abyssal Suit sets AppliedPressureBoost");
+
+            abyssState.CurrentHp = 0f;
+            abyssState.LockoutTimer = abyssDef.CollapseLockout;
+            PersonalShieldManager.SyncPressureProtectionForState(abyssChar, abyssState);
+            AssertNear(abyssChar.PressureProtection, 5750f, 0.01f, "Collapsed Abyssal Suit clamps immediately to 5750m hull depth");
+            Assert(!abyssState.AppliedPressureBoost, "Abyssal Suit clears AppliedPressureBoost");
+            Assert(abyssChar.abilityFlags.HasFlag(AbilityFlags.ImmuneToPressure), "Pressure clamp must NEVER clear AbilityFlags.ImmuneToPressure (Husk/gene immunity)");
+
+            // 3. Vanguard Harness (0m base wearable): 4000m shield-boosted -> instant clamp back to 0m on collapse
+            var vangChar = (Character)RuntimeHelpers.GetUninitializedObject(typeof(Character));
+            var vangItem = CreateTestWearableItem(912, ShieldDefinitions.IdVanguardHarness, 0f);
+            var vangState = new ShieldRuntimeState(vangItem, vanguardDef)
+            {
+                IsEnabled = true,
+                HasPower = true,
+                CurrentHp = 260f,
+                MaxHp = 260f,
+                OwnerCharacter = vangChar
+            };
+
+            PersonalShieldManager.SyncPressureProtectionForState(vangChar, vangState);
+            AssertNear(vangChar.PressureProtection, 4000f, 0.01f, "Operational Vanguard boosts PressureProtection to 4000m");
+            vangState.CurrentHp = 0f;
+            vangState.LockoutTimer = vanguardDef.CollapseLockout;
+            PersonalShieldManager.SyncPressureProtectionForState(vangChar, vangState);
+            AssertNear(vangChar.PressureProtection, 0f, 0.01f, "Collapsed Vanguard clamps PressureProtection immediately to 0m");
+        }
+
+        private static void TestPersonalDivingSuitIsShieldStatusLightPreservesHeadlamp()
+        {
+            Assert(!PersonalShieldManager.IsShieldStatusLight(null), "null LightComponent returns false");
+
+            var headlamp = (LightComponent)RuntimeHelpers.GetUninitializedObject(typeof(LightComponent));
+            headlamp.PowerConsumption = 10f;
+            headlamp.CastShadows = true;
+            Assert(!PersonalShieldManager.IsShieldStatusLight(headlamp), "Diving suit headlamp (10 kW, CastShadows=true) must NOT be treated as shield status light");
+
+            var poweredNoShadow = (LightComponent)RuntimeHelpers.GetUninitializedObject(typeof(LightComponent));
+            poweredNoShadow.PowerConsumption = 10f;
+            poweredNoShadow.CastShadows = false;
+            Assert(!PersonalShieldManager.IsShieldStatusLight(poweredNoShadow), "Powered light (10 kW, CastShadows=false) must NOT be treated as shield status light");
+
+            var shadowZeroPower = (LightComponent)RuntimeHelpers.GetUninitializedObject(typeof(LightComponent));
+            shadowZeroPower.PowerConsumption = 0f;
+            shadowZeroPower.CastShadows = true;
+            Assert(!PersonalShieldManager.IsShieldStatusLight(shadowZeroPower), "Shadow-casting zero-power light must NOT be treated as shield status light");
+
+            var shieldGlow = (LightComponent)RuntimeHelpers.GetUninitializedObject(typeof(LightComponent));
+            shieldGlow.PowerConsumption = 0f;
+            shieldGlow.CastShadows = false;
+            Assert(PersonalShieldManager.IsShieldStatusLight(shieldGlow), "Aegis shield status light (0 kW, CastShadows=false) must return true");
+        }
+
+        private static Item CreateTestTaggedItem(ushort id, string prefabId, params string[] prefabTags)
+        {
+            const BindingFlags instFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var item = CreateTestItem(id, prefabId);
+            typeof(Item).GetField("tags", instFlags)?.SetValue(item, new HashSet<Identifier>());
+            var tagBuilder = ImmutableHashSet.CreateBuilder<Identifier>();
+            for (int i = 0; i < prefabTags.Length; i++)
+            {
+                tagBuilder.Add(new Identifier(prefabTags[i]));
+            }
+            typeof(ItemPrefab).GetField("tags", instFlags)?.SetValue(item.Prefab, tagBuilder.ToImmutable());
+            return item;
+        }
+
+        private static void TestPersonalDivingSuitBatteryFilterIgnoresOxygenTank()
+        {
+            Assert(!PersonalShieldManager.IsBatteryCell(null), "null item is not a battery cell");
+
+            var batteryCell = CreateTestTaggedItem(920, "batterycell", "smallitem", "loadable", "mobilebattery");
+            var fulgCell = CreateTestTaggedItem(921, "fulguriumbatterycell", "smallitem", "loadable", "mobilebattery");
+            var modBattery = CreateTestTaggedItem(922, "mod_heavy_battery_pack", "smallitem");
+            var oxygenTank = CreateTestTaggedItem(923, "oxygentank", "smallitem", "oxygensource", "refillableoxygensource");
+            var oxygeniteTank = CreateTestTaggedItem(924, "oxygenitetank", "smallitem", "oxygensource");
+            var weldingFuel = CreateTestTaggedItem(925, "weldingfueltank", "smallitem", "weldingtoolfuel");
+
+            Assert(PersonalShieldManager.IsBatteryCell(batteryCell), "batterycell (mobilebattery) must match IsBatteryCell");
+            Assert(PersonalShieldManager.IsBatteryCell(fulgCell), "fulguriumbatterycell (mobilebattery) must match IsBatteryCell");
+            Assert(PersonalShieldManager.IsBatteryCell(modBattery), "custom battery identifier fallback must match IsBatteryCell");
+            Assert(!PersonalShieldManager.IsBatteryCell(oxygenTank), "oxygentank must be IGNORED by IsBatteryCell");
+            Assert(!PersonalShieldManager.IsBatteryCell(oxygeniteTank), "oxygenitetank must be IGNORED by IsBatteryCell");
+            Assert(!PersonalShieldManager.IsBatteryCell(weldingFuel), "weldingfueltank must be IGNORED by IsBatteryCell");
+        }
+
+        private static void TestPersonalDivingSuitStackingAndPairingWithHeliosBulwarkAndWeaponArms()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisCombatDivingSuit, out var combatDef), "Missing aegis_combat_divingsuit");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisAbyssDivingSuit, out var abyssDef), "Missing aegis_abyss_divingsuit");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisProsthetic, out var bulwarkDef), "Missing aegis_prosthetic_arm");
+
+            // 1. Both diving suits are OuterClothes Personal360 shields — never active in Bag/hands/prosthetic slots
+            foreach (var suitDef in new[] { combatDef, abyssDef })
+            {
+                Assert(PersonalShieldManager.IsValidActiveEquipSlot(suitDef, InvSlotType.OuterClothes), $"{suitDef.Identifier} valid in OuterClothes");
+                Assert(!PersonalShieldManager.IsValidActiveEquipSlot(suitDef, InvSlotType.Bag), $"{suitDef.Identifier} invalid in Bag");
+                Assert(!PersonalShieldManager.IsValidActiveEquipSlot(suitDef, InvSlotType.LeftHand), $"{suitDef.Identifier} invalid in LeftHand");
+                Assert(!PersonalShieldManager.IsValidActiveEquipSlot(suitDef, InvSlotType.RightHand), $"{suitDef.Identifier} invalid in RightHand");
+                Assert(!PersonalShieldManager.IsValidActiveEquipSlot(suitDef, InvSlotType.LeftHandProsthetic), $"{suitDef.Identifier} invalid in LeftHandProsthetic");
+                Assert(!PersonalShieldManager.IsValidActiveEquipSlot(suitDef, InvSlotType.RightHandProsthetic), $"{suitDef.Identifier} invalid in RightHandProsthetic");
+                Assert(!PersonalShieldManager.IsProstheticShieldDef(suitDef), $"{suitDef.Identifier} is NOT a prosthetic shield");
+
+                // 2. Double-360 stacking with Helios-360 (priority 1): Diving Suit (priority 2) wins by default; AllowDouble360Stacking=true enables both
+                var heliosState = new ShieldRuntimeState(null!, heliosDef) { IsEnabled = true };
+                var suitState = new ShieldRuntimeState(null!, suitDef) { IsEnabled = true };
+                var pair = new List<ShieldRuntimeState> { heliosState, suitState };
+
+                PersonalShieldManager.EvaluatePersonalStacking(pair, allowDouble360: false, out var disabled);
+                Assert(ReferenceEquals(disabled, heliosState), $"Helios-360 (prio 1) must be interference-disabled under {suitDef.Identifier} (prio 2)");
+                Assert(heliosState.IsInterferenceDisabled && !suitState.IsInterferenceDisabled,
+                    $"{suitDef.Identifier} remains active while Helios-360 is disabled");
+
+                PersonalShieldManager.EvaluatePersonalStacking(pair, allowDouble360: true, out var disabledOverride);
+                Assert(disabledOverride == null && !heliosState.IsInterferenceDisabled && !suitState.IsInterferenceDisabled,
+                    $"AllowDouble360Stacking=true enables both Helios-360 and {suitDef.Identifier}");
+            }
+
+            // 3. Pairing with Bulwark Shield Arm + Cybernetic Weapon Arms (Blade/Arc) is unrestricted
+            Assert(PersonalShieldManager.IsProstheticShieldDef(bulwarkDef), "Bulwark arm is a prosthetic shield");
+            Assert(bulwarkDef.Category == ShieldCategory.PersonalDirectional && bulwarkDef.InterferencePriority == 0,
+                "Bulwark arm is directional (priority 0) so it pairs cleanly alongside an OuterClothes Personal360 diving suit");
+            Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.LeftHandProsthetic, isItemProstheticShield: true, oppositeSlotHasDifferentProstheticShield: false),
+                "Diving suit wearer can equip Bulwark Shield Arm in LeftHandProsthetic alongside a Blade/Arc weapon arm in RightHandProsthetic");
+            Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.RightHandProsthetic, isItemProstheticShield: false, oppositeSlotHasDifferentProstheticShield: true),
+                "Diving suit wearer can equip Blade/Arc weapon arm in RightHandProsthetic alongside Bulwark Shield Arm in LeftHandProsthetic");
         }
 
         private static void DummyBadParamNamePatch(Character __instance, float nonExistentParamName) { }

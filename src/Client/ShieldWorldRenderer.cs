@@ -763,7 +763,8 @@ namespace AegisEnergyShields.Client
         {
             foreach (var light in item.GetComponents<LightComponent>())
             {
-                if (light == null) { continue; }
+                // Preserve non-shield lights such as diving suit headlamps (powerconsumption > 0 or castshadows = true)
+                if (light == null || !PersonalShieldManager.IsShieldStatusLight(light)) { continue; }
 
                 // For wearable-nested lights (e.g. ambidextrous Left/Right prosthetic Wearables),
                 // only enable the LightComponent whose Wearable is currently attached to a limb body.
@@ -1957,7 +1958,7 @@ namespace AegisEnergyShields.Client
                     bool dualStacked = drawOuter360 && drawBag360;
 
                     // Inner layer (Helios Belt in Bag) sits at nominal full-body fit;
-                    // Outer layer (Vanguard Harness in OuterClothes) expands cleanly outward when both are stacked.
+                    // Outer layer (OuterClothes 360° shield: Vanguard Harness or Shielded Diving Suit) expands cleanly outward when both are stacked.
                     if (drawBag360)
                     {
                         DrawPersonal360Shield(
@@ -2591,8 +2592,8 @@ namespace AegisEnergyShields.Client
                 impactAngleDeg, hitBoost, impactLobeHalfSpan,
                 thickness: 1.6f);
 
-            // 4. Vanguard Phase-Capacitor Harness: conformal full-body frontal 180-deg efficiency arc + full-body phase-ready pulse
-            if (state.ShieldDef.Identifier.Equals(ShieldDefinitions.IdVanguardHarness, StringComparison.OrdinalIgnoreCase))
+            // 4. Conformal full-body frontal efficiency arc (Vanguard Phase Harness 0.70x, Abyssal Shield Diving Suit 0.75x)
+            if (state.ShieldDef.FrontEfficiencyMultiplier < 0.999f)
             {
                 float frontFacing = (character.AnimController != null && character.AnimController.Dir < 0f) ? 180f : 0f;
                 float frontArcDeg = Math.Clamp(state.ShieldDef.FrontArcDegrees, 60f, 240f);
@@ -2626,20 +2627,21 @@ namespace AegisEnergyShields.Client
                     Color.Lerp(tint, flashTint, 0.30f),
                     peakAlpha: Math.Clamp(crestBaseAlpha * 0.72f, 0.10f, 0.78f),
                     thickness: 1.8f);
+            }
 
-                if (state.PhaseCharge >= 35f)
-                {
-                    float readyPulse = 0.45f + 0.55f * (0.5f + 0.5f * (float)Math.Sin(now * 8.0));
-                    float pulseOff = 4f + 4f * readyPulse;
-                    DrawOrientedEllipticalCrestLine(
-                        sb, centerDraw, axisMajorDraw, axisMinorDraw,
-                        majorR + pulseOff, minorR + pulseOff, 32,
-                        new Color(255, 165, 255, 255), Color.White,
-                        baseAlpha: 0.44f * readyPulse * alphaMult,
-                        lobeBoost: 0f, impactAngleDeg: 0f, hitBoost: 0f,
-                        impactHalfSpanDeg: impactLobeHalfSpan,
-                        thickness: 1.8f);
-                }
+            // 5. Full-body phase-ready pulse (shields with active Phase Discharge capability, e.g. Vanguard Phase Harness)
+            if (state.ShieldDef.PhaseDischargeRadiusPx > 0f && state.PhaseCharge >= 35f)
+            {
+                float readyPulse = 0.45f + 0.55f * (0.5f + 0.5f * (float)Math.Sin(now * 8.0));
+                float pulseOff = 4f + 4f * readyPulse;
+                DrawOrientedEllipticalCrestLine(
+                    sb, centerDraw, axisMajorDraw, axisMinorDraw,
+                    majorR + pulseOff, minorR + pulseOff, 32,
+                    new Color(255, 165, 255, 255), Color.White,
+                    baseAlpha: 0.44f * readyPulse * alphaMult,
+                    lobeBoost: 0f, impactAngleDeg: 0f, hitBoost: 0f,
+                    impactHalfSpanDeg: impactLobeHalfSpan,
+                    thickness: 1.8f);
             }
         }
 

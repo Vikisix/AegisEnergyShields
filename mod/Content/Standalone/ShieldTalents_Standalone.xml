@@ -26,7 +26,7 @@
     <Talent identifier="pacificationkit">
       <Icon texture="Content/UI/TalentsIcons3.png" sheetindex="4,3" sheetelementsize="128,128" />
       <Description tag="talentdescription.unlockrecipe">
-        <Replace tag="[itemname]" value="entityname.autoshotgun,entityname.stungundartfulgurium,entityname.riotshield,entityname.sanctuary_dome_projector,entityname.vanguard_phase_harness,entityname.aegis_prosthetic_arm,entityname.aegis_blade_arm,entityname.aegis_arc_arm" color="gui.orange" />
+        <Replace tag="[itemname]" value="entityname.autoshotgun,entityname.stungundartfulgurium,entityname.riotshield,entityname.sanctuary_dome_projector,entityname.vanguard_phase_harness,entityname.aegis_prosthetic_arm,entityname.aegis_blade_arm,entityname.aegis_arc_arm,entityname.aegis_combat_divingsuit,entityname.aegis_abyss_divingsuit" color="gui.orange" />
       </Description>
       <AddedRecipe itemidentifier="autoshotgun" />
       <AddedRecipe itemidentifier="stungundartfulgurium" />
@@ -36,6 +36,8 @@
       <AddedRecipe itemidentifier="aegis_prosthetic_arm" />
       <AddedRecipe itemidentifier="aegis_blade_arm" />
       <AddedRecipe itemidentifier="aegis_arc_arm" />
+      <AddedRecipe itemidentifier="aegis_combat_divingsuit" />
+      <AddedRecipe itemidentifier="aegis_abyss_divingsuit" />
     </Talent>
 
     <!-- Engineer Primary: Submarine of Things -->
@@ -62,7 +64,7 @@
         <Replace tag="[stunseconds]" value="4" color="gui.green" />
       </Description>
       <Description tag="talentdescription.unlockrecipe">
-        <Replace tag="[itemname]" value="entityname.arcemitter,entityname.subshield_phase_emp,entityname.vanguard_phase_harness,entityname.aegis_prosthetic_arm,entityname.aegis_arc_arm" color="gui.orange" />
+        <Replace tag="[itemname]" value="entityname.arcemitter,entityname.subshield_phase_emp,entityname.vanguard_phase_harness,entityname.aegis_prosthetic_arm,entityname.aegis_arc_arm,entityname.aegis_abyss_divingsuit" color="gui.orange" />
       </Description>
       <AbilityGroupInterval interval="1">
         <Abilities>
@@ -110,6 +112,7 @@
       <AddedRecipe itemidentifier="vanguard_phase_harness" />
       <AddedRecipe itemidentifier="aegis_prosthetic_arm" />
       <AddedRecipe itemidentifier="aegis_arc_arm" />
+      <AddedRecipe itemidentifier="aegis_abyss_divingsuit" />
     </Talent>
 
     <!-- Mechanic Primary: Retrofit -->
@@ -118,7 +121,7 @@
       <Description tag="talentdescription.retrofit" />
       <Description tag="talentdescription.doesnotstack" />
       <Description tag="talentdescription.unlockrecipe">
-        <Replace tag="[itemname]" value="entityname.subshield_retrofit_small,entityname.subshield_retrofit_large,entityname.subshield_breachseal,entityname.sanctuary_dome_projector,entityname.subshield_console" color="gui.orange" />
+        <Replace tag="[itemname]" value="entityname.subshield_retrofit_small,entityname.subshield_retrofit_large,entityname.subshield_breachseal,entityname.sanctuary_dome_projector,entityname.subshield_console,entityname.aegis_combat_divingsuit,entityname.aegis_abyss_divingsuit" color="gui.orange" />
       </Description>
       <AbilityGroupEffect abilityeffecttype="None">
         <Abilities>
@@ -130,6 +133,8 @@
       <AddedRecipe itemidentifier="subshield_breachseal" />
       <AddedRecipe itemidentifier="sanctuary_dome_projector" />
       <AddedRecipe itemidentifier="subshield_console" />
+      <AddedRecipe itemidentifier="aegis_combat_divingsuit" />
+      <AddedRecipe itemidentifier="aegis_abyss_divingsuit" />
     </Talent>
   </Override>
 </Talents>

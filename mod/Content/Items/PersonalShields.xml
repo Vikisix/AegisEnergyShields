@@ -510,4 +510,323 @@
       </StatusEffect>
     </ItemComponent>
   </Item>
+
+  <!-- 8. Aegis-EVA Combat Containment Suit (Tier 1 Shielded Diving Suit: 4,000m Hull / 6,000m Shield Seal) -->
+  <Item name="" description="" identifier="aegis_combat_divingsuit" category="Diving,Equipment" subcategory="Security"
+        tags="diving,deepdiving,human,defensiveitem,energyshield,aegis_personal_shield,aegis_full360"
+        scale="0.5" fireproof="true" allowdroppingonswapwith="diving" impactsoundtag="impact_metal_heavy"
+        botpriority="2.5" cargocontaineridentifier="" allowasextracargo="true">
+    <PreferredContainer primary="divingsuitcontainer" spawnprobability="0.0" />
+    <Price baseprice="1250" sold="true" minleveldifficulty="20">
+      <Price storeidentifier="merchantoutpost" multiplier="1.25" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantcity" multiplier="1.15" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantengineering" multiplier="1.05" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantmilitary" multiplier="0.95" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantarmory" multiplier="0.95" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.85" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantoutpostdescendants" multiplier="0.9" minavailable="1" maxavailable="2" />
+    </Price>
+    <Deconstruct time="25">
+      <Item identifier="titaniumaluminiumalloy" amount="2" />
+      <Item identifier="physicorium" amount="1" />
+      <Item identifier="fulgurium" amount="1" />
+      <Item identifier="fpgacircuit" amount="1" />
+      <Item identifier="rubber" amount="1" />
+    </Deconstruct>
+    <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="35" requiresrecipe="true">
+      <RequiredSkill identifier="mechanical" level="45" />
+      <RequiredSkill identifier="electrical" level="45" />
+      <RequiredItem identifier="divingsuit" amount="1" />
+      <RequiredItem identifier="titaniumaluminiumalloy" amount="2" />
+      <RequiredItem identifier="physicorium" amount="1" />
+      <RequiredItem identifier="fulgurium" amount="1" />
+      <RequiredItem identifier="fpgacircuit" amount="1" />
+      <RequiredItem identifier="batterycell" amount="1" />
+    </Fabricate>
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="2,3" origin="0.5,0.5" />
+    <Sprite name="Aegis Combat Diving Suit Item" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="512,0,160,120" depth="0.55" origin="0.5,0.5" />
+    <ContainedSprite name="Aegis Combat Diving Suit In Vertical Locker" allowedcontainertags="divingsuitcontainervertical" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="680,0,76,192" depth="0.55" origin="0.5,0.5" />
+    <ContainedSprite name="Aegis Combat Diving Suit Behind Window" allowedcontainertags="divingsuitcontainerwindow" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="764,0,80,208" depth="0.55" origin="-0.12,-0.14" />
+    <ContainedSprite name="Aegis Combat Diving Suit In Horizontal Locker" allowedcontainertags="divingsuitcontainerhorizontal" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="0,184,224,64" depth="0.55" origin="0.6,0.5" />
+    <ContainedSprite name="Aegis Combat Diving Suit In Crate Shelf" allowedcontainertags="cargocontainer" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="512,0,160,120" depth="0.55" origin="0.5,0.5" />
+    <Body radius="45" width="34" density="20" />
+    <Wearable slots="OuterClothes" msg="ItemMsgEquipSelect" displaycontainedstatus="true" canbeselected="false" canbepicked="true" pickkey="Select">
+      <sprite name="Aegis Combat Diving Suit Helmet" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Head" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="0.65" hidelimb="false" alphaclipotherwearables="true" sourcerect="0,0,112,112" origin="0.5,0.5">
+        <LightComponent range="240.0" lightcolor="210,245,255,255" powerconsumption="10" IsOn="true" castshadows="true" allowingameediting="false">
+          <StatusEffect type="OnWearing" target="This,Character" Voltage="1.0" Interval="0.1" setvalue="true">
+            <Conditional IsDead="false" />
+          </StatusEffect>
+          <LightTexture texture="Content/Lights/divinghelmetlight.png" origin="0.05, 0.5" size="1.0,1.0" />
+        </LightComponent>
+      </sprite>
+      <sprite name="Aegis Combat Diving Suit Helmet Emissive" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Head" inheritlimbdepth="true" relativedepth="-0.0001" inheritscale="true" ignorelimbscale="true" scale="0.65" hidelimb="false" sourcerect="120,0,112,112" origin="0.5,0.5" canbehiddenbyotherwearables="false">
+        <LightComponent range="110" lightcolor="126,242,255,110" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+          <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
+        </LightComponent>
+      </sprite>
+      <sprite name="Aegis Combat Suit Torso Base" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="Torso" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Right Hand" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="RightHand" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Left Hand" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="LeftHand" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Right Upper Arm" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="RightArm" depthlimb="RightForearm" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Left Upper Arm" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="LeftArm" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Right Lower Arm" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="RightForearm" depthlimb="RightArm" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Left Lower Arm" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="LeftForearm" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Waist" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="Waist" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Right Thigh" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="RightThigh" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Left Thigh" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="LeftThigh" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Right Leg" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="RightLeg" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Left Leg" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="LeftLeg" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Left Shoe" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="LeftFoot" sound="footstep_armor_heavy" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Right Shoe" texture="Content/Items/Diving/combat_DivingSuit.png" color="215,230,242,255" limb="RightFoot" sound="footstep_armor_heavy" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Aegis Combat Suit Shield Carapace" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Torso" hidelimb="false" inheritlimbdepth="true" relativedepth="-0.0001" inheritscale="true" scale="0.65" inheritorigin="false" origin="0.5,0.55" inheritsourcerect="false" sourcerect="240,0,128,180" canbehiddenbyotherwearables="false" />
+      <sprite name="Aegis Combat Suit Shield Emissive" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Torso" hidelimb="false" inheritlimbdepth="true" relativedepth="-0.0002" inheritscale="true" scale="0.65" inheritorigin="false" origin="0.5,0.55" inheritsourcerect="false" sourcerect="376,0,128,180" canbehiddenbyotherwearables="false">
+        <LightComponent range="150" lightcolor="126,242,255,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+          <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
+        </LightComponent>
+      </sprite>
+      <StatusEffect type="OnWearing" target="Character" OxygenAvailable="-100.0" UseHullOxygen="false" />
+      <StatusEffect type="OnWearing" target="Character" ObstructVisionAmount="0.30" PressureProtection="4000.0" LowPassMultiplier="0.2" setvalue="true" disabledeltatime="true">
+        <Sound file="Content/Items/Diving/DivingSuitLoop1.ogg" range="250" loop="true" />
+        <Sound file="Content/Items/Diving/DivingSuitLoop2.ogg" range="250" loop="true" />
+        <TriggerAnimation Type="Walk" FileName="HumanWalkDivingSuit" priority="1" ExpectedSpecies="Human" />
+        <TriggerAnimation Type="Run" FileName="HumanRunDivingSuit" priority="10" ExpectedSpecies="Human" />
+      </StatusEffect>
+      <damagemodifier armorsector="0.0,360.0" afflictionidentifiers="blunttrauma,gunshotwound,bitewounds,lacerations,bleeding,explosiondamage" damagemultiplier="0.85" damagesound="LimbArmor" deflectprojectiles="true" />
+      <damagemodifier armorsector="0.0,360.0" afflictiontypes="burn" damagemultiplier="0.65" damagesound="" deflectprojectiles="true" />
+      <damagemodifier armorsector="0.0,360.0" afflictionidentifiers="radiationsickness" damagemultiplier="0.75" damagesound="LimbArmor" />
+      <damagemodifier armorsector="0.0,360.0" afflictionidentifiers="huskinfection" probabilitymultiplier="0.5" damagesound="LimbArmor" />
+      <StatValue stattype="WalkingSpeed" value="0.1" />
+      <StatValue stattype="SwimmingSpeed" value="0.1" />
+      <StatValue stattype="PropulsionSpeed" value="0.15" />
+    </Wearable>
+    <Holdable slots="RightHand+LeftHand" controlpose="true" holdpos="0,-50" handle1="-10,-20" handle2="10,-20" holdangle="45" msg="ItemMsgPickUpUse" canbeselected="false" canbepicked="true" pickkey="Use" />
+    <ItemContainer capacity="0" maxstacksize="0" hideitems="true" containedstateindicatorstyle="tank" containedstateindicatorslot="0">
+      <Containable items="none" />
+      <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="64,448,64,64" origin="0.5,0.5" />
+      <SlotIcon slotindex="1" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
+      <StatusEffect type="OnWearing" target="Contained" targetslot="0" playsoundonrequireditemfailure="true">
+        <RequiredItem items="oxygensource" type="Contained" targetslot="0" matchonempty="true" />
+        <Conditional condition="lte 0.0" />
+        <Sound file="Content/Items/WarningBeep.ogg" range="250" loop="true" />
+      </StatusEffect>
+      <SubContainer capacity="1" maxstacksize="1">
+        <Containable items="oxygensource,weldingtoolfuel" excludeditems="oxygenitetank" />
+        <Containable items="oxygensource">
+          <StatusEffect type="OnWearing" target="Character" OxygenAvailable="1000.0" />
+          <StatusEffect type="OnWearing" target="Contained" Condition="-0.3" comparison="And">
+            <Conditional TargetContainer="true" TargetGrandparent="true" IsDead="false" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" DecreasedOxygenConsumption="lt 99" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" NeedsAir="true" />
+          </StatusEffect>
+          <StatusEffect type="OnWearing" target="Contained">
+            <Conditional condition="lt 5.0" />
+            <Sound file="Content/Items/WarningBeepSlow.ogg" range="250" loop="true" />
+          </StatusEffect>
+        </Containable>
+        <Containable items="oxygenitetank">
+          <StatusEffect type="OnWearing" target="Character" SpeedMultiplier="1.2" setvalue="true" targetslot="0" comparison="And">
+            <Conditional IsDead="false" />
+            <Conditional DecreasedOxygenConsumption="lt 99" />
+            <Conditional NeedsAir="true" />
+          </StatusEffect>
+        </Containable>
+        <Containable items="weldingfueltank" blameequipperfordeath="true">
+          <StatusEffect type="OnWearing" target="Contained" Condition="-0.5" comparison="And">
+            <Conditional TargetContainer="true" TargetGrandparent="true" IsDead="false" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" DecreasedOxygenConsumption="lt 99" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" NeedsAir="true" />
+          </StatusEffect>
+          <StatusEffect type="OnWearing" target="Character" OxygenAvailable="-100.0" Oxygen="-5.0" comparison="And">
+            <Conditional IsDead="false" />
+            <Conditional DecreasedOxygenConsumption="lt 99" />
+            <Conditional NeedsAir="true" />
+          </StatusEffect>
+        </Containable>
+        <Containable items="incendiumfueltank" blameequipperfordeath="true">
+          <StatusEffect type="OnWearing" target="Contained" Condition="-0.5" comparison="And">
+            <Conditional TargetContainer="true" TargetGrandparent="true" IsDead="false" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" DecreasedOxygenConsumption="lt 99" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" NeedsAir="true" />
+          </StatusEffect>
+          <StatusEffect type="OnWearing" target="Character" OxygenAvailable="-100.0" comparison="And" targetlimb="Torso">
+            <Affliction identifier="burn" amount="20.0" />
+            <Conditional IsDead="false" />
+            <Conditional DecreasedOxygenConsumption="lt 99" />
+            <Conditional NeedsAir="true" />
+          </StatusEffect>
+        </Containable>
+      </SubContainer>
+      <SubContainer capacity="1" maxstacksize="1">
+        <Containable items="mobilebattery" />
+      </SubContainer>
+    </ItemContainer>
+    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
+      <GuiFrame relativesize="0.15,0.11" minsize="235,108" maxsize="420,170" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" hidedragicons="true" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+    </CustomInterface>
+    <aitarget maxsightrange="1500" />
+  </Item>
+
+  <!-- 9. Abyssal Aegis-Phase Diving Suit (Tier 2 Shielded Diving Suit: 5,750m Hull / 10,000m Shield Seal) -->
+  <Item name="" description="" identifier="aegis_abyss_divingsuit" category="Diving,Equipment" subcategory="Security"
+        tags="diving,deepdiving,human,defensiveitem,energyshield,aegis_personal_shield,aegis_full360"
+        scale="0.5" fireproof="true" allowdroppingonswapwith="diving" impactsoundtag="impact_metal_heavy"
+        botpriority="3.5" cargocontaineridentifier="" allowasextracargo="true">
+    <PreferredContainer primary="divingsuitcontainer" spawnprobability="0.0" />
+    <Price baseprice="2300" sold="true" minleveldifficulty="35">
+      <Price storeidentifier="merchantoutpost" sold="false" />
+      <Price storeidentifier="merchantcity" multiplier="1.2" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantmilitary" multiplier="0.95" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantarmory" multiplier="0.95" minavailable="0" maxavailable="1" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.85" minavailable="1" maxavailable="2" />
+      <Price storeidentifier="merchantresearchdescendants" multiplier="0.9" minavailable="1" maxavailable="2" />
+    </Price>
+    <Deconstruct time="30">
+      <Item identifier="dementonite" amount="1" />
+      <Item identifier="physicorium" amount="1" />
+      <Item identifier="fulgurium" amount="1" />
+      <Item identifier="titaniumaluminiumalloy" amount="1" />
+      <Item identifier="fpgacircuit" amount="1" />
+    </Deconstruct>
+    <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="45" requiresrecipe="true">
+      <RequiredSkill identifier="mechanical" level="65" />
+      <RequiredSkill identifier="electrical" level="65" />
+      <RequiredItem identifier="aegis_combat_divingsuit" amount="1" />
+      <RequiredItem identifier="dementonite" amount="2" />
+      <RequiredItem identifier="physicorium" amount="2" />
+      <RequiredItem identifier="fulgurium" amount="2" />
+      <RequiredItem identifier="fpgacircuit" amount="2" />
+      <RequiredItem identifier="fulguriumbatterycell" amount="1" />
+    </Fabricate>
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="3,3" origin="0.5,0.5" />
+    <Sprite name="Abyssal Aegis Diving Suit Item" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="512,256,160,120" depth="0.55" origin="0.5,0.5" />
+    <ContainedSprite name="Abyssal Aegis Diving Suit In Vertical Locker" allowedcontainertags="divingsuitcontainervertical" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="680,256,76,192" depth="0.55" origin="0.5,0.5" />
+    <ContainedSprite name="Abyssal Aegis Diving Suit Behind Window" allowedcontainertags="divingsuitcontainerwindow" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="764,256,80,208" depth="0.55" origin="-0.12,-0.14" />
+    <ContainedSprite name="Abyssal Aegis Diving Suit In Horizontal Locker" allowedcontainertags="divingsuitcontainerhorizontal" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="0,440,224,64" depth="0.55" origin="0.6,0.5" />
+    <ContainedSprite name="Abyssal Aegis Diving Suit In Crate Shelf" allowedcontainertags="cargocontainer" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="512,256,160,120" depth="0.55" origin="0.5,0.5" />
+    <Body radius="45" width="34" density="20" />
+    <Wearable slots="OuterClothes" msg="ItemMsgEquipSelect" displaycontainedstatus="true" canbeselected="false" canbepicked="true" pickkey="Select">
+      <sprite name="Abyssal Aegis Diving Suit Helmet" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Head" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="0.65" hidelimb="false" alphaclipotherwearables="true" sourcerect="0,256,112,112" origin="0.5,0.5">
+        <LightComponent range="280.0" lightcolor="230,235,255,255" powerconsumption="10" IsOn="true" castshadows="true" allowingameediting="false">
+          <StatusEffect type="OnWearing" target="This,Character" Voltage="1.0" Interval="0.1" setvalue="true">
+            <Conditional IsDead="false" />
+          </StatusEffect>
+          <LightTexture texture="Content/Lights/divinghelmetlight.png" origin="0.05, 0.5" size="1.0,1.0" />
+        </LightComponent>
+      </sprite>
+      <sprite name="Abyssal Aegis Diving Suit Helmet Emissive" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Head" inheritlimbdepth="true" relativedepth="-0.0001" inheritscale="true" ignorelimbscale="true" scale="0.65" hidelimb="false" sourcerect="120,256,112,112" origin="0.5,0.5" canbehiddenbyotherwearables="false">
+        <LightComponent range="120" lightcolor="255,165,255,120" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+          <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
+        </LightComponent>
+      </sprite>
+      <sprite name="Abyssal Aegis Suit Torso Base" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="Torso" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Right Hand" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="RightHand" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Left Hand" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="LeftHand" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Right Upper Arm" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="RightArm" depthlimb="RightForearm" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Left Upper Arm" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="LeftArm" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Right Lower Arm" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="RightForearm" depthlimb="RightArm" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Left Lower Arm" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="LeftForearm" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Waist" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="Waist" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Right Thigh" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="RightThigh" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Left Thigh" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="LeftThigh" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Right Leg" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="RightLeg" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Left Leg" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="LeftLeg" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Left Shoe" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="LeftFoot" sound="footstep_armor_heavy" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Right Shoe" texture="Content/Items/Diving/Abyss_DivingSuit.png" color="185,175,220,255" limb="RightFoot" sound="footstep_armor_heavy" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
+      <sprite name="Abyssal Aegis Suit Shield Carapace" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Torso" hidelimb="false" inheritlimbdepth="true" relativedepth="-0.0001" inheritscale="true" scale="0.65" inheritorigin="false" origin="0.5,0.55" inheritsourcerect="false" sourcerect="240,256,128,180" canbehiddenbyotherwearables="false" />
+      <sprite name="Abyssal Aegis Suit Shield Emissive" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Torso" hidelimb="false" inheritlimbdepth="true" relativedepth="-0.0002" inheritscale="true" scale="0.65" inheritorigin="false" origin="0.5,0.55" inheritsourcerect="false" sourcerect="376,256,128,180" canbehiddenbyotherwearables="false">
+        <LightComponent range="165" lightcolor="255,165,255,135" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+          <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
+        </LightComponent>
+      </sprite>
+      <StatusEffect type="OnWearing" target="Character" OxygenAvailable="-100.0" UseHullOxygen="false" />
+      <StatusEffect type="OnWearing" target="Character" ObstructVisionAmount="0.25" PressureProtection="5750.0" LowPassMultiplier="0.2" setvalue="true" disabledeltatime="true">
+        <Sound file="Content/Items/Diving/DivingSuitLoop1.ogg" range="250" loop="true" />
+        <Sound file="Content/Items/Diving/DivingSuitLoop2.ogg" range="250" loop="true" />
+        <TriggerAnimation Type="Walk" FileName="HumanWalkDivingSuit" priority="1" ExpectedSpecies="Human" />
+        <TriggerAnimation Type="Run" FileName="HumanRunDivingSuit" priority="10" ExpectedSpecies="Human" />
+      </StatusEffect>
+      <damagemodifier armorsector="0.0,360.0" afflictionidentifiers="blunttrauma,gunshotwound,bitewounds,lacerations,bleeding,explosiondamage" damagemultiplier="0.70" damagesound="LimbArmor" deflectprojectiles="true" />
+      <damagemodifier armorsector="0.0,360.0" afflictiontypes="burn" damagemultiplier="0.55" damagesound="" deflectprojectiles="true" />
+      <damagemodifier armorsector="0.0,360.0" afflictionidentifiers="radiationsickness" damagemultiplier="0.65" damagesound="LimbArmor" />
+      <damagemodifier armorsector="0.0,360.0" afflictionidentifiers="huskinfection" probabilitymultiplier="0.4" damagesound="LimbArmor" />
+      <StatValue stattype="WalkingSpeed" value="0.15" />
+      <StatValue stattype="SwimmingSpeed" value="0.2" />
+      <StatValue stattype="PropulsionSpeed" value="0.2" />
+      <StatValue stattype="FlowResistance" value="0.35" />
+    </Wearable>
+    <Holdable slots="RightHand+LeftHand" controlpose="true" holdpos="0,-50" handle1="-10,-20" handle2="10,-20" holdangle="45" msg="ItemMsgPickUpUse" canbeselected="false" canbepicked="true" pickkey="Use" />
+    <ItemContainer capacity="0" maxstacksize="0" hideitems="true" containedstateindicatorstyle="tank" containedstateindicatorslot="0">
+      <Containable items="none" />
+      <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="64,448,64,64" origin="0.5,0.5" />
+      <SlotIcon slotindex="1" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
+      <SlotIcon slotindex="2" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
+      <StatusEffect type="OnWearing" target="Contained" targetslot="0" playsoundonrequireditemfailure="true">
+        <RequiredItem items="oxygensource" type="Contained" targetslot="0" matchonempty="true" />
+        <Conditional condition="lte 0.0" />
+        <Sound file="Content/Items/WarningBeep.ogg" range="250" loop="true" />
+      </StatusEffect>
+      <SubContainer capacity="1" maxstacksize="1">
+        <Containable items="oxygensource,weldingtoolfuel" excludeditems="oxygenitetank" />
+        <Containable items="oxygensource">
+          <StatusEffect type="OnWearing" target="Character" OxygenAvailable="1000.0" />
+          <StatusEffect type="OnWearing" target="Contained" Condition="-0.25" comparison="And">
+            <Conditional TargetContainer="true" TargetGrandparent="true" IsDead="false" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" DecreasedOxygenConsumption="lt 99" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" NeedsAir="true" />
+          </StatusEffect>
+          <StatusEffect type="OnWearing" target="Contained">
+            <Conditional condition="lt 5.0" />
+            <Sound file="Content/Items/WarningBeepSlow.ogg" range="250" loop="true" />
+          </StatusEffect>
+        </Containable>
+        <Containable items="oxygenitetank">
+          <StatusEffect type="OnWearing" target="Character" SpeedMultiplier="1.2" setvalue="true" targetslot="0" comparison="And">
+            <Conditional IsDead="false" />
+            <Conditional DecreasedOxygenConsumption="lt 99" />
+            <Conditional NeedsAir="true" />
+          </StatusEffect>
+        </Containable>
+        <Containable items="weldingfueltank" blameequipperfordeath="true">
+          <StatusEffect type="OnWearing" target="Contained" Condition="-0.5" comparison="And">
+            <Conditional TargetContainer="true" TargetGrandparent="true" IsDead="false" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" DecreasedOxygenConsumption="lt 99" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" NeedsAir="true" />
+          </StatusEffect>
+          <StatusEffect type="OnWearing" target="Character" OxygenAvailable="-100.0" Oxygen="-5.0" comparison="And">
+            <Conditional IsDead="false" />
+            <Conditional DecreasedOxygenConsumption="lt 99" />
+            <Conditional NeedsAir="true" />
+          </StatusEffect>
+        </Containable>
+        <Containable items="incendiumfueltank" blameequipperfordeath="true">
+          <StatusEffect type="OnWearing" target="Contained" Condition="-0.5" comparison="And">
+            <Conditional TargetContainer="true" TargetGrandparent="true" IsDead="false" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" DecreasedOxygenConsumption="lt 99" />
+            <Conditional TargetContainer="true" TargetGrandparent="true" NeedsAir="true" />
+          </StatusEffect>
+          <StatusEffect type="OnWearing" target="Character" OxygenAvailable="-100.0" comparison="And" targetlimb="Torso">
+            <Affliction identifier="burn" amount="20.0" />
+            <Conditional IsDead="false" />
+            <Conditional DecreasedOxygenConsumption="lt 99" />
+            <Conditional NeedsAir="true" />
+          </StatusEffect>
+        </Containable>
+      </SubContainer>
+      <SubContainer capacity="2" maxstacksize="1">
+        <Containable items="mobilebattery" />
+      </SubContainer>
+    </ItemContainer>
+    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
+      <GuiFrame relativesize="0.15,0.11" minsize="235,108" maxsize="420,170" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" hidedragicons="true" />
+      <TickBox text="shield.toggleactive" ContinuousSignal="false">
+        <StatusEffect type="OnUse" target="This" />
+      </TickBox>
+    </CustomInterface>
+    <aitarget maxsightrange="1500" />
+  </Item>
 </Items>

@@ -884,7 +884,7 @@ namespace AegisEnergyShields.Client
                 case ShieldCategory.PersonalDirectional:
                     return PanelArchetype.PersonalDirectional;
                 case ShieldCategory.Personal360:
-                    return id.Equals(ShieldDefinitions.IdVanguardHarness, StringComparison.OrdinalIgnoreCase)
+                    return def.PhaseDischargeRadiusPx > 0f
                         ? PanelArchetype.PersonalVanguard
                         : PanelArchetype.PersonalHelios;
                 case ShieldCategory.DeployableDome:
@@ -3696,17 +3696,62 @@ namespace AegisEnergyShields.Client
 
                 case PanelArchetype.PersonalHelios:
                 {
-                    int combinedKey = ((int)status << 12) | (cellInt + 2);
-                    if (combinedKey != panel.CacheCellPct)
+                    float baseWearableDepth = GetItemBaseWearablePressureProtection(panel.Item);
+                    if (state.ShieldDef.EmergencyPressureProtectionMeters > 0f && baseWearableDepth > 0f)
                     {
-                        panel.CacheCellPct = combinedKey;
-                        string lblBattery = GetLoc("shield.ui.cell", "Battery");
-                        string cellStr = cellInt >= 0 ? $"{lblBattery} {cellInt}%" : $"{lblBattery} --";
-                        SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, $"{statusShort} | {cellStr}", statusCol);
+                        bool sealActive = state.IsOperational;
+                        int depthInt = sealActive
+                            ? (int)Math.Round(state.ShieldDef.EmergencyPressureProtectionMeters)
+                            : (int)Math.Round(baseWearableDepth);
+                        Color depthCol = sealActive
+                            ? (cellInt >= 0 && cellInt < 15 ? UiOrange : UiBlue)
+                            : UiOrange;
+                        int packedCell = sealActive ? (cellInt + 2) : 0;
+                        int combinedKey = (((int)status & 0x0F) << 22)
+                            | ((sealActive ? 1 : 0) << 21)
+                            | ((depthInt & 0x3FFF) << 7)
+                            | (packedCell & 0x7F);
+                        if (combinedKey != panel.CacheCellPct)
+                        {
+                            panel.CacheCellPct = combinedKey;
+                            if (sealActive)
+                            {
+                                string sealStr = string.Format(
+                                    CultureInfo.InvariantCulture,
+                                    GetLoc("shield.ui.pressure.seal", "{0}m Seal"),
+                                    depthInt);
+                                string lblBattery = GetLoc("shield.ui.cell", "Battery");
+                                string cellStr = cellInt >= 0 ? $"{lblBattery} {cellInt}%" : $"{lblBattery} --";
+                                SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, $"{sealStr} | {cellStr}", depthCol);
+                            }
+                            else
+                            {
+                                string hullStr = string.Format(
+                                    CultureInfo.InvariantCulture,
+                                    GetLoc("shield.ui.pressure.hull", "{0}m Hull!"),
+                                    depthInt);
+                                SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, $"{statusShort} | {hullStr}", depthCol);
+                            }
+                        }
+                        else if (panel.StatusValueText != null && panel.StatusValueText.TextColor != depthCol)
+                        {
+                            panel.StatusValueText.TextColor = depthCol;
+                        }
                     }
-                    else if (panel.StatusValueText != null && panel.StatusValueText.TextColor != statusCol)
+                    else
                     {
-                        panel.StatusValueText.TextColor = statusCol;
+                        int combinedKey = ((int)status << 12) | (cellInt + 2);
+                        if (combinedKey != panel.CacheCellPct)
+                        {
+                            panel.CacheCellPct = combinedKey;
+                            string lblBattery = GetLoc("shield.ui.cell", "Battery");
+                            string cellStr = cellInt >= 0 ? $"{lblBattery} {cellInt}%" : $"{lblBattery} --";
+                            SetTextIfChanged(panel.StatusValueText, ref panel.CacheStatus, $"{statusShort} | {cellStr}", statusCol);
+                        }
+                        else if (panel.StatusValueText != null && panel.StatusValueText.TextColor != statusCol)
+                        {
+                            panel.StatusValueText.TextColor = statusCol;
+                        }
                     }
                     break;
                 }
@@ -5242,6 +5287,17 @@ namespace AegisEnergyShields.Client
             return holdable != null && holdable.Attachable && !holdable.Attached;
         }
 
+        private static float GetItemBaseWearablePressureProtection(Item? item)
+        {
+            if (item == null || item.Removed) { return 0f; }
+            var wearable = item.GetComponent<Wearable>();
+            if (wearable == null || !float.IsFinite(wearable.PressureProtection) || wearable.PressureProtection <= 0f)
+            {
+                return 0f;
+            }
+            return wearable.PressureProtection;
+        }
+
         private static float GetContainedBatteryPct(Item item)
         {
             try
@@ -5256,7 +5312,7 @@ namespace AegisEnergyShields.Client
                 for (int i = 0; i < capacity; i++)
                 {
                     var contained = inv.GetItemAt(i);
-                    if (contained == null || contained.Removed) { continue; }
+                    if (contained == null || contained.Removed || !PersonalShieldManager.IsBatteryCell(contained)) { continue; }
                     sum += Math.Clamp(contained.ConditionPercentage, 0f, 100f);
                     count++;
                 }

@@ -30,7 +30,7 @@ namespace AegisCoreClrRunner
 
     public static class Runner
     {
-        private const int DefaultMinSelfTests = 75;
+        private const int DefaultMinSelfTests = 80;
         private const int MinClientPatchedMethods = 47;
         private const int MinServerPatchedMethods = 40;
         private const string GateHarmonyId = "aegis.energy.shields.coreclr_gate";
@@ -493,9 +493,9 @@ namespace AegisCoreClrRunner
             }
 
             Console.WriteLine($"[ShieldDefinitions] Loaded {count} definitions (XML: {Path.GetFileName(xmlPath)})");
-            if (count < 12)
+            if (count < 14)
             {
-                Console.Error.WriteLine($"[ShieldDefinitions] FAIL: Expected >= 12 shield definitions, got {count}.");
+                Console.Error.WriteLine($"[ShieldDefinitions] FAIL: Expected >= 14 shield definitions, got {count}.");
                 return false;
             }
             return true;

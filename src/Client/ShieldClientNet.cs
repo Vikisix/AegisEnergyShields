@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Barotrauma.Items.Components;
 using Barotrauma.Networking;
 using Barotrauma.Plugins;
 using Barotrauma.Sounds;
@@ -240,9 +241,9 @@ namespace AegisEnergyShields.Client
                 }
             }
 
-            // Mirror Vanguard 4,000 m Emergency Pressure Seal locally on MP clients because
-            // Character.PressureProtection is not networked and expires 0.1 s after last set.
-            ApplyClientVanguardPressureProtection();
+            // Mirror shield-boosted depth seals (Vanguard 4,000 m, Combat Suit 6,000 m, Abyssal Suit 10,000 m)
+            // locally on MP clients because Character.PressureProtection is not networked and expires 0.1 s after last set.
+            ApplyClientPressureProtection();
 #endif
 
             // Ensure newly streamed/spawned shield items on remote clients are registered in ShieldStateStore
@@ -254,8 +255,28 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        private static void ApplyClientVanguardPressureProtection()
+        private static void ApplyClientPressureProtection()
         {
+            // First clear any stale boost from suits that were unequipped, swapped, or moved out of OuterClothes
+            var personalStates = ShieldStateStore.ActivePersonalShields;
+            for (int i = 0; i < personalStates.Count; i++)
+            {
+                var st = personalStates[i];
+                if (st == null || !st.AppliedPressureBoost) { continue; }
+
+                Character? prevOwner = st.OwnerCharacter;
+                bool stillWornInOuter =
+                    prevOwner != null && !prevOwner.Removed && !prevOwner.IsDead &&
+                    prevOwner.IsHuman && prevOwner.Inventory != null &&
+                    st.Item != null && !st.Item.Removed &&
+                    ReferenceEquals(prevOwner.Inventory.GetItemInLimbSlot(InvSlotType.OuterClothes), st.Item);
+
+                if (!stillWornInOuter)
+                {
+                    ClearUnequippedClientPressureBoost(prevOwner, st);
+                }
+            }
+
             var chars = Character.CharacterList;
             if (chars == null) { return; }
 
@@ -268,11 +289,55 @@ namespace AegisEnergyShields.Client
                 if (outer == null || outer.Removed) { continue; }
                 if (!ShieldStateStore.TryGet(outer, out var st) || st == null) { continue; }
 
-                if (st.ShieldDef.EmergencyPressureProtectionMeters > 0f && st.IsOperational)
+                if (st.ShieldDef.EmergencyPressureProtectionMeters > 0f || st.AppliedPressureBoost)
                 {
-                    ch.PressureProtection = Math.Max(ch.PressureProtection, st.ShieldDef.EmergencyPressureProtectionMeters);
+                    st.OwnerCharacter = ch;
+                    PersonalShieldManager.SyncPressureProtectionForState(ch, st);
                 }
             }
+        }
+
+        private static void ClearUnequippedClientPressureBoost(Character? prevOwner, ShieldRuntimeState state)
+        {
+            if (prevOwner != null && !prevOwner.Removed && !prevOwner.IsDead)
+            {
+                float currentBaseDepth = GetEquippedWearableBasePressureProtection(prevOwner);
+                if (prevOwner.pressureProtection > currentBaseDepth)
+                {
+                    prevOwner.pressureProtection = currentBaseDepth;
+                }
+            }
+            state.AppliedPressureBoost = false;
+        }
+
+        private static float GetEquippedWearableBasePressureProtection(Character ch)
+        {
+            var inv = ch.Inventory;
+            if (inv == null) { return 0f; }
+
+            float maxDepth = 0f;
+            Item? outer = inv.GetItemInLimbSlot(InvSlotType.OuterClothes);
+            if (outer != null && !outer.Removed)
+            {
+                var w = outer.GetComponent<Wearable>();
+                if (w != null && float.IsFinite(w.PressureProtection)) { maxDepth = Math.Max(maxDepth, w.PressureProtection); }
+            }
+
+            Item? inner = inv.GetItemInLimbSlot(InvSlotType.InnerClothes);
+            if (inner != null && !inner.Removed && !ReferenceEquals(inner, outer))
+            {
+                var w = inner.GetComponent<Wearable>();
+                if (w != null && float.IsFinite(w.PressureProtection)) { maxDepth = Math.Max(maxDepth, w.PressureProtection); }
+            }
+
+            Item? head = inv.GetItemInLimbSlot(InvSlotType.Head);
+            if (head != null && !head.Removed && !ReferenceEquals(head, outer) && !ReferenceEquals(head, inner))
+            {
+                var w = head.GetComponent<Wearable>();
+                if (w != null && float.IsFinite(w.PressureProtection)) { maxDepth = Math.Max(maxDepth, w.PressureProtection); }
+            }
+
+            return maxDepth;
         }
 
         private static void ScanClientShieldItems()
@@ -348,7 +413,13 @@ namespace AegisEnergyShields.Client
                     }
                     state.LastSyncTime = now;
 
-                    state.OwnerCharacter = state.Item?.ParentInventory?.Owner is Character owner && !owner.Removed ? owner : null;
+                    Character? prevOwner = state.OwnerCharacter;
+                    Character? newOwner = state.Item?.ParentInventory?.Owner is Character owner && !owner.Removed ? owner : null;
+                    if (state.AppliedPressureBoost && prevOwner != null && !ReferenceEquals(prevOwner, newOwner))
+                    {
+                        ClearUnequippedClientPressureBoost(prevOwner, state);
+                    }
+                    state.OwnerCharacter = newOwner;
 
                     // Play subtle toggle or full-recharge feedback on meaningful state transitions
                     if (prevEnabled != state.IsEnabled && state.Item != null)

@@ -3,7 +3,7 @@
 Aegis Energy Shields — Parametric Tutorial & Testing Submarine Generator.
 
 Builds ``mod/Content/Submarines/AegisProvingGround.sub`` ("AEV-01 Aegis Proving Ground"),
-a 100% DLC-free, watertight 2-deck Tier 1 (1,000 mk) submarine featuring ALL 17 base
+a 100% DLC-free, watertight 2-deck Tier 1 (1,000 mk) submarine featuring ALL 19 base
 Aegis Energy Shields items organized into 4 numbered guided tutorial stations, strict
 <= 5 wires per ConnectionPanel pin, zero overlapping machines, and a pure-stdlib
 640x368 PNG blueprint preview image.
@@ -1870,9 +1870,14 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         marker_color=(79, 224, 176),
     )
 
-    # Stern Airlock (x = -1200..-944): 3 Stocked Diving Suit Lockers + Airlock JB + Relay + Bilge Pump
+    # Stern Airlock (x = -1200..-944): 3 Stocked Diving Suit Lockers (Baseline + T1 Combat Shield Suit + T2 Abyssal Shield Suit)
     suit_lockers: List[int] = []
-    for sx in (-1126, -1068, -1010):
+    airlock_suit_specs = [
+        (-1126, "divingsuit",             1, []),
+        (-1068, "aegis_combat_divingsuit", 2, ["batterycell"]),
+        (-1010, "aegis_abyss_divingsuit",  3, ["fulguriumbatterycell", "fulguriumbatterycell"]),
+    ]
+    for sx, suit_id, suit_slots, batt_ids in airlock_suit_specs:
         sl = sb.add_item(
             "divingsuitlocker",
             sx,
@@ -1884,9 +1889,11 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
             tags="container,divingsuitcontainer,divingsuitcontainerwindow",
             pins=[("in", "power_in")],
         )
-        suit = sb.add_contained_item("divingsuit", sx + 10, UPPER_BOT + 64, 73, 60)
-        o2 = sb.add_contained_item("oxygentank", sx + 10, UPPER_BOT + 64, 12, 33)
-        sb.set_contained(suit, [o2], slots=1, auto_fill=False)
+        suit = sb.add_contained_item(suit_id, sx + 10, UPPER_BOT + 64, 73, 60)
+        suit_contents = [sb.add_contained_item("oxygentank", sx + 10, UPPER_BOT + 64, 12, 33)]
+        for bid in batt_ids:
+            suit_contents.append(sb.add_contained_item(bid, sx + 10, UPPER_BOT + 64, 14, 24))
+        sb.set_contained(suit, suit_contents, slots=suit_slots, auto_fill=False)
         sb.set_contained(sl, [suit], slots=1, auto_fill=False)
         suit_lockers.append(sl)
 
@@ -2326,7 +2333,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
 
     desc = (
         "AEV-01 Aegis Proving Ground — Official Tutorial & Testing Vessel for Aegis Energy Shields. "
-        "Features 4 guided interactive stations covering all 17 base mod items: Bridge Shield Console & Periscopes "
+        "Features 4 guided interactive stations covering all 19 base mod items: Bridge Shield Console & Periscopes "
         "(Station 1), Capacitor-Buffered Aegis-360 Base & Aegis-720 Heavy Shield Cores + Auto-Track Demo (Station 2), Personal Shields Armory "
         "(Station 3), and Breach-Seal, Wired Sanctuary Dome & EVA Exterior Retrofit Airlock (Station 4)."
     )

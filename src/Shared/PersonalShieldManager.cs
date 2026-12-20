@@ -208,7 +208,8 @@ namespace AegisEnergyShields
             {
                 return 0f;
             }
-            float drainMult = state.IsUnderwater ? ShieldDefinitions.GlobalRules.UnderwaterDrainMultiplier : 1.0f;
+            bool applyUnderwaterPenalty = state.IsUnderwater && !def.UnderwaterSealed;
+            float drainMult = applyUnderwaterPenalty ? ShieldDefinitions.GlobalRules.UnderwaterDrainMultiplier : 1.0f;
             return Math.Max(0f, def.IdleBatteryDrainPerSec) * drainMult;
         }
 
@@ -532,6 +533,34 @@ namespace AegisEnergyShields
 
         private static void TickUnequippedPersonalShield(ShieldRuntimeState state, float dt, double now)
         {
+            var prevOwner = state.OwnerCharacter;
+            if (state.AppliedPressureBoost)
+            {
+                if (prevOwner != null && !prevOwner.Removed)
+                {
+                    float targetDepth = 0f;
+                    var currentOuter = prevOwner.Inventory?.GetItemInLimbSlot(InvSlotType.OuterClothes);
+                    if (currentOuter != null && !currentOuter.Removed)
+                    {
+                        var wearable = currentOuter.GetComponent<Wearable>();
+                        if (wearable != null && float.IsFinite(wearable.PressureProtection))
+                        {
+                            targetDepth = Math.Max(0f, wearable.PressureProtection);
+                        }
+                        if (ShieldStateStore.TryGet(currentOuter, out var currentState) &&
+                            currentState?.ShieldDef != null &&
+                            currentState.ShieldDef.EmergencyPressureProtectionMeters > 0f &&
+                            currentState.IsOperational &&
+                            currentState.LockoutTimer <= 0f)
+                        {
+                            targetDepth = Math.Max(targetDepth, currentState.ShieldDef.EmergencyPressureProtectionMeters);
+                        }
+                    }
+                    prevOwner.pressureProtection = Math.Min(prevOwner.pressureProtection, targetDepth);
+                }
+                state.AppliedPressureBoost = false;
+            }
+
             bool changed = state.HasPower || state.IsAimProjecting || state.IsInterferenceDisabled;
             state.OwnerCharacter = null;
             state.HasPower = false;
@@ -698,7 +727,7 @@ namespace AegisEnergyShields
                         }
                     }
                 }
-                else if (def.Identifier.Equals(ShieldDefinitions.IdVanguardHarness, StringComparison.OrdinalIgnoreCase))
+                else if (def.FrontEfficiencyMultiplier < 0.999f)
                 {
                     state.FacingAngleDeg = character.AnimController != null && character.AnimController.Dir < 0f ? 180f : 0f;
                 }
@@ -751,14 +780,8 @@ namespace AegisEnergyShields
                 // Bug #1 fix: Do NOT decay CurrentHp to 0 when !HasPower (no battery inserted).
                 // IsOperational is already false whenever !HasPower, so inserting a battery later will not trigger a false 0->100% recharge bar.
 
-                // Vanguard emergency 4000m pressure seal while powered & operational
-                if (def.EmergencyPressureProtectionMeters > 0f &&
-                    state.HasPower &&
-                    state.CurrentHp > 0.5f &&
-                    state.EmpLockoutTimer <= 0f)
-                {
-                    character.PressureProtection = Math.Max(character.PressureProtection, def.EmergencyPressureProtectionMeters);
-                }
+                // Shield-boosted pressure seal (Vanguard 4000m, Combat EVA 6000m, Abyssal Aegis 10000m) with instant clamp on loss
+                SyncPressureProtectionForState(character, state);
 
                 // Update LightComponent visual feedback (retracted AutoActivateOnAim shields keep LightComponent OFF)
                 UpdateShieldLight(state, state.IsOperational && (!def.AutoActivateOnAim || state.IsAimProjecting));
@@ -941,7 +964,7 @@ namespace AegisEnergyShields
             // When unwired (or grid brownout) & enabled, drain contained mobilebattery cells across ALL ItemContainer slots
             if (!gridPowered && hasBatteryPower && state.EmpLockoutTimer <= 0f && state.LockoutTimer <= 0f && state.CurrentHp > 0.001f)
             {
-                float drainMult = state.IsUnderwater ? ShieldDefinitions.GlobalRules.UnderwaterDrainMultiplier : 1.0f;
+                float drainMult = (state.IsUnderwater && !def.UnderwaterSealed) ? ShieldDefinitions.GlobalRules.UnderwaterDrainMultiplier : 1.0f;
                 float idleDrain = def.IdleBatteryDrainPerSec * radiusScale * drainMult * dt;
                 if (idleDrain > 0f)
                 {
@@ -2417,6 +2440,7 @@ namespace AegisEnergyShields
         {
             var def = state.ShieldDef;
             float empMult = ShieldDefinitions.GetEffectiveEmpMultiplier(def);
+            bool applyUnderwaterPenalty = state.IsUnderwater && !def.UnderwaterSealed;
 
             var res = ShieldMath.ComputeAbsorption(
                 state.CurrentHp,
@@ -2425,7 +2449,7 @@ namespace AegisEnergyShields
                 isEnergy,
                 empMult,
                 def.EnergyMultiplier,
-                state.IsUnderwater,
+                applyUnderwaterPenalty,
                 frontBoostMult);
 
             if (res.Absorbed <= 0f && !res.Broke) { return res; }
@@ -2470,7 +2494,7 @@ namespace AegisEnergyShields
             }
             if (isEmp)
             {
-                float empLock = def.EmpLockoutDuration * (state.IsUnderwater ? ShieldDefinitions.GlobalRules.UnderwaterEmpMultiplier : 1.0f);
+                float empLock = def.EmpLockoutDuration * (applyUnderwaterPenalty ? ShieldDefinitions.GlobalRules.UnderwaterEmpMultiplier : 1.0f);
                 var scope = ShieldStateStore.CurrentExplosionScope;
                 if (scope != null)
                 {
@@ -2481,6 +2505,11 @@ namespace AegisEnergyShields
                 {
                     state.EmpLockoutTimer = Math.Max(state.EmpLockoutTimer, empLock);
                 }
+            }
+
+            if (state.AppliedPressureBoost && state.OwnerCharacter != null && !state.IsOperational)
+            {
+                SyncPressureProtectionForState(state.OwnerCharacter, state);
             }
 
             state.MarkDirty();
@@ -2701,6 +2730,10 @@ namespace AegisEnergyShields
             if (key.Contains("active") || key.Contains("toggle") || key.Contains("power") || key.Contains("enable") || key.Contains("shield") || elementIndex == 0)
             {
                 state.IsEnabled = newState;
+                if (!state.IsEnabled && state.AppliedPressureBoost && state.OwnerCharacter != null)
+                {
+                    SyncPressureProtectionForState(state.OwnerCharacter, state);
+                }
             }
 
             state.MarkDirty();
@@ -2718,13 +2751,17 @@ namespace AegisEnergyShields
 
             string key = $"{element.Signal} {element.Label}".ToLowerInvariant();
             if (key.Contains("discharge") || key.Contains("pulse") || key.Contains("phase") ||
-                state.ShieldDef.Identifier.Equals(ShieldDefinitions.IdVanguardHarness, StringComparison.OrdinalIgnoreCase))
+                state.ShieldDef.PhaseDischargeRadiusPx > 0f)
             {
                 TryTriggerVanguardDischarge(user ?? state.OwnerCharacter, state);
             }
             else if (key.Contains("toggle") || key.Contains("power") || key.Contains("active"))
             {
                 state.IsEnabled = !state.IsEnabled;
+                if (!state.IsEnabled && state.AppliedPressureBoost && state.OwnerCharacter != null)
+                {
+                    SyncPressureProtectionForState(state.OwnerCharacter, state);
+                }
                 SyncCustomInterfaceElementStates(state);
                 state.MarkDirty();
                 ShieldEventHub.RaiseShieldStateChanged(state);
@@ -2747,6 +2784,10 @@ namespace AegisEnergyShields
             {
                 case ShieldControlOp.SetEnabled:
                     state.IsEnabled = value >= 0.5f;
+                    if (!state.IsEnabled && state.AppliedPressureBoost && state.OwnerCharacter != null)
+                    {
+                        SyncPressureProtectionForState(state.OwnerCharacter, state);
+                    }
                     SyncCustomInterfaceElementStates(state);
                     return true;
 
@@ -3049,11 +3090,48 @@ namespace AegisEnergyShields
             return (character.AnimController != null && character.AnimController.Dir < 0f) ? 180f : 0f;
         }
 
-        private static bool IsBatteryCell(Item? item)
+        internal static bool IsBatteryCell(Item? item)
         {
             if (item == null || item.Removed) { return false; }
             return item.HasTag(TagMobileBattery) ||
                    (item.Prefab?.Identifier.Value.IndexOf("battery", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        /// <summary>
+        /// Distinguishes Aegis shield status glow lights (<c>powerconsumption="0"</c>, <c>castshadows="false"</c>)
+        /// from functional diving suit helmet headlamps (<c>powerconsumption="10"</c>, <c>castshadows="true"</c>)
+        /// so shield light pulsing/shutoff never alters or disables a diver's headlamp.
+        /// </summary>
+        internal static bool IsShieldStatusLight(LightComponent? light) =>
+            light != null && light.PowerConsumption <= 0.001f && !light.CastShadows;
+
+        /// <summary>
+        /// Applies shield-boosted pressure protection while operational and immediately clamps
+        /// Barotrauma's monotonic <see cref="Character.pressureProtection"/> field back to the worn
+        /// suit's base <see cref="Wearable.PressureProtection"/> on collapse, EMP, battery drain, or toggle OFF.
+        /// Never touches <see cref="Character.IsImmuneToPressure"/> (Husk/gene/talent immunity).
+        /// </summary>
+        internal static void SyncPressureProtectionForState(Character? character, ShieldRuntimeState? state)
+        {
+            if (character == null || character.Removed || state == null || state.ShieldDef == null) { return; }
+
+            var def = state.ShieldDef;
+            if (def.EmergencyPressureProtectionMeters > 0f && state.IsOperational && state.LockoutTimer <= 0f)
+            {
+                character.PressureProtection = Math.Max(character.PressureProtection, def.EmergencyPressureProtectionMeters);
+                state.AppliedPressureBoost = true;
+            }
+            else if (state.AppliedPressureBoost)
+            {
+                float baseWearableDepth = 0f;
+                var wearable = state.Item != null && !state.Item.Removed ? state.Item.GetComponent<Wearable>() : null;
+                if (wearable != null && float.IsFinite(wearable.PressureProtection))
+                {
+                    baseWearableDepth = Math.Max(0f, wearable.PressureProtection);
+                }
+                character.pressureProtection = Math.Min(character.pressureProtection, baseWearableDepth);
+                state.AppliedPressureBoost = false;
+            }
         }
 
         private static bool IsDomeOnGridPower(ShieldRuntimeState state)
@@ -3070,6 +3148,10 @@ namespace AegisEnergyShields
         {
             state.HasPower = false;
             state.IsAimProjecting = false;
+            if (state.AppliedPressureBoost && state.OwnerCharacter != null)
+            {
+                SyncPressureProtectionForState(state.OwnerCharacter, state);
+            }
             state.MarkDirty();
 
             if (!wasPowered || state.Item == null || state.Item.Removed) { return; }
@@ -3226,7 +3308,7 @@ namespace AegisEnergyShields
 #if CLIENT
             foreach (var light in state.Item.GetComponents<LightComponent>())
             {
-                if (light == null) { continue; }
+                if (!IsShieldStatusLight(light)) { continue; }
                 bool lightAllowed = shouldBeOn && (light.Parent is not Wearable || light.ParentBody != null);
                 if (!lightAllowed)
                 {
@@ -3241,7 +3323,7 @@ namespace AegisEnergyShields
 
             foreach (var light in state.Item.GetComponents<LightComponent>())
             {
-                if (light == null) { continue; }
+                if (!IsShieldStatusLight(light)) { continue; }
                 bool lightAllowed = shouldBeOn && (light.Parent is not Wearable || light.ParentBody != null);
                 light.IsOn = lightAllowed;
                 if (!lightAllowed) { continue; }

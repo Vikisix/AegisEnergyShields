@@ -114,6 +114,7 @@ namespace AegisEnergyShields
         public float CrushDepthBufferScale { get; set; } = 1.0f;
         public float CrushDrainPerSecAtMaxDepth { get; set; } = 0f;
         public float EmergencyPressureProtectionMeters { get; set; } = 0f;
+        public bool UnderwaterSealed { get; set; }
         public float FloodReduction { get; set; } = 0f;
 
         // Personal special mechanics
@@ -219,6 +220,8 @@ namespace AegisEnergyShields
         public const string IdSanctuaryDome = "sanctuary_dome_projector";
         public const string IdVanguardHarness = "vanguard_phase_harness";
         public const string IdAegisProsthetic = "aegis_prosthetic_arm";
+        public const string IdAegisCombatDivingSuit = "aegis_combat_divingsuit";
+        public const string IdAegisAbyssDivingSuit = "aegis_abyss_divingsuit";
 
         // Cybernetic Weapon Prosthetic identifiers (intentionally outside ShieldDefinitions.Definitions)
         public const string IdAegisBladeArm = "aegis_blade_arm";
@@ -997,7 +1000,7 @@ namespace AegisEnergyShields
 
         private static void RegisterBuiltInDefaults()
         {
-            // ---- PERSONAL SHIELDS (5) ----
+            // ---- PERSONAL SHIELDS (7) ----
             AddDef(new ShieldDefinition
             {
                 Identifier = IdAegisDirectional,
@@ -1125,6 +1128,58 @@ namespace AegisEnergyShields
                 InterferencePriority = 0,
                 ShieldColorHex = "#7EF2FF",
                 ShieldColor = new Color(126, 242, 255, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdAegisCombatDivingSuit,
+                Category = ShieldCategory.Personal360,
+                Slot = "OuterClothes",
+                MaxHp = 170f,
+                ArcWidthDegrees = 360f,
+                RechargeDelay = 5.0f,
+                CollapseLockout = 9.0f,
+                EmpLockoutDuration = 7.5f,
+                RechargeRate = 20.0f,
+                IdleBatteryDrainPerSec = 0.95f,
+                RechargeBatteryCostPerHp = 0.22f,
+                ImpactBatteryCostPerHp = 0.04f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                EmergencyPressureProtectionMeters = 6000f,
+                UnderwaterSealed = true,
+                InterferencePriority = 2,
+                ShieldColorHex = "#7EF2FF",
+                ShieldColor = new Color(126, 242, 255, 255),
+                LowColor = new Color(255, 158, 61, 255),
+                CollapseColor = new Color(255, 59, 78, 255)
+            });
+
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdAegisAbyssDivingSuit,
+                Category = ShieldCategory.Personal360,
+                Slot = "OuterClothes",
+                MaxHp = 280f,
+                ArcWidthDegrees = 360f,
+                FrontArcDegrees = 180f,
+                FrontEfficiencyMultiplier = 0.75f,
+                RechargeDelay = 4.5f,
+                CollapseLockout = 8.5f,
+                EmpLockoutDuration = 6.0f,
+                RechargeRate = 26.0f,
+                IdleBatteryDrainPerSec = 1.25f,
+                RechargeBatteryCostPerHp = 0.20f,
+                ImpactBatteryCostPerHp = 0.04f,
+                EmpMultiplier = 2.0f,
+                EnergyMultiplier = 1.5f,
+                EmergencyPressureProtectionMeters = 10000f,
+                UnderwaterSealed = true,
+                InterferencePriority = 2,
+                ShieldColorHex = "#FFA5FF",
+                ShieldColor = new Color(255, 165, 255, 255),
+                LowColor = new Color(255, 158, 61, 255),
+                CollapseColor = new Color(255, 59, 78, 255)
             });
 
             // ---- SUBMARINE / OUTPOST SHIELDS (7) ----
@@ -1472,6 +1527,7 @@ namespace AegisEnergyShields
                     def.CrushDepthBufferScale = GetFloatAttr(el, def.CrushDepthBufferScale, "crushDepthBufferScale");
                     def.CrushDrainPerSecAtMaxDepth = GetFloatAttr(el, def.CrushDrainPerSecAtMaxDepth, "crushDrainPerSecAtMaxDepth", "crushDepthDrainPerSec");
                     def.EmergencyPressureProtectionMeters = GetFloatAttr(el, def.EmergencyPressureProtectionMeters, "emergencyPressureDepthMeters");
+                    def.UnderwaterSealed = GetBoolAttr(el, def.UnderwaterSealed, "underwaterSealed");
                     def.FloodReduction = GetFloatAttr(el, def.FloodReduction, "floodReduction");
 
                     float bashPct = GetFloatAttr(el, def.BashChargeCostFraction * 100f, "bashChargeCostPct");

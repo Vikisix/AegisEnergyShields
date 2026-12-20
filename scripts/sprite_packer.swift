@@ -449,6 +449,38 @@ func trimAndFit(_ src: RGBAImage, targetW: Int, targetH: Int, pad: Int = 2, alig
     return RGBAImage.fromCGImage(outCG)
 }
 
+func rotate90CCW(_ src: RGBAImage) -> RGBAImage {
+    let w = src.width, h = src.height
+    var out = RGBAImage(width: h, height: w)
+    for y in 0..<h {
+        for x in 0..<w {
+            let si = src.idx(x, y)
+            let nx = y
+            let ny = w - 1 - x
+            let di = out.idx(nx, ny)
+            out.data[di]     = src.data[si]
+            out.data[di + 1] = src.data[si + 1]
+            out.data[di + 2] = src.data[si + 2]
+            out.data[di + 3] = src.data[si + 3]
+        }
+    }
+    return out
+}
+
+func composeFoldedSuit(torsoSide: RGBAImage, standing: RGBAImage, helmet: RGBAImage) -> RGBAImage {
+    // Matches vanilla Combat/Abyss_DivingSuit_Items.png (160x120):
+    // tucked hips+boots extending right seamlessly under a horizontal armored torso+backpack, with helmet perched top-left
+    var out = RGBAImage(width: 160, height: 120)
+    let legsOnly   = cropFraction(standing, yStart: 0.42, yEnd: 1.0)
+    let legsHoriz  = trimAndFit(rotate90CCW(legsOnly), targetW: 104, targetH: 58, pad: 1)
+    let torsoHoriz = trimAndFit(rotate90CCW(torsoSide), targetW: 112, targetH: 72, pad: 1)
+    let helmFit    = trimAndFit(helmet, targetW: 72, targetH: 72, pad: 1)
+    blit(legsHoriz,  into: &out, x: 52, y: 58)
+    blit(torsoHoriz, into: &out, x: 8,  y: 46)
+    blit(helmFit,    into: &out, x: 18, y: 2)
+    return out
+}
+
 func cropFraction(_ src: RGBAImage, yStart: Double, yEnd: Double) -> RGBAImage {
     let w = src.width, h = src.height
     var minY = h, maxY = -1, minX = w, maxX = -1
@@ -1511,6 +1543,71 @@ func fallbackHardware(_ name: String) -> RGBAImage {
             ctx.fill(CGRect(x: 152, y: 214, width: 34, height: 10))
         }
 
+    case "aegis_combat_suit_helmet", "aegis_abyss_suit_helmet":
+        let isAbyss = (name == "aegis_abyss_suit_helmet")
+        let accent = isAbyss ? Palette.violet : Palette.cyan
+        let topShell = isAbyss ? Palette.slate : Palette.ceramicWhite
+        let botShell = isAbyss ? Palette.deepRecess : Palette.slate
+        return renderTopLeft(width: 224, height: 224) { ctx in
+            // RIGHT-facing sealed EVA diving helmet with brow headlamp + glowing visor
+            drawMetalRect(ctx, CGRect(x: 24, y: 24, width: 176, height: 176), topHex: topShell, botHex: botShell, radius: 74, lw: 4.5)
+            // Collar seal ring
+            drawMetalRect(ctx, CGRect(x: 42, y: 176, width: 140, height: 28), topHex: isAbyss ? Palette.brass : Palette.titanium, botHex: Palette.darkSteel, radius: 8, lw: 3.5)
+            // Brow headlamp housing on upper-right
+            drawMetalRect(ctx, CGRect(x: 142, y: 26, width: 42, height: 26), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 6, lw: 3)
+            drawGlowOrb(ctx, cx: 176, cy: 39, r: 12, hex: Palette.cyanCore)
+            // Visor viewport facing right
+            drawMetalRect(ctx, CGRect(x: 102, y: 66, width: 92, height: 78), topHex: Palette.deepRecess, botHex: Palette.outline, radius: 22, lw: 3.5)
+            drawGlowOrb(ctx, cx: 152, cy: 105, r: 40, hex: accent)
+            drawMetalRect(ctx, CGRect(x: 112, y: 76, width: 74, height: 58), topHex: accent, botHex: isAbyss ? Palette.violetDeep : Palette.cyanDeep, radius: 16, lw: 2.5)
+        }
+
+    case "aegis_combat_suit_torso_side", "aegis_abyss_suit_torso_side":
+        let isAbyss = (name == "aegis_abyss_suit_torso_side")
+        let accent = isAbyss ? Palette.violet : Palette.cyan
+        let topPlate = isAbyss ? Palette.slate : Palette.ceramicWhite
+        let botPlate = isAbyss ? Palette.deepRecess : Palette.slate
+        return renderTopLeft(width: 256, height: 360) { ctx in
+            // RIGHT-facing diving suit shield carapace + dorsal capacitor pack
+            drawMetalRect(ctx, CGRect(x: 16, y: 64, width: 64, height: 184), topHex: isAbyss ? Palette.brass : Palette.titanium, botHex: Palette.darkSteel, radius: 16, lw: 4)
+            drawMetalRect(ctx, CGRect(x: 56, y: 40, width: 166, height: 244), topHex: topPlate, botHex: botPlate, radius: 34, lw: 4.5)
+            drawMetalRect(ctx, CGRect(x: 150, y: 214, width: 62, height: 124), topHex: topPlate, botHex: Palette.darkSteel, radius: 14, lw: 4)
+            // Armhole cutout
+            ctx.setBlendMode(.clear)
+            ctx.fillEllipse(in: CGRect(x: 78, y: 78, width: 76, height: 94))
+            ctx.setBlendMode(.normal)
+            ctx.setStrokeColor(hexColor(Palette.outline)); ctx.setLineWidth(4)
+            ctx.strokeEllipse(in: CGRect(x: 78, y: 78, width: 76, height: 94))
+            // Glowing chest + dorsal shield emitters
+            drawGlowOrb(ctx, cx: 188, cy: 174, r: 28, hex: accent)
+            ctx.setFillColor(hexColor(accent, 0.95))
+            ctx.fill(CGRect(x: 164, y: 166, width: 42, height: 14))
+            ctx.fill(CGRect(x: 34, y: 102, width: 14, height: 108))
+        }
+
+    case "aegis_combat_suit_standing", "aegis_abyss_suit_standing":
+        let isAbyss = (name == "aegis_abyss_suit_standing")
+        let accent = isAbyss ? Palette.violet : Palette.cyan
+        let topPlate = isAbyss ? Palette.slate : Palette.ceramicWhite
+        let botPlate = isAbyss ? Palette.deepRecess : Palette.slate
+        return renderTopLeft(width: 256, height: 512) { ctx in
+            // Upright front-facing EVA diving suit silhouette
+            drawMetalRect(ctx, CGRect(x: 88, y: 18, width: 80, height: 82), topHex: topPlate, botHex: botPlate, radius: 34, lw: 4)
+            drawMetalRect(ctx, CGRect(x: 102, y: 38, width: 52, height: 34), topHex: accent, botHex: isAbyss ? Palette.violetDeep : Palette.cyanDeep, radius: 12, lw: 2.5)
+            // Torso & pauldrons
+            drawMetalRect(ctx, CGRect(x: 42, y: 102, width: 172, height: 148), topHex: topPlate, botHex: botPlate, radius: 24, lw: 4)
+            drawGlowOrb(ctx, cx: 128, cy: 164, r: 30, hex: accent)
+            ctx.setFillColor(hexColor(accent, 0.95)); ctx.fillEllipse(in: CGRect(x: 112, y: 148, width: 32, height: 32))
+            // Arms
+            drawMetalRect(ctx, CGRect(x: 24, y: 132, width: 34, height: 156), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 12, lw: 3.5)
+            drawMetalRect(ctx, CGRect(x: 198, y: 132, width: 34, height: 156), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 12, lw: 3.5)
+            // Legs & boots
+            drawMetalRect(ctx, CGRect(x: 68, y: 248, width: 50, height: 210), topHex: topPlate, botHex: Palette.darkSteel, radius: 14, lw: 3.5)
+            drawMetalRect(ctx, CGRect(x: 138, y: 248, width: 50, height: 210), topHex: topPlate, botHex: Palette.darkSteel, radius: 14, lw: 3.5)
+            drawMetalRect(ctx, CGRect(x: 58, y: 452, width: 62, height: 42), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 10, lw: 3.5)
+            drawMetalRect(ctx, CGRect(x: 136, y: 452, width: 62, height: 42), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 10, lw: 3.5)
+        }
+
     default:
         return RGBAImage(width: 128, height: 128)
     }
@@ -1561,7 +1658,7 @@ func fetch(_ name: String, hint: ChromaHint = .magenta) -> RGBAImage {
     return res.img
 }
 
-// Fetch all 23 hardware sprites (17 base/frontal + 2 side-profile wearables + 4 prosthetic weapon sprites)
+// Fetch all 29 hardware sprites (17 base/frontal + 2 side-profile wearables + 4 prosthetic weapons + 6 diving suit sprites)
 let sAegisDir      = fetch("aegis_directional_shield", hint: .magenta)
 let sHelios        = fetch("helios_personal_shield", hint: .magenta)
 let sHeliosSide    = fetch("helios_personal_shield_side", hint: .magenta)
@@ -1573,6 +1670,12 @@ let sBladeArm      = fetch("aegis_blade_arm", hint: .magenta)
 let sEnergyBlade   = fetch("aegis_energy_blade", hint: .magenta)
 let sArcArm        = fetch("aegis_arc_arm", hint: .green)
 let sArcEmitter    = fetch("aegis_arc_emitter", hint: .green)
+let sCombatHelm    = fetch("aegis_combat_suit_helmet", hint: .magenta)
+let sCombatTorso   = fetch("aegis_combat_suit_torso_side", hint: .magenta)
+let sCombatStand   = fetch("aegis_combat_suit_standing", hint: .magenta)
+let sAbyssHelm     = fetch("aegis_abyss_suit_helmet", hint: .green)
+let sAbyssTorso    = fetch("aegis_abyss_suit_torso_side", hint: .green)
+let sAbyssStand    = fetch("aegis_abyss_suit_standing", hint: .green)
 let sDataDrive     = fetch("aegis_data_blueprint", hint: .magenta)
 let sCore360       = fetch("subshield_core_360", hint: .magenta)
 let sPhaseEmp      = fetch("subshield_phase_emp", hint: .green)
@@ -1838,9 +1941,11 @@ let iconSpecs: [(Int, Int, String, RGBAImage, UInt32, Bool)] = [
     (5, 2, "blueprint_subshield_console",     sConsole,    Palette.cyan,    true),
     (6, 2, "blueprint_sanctuary_dome",        sSanctuary,  Palette.emerald, true),
     (7, 2, "aegis_data_blueprint",            sDataDrive,  Palette.cyan,    false),
-    // Row 3 (Deployed Prosthetic Weapon Hotbar Icons — (2,3)..(7,3) reserved for future prosthetics)
+    // Row 3 (Deployed Prosthetic Weapon Hotbar Icons + Diving Suit Icons — (4,3)..(7,3) reserved for future prosthetics)
     (0, 3, "aegis_energy_blade",              sEnergyBlade, Palette.cyan,   false),
     (1, 3, "aegis_arc_emitter",               sArcEmitter,  Palette.violet, false),
+    (2, 3, "aegis_combat_divingsuit",         sCombatStand, Palette.cyan,   false),
+    (3, 3, "aegis_abyss_divingsuit",          sAbyssStand,  Palette.violet, false),
 ]
 
 for (col, row, key, img, accent, isBP) in iconSpecs {
@@ -1884,6 +1989,60 @@ let hexGrid = generateHexGrid()
 hexGrid.savePNG(to: (outDir as NSString).appendingPathComponent("hex_grid.png"))
 record("hex_grid.png", "hex_grid_tile", 0, 0, 256, 256)
 
+// -----------------------------------------------------------------------------
+// 8. ShieldDivingSuits.png (1024x512 — Row 0 Tier 1 Combat, Row 1 Tier 2 Abyssal)
+// -----------------------------------------------------------------------------
+var suitAtlas = RGBAImage(width: 1024, height: 512)
+
+func packDivingSuitRow(
+    prefix: String,
+    yBase: Int,
+    helmet: RGBAImage,
+    torsoSide: RGBAImage,
+    standing: RGBAImage,
+    accentHex: UInt32
+) {
+    let helmFit  = trimAndFit(helmet, targetW: 112, targetH: 112, pad: 2)
+    let helmGlow = makeEmissiveGlow(helmFit, accentHex: accentHex)
+
+    var torsoCell = RGBAImage(width: 128, height: 180)
+    let torsoFit  = trimAndFit(torsoSide, targetW: 114, targetH: 174, pad: 0)
+    blit(torsoFit, into: &torsoCell, x: (128 - 114) / 2, y: (180 - 174) / 2)
+    let torsoGlow = makeEmissiveGlow(torsoCell, accentHex: accentHex)
+
+    let worldFold = composeFoldedSuit(torsoSide: torsoSide, standing: standing, helmet: helmet)
+    let lockerV   = trimAndFit(standing, targetW: 76, targetH: 192, pad: 2)
+    let lockerWin = trimAndFit(standing, targetW: 80, targetH: 208, pad: 2)
+    let lockerH   = trimAndFit(rotate90CCW(standing), targetW: 224, targetH: 64, pad: 2)
+
+    blit(helmFit,   into: &suitAtlas, x: 0,   y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_helmet",          0,   yBase,       112, 112)
+    blit(helmGlow,  into: &suitAtlas, x: 120, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_helmet_emissive", 120, yBase,       112, 112)
+    blit(lockerH,   into: &suitAtlas, x: 0,   y: yBase + 184); record("ShieldDivingSuits.png", "\(prefix)_locker_h",        0,   yBase + 184, 224, 64)
+    blit(torsoCell, into: &suitAtlas, x: 240, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_torso_side",      240, yBase,       128, 180)
+    blit(torsoGlow, into: &suitAtlas, x: 376, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_torso_emissive",  376, yBase,       128, 180)
+    blit(worldFold, into: &suitAtlas, x: 512, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_world",           512, yBase,       160, 120)
+    blit(lockerV,   into: &suitAtlas, x: 680, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_locker_v",        680, yBase,       76,  192)
+    blit(lockerWin, into: &suitAtlas, x: 764, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_locker_win",      764, yBase,       80,  208)
+}
+
+packDivingSuitRow(
+    prefix: "combat_suit",
+    yBase: 0,
+    helmet: sCombatHelm,
+    torsoSide: sCombatTorso,
+    standing: sCombatStand,
+    accentHex: Palette.cyan
+)
+packDivingSuitRow(
+    prefix: "abyss_suit",
+    yBase: 256,
+    helmet: sAbyssHelm,
+    torsoSide: sAbyssTorso,
+    standing: sAbyssStand,
+    accentHex: Palette.violet
+)
+suitAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("ShieldDivingSuits.png"))
+
 // Write manifest JSON for automated verification (stored in art_raw/, never inside mod/)
 if let jsonData = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys]) {
     try? FileManager.default.createDirectory(atPath: artRawDir, withIntermediateDirectories: true)
@@ -1891,4 +2050,4 @@ if let jsonData = try? JSONSerialization.data(withJSONObject: manifest, options:
     try? jsonData.write(to: URL(fileURLWithPath: manifestPath))
 }
 
-print("DONE: Packed 7 atlases (raw ingested=\(rawCount), procedural fallback=\(fallbackCount)).")
+print("DONE: Packed 8 atlases (raw ingested=\(rawCount), procedural fallback=\(fallbackCount)).")

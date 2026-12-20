@@ -71,6 +71,7 @@ namespace AegisEnergyShields
         public bool SyncedIsRecharging { get; set; }
         public bool HasFulguriumCell { get; set; }
         public bool IsUnderwater { get; set; }
+        public bool AppliedPressureBoost { get; set; }
         public Character? OwnerCharacter { get; set; }
         public double LastSyncTime { get; set; } = -999.0;
         public double LastSignalEmitTime { get; set; } = -999.0;
@@ -107,6 +108,7 @@ namespace AegisEnergyShields
             MaxHp = ShieldDefinitions.GetEffectiveMaxHp(def);
             CurrentHp = MaxHp;
             LivePowerDemandKw = 0f;
+            AppliedPressureBoost = false;
         }
 
         public float NormalizedCharge => MaxHp > 0.001f ? Math.Clamp(CurrentHp / MaxHp, 0f, 1f) : 0f;

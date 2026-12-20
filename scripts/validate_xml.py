@@ -110,6 +110,8 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.radius",
     "shield.ui.holdrmb",
     "shield.ui.holdrmb.anchor",
+    "shield.ui.pressure.seal",
+    "shield.ui.pressure.hull",
     "shield.tooltip.domeradius",
     "shield.ui.target.allgrid",
     "shield.ui.target.allgridfmt",
@@ -719,6 +721,51 @@ def main() -> int:
                             for r in reqs
                         ):
                             err(f"Prosthetic child regression in {ipath.name} ({iid}): <RangedWeapon> must require mobilebattery with excludebroken='true'")
+            elif iid in ("aegis_combat_divingsuit", "aegis_abyss_divingsuit"):
+                is_abyss = (iid == "aegis_abyss_divingsuit")
+                suit_tags = {t.strip().lower() for t in item.attrib.get("tags", "").split(",") if t.strip()}
+                for req_tag in ("diving", "deepdiving", "human", "aegis_personal_shield", "aegis_full360"):
+                    if req_tag not in suit_tags:
+                        err(f"Diving suit regression in {ipath.name} ({iid}): missing required tag '{req_tag}'")
+                for forbid_tag in ("deepdivinglarge", "divinggear_wearableindoors"):
+                    if forbid_tag in suit_tags:
+                        err(f"Diving suit regression in {ipath.name} ({iid}): must NOT set tag '{forbid_tag}'")
+                ics = item.findall("ItemContainer")
+                if len(ics) != 1:
+                    err(f"Diving suit regression in {ipath.name} ({iid}): must define exactly 1 <ItemContainer> with 2 <SubContainer>s (got {len(ics)})")
+                else:
+                    ic = ics[0]
+                    ic_ci = {k.lower(): v for k, v in ic.attrib.items()}
+                    if ic_ci.get("capacity") != "0" or ic_ci.get("containedstateindicatorslot") != "0":
+                        err(f"Diving suit regression in {ipath.name} ({iid}): <ItemContainer> must set capacity='0' and containedstateindicatorslot='0'")
+                    subs = ic.findall("SubContainer")
+                    expected_batt_cap = "2" if is_abyss else "1"
+                    if len(subs) != 2:
+                        err(f"Diving suit regression in {ipath.name} ({iid}): expected 2 <SubContainer>s (O2 + battery), got {len(subs)}")
+                    else:
+                        if not any("oxygensource" in c.attrib.get("items", "").lower() for c in subs[0].findall("Containable")):
+                            err(f"Diving suit regression in {ipath.name} ({iid}): SubContainer[0] must contain 'oxygensource'")
+                        if subs[1].attrib.get("capacity") != expected_batt_cap or not any("mobilebattery" in c.attrib.get("items", "").lower() for c in subs[1].findall("Containable")):
+                            err(f"Diving suit regression in {ipath.name} ({iid}): SubContainer[1] must set capacity='{expected_batt_cap}' and contain 'mobilebattery'")
+                wear = item.find("Wearable")
+                if wear is None:
+                    err(f"Diving suit regression in {ipath.name} ({iid}): missing <Wearable>")
+                else:
+                    lights = list(wear.iter("LightComponent"))
+                    has_headlamp = any(
+                        float(lc.attrib.get("powerconsumption", "0") or "0") > 0.0
+                        and lc.attrib.get("castshadows", "true").lower() == "true"
+                        for lc in lights
+                    )
+                    has_shield_light = any(
+                        float(lc.attrib.get("powerconsumption", "0") or "0") == 0.0
+                        and lc.attrib.get("castshadows", "true").lower() == "false"
+                        for lc in lights
+                    )
+                    if not has_headlamp:
+                        err(f"Diving suit regression in {ipath.name} ({iid}): missing native headlamp <LightComponent powerconsumption='10' castshadows='true'>")
+                    if not has_shield_light:
+                        err(f"Diving suit regression in {ipath.name} ({iid}): missing shield status <LightComponent powerconsumption='0' castshadows='false'>")
             # Check ItemCatalogBlueprint targets later
 
     # Standard UI, XML Prompt & Removed-Stealth/Silent Regression Checks (Content/**/*.xml)
@@ -978,6 +1025,16 @@ def main() -> int:
                         for rad_attr in ("radiusPx", "minRadiusPx", "maxRadiusPx"):
                             if rad_attr not in sh.attrib:
                                 err(f"Bug #4 regression: ShieldDefinitions.xml 'sanctuary_dome_projector' missing {rad_attr}")
+                    if sid in ("aegis_combat_divingsuit", "aegis_abyss_divingsuit"):
+                        if sh.attrib.get("underwaterSealed", "").lower() != "true":
+                            err(f"Diving suit regression: ShieldDefinitions.xml '{sid}' must set underwaterSealed='true'")
+                        expected_depth = 10000.0 if sid == "aegis_abyss_divingsuit" else 6000.0
+                        try:
+                            actual_depth = float(sh.attrib.get("emergencyPressureDepthMeters", "0"))
+                            if abs(actual_depth - expected_depth) > 1.0:
+                                err(f"Diving suit regression: ShieldDefinitions.xml '{sid}' emergencyPressureDepthMeters={actual_depth} != {expected_depth}")
+                        except ValueError as exc:
+                            err(f"Diving suit regression: ShieldDefinitions.xml '{sid}' invalid emergencyPressureDepthMeters: {exc}")
                 if group_tag == "SubmarineShields" and "activeWearPerSec" not in sh.attrib:
                     err(f"ShieldDefinitions.xml <SubmarineShields> '{sid}' missing activeWearPerSec attribute")
                 if group_tag == "SubmarineShields" and sid in ("subshield_core_360", "subshield_phase_emp"):

@@ -1,5 +1,11 @@
 {
   "AegisIconsAtlas.png" : {
+    "aegis_abyss_divingsuit" : [
+      192,
+      192,
+      64,
+      64
+    ],
     "aegis_arc_arm" : [
       448,
       0,
@@ -15,6 +21,12 @@
     "aegis_blade_arm" : [
       384,
       0,
+      64,
+      64
+    ],
+    "aegis_combat_divingsuit" : [
+      128,
+      192,
       64,
       64
     ],
@@ -457,6 +469,104 @@
       0,
       128,
       180
+    ]
+  },
+  "ShieldDivingSuits.png" : {
+    "abyss_suit_helmet" : [
+      0,
+      256,
+      112,
+      112
+    ],
+    "abyss_suit_helmet_emissive" : [
+      120,
+      256,
+      112,
+      112
+    ],
+    "abyss_suit_locker_h" : [
+      0,
+      440,
+      224,
+      64
+    ],
+    "abyss_suit_locker_v" : [
+      680,
+      256,
+      76,
+      192
+    ],
+    "abyss_suit_locker_win" : [
+      764,
+      256,
+      80,
+      208
+    ],
+    "abyss_suit_torso_emissive" : [
+      376,
+      256,
+      128,
+      180
+    ],
+    "abyss_suit_torso_side" : [
+      240,
+      256,
+      128,
+      180
+    ],
+    "abyss_suit_world" : [
+      512,
+      256,
+      160,
+      120
+    ],
+    "combat_suit_helmet" : [
+      0,
+      0,
+      112,
+      112
+    ],
+    "combat_suit_helmet_emissive" : [
+      120,
+      0,
+      112,
+      112
+    ],
+    "combat_suit_locker_h" : [
+      0,
+      184,
+      224,
+      64
+    ],
+    "combat_suit_locker_v" : [
+      680,
+      0,
+      76,
+      192
+    ],
+    "combat_suit_locker_win" : [
+      764,
+      0,
+      80,
+      208
+    ],
+    "combat_suit_torso_emissive" : [
+      376,
+      0,
+      128,
+      180
+    ],
+    "combat_suit_torso_side" : [
+      240,
+      0,
+      128,
+      180
+    ],
+    "combat_suit_world" : [
+      512,
+      0,
+      160,
+      120
     ]
   },
   "SubShieldDevices.png" : {

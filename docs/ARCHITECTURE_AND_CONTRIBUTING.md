@@ -19,7 +19,7 @@ AegisEnergyShields/
 │   ├── SUBMARINE_INTEGRATION.md
 │   ├── SHIELD_CATALOG_AND_BALANCE.md
 │   └── ARCHITECTURE_AND_CONTRIBUTING.md
-├── art_raw/                                 # 23 raw chroma-keyed hardware source images (.jpg) + sprite_manifest.json
+├── art_raw/                                 # 29 raw chroma-keyed hardware source images (.jpg) + sprite_manifest.json
 ├── src/                                     # C# plugin source (compiled into net8.0 DLLs under mod/bin/)
 │   ├── AegisEnergyShields.Client.csproj     # Target=net8.0, DefineConstants=CLIENT -> mod/bin/Client/Mac/
 │   ├── AegisEnergyShields.Server.csproj     # Target=net8.0, DefineConstants=SERVER -> mod/bin/Server/
@@ -36,7 +36,7 @@ AegisEnergyShields/
 │   │   ├── PersonalShieldManager.cs         # Personal shield & Sanctuary Dome runtime state machine
 │   │   ├── ProstheticWeaponManager.cs       # Hardlight Blade Arm & Anti-Alien Arc/EMP Disruptor Arm combat runtime
 │   │   ├── SubmarineShieldManager.cs        # Submarine/outpost shields, Periscope Hybrid T3, local Breach-Seal switch & Console scope
-│   │   ├── SelfTests.cs                     # 75 built-in unit tests (F3: aegis_selftest & CLI CoreCLR runner)
+│   │   ├── SelfTests.cs                     # 80 built-in unit tests (F3: aegis_selftest & CLI CoreCLR runner)
 │   │   └── Patches/                         # PersonalDamage, SubmarineDamage, ProjectileIntercept, ExteriorMount, DlcInterop
 │   ├── Client/                              # Compiled only into AegisEnergyShieldsClient.dll
 │   │   ├── AegisClientMod.cs                # Internal static Client bootstrapper (Init / OnContentLoaded / Stop)
@@ -78,7 +78,7 @@ AegisEnergyShields/
         ├── Submarines/AegisProvingGround.sub
         ├── Standalone/ShieldTalents_Standalone.xml
         ├── DLC_HomeAndHarbor/               # 4 separate ContentFile XMLs (Technology, Unlocks, Swappables, Blueprints)
-        └── Textures/                        # 7 power-of-two RGBA8 PNG atlases
+        └── Textures/                        # 8 power-of-two RGBA8 PNG atlases
 ```
 
 ---
@@ -179,9 +179,9 @@ All multiplayer traffic uses Barotrauma's native `IGameNetwork` (`ClientPacketHe
 
 ## 6. Art & Sprite Pipeline (macOS CoreGraphics)
 
-All 7 power-of-two RGBA8 PNG atlases in `mod/Content/Textures/` are built reproducibly from the **23** chroma-keyed hardware sources in `art_raw/` (17 base/frontal sprites + 2 dedicated RIGHT-facing side-profile worn sprites + 4 prosthetic weapon sprites) plus procedural vector/hologram generators via `scripts/sprite_packer.swift`:
+All 8 power-of-two RGBA8 PNG atlases in `mod/Content/Textures/` are built reproducibly from the **29** chroma-keyed hardware sources in `art_raw/` (17 base/frontal sprites + 2 dedicated RIGHT-facing side-profile worn sprites + 4 prosthetic weapon sprites + 6 diving suit sprites) plus procedural vector/hologram generators via `scripts/sprite_packer.swift`:
 
-- **Atlases Produced:** `AegisIconsAtlas.png` (`512×256`), `PersonalShields.png` (`1024×512` — left half `0..512` frontal floor/storage sprites; middle-right `512..752` dedicated RIGHT-facing side-profile worn sprites for `vanguard_phase_harness` at `512,0,128,180` and `helios_personal_shield` at `640,0,112,56` matching Vanilla `toolbelt` & DLC `bodyarmordescendant`; far-right `768..1016` toggleable `aegis_blade_arm` / `aegis_energy_blade` & `aegis_arc_arm` / `aegis_arc_emitter` sprites), `SubShieldDevices.png` (`1024×1024`), `SubShieldTurrets.png` (`1024×1024`), `AegisSchematics.png` (`1024×512`), `AegisUIAtlas.png` (`512×512`), and seamless tileable `hex_grid.png` (`256×256`).
+- **Atlases Produced:** `AegisIconsAtlas.png` (`512×256`), `PersonalShields.png` (`1024×512` — left half `0..512` frontal floor/storage sprites; middle-right `512..752` dedicated RIGHT-facing side-profile worn sprites for `vanguard_phase_harness` at `512,0,128,180` and `helios_personal_shield` at `640,0,112,56` matching Vanilla `toolbelt` & DLC `bodyarmordescendant`; far-right `768..1016` toggleable `aegis_blade_arm` / `aegis_energy_blade` & `aegis_arc_arm` / `aegis_arc_emitter` sprites), `ShieldDivingSuits.png` (`1024×512` — Row 0 Tier-1 `aegis_combat_divingsuit` and Row 1 Tier-2 `aegis_abyss_divingsuit`: helmets + emissives, side-profile torso shield carapaces + emissives, folded floor/crate, vertical/window/horizontal locker sprites), `SubShieldDevices.png` (`1024×1024`), `SubShieldTurrets.png` (`1024×1024`), `AegisSchematics.png` (`1024×512`), `AegisUIAtlas.png` (`512×512`), and seamless tileable `hex_grid.png` (`256×256`).
 - **Rebuild All Atlases (zero external dependencies beyond macOS Xcode Command Line Tools):**
   ```bash
   swiftc -O scripts/sprite_packer.swift -o /tmp/aegis_sprite_packer && \
@@ -201,7 +201,7 @@ Run the full native v2.0 build, real CoreCLR verification, and validator suite b
 
 ```bash
 # 1. Publicize refs, build net8.0 Client+Server DLLs, retarget Mac/Windows/Linux Client DLLs,
-#    verify Cecil metadata, and run x86_64 Barotrauma CoreCLR JIT + 75/75 SelfTests +
+#    verify Cecil metadata, and run x86_64 Barotrauma CoreCLR JIT + 80/80 SelfTests +
 #    live Harmony gate (47 Client / 40 Server targets; 55 / 48 handlers) +
 #    SubmarineInfo + collectible AssemblyLoadContext unload gate (macOS) + static validators
 ./scripts/build_and_test.sh
@@ -245,4 +245,4 @@ scripts\deploy_local.cmd
 
 By default, `deploy_local.ps1` performs a clean mirror copy (`robocopy /MIR`, excluding `.DS_Store`, `Thumbs.db`, and `desktop.ini`), unblocks Mark-of-the-Web on deployed DLLs, and aborts if `Barotrauma` or `DedicatedServer` is currently running so Windows file locks on loaded plugin DLLs do not break deployment (pass `-Force` to bypass). `deploy_local.cmd` launches `deploy_local.ps1` with `-NoProfile -ExecutionPolicy Bypass`, forwards CLI arguments and drag-and-drop folder paths, and pauses only when opened from Explorer.
 
-After deploying, launch Barotrauma (or fully restart it if files or DLLs were added/renamed/rebuilt in `LocalMods/`), approve the one-time community plugin prompt if shown, press `F3`, and run `aegis_selftest` to confirm all **75 unit tests** pass with zero F3 errors.
+After deploying, launch Barotrauma (or fully restart it if files or DLLs were added/renamed/rebuilt in `LocalMods/`), approve the one-time community plugin prompt if shown, press `F3`, and run `aegis_selftest` to confirm all **80 unit tests** pass with zero F3 errors.

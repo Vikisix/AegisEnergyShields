@@ -49,7 +49,7 @@ def resolve_baro_paths() -> Tuple[Path, Path]:
 
 BARO_ROOT, DLC_ROOT = resolve_baro_paths()
 
-ALL_17_BASE_AEGIS_ITEMS = {
+ALL_19_BASE_AEGIS_ITEMS = {
     "aegis_directional_shield",
     "helios_personal_shield",
     "sanctuary_dome_projector",
@@ -57,6 +57,8 @@ ALL_17_BASE_AEGIS_ITEMS = {
     "aegis_prosthetic_arm",
     "aegis_blade_arm",
     "aegis_arc_arm",
+    "aegis_combat_divingsuit",
+    "aegis_abyss_divingsuit",
     "subshield_core_360",
     "subshield_phase_emp",
     "subshield_emitter_small",
@@ -358,8 +360,8 @@ def main() -> int:
                     "(SwappableProsthetic never clears HiddenInGame on deploy)"
                 )
 
-    # 3. Verify ALL 17/17 Base Aegis Items are present
-    missing_aegis = sorted(ALL_17_BASE_AEGIS_ITEMS - used_item_idents)
+    # 3. Verify ALL 19/19 Base Aegis Items are present
+    missing_aegis = sorted(ALL_19_BASE_AEGIS_ITEMS - used_item_idents)
     if missing_aegis:
         errors.append(f"Missing required Aegis items in tutorial sub ({len(missing_aegis)}): {missing_aegis}")
 
@@ -717,7 +719,7 @@ def main() -> int:
     print(
         f"PASS: {sub_path.name} — {len(structures)} Structures, {len(hulls)} Hulls, {len(gaps)} Gaps, "
         f"{len(waypoints)} WayPoints ({human_spawns} Human, {cargo_spawns} Cargo), "
-        f"{len(items)} Items ({signal_wires} active wires, 17/17 Aegis base items, 0 DLC items), "
+        f"{len(items)} Items ({signal_wires} active wires, 19/19 Aegis base items, 0 DLC items), "
         f"Ballast {ballast_vol/total_vol*100:.2f}%, Preview {prev_w}x{prev_h} PNG, 0 errors, {len(warnings)} warnings."
     )
     return 0

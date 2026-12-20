@@ -3,7 +3,7 @@
   <TechnologyRecipeUnlock
     overrideidentifier="aegis_personal_shielding_unlocks"
     technologyprefab="aegis_personal_shielding"
-    unlockitemidentifiers="aegis_directional_shield,helios_personal_shield,sanctuary_dome_projector,aegis_prosthetic_arm,aegis_blade_arm" />
+    unlockitemidentifiers="aegis_directional_shield,helios_personal_shield,sanctuary_dome_projector,aegis_prosthetic_arm,aegis_blade_arm,aegis_combat_divingsuit" />
   <TechnologyRecipeUnlock
     overrideidentifier="aegis_hull_containment_unlocks"
     technologyprefab="aegis_hull_containment"
@@ -11,5 +11,5 @@
   <TechnologyRecipeUnlock
     overrideidentifier="aegis_phase_shielding_unlocks"
     technologyprefab="aegis_phase_shielding"
-    unlockitemidentifiers="vanguard_phase_harness,subshield_phase_emp,aegis_arc_arm" />
+    unlockitemidentifiers="vanguard_phase_harness,subshield_phase_emp,aegis_arc_arm,aegis_abyss_divingsuit" />
 </TechnologyRecipeUnlocks>
