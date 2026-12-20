@@ -149,10 +149,20 @@ namespace AegisEnergyShields
             RunCase("Periscope_HybridT3_TapToggle_HoldOvercharge_And_ButtonPulse", TestPeriscopeHybridT3TapToggleHoldOverchargeAndButtonPulse);
             RunCase("BreachSeal_LocalSwitch_MountedGating_And_ControllerSync", TestBreachSealLocalSwitchMountedGatingAndControllerSync);
 
-            // Ambidextrous Left+Right Aegis-Link prosthetic arm & compact forearm-anchored shield arc
+            // Heavy Bulwark Aegis-Link prosthetic arm: geometry, ally cover, single-arm install limit & RMB anchor lock
             RunCase("Personal_ProstheticAmbidextrousAndCompactArc", TestPersonalProstheticAmbidextrousAndCompactArc);
+            RunCase("Personal_ProstheticBulwark_AllyCover_And_OutwardFriendlyFire", TestPersonalProstheticBulwarkAllyCoverAndOutwardFriendlyFire);
+            RunCase("Personal_Prosthetic_SingleArmLimit_And_ImmobilizeLock", TestPersonalProstheticSingleArmLimitAndImmobilizeLock);
 
-            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 67 tests
+            // Cybernetic weapon prosthetics: Hardlight Energy Blade & Anti-Alien Arc Disruptor
+            RunCase("ProstheticWeapon_Blade_PoweredVsUnpowered_Fulgurium_And_BatteryDrain", TestProstheticWeaponBladePoweredVsUnpoweredAndBatteryDrain);
+            RunCase("ProstheticWeapon_Arc_OverloadMultipliers_And_AlienMachinePredicates", TestProstheticWeaponArcOverloadAndAlienMachinePredicates);
+            RunCase("ProstheticWeapon_Arc_TeamSafeFilter_And_FriendlySubProtection", TestProstheticWeaponArcTeamSafeFilterAndFriendlySubProtection);
+            RunCase("ProstheticWeapon_Arc_ChainSelection_Falloff_And_MaxHops", TestProstheticWeaponArcChainSelectionFalloffAndMaxHops);
+            RunCase("ProstheticWeapon_CyberArcPacket_RoundTrip_Flags_And_Bounds", TestProstheticWeaponCyberArcPacketRoundTripAndBounds);
+            RunCase("ProstheticWeapon_DualProstheticPairing_AllowsBulwarkPlusWeaponArm", TestProstheticWeaponDualProstheticPairingAllowsBulwarkPlusWeaponArm);
+
+            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 75 tests
             RunCase("Harmony_AllTargetsResolveAndBindParameters", TestAllHarmonyTargetsResolveAndBindParameters);
 
             return new TestSummary(passed, failed, logs);
@@ -1116,14 +1126,14 @@ namespace AegisEnergyShields
             rx.ApplySyncedState(buckler.CurrentHp, buckler.MaxHp, flagsRetracted, 35f, 0f, 0f, -1f, 1.0f);
             Assert(!rx.IsAimProjecting, "Synced client must clear IsAimProjecting=false when bit 9 is 0");
 
-            // Prosthetic arm keeps 110 deg curved arc and matches exact RMB-only drain rules (0/s retracted, 0.85/s aiming)
-            AssertNear(prostDef.ArcWidthDegrees, 110f, 0.01f, "Aegis-Link prosthetic arm keeps 110 deg arc");
+            // Prosthetic arm uses 170 deg Heavy Bulwark curved arc and matches exact RMB-only drain rules (0/s retracted, 1.10/s aiming)
+            AssertNear(prostDef.ArcWidthDegrees, 170f, 0.01f, "Aegis-Link prosthetic arm uses 170 deg Heavy Bulwark arc");
             var prost = new ShieldRuntimeState(null!, prostDef) { IsEnabled = true, HasPower = true, IsAimProjecting = false };
             Assert(!PersonalShieldManager.CanAbsorbPersonalHit(prost), "Retracted Aegis-Link must not absorb hits");
             AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), 0f, 1e-4f, "Retracted Aegis-Link idle drain must be 0");
             prost.IsAimProjecting = true;
             Assert(PersonalShieldManager.CanAbsorbPersonalHit(prost), "Aiming Aegis-Link must absorb hits");
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), 0.85f, 1e-4f, "Aiming Aegis-Link active drain = 0.85/s");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), 1.10f, 1e-4f, "Aiming Aegis-Link active drain = 1.10/s");
         }
 
         private static void TestBug8ConformalEllipseArcAlwaysOutsideSubmarine()
@@ -1540,6 +1550,7 @@ namespace AegisEnergyShields
             Assert((byte)AegisNetHeader.Discharge == 3, "Discharge == 3");
             Assert((byte)AegisNetHeader.Control == 4, "Control == 4");
             Assert((byte)AegisNetHeader.RequestSync == 5, "RequestSync == 5");
+            Assert((byte)AegisNetHeader.CyberArc == 6, "CyberArc == 6");
 
             // Verify byte capacitor encoding (255 = none, 0..100 = percent)
             Assert(AegisShieldStateRecord.EncodeCapacitorPct(-1f) == 255, "-1 -> 255");
@@ -1675,6 +1686,30 @@ namespace AegisEnergyShields
 
                 var syncOut = RoundTrip(new AegisRequestSyncPacket { Version = 2 });
                 Assert(syncOut.Version == 2, "AegisRequestSyncPacket round-trip");
+
+                var cyberOut = RoundTrip(new AegisCyberArcPacket
+                {
+                    ItemId = 515,
+                    Flags = AegisCyberArcPacket.FlagOverloadOrDisrupt | AegisCyberArcPacket.FlagFulgurium,
+                    StartX = 120.5f,
+                    StartY = -45.25f,
+                    EndX = 640.0f,
+                    EndY = 90.5f,
+                    ChainCount = 2,
+                    Chain1X = 720.0f,
+                    Chain1Y = 140.0f,
+                    Chain2X = 810.25f,
+                    Chain2Y = 60.75f,
+                    ArcColor = new Color(255, 224, 120, 255)
+                });
+                Assert(cyberOut.ItemId == 515 &&
+                       cyberOut.Flags == (AegisCyberArcPacket.FlagOverloadOrDisrupt | AegisCyberArcPacket.FlagFulgurium) &&
+                       cyberOut.ChainCount == 2 &&
+                       cyberOut.ArcColor.R == 255 && cyberOut.ArcColor.G == 224 && cyberOut.ArcColor.B == 120,
+                    "AegisCyberArcPacket round-trip");
+                AssertNear(cyberOut.StartX, 120.5f, 0.01f, "AegisCyberArcPacket StartX");
+                AssertNear(cyberOut.EndY, 90.5f, 0.01f, "AegisCyberArcPacket EndY");
+                AssertNear(cyberOut.Chain2X, 810.25f, 0.01f, "AegisCyberArcPacket Chain2X");
             }
             finally
             {
@@ -2408,8 +2443,8 @@ namespace AegisEnergyShields
             // 1. Verify tuned continuous active drain & immediate impact battery cost across all 5 battery items
             AssertNear(aegisDef.IdleBatteryDrainPerSec, 1.00f, 1e-4f, "Aegis-IV active drain 1.00/s");
             AssertNear(aegisDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Aegis-IV impact cost 0.05/HP");
-            AssertNear(prostDef.IdleBatteryDrainPerSec, 0.85f, 1e-4f, "Aegis-Link active drain 0.85/s");
-            AssertNear(prostDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Aegis-Link impact cost 0.05/HP");
+            AssertNear(prostDef.IdleBatteryDrainPerSec, 1.10f, 1e-4f, "Aegis-Link active drain 1.10/s");
+            AssertNear(prostDef.ImpactBatteryCostPerHp, 0.04f, 1e-4f, "Aegis-Link impact cost 0.04/HP");
             AssertNear(heliosDef.IdleBatteryDrainPerSec, 1.00f, 1e-4f, "Helios-360 active drain 1.00/s");
             AssertNear(heliosDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Helios-360 impact cost 0.05/HP");
             AssertNear(vanguardDef.IdleBatteryDrainPerSec, 1.40f, 1e-4f, "Vanguard active drain 1.40/s");
@@ -3778,59 +3813,624 @@ namespace AegisEnergyShields
                 "aegis_prosthetic_arm in OuterClothes must not activate");
 
             Assert(prostDef.AutoActivateOnAim, "aegis_prosthetic_arm must project only on right-click aim");
-            AssertNear(prostDef.ArcWidthDegrees, 110f, 0.01f, "aegis_prosthetic_arm arc width must remain 110 deg");
+            Assert(prostDef.OneWayFriendlyFire, "aegis_prosthetic_arm must allow one-way outward friendly fire");
+            Assert(prostDef.ImmobilizeWhileProjecting, "aegis_prosthetic_arm must immobilize wearer while projecting");
+            Assert(prostDef.ProtectAlliesInArc, "aegis_prosthetic_arm must shelter allies behind its Heavy Bulwark arc");
+
+            // Heavy Bulwark combat & economy stats
+            AssertNear(prostDef.MaxHp, 260f, 0.01f, "aegis_prosthetic_arm Heavy Bulwark MaxHp == 260");
+            AssertNear(prostDef.ArcWidthDegrees, 170f, 0.01f, "aegis_prosthetic_arm Heavy Bulwark arc width == 170 deg");
+            AssertNear(prostDef.RadiusPx, 145f, 0.01f, "aegis_prosthetic_arm Heavy Bulwark radius == 145 px");
+            AssertNear(prostDef.RechargeRate, 22f, 0.01f, "aegis_prosthetic_arm recharge rate == 22 HP/s");
+            AssertNear(prostDef.RechargeDelay, 5.0f, 0.01f, "aegis_prosthetic_arm recharge delay == 5.0s");
+            AssertNear(prostDef.CollapseLockout, 8.5f, 0.01f, "aegis_prosthetic_arm collapse lockout == 8.5s");
+            AssertNear(prostDef.EmpLockoutDuration, 8.0f, 0.01f, "aegis_prosthetic_arm EMP lockout == 8.0s");
+            AssertNear(prostDef.IdleBatteryDrainPerSec, 1.10f, 1e-4f, "aegis_prosthetic_arm idle drain == 1.10/s");
+            AssertNear(prostDef.RechargeBatteryCostPerHp, 0.20f, 1e-4f, "aegis_prosthetic_arm recharge cost == 0.20/HP");
+            AssertNear(prostDef.ImpactBatteryCostPerHp, 0.04f, 1e-4f, "aegis_prosthetic_arm impact cost == 0.04/HP");
             Assert(Patches.PersonalDamagePatches.FindAnimUpdateAfterPhysicsMethod() != null,
                 "AnimController.UpdateAnimationsAfterPhysicsStep() must resolve for prosthetic HandIK arm raise");
 
-            // Option B tactical forearm-projected dish invariants (shared across Client & Server via ShieldMath)
-            const float innerR = ShieldMath.ProstheticArcInnerRadiusPx;
-            const float outerR = ShieldMath.ProstheticArcOuterRadiusPx;
-            const float featherR = ShieldMath.ProstheticArcOuterFeatherPx;
+            // Heavy Bulwark body-anchored curved arc invariants (shared across Client & Server via ShieldMath)
+            const float defaultRadius = ShieldMath.ProstheticDefaultRadiusPx;
             const float backOff = ShieldMath.ProstheticArcCenterBackOffsetPx;
+            const float innerRatio = ShieldMath.ProstheticArcInnerRatio;
+            const float featherRatio = ShieldMath.ProstheticArcFeatherRatio;
+            float outerR = PersonalShieldManager.GetEffectiveProstheticRadius(prostDef);
             float halfArcRad = prostDef.ArcWidthDegrees * 0.5f * ShieldMath.DegToRad;
 
-            Assert(innerR > 0f && innerR < outerR && outerR < featherR,
-                $"Prosthetic forearm dish radii must satisfy 0 < inner < outer < feather (got {innerR}/{outerR}/{featherR})");
-            Assert(backOff > 0f && backOff < innerR * MathF.Cos(halfArcRad),
-                $"Prosthetic arc back-offset ({backOff}) must keep all inner mist and tips strictly ahead of forearm emitter (< {innerR * MathF.Cos(halfArcRad):F2})");
+            AssertNear(defaultRadius, 145f, 1e-4f, "ProstheticDefaultRadiusPx == 145");
+            AssertNear(outerR, 145f, 1e-4f, "Effective prosthetic radius == 145");
+            Assert(backOff > 0f && backOff < outerR * 0.35f,
+                $"Prosthetic arc back-offset ({backOff}) must sit slightly behind character torso");
+            Assert(innerRatio > 0.5f && innerRatio < 0.95f && featherRatio > 0.02f && featherRatio < 0.25f,
+                $"Prosthetic ratios must stay in sane bounds (inner={innerRatio}, feather={featherRatio})");
 
             float chordPx = 2f * outerR * MathF.Sin(halfArcRad);
             float aegisCoreHeightPx = 2f * (ShieldMath.AegisStraightBarrierSpriteHeightPx * 0.5f * 0.5f - 4f);
-            Assert(chordPx >= 50f && chordPx <= 85f && chordPx < aegisCoreHeightPx,
-                $"Prosthetic dish chord ({chordPx:F1} px) must sit in [50, 85] px and stay well below Aegis-IV core ({aegisCoreHeightPx:F1} px)");
+            Assert(chordPx >= 260f && chordPx <= 310f && chordPx > aegisCoreHeightPx * 2.0f,
+                $"Heavy Bulwark chord ({chordPx:F1} px) must span ~288.9 px (>2x Aegis-IV core {aegisCoreHeightPx:F1} px)");
 
-            // Verify shared forearm arc center & hit-VFX projection helper
-            Vector2 emitter = new Vector2(100f, 50f);
+            // Verify shared body-anchored arc center & hit-VFX crest projection helper
+            Vector2 charPos = new Vector2(100f, 50f);
             Vector2 aimDir = Vector2.UnitX;
-            Vector2 arcCenter = ShieldMath.ComputeProstheticArcCenter(emitter, aimDir);
-            AssertNear(arcCenter.X, emitter.X - backOff, 1e-3f, "Prosthetic arcCenter.X offset behind emitter");
-            AssertNear(arcCenter.Y, emitter.Y, 1e-3f, "Prosthetic arcCenter.Y aligned with emitter");
+            Vector2 arcCenter = ShieldMath.ComputeProstheticArcCenter(charPos, aimDir);
+            AssertNear(arcCenter.X, charPos.X - backOff, 1e-3f, "Bulwark arcCenter.X offset behind character torso");
+            AssertNear(arcCenter.Y, charPos.Y, 1e-3f, "Bulwark arcCenter.Y aligned with character torso");
 
-            Vector2 apexPt = ShieldMath.ProjectPointOntoProstheticArc(emitter, aimDir, aimDir, prostDef.ArcWidthDegrees);
-            AssertNear(apexPt.X, emitter.X + (outerR - backOff), 1e-3f, "Prosthetic apex X standoff ahead of emitter");
-            AssertNear(apexPt.Y, emitter.Y, 1e-3f, "Prosthetic apex Y aligned with aim");
+            Vector2 apexPt = ShieldMath.ProjectPointOntoProstheticArc(charPos, aimDir, aimDir, prostDef.ArcWidthDegrees, outerR);
+            AssertNear(apexPt.X, charPos.X + (outerR - backOff), 1e-3f, "Bulwark apex X standoff ahead of torso");
+            AssertNear(apexPt.Y, charPos.Y, 1e-3f, "Bulwark apex Y aligned with aim");
 
-            Vector2 diagDir = ShieldMath.AngleDegToVector(30f);
-            Vector2 diagPt = ShieldMath.ProjectPointOntoProstheticArc(emitter, aimDir, diagDir, prostDef.ArcWidthDegrees);
-            AssertNear(Vector2.Distance(diagPt, arcCenter), outerR, 1e-3f, "Projected 30 deg hit sits on outerR crest");
-            Assert(diagPt.X > emitter.X, "Projected 30 deg hit sits strictly ahead of forearm emitter");
+            Vector2 diagDir = ShieldMath.AngleDegToVector(40f);
+            Vector2 diagPt = ShieldMath.ProjectPointOntoProstheticArc(charPos, aimDir, diagDir, prostDef.ArcWidthDegrees, outerR);
+            AssertNear(Vector2.Distance(diagPt, arcCenter), outerR, 1e-3f, "Projected 40 deg hit sits on 145 px outer crest");
+            Assert(diagPt.X > charPos.X, "Projected 40 deg hit sits ahead of torso");
 
-            Vector2 clampedPt = ShieldMath.ProjectPointOntoProstheticArc(emitter, aimDir, ShieldMath.AngleDegToVector(85f), prostDef.ArcWidthDegrees);
-            Vector2 expectedTip = arcCenter + ShieldMath.AngleDegToVector(55f) * outerR;
-            AssertNear(clampedPt.X, expectedTip.X, 1e-3f, "Out-of-arc hit clamps X cleanly to +55 deg tip");
-            AssertNear(clampedPt.Y, expectedTip.Y, 1e-3f, "Out-of-arc hit clamps Y cleanly to +55 deg tip");
-            Assert(clampedPt.X > emitter.X, "Clamped +55 deg outer tip stays strictly ahead of forearm emitter");
+            Vector2 clampedPt = ShieldMath.ProjectPointOntoProstheticArc(charPos, aimDir, ShieldMath.AngleDegToVector(120f), prostDef.ArcWidthDegrees, outerR);
+            Vector2 expectedTip = arcCenter + ShieldMath.AngleDegToVector(85f) * outerR;
+            AssertNear(clampedPt.X, expectedTip.X, 1e-3f, "Out-of-arc hit clamps X cleanly to +85 deg tip");
+            AssertNear(clampedPt.Y, expectedTip.Y, 1e-3f, "Out-of-arc hit clamps Y cleanly to +85 deg tip");
 
-            Vector2 zeroFallbackPt = ShieldMath.ProjectPointOntoProstheticArc(emitter, aimDir, Vector2.Zero, prostDef.ArcWidthDegrees);
-            AssertNear(zeroFallbackPt.X, apexPt.X, 1e-3f, "Zero hitDir falls back to prosthetic apex X");
-            AssertNear(zeroFallbackPt.Y, apexPt.Y, 1e-3f, "Zero hitDir falls back to prosthetic apex Y");
+            Vector2 zeroFallbackPt = ShieldMath.ProjectPointOntoProstheticArc(charPos, aimDir, Vector2.Zero, prostDef.ArcWidthDegrees, outerR);
+            AssertNear(zeroFallbackPt.X, apexPt.X, 1e-3f, "Zero hitDir falls back to bulwark apex X");
+            AssertNear(zeroFallbackPt.Y, apexPt.Y, 1e-3f, "Zero hitDir falls back to bulwark apex Y");
 
 #if CLIENT
+            AssertNear(Client.ShieldWorldRenderer.ProstheticDefaultRadiusPx, defaultRadius, 1e-4f, "Renderer defaultRadius matches ShieldMath");
             AssertNear(Client.ShieldWorldRenderer.ProstheticArcCenterBackOffsetPx, backOff, 1e-4f, "Renderer back-offset matches ShieldMath");
-            AssertNear(Client.ShieldWorldRenderer.ProstheticArcInnerRadiusPx, innerR, 1e-4f, "Renderer innerR matches ShieldMath");
-            AssertNear(Client.ShieldWorldRenderer.ProstheticArcOuterRadiusPx, outerR, 1e-4f, "Renderer outerR matches ShieldMath");
-            AssertNear(Client.ShieldWorldRenderer.ProstheticArcOuterFeatherPx, featherR, 1e-4f, "Renderer featherR matches ShieldMath");
+            AssertNear(Client.ShieldWorldRenderer.ProstheticArcInnerRatio, innerRatio, 1e-4f, "Renderer innerRatio matches ShieldMath");
+            AssertNear(Client.ShieldWorldRenderer.ProstheticArcFeatherRatio, featherRatio, 1e-4f, "Renderer featherRatio matches ShieldMath");
 #endif
+        }
+
+        private static void TestPersonalProstheticBulwarkAllyCoverAndOutwardFriendlyFire()
+        {
+            Vector2 bearerPos = new Vector2(1000f, 500f);
+            Vector2 aimDir = Vector2.UnitX;
+            const float facingDeg = 0f;
+            const float radiusPx = ShieldMath.ProstheticDefaultRadiusPx; // 145 px
+            const float arcWidthDeg = 170f;
+            Vector2 arcCenter = ShieldMath.ComputeProstheticArcCenter(bearerPos, aimDir); // (982, 500)
+
+            // 1. Bearer coverage: frontal & diagonal external threats blocked; rear flank bypasses
+            Assert(ShieldMath.TryTestBulwarkArcBlock(
+                    arcCenter, radiusPx, aimDir, facingDeg, arcWidthDeg, bearerPos,
+                    isBearerTarget: true,
+                    attackOrigin: bearerPos + new Vector2(300f, 0f),
+                    targetPos: bearerPos,
+                    limbHitPos: bearerPos,
+                    out Vector2 frontHit,
+                    out float frontAng),
+                "External frontal threat must be blocked for bearer");
+            AssertNear(Vector2.Distance(frontHit, arcCenter), radiusPx, 0.25f, "Frontal hit lands on 145 px arc crest");
+            AssertNear(frontAng, 0f, 0.5f, "Frontal hit angle == 0 deg");
+
+            Assert(ShieldMath.TryTestBulwarkArcBlock(
+                    arcCenter, radiusPx, aimDir, facingDeg, arcWidthDeg, bearerPos,
+                    isBearerTarget: true,
+                    attackOrigin: bearerPos + new Vector2(20f, 300f),
+                    targetPos: bearerPos,
+                    limbHitPos: bearerPos,
+                    out _,
+                    out _),
+                "Steep overhead threat inside 170 deg arc must be blocked for bearer");
+
+            Assert(!ShieldMath.TryTestBulwarkArcBlock(
+                    arcCenter, radiusPx, aimDir, facingDeg, arcWidthDeg, bearerPos,
+                    isBearerTarget: true,
+                    attackOrigin: bearerPos + new Vector2(-300f, 0f),
+                    targetPos: bearerPos,
+                    limbHitPos: bearerPos,
+                    out _,
+                    out _),
+                "Rear threat at 180 deg must bypass 170 deg bulwark");
+
+            // Close-range melee inside pocket: frontal blocked, rear bypasses
+            Assert(ShieldMath.TryTestBulwarkArcBlock(
+                    arcCenter, radiusPx, aimDir, facingDeg, arcWidthDeg, bearerPos,
+                    isBearerTarget: true,
+                    attackOrigin: bearerPos + new Vector2(55f, 10f),
+                    targetPos: bearerPos,
+                    limbHitPos: bearerPos,
+                    out Vector2 meleeHit,
+                    out _),
+                "Close-range frontal melee inside pocket must be blocked for bearer");
+            AssertNear(Vector2.Distance(meleeHit, arcCenter), radiusPx, 0.25f, "Close melee VFX projects onto outer crest");
+
+            Assert(!ShieldMath.TryTestBulwarkArcBlock(
+                    arcCenter, radiusPx, aimDir, facingDeg, arcWidthDeg, bearerPos,
+                    isBearerTarget: true,
+                    attackOrigin: bearerPos + new Vector2(-45f, 5f),
+                    targetPos: bearerPos,
+                    limbHitPos: bearerPos,
+                    out _,
+                    out _),
+                "Close-range rear melee inside pocket must bypass bulwark");
+
+            // 2. Ally cover: pocket ally & shadow-behind ally blocked; far-behind, front-exposed, and rear-flanked allies NOT blocked
+            Vector2 pocketAlly = bearerPos + new Vector2(-50f, 45f);
+            Assert(ShieldMath.TryTestBulwarkArcBlock(
+                    arcCenter, radiusPx, aimDir, facingDeg, arcWidthDeg, bearerPos,
+                    isBearerTarget: false,
+                    attackOrigin: bearerPos + new Vector2(320f, 20f),
+                    targetPos: pocketAlly,
+                    limbHitPos: pocketAlly,
+                    out Vector2 allyHit,
+                    out _),
+                "Sheltered ally inside concave pocket must be protected from frontal attack");
+            AssertNear(Vector2.Distance(allyHit, arcCenter), radiusPx, 0.25f, "Ally cover hit lands on bulwark outer crest");
+
+            Vector2 shadowAlly = bearerPos + new Vector2(-210f, 0f);
+            Assert(ShieldMath.TryTestBulwarkArcBlock(
+                    arcCenter, radiusPx, aimDir, facingDeg, arcWidthDeg, bearerPos,
+                    isBearerTarget: false,
+                    attackOrigin: bearerPos + new Vector2(320f, 0f),
+                    targetPos: shadowAlly,
+                    limbHitPos: shadowAlly,
+                    out _,
+                    out _),
+                "Ally standing behind bulwark shadow (<= 2.2 * radiusPx) must be protected from frontal attack");
+
+            Vector2 farAlly = bearerPos + new Vector2(-400f, 0f);
+            Assert(!ShieldMath.TryTestBulwarkArcBlock(
+                    arcCenter, radiusPx, aimDir, facingDeg, arcWidthDeg, bearerPos,
+                    isBearerTarget: false,
+                    attackOrigin: bearerPos + new Vector2(320f, 0f),
+                    targetPos: farAlly,
+                    limbHitPos: farAlly,
+                    out _,
+                    out _),
+                "Ally beyond max behind-shelter distance must NOT be covered");
+
+            Vector2 exposedFrontAlly = bearerPos + new Vector2(200f, 0f);
+            Assert(!ShieldMath.TryTestBulwarkArcBlock(
+                    arcCenter, radiusPx, aimDir, facingDeg, arcWidthDeg, bearerPos,
+                    isBearerTarget: false,
+                    attackOrigin: bearerPos + new Vector2(350f, 0f),
+                    targetPos: exposedFrontAlly,
+                    limbHitPos: exposedFrontAlly,
+                    out _,
+                    out _),
+                "Ally standing IN FRONT of the bulwark must NOT be covered");
+
+            Assert(!ShieldMath.TryTestBulwarkArcBlock(
+                    arcCenter, radiusPx, aimDir, facingDeg, arcWidthDeg, bearerPos,
+                    isBearerTarget: false,
+                    attackOrigin: bearerPos + new Vector2(-420f, 0f),
+                    targetPos: pocketAlly,
+                    limbHitPos: pocketAlly,
+                    out _,
+                    out _),
+                "Rear flank attack against sheltered ally must NOT be blocked");
+
+            // 3. One-way outward friendly fire & swept segment/ray interception
+            Assert(ShieldMath.IsOutwardFriendlyBulwarkShot(
+                    launchPos: bearerPos + new Vector2(-40f, 0f),
+                    hitPos: arcCenter + new Vector2(radiusPx, 0f),
+                    velocity: new Vector2(100f, 0f),
+                    arcCenter, aimDir, radiusPx, isFriendlyTeam: true),
+                "Friendly shot from inside pocket firing outward must pass through");
+
+            Assert(ShieldMath.IsOutwardFriendlyBulwarkShot(
+                    launchPos: bearerPos + new Vector2(-50f, 175f),
+                    hitPos: arcCenter + ShieldMath.AngleDegToVector(75f) * radiusPx,
+                    velocity: new Vector2(100f, -35f),
+                    arcCenter, aimDir, radiusPx, isFriendlyTeam: true),
+                "Friendly shot from behind shoulder firing forward must pass through");
+
+            Assert(!ShieldMath.IsOutwardFriendlyBulwarkShot(
+                    launchPos: bearerPos + new Vector2(-50f, 175f),
+                    hitPos: arcCenter + ShieldMath.AngleDegToVector(75f) * radiusPx,
+                    velocity: new Vector2(100f, -35f),
+                    arcCenter, aimDir, radiusPx, isFriendlyTeam: false),
+                "Hostile shot must never pass one-way friendly fire check");
+
+            Assert(!ShieldMath.IsOutwardFriendlyBulwarkShot(
+                    launchPos: bearerPos + new Vector2(300f, 0f),
+                    hitPos: arcCenter + new Vector2(radiusPx, 0f),
+                    velocity: new Vector2(-100f, 0f),
+                    arcCenter, aimDir, radiusPx, isFriendlyTeam: true),
+                "Shot from in front firing back into shield must NOT be treated as outward");
+
+            // Swept segment & hitscan ray on the 145 px / 170 deg bulwark arc
+            Assert(ShieldMath.TryIntersectSegmentTurretArc(
+                    bearerPos + new Vector2(300f, 40f),
+                    bearerPos + new Vector2(-100f, 40f),
+                    arcCenter, radiusPx, facingDeg, arcWidthDeg,
+                    out Vector2 segHit, out float segT, out _),
+                "Incoming frontal projectile segment must intersect bulwark arc");
+            Assert(segT > 0f && segT < 1f && Vector2.Distance(segHit, arcCenter) <= radiusPx + 0.5f,
+                "Segment hit sits cleanly on bulwark arc");
+
+            Assert(!ShieldMath.TryIntersectSegmentTurretArc(
+                    bearerPos,
+                    bearerPos + new Vector2(300f, 0f),
+                    arcCenter, radiusPx, facingDeg, arcWidthDeg,
+                    out _, out _, out _),
+                "Outward projectile starting inside bulwark pocket must pass through unblocked");
+
+            Assert(ShieldMath.TryIntersectRayTurretArc(
+                    bearerPos + new Vector2(400f, 0f),
+                    -Vector2.UnitX,
+                    800f,
+                    arcCenter, radiusPx, facingDeg, arcWidthDeg,
+                    out Vector2 rayHit, out float rayDist, out float rayAng),
+                "Incoming frontal hitscan laser must intercept bulwark arc");
+            AssertNear(rayDist, 400f - (radiusPx - ShieldMath.ProstheticArcCenterBackOffsetPx), 0.5f,
+                "Hitscan intercept distance matches 145 px outer crest standoff");
+            AssertNear(rayAng, 0f, 0.5f, "Frontal hitscan impact angle == 0 deg");
+            AssertNear(Vector2.Distance(rayHit, arcCenter), radiusPx, 0.5f, "Hitscan hit sits on 145 px crest");
+        }
+
+        private static void TestPersonalProstheticSingleArmLimitAndImmobilizeLock()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisProsthetic, out var prostDef), "Missing aegis_prosthetic_arm");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisDirectional, out var aegisDef), "Missing aegis_directional_shield");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Missing helios_personal_shield");
+
+            // 1. Prosthetic definition classification
+            Assert(PersonalShieldManager.IsProstheticShieldDef(prostDef), "aegis_prosthetic_arm must classify as prosthetic shield");
+            Assert(!PersonalShieldManager.IsProstheticShieldDef(aegisDef), "Aegis-IV must NOT classify as prosthetic shield");
+            Assert(!PersonalShieldManager.IsProstheticShieldDef(heliosDef), "Helios-360 must NOT classify as prosthetic shield");
+            Assert(!PersonalShieldManager.IsProstheticShieldDef(null), "null def must NOT classify as prosthetic shield");
+
+            // 2. Single-arm installation gate (Left OR Right, never both; moving single arm Left<->Right allowed)
+            Assert(PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.LeftHandProsthetic, true, true),
+                "Must reject installing a second prosthetic shield in LeftHandProsthetic when Right holds one");
+            Assert(PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.RightHandProsthetic, true, true),
+                "Must reject installing a second prosthetic shield in RightHandProsthetic when Left holds one");
+            Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.LeftHandProsthetic, true, false),
+                "Must allow installing prosthetic shield in LeftHandProsthetic when Right is empty or same item");
+            Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.RightHandProsthetic, true, false),
+                "Must allow moving the same prosthetic shield to RightHandProsthetic");
+            Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.Any, true, true),
+                "Must allow carrying a spare prosthetic arm in backpack/Any inventory slot");
+            Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.Bag, true, true),
+                "Must allow storing a spare prosthetic arm in Bag slot");
+            Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.RightHandProsthetic, false, true),
+                "Must allow installing a non-shield prosthetic in the opposite arm");
+
+            // 3. Stateless immobilize-while-projecting gate (zero sticky lockouts on release/break/power/EMP/disable)
+            var prostState = new ShieldRuntimeState(null!, prostDef)
+            {
+                IsEnabled = true,
+                HasPower = true,
+                CurrentHp = prostDef.MaxHp,
+                EmpLockoutTimer = 0f
+            };
+            Assert(PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: true),
+                "Operational prosthetic bulwark must immobilize while aiming (RMB held)");
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: false),
+                "Prosthetic bulwark must immediately unlock movement when RMB is released");
+
+            prostState.CurrentHp = 0f;
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: true),
+                "Broken prosthetic bulwark (0 HP) must immediately unlock movement");
+            prostState.CurrentHp = prostDef.MaxHp;
+
+            prostState.HasPower = false;
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: true),
+                "Unpowered prosthetic bulwark must immediately unlock movement");
+            prostState.HasPower = true;
+
+            prostState.IsEnabled = false;
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: true),
+                "Toggled-OFF prosthetic bulwark must allow full mobile gunplay while aiming");
+            prostState.IsEnabled = true;
+
+            prostState.EmpLockoutTimer = 4.0f;
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: true),
+                "EMP-disrupted prosthetic bulwark must immediately unlock movement");
+            prostState.EmpLockoutTimer = 0f;
+
+            var aegisState = new ShieldRuntimeState(null!, aegisDef) { IsEnabled = true, HasPower = true, CurrentHp = aegisDef.MaxHp };
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(aegisState, isAiming: true),
+                "Handheld Aegis-IV Buckler must NOT immobilize wearer while aiming");
+
+            var customAlwaysOnDef = new ShieldDefinition
+            {
+                Identifier = "test_always_anchor",
+                AutoActivateOnAim = false,
+                ImmobilizeWhileProjecting = true,
+                MaxHp = 100f
+            };
+            var customState = new ShieldRuntimeState(null!, customAlwaysOnDef) { IsEnabled = true, HasPower = true, CurrentHp = 100f };
+            Assert(PersonalShieldManager.ShouldImmobilizeForState(customState, isAiming: false),
+                "Non-AutoActivateOnAim immobilizer locks whenever operational");
+
+            // 4. Cosmetic energyshield_anchored affliction is bypassed by shield absorption & ExplosionContextScope tracks bulwarks
+            Assert(ShieldDefinitions.AfflictionAnchored == "energyshield_anchored",
+                "AfflictionAnchored constant matches XML identifier");
+            Assert(ShieldDefinitions.IsBypassedAffliction(ShieldDefinitions.AfflictionAnchored, "shielddebuff", false),
+                "energyshield_anchored must be in BypassedAfflictionIds so shields never absorb the cosmetic badge");
+
+            var scope = new ExplosionContextScope(Vector2.Zero, 250f, 0f, null, null);
+            Assert(scope.EvaluatedPersonalBulwarkIds.Add(42), "ExplosionContextScope tracks evaluated bulwark item IDs");
+            Assert(scope.EvaluatedPersonalBulwarkIds.Contains(42), "EvaluatedPersonalBulwarkIds prevents per-limb double-drain");
+        }
+
+        private static void TestProstheticWeaponBladePoweredVsUnpoweredAndBatteryDrain()
+        {
+            // 1. Unpowered weak fallback: zero drain and zero hardlight plasma bonus
+            var unpowered = ProstheticWeaponManager.ComputeBladeStrikeParams(hasPower: false, isFulgurium: false);
+            Assert(!unpowered.IsPowered, "Unpowered blade must report IsPowered == false");
+            AssertNear(unpowered.BatteryCost, 0f, 1e-4f, "Unpowered blade battery cost");
+            AssertNear(unpowered.BurnDamage, 0f, 1e-4f, "Unpowered blade burn bonus");
+            AssertNear(unpowered.LacerationDamage, 0f, 1e-4f, "Unpowered blade laceration bonus");
+            AssertNear(unpowered.EmpDamage, 0f, 1e-4f, "Unpowered blade EMP bonus");
+            AssertNear(unpowered.Penetration, 0f, 1e-4f, "Unpowered blade penetration");
+
+            // 2. Standard powered cell strike
+            var std = ProstheticWeaponManager.ComputeBladeStrikeParams(hasPower: true, isFulgurium: false, meleeSkillMult: 1.0f, qualityMult: 1.0f);
+            Assert(std.IsPowered, "Powered standard blade must report IsPowered == true");
+            AssertNear(std.BatteryCost, ProstheticWeaponManager.BladeBatteryCostStd, 1e-4f, "Standard blade battery drain (2.5%)");
+            AssertNear(std.BurnDamage, 24f, 1e-4f, "Standard blade burn bonus");
+            AssertNear(std.LacerationDamage, 12f, 1e-4f, "Standard blade laceration bonus");
+            AssertNear(std.EmpDamage, 16f, 1e-4f, "Standard blade shield-disruption EMP");
+            AssertNear(std.Penetration, 0.35f, 1e-4f, "Standard blade penetration");
+            AssertNear(std.ItemDamageBonus, 28f, 1e-4f, "Standard blade alien-device cut bonus");
+
+            // 3. Fulgurium powered strike (+25% damage, higher penetration/EMP, lower battery drain)
+            var fulg = ProstheticWeaponManager.ComputeBladeStrikeParams(hasPower: true, isFulgurium: true, meleeSkillMult: 1.0f, qualityMult: 1.0f);
+            Assert(fulg.IsPowered, "Powered Fulgurium blade must report IsPowered == true");
+            AssertNear(fulg.BatteryCost, ProstheticWeaponManager.BladeBatteryCostFulgurium, 1e-4f, "Fulgurium blade battery drain (1.8%)");
+            Assert(fulg.BatteryCost < std.BatteryCost, "Fulgurium must draw less battery per strike");
+            AssertNear(fulg.BurnDamage, 30f, 1e-4f, "Fulgurium blade burn (+25%)");
+            AssertNear(fulg.LacerationDamage, 15f, 1e-4f, "Fulgurium blade lacerations (+25%)");
+            AssertNear(fulg.EmpDamage, 22f, 1e-4f, "Fulgurium blade shield-disruption EMP");
+            AssertNear(fulg.Penetration, 0.50f, 1e-4f, "Fulgurium blade penetration");
+            AssertNear(fulg.ItemDamageBonus, 35f, 1e-4f, "Fulgurium blade alien-device cut bonus");
+
+            // 4. Skill/quality scaling & NaN clamp safety + zero-snap battery drain
+            var scaled = ProstheticWeaponManager.ComputeBladeStrikeParams(true, false, meleeSkillMult: 1.5f, qualityMult: 1.2f);
+            AssertNear(scaled.BurnDamage, 24f * 1.5f * 1.2f, 1e-3f, "Scaled blade burn");
+            var nanSafe = ProstheticWeaponManager.ComputeBladeStrikeParams(true, false, meleeSkillMult: float.NaN, qualityMult: float.PositiveInfinity);
+            Assert(float.IsFinite(nanSafe.BurnDamage) && nanSafe.BurnDamage > 0f, "Non-finite multipliers must clamp safely");
+            AssertNear(PersonalShieldManager.ComputePostDrainBatteryCondition(2.505f, std.BatteryCost), 0f, 1e-4f,
+                "Residual <= 0.01 battery condition snaps cleanly to 0");
+        }
+
+        private static void TestProstheticWeaponArcOverloadAndAlienMachinePredicates()
+        {
+            // 1. Alien/Machine runtime predicates (matches Fractal/Portal Guardians, Repair Bots, Defensebot, Swarmfeeder, Jove)
+            Assert(ProstheticWeaponManager.IsAlienOrMachineTarget(isMachine: true, empVulnerability: 0f, group: "human"),
+                "IsMachine=true (Defensebot/Guardian) must trigger overload");
+            Assert(ProstheticWeaponManager.IsAlienOrMachineTarget(isMachine: false, empVulnerability: 0f, group: "ancientalien"),
+                "Group=ancientalien (Swarmfeeder/Cyborgworm/Jove) must trigger overload");
+            Assert(ProstheticWeaponManager.IsAlienOrMachineTarget(isMachine: false, empVulnerability: 0.5f, group: "custom"),
+                "EmpVulnerability > 0 must trigger overload");
+            Assert(!ProstheticWeaponManager.IsAlienOrMachineTarget(isMachine: false, empVulnerability: 0f, group: "crawler"),
+                "Organic non-alien creature must NOT trigger overload");
+            Assert(!ProstheticWeaponManager.IsAlienOrMachineTarget(isMachine: false, empVulnerability: float.NaN, group: "human"),
+                "Organic human with NaN EMP vulnerability must NOT trigger overload");
+
+            // 2. Baseline vs Alien/Machine Overload damage numbers (std & Fulgurium)
+            var baseOrg = ProstheticWeaponManager.ComputeArcDamageParams(isAlienOrMachine: false, isFulgurium: false, hopMultiplier: 1.0f, rangedScaleMult: 1.0f, isPrimary: true);
+            AssertNear(baseOrg.BatteryCost, 5.5f, 1e-4f, "Standard Arc battery cost");
+            AssertNear(baseOrg.OverloadMultiplier, 1.0f, 1e-4f, "Baseline overload multiplier == 1.0");
+            AssertNear(baseOrg.ElectricShock, 14f, 1e-4f, "Baseline electricshock");
+            AssertNear(baseOrg.Burn, 14f, 1e-4f, "Baseline burn");
+            AssertNear(baseOrg.InternalDamage, 0f, 1e-4f, "Baseline internaldamage == 0");
+            AssertNear(baseOrg.Emp, 15f, 1e-4f, "Baseline EMP");
+            AssertNear(baseOrg.DeviceDamage, 65f, 1e-4f, "Primary alien device damage");
+
+            var alienStd = ProstheticWeaponManager.ComputeArcDamageParams(isAlienOrMachine: true, isFulgurium: false, hopMultiplier: 1.0f, rangedScaleMult: 1.0f, isPrimary: true);
+            AssertNear(alienStd.OverloadMultiplier, 2.35f, 1e-4f, "Alien/machine std overload == 2.35x");
+            AssertNear(alienStd.ElectricShock, 14f * 2.35f, 1e-3f, "Alien/machine std electricshock");
+            AssertNear(alienStd.Burn, 14f * 2.35f, 1e-3f, "Alien/machine std burn");
+            AssertNear(alienStd.InternalDamage, 22f, 1e-4f, "Alien/machine std internaldamage bypasses guardian burn resist");
+            AssertNear(alienStd.Emp, 45f, 1e-4f, "Alien/machine std flat EMP spike");
+
+            var alienFulg = ProstheticWeaponManager.ComputeArcDamageParams(isAlienOrMachine: true, isFulgurium: true, hopMultiplier: 1.0f, rangedScaleMult: 1.0f, isPrimary: false);
+            AssertNear(alienFulg.BatteryCost, 4.0f, 1e-4f, "Fulgurium Arc battery cost");
+            AssertNear(alienFulg.OverloadMultiplier, 2.50f, 1e-4f, "Alien/machine Fulgurium overload == 2.50x");
+            AssertNear(alienFulg.InternalDamage, 28f, 1e-4f, "Alien/machine Fulgurium internaldamage");
+            AssertNear(alienFulg.Emp, 55f, 1e-4f, "Alien/machine Fulgurium flat EMP spike");
+            AssertNear(alienFulg.DeviceDamage, 45f * 1.25f, 1e-3f, "Chain Fulgurium alien device damage");
+        }
+
+        private static void TestProstheticWeaponArcTeamSafeFilterAndFriendlySubProtection()
+        {
+            // 1. Team-safety rules: spare same team & Team1 <-> FriendlyNPC; allow hostile teams & monsters (None)
+            Assert(ProstheticWeaponManager.IsFriendlyTeamPair(CharacterTeamType.Team1, CharacterTeamType.Team1),
+                "Same crew team (Team1 <-> Team1) must be spared");
+            Assert(ProstheticWeaponManager.IsFriendlyTeamPair(CharacterTeamType.Team1, CharacterTeamType.FriendlyNPC),
+                "Team1 <-> FriendlyNPC must be spared");
+            Assert(ProstheticWeaponManager.IsFriendlyTeamPair(CharacterTeamType.FriendlyNPC, CharacterTeamType.Team1),
+                "FriendlyNPC <-> Team1 must be spared");
+            Assert(ProstheticWeaponManager.IsFriendlyTeamPair(CharacterTeamType.Team2, CharacterTeamType.Team2),
+                "Same PvP team (Team2 <-> Team2) must be spared");
+            Assert(!ProstheticWeaponManager.IsFriendlyTeamPair(CharacterTeamType.Team1, CharacterTeamType.Team2),
+                "Opposing team (Team1 vs Team2) must be targetable");
+            Assert(!ProstheticWeaponManager.IsFriendlyTeamPair(CharacterTeamType.Team1, CharacterTeamType.None),
+                "Monsters/Guardians (Team None) must be targetable");
+            Assert(!ProstheticWeaponManager.IsFriendlyTeamPair(CharacterTeamType.None, CharacterTeamType.None),
+                "None <-> None must not be treated as friendly");
+
+            // 2. Hostile alien ruin device predicate: hit alien ruin electronics, spare friendly sub & artifacts
+            Assert(ProstheticWeaponManager.IsHostileAlienDeviceMeta(
+                    hasAlienTag: true, isArtifact: false, isInInventory: false, isIndestructible: false,
+                    condition: 300f, subIsRuin: true, subIsFriendly: false),
+                "Alien ruin turret/generator must be targetable");
+            Assert(!ProstheticWeaponManager.IsHostileAlienDeviceMeta(
+                    hasAlienTag: false, isArtifact: false, isInInventory: false, isIndestructible: false,
+                    condition: 100f, subIsRuin: false, subIsFriendly: true),
+                "Friendly sub junction boxes/electronics must NEVER be damaged");
+            Assert(!ProstheticWeaponManager.IsHostileAlienDeviceMeta(
+                    hasAlienTag: true, isArtifact: false, isInInventory: false, isIndestructible: false,
+                    condition: 100f, subIsRuin: false, subIsFriendly: true),
+                "Alien-tagged item placed on a friendly sub must be spared");
+            Assert(!ProstheticWeaponManager.IsHostileAlienDeviceMeta(
+                    hasAlienTag: true, isArtifact: true, isInInventory: false, isIndestructible: false,
+                    condition: 100f, subIsRuin: true, subIsFriendly: false),
+                "Lootable alien artifacts in ruins must NEVER be destroyed");
+            Assert(!ProstheticWeaponManager.IsHostileAlienDeviceMeta(
+                    hasAlienTag: true, isArtifact: false, isInInventory: true, isIndestructible: false,
+                    condition: 100f, subIsRuin: true, subIsFriendly: false),
+                "Carried items in inventories must NEVER be damaged");
+            Assert(!ProstheticWeaponManager.IsHostileAlienDeviceMeta(
+                    hasAlienTag: true, isArtifact: false, isInInventory: false, isIndestructible: true,
+                    condition: 100f, subIsRuin: true, subIsFriendly: false),
+                "Indestructible devices must be skipped");
+            Assert(!ProstheticWeaponManager.IsHostileAlienDeviceMeta(
+                    hasAlienTag: true, isArtifact: false, isInInventory: false, isIndestructible: false,
+                    condition: 0f, subIsRuin: true, subIsFriendly: false),
+                "Already-broken devices (0 condition) must be skipped");
+        }
+
+        private static void TestProstheticWeaponArcChainSelectionFalloffAndMaxHops()
+        {
+            Vector2 primaryPos = new Vector2(100f, 100f);
+            const uint primaryKey = 0x10000001u;
+
+            var candidates = new List<ProstheticWeaponManager.ArcChainCandidate>
+            {
+                // Same as primary target -> must be skipped
+                new ProstheticWeaponManager.ArcChainCandidate(primaryKey, new Vector2(100f, 100f), priority: 0),
+                // Closer regular enemy (priority 2, dist 60 px)
+                new ProstheticWeaponManager.ArcChainCandidate(0x10000002u, new Vector2(160f, 100f), priority: 2),
+                // Alien machine farther away (priority 0, dist 150 px) -> MUST win hop 1 due to higher priority!
+                new ProstheticWeaponManager.ArcChainCandidate(0x10000003u, new Vector2(250f, 100f), priority: 0),
+                // Hostile alien turret 180 px from hop-1 (330 px from primary -> reachable ONLY from hop-1!)
+                new ProstheticWeaponManager.ArcChainCandidate(0x20000004u, new Vector2(430f, 100f), priority: 1),
+                // Out of range from both primary and hop-1 (> 220 px)
+                new ProstheticWeaponManager.ArcChainCandidate(0x10000005u, new Vector2(900f, 900f), priority: 0)
+            };
+
+            var selected = new List<ProstheticWeaponManager.ArcChainSelection>(2);
+            ProstheticWeaponManager.SelectArcChainHops(
+                primaryPos, primaryKey, candidates,
+                ProstheticWeaponManager.ArcMaxChainHops,
+                ProstheticWeaponManager.ArcChainRangePx,
+                selected);
+
+            Assert(selected.Count == 2, $"Expected exactly 2 chain hops, got {selected.Count}");
+            Assert(selected[0].EntityKey == 0x10000003u && selected[0].Priority == 0,
+                "Hop 1 must prioritize Alien/Machine candidate over closer generic enemy");
+            AssertNear(selected[0].FalloffMultiplier, ProstheticWeaponManager.ArcChainHop1Falloff, 1e-4f,
+                "Hop 1 falloff must be 0.65");
+            Assert(selected[1].EntityKey == 0x20000004u && selected[1].Priority == 1,
+                "Hop 2 must chain from Hop 1 to hostile alien device (priority 1) ahead of generic enemy (priority 2)");
+            AssertNear(selected[1].FalloffMultiplier, ProstheticWeaponManager.ArcChainHop2Falloff, 1e-4f,
+                "Hop 2 falloff must be 0.45");
+
+            // Respect maxHops cap even if more candidates exist
+            var capped = new List<ProstheticWeaponManager.ArcChainSelection>(2);
+            ProstheticWeaponManager.SelectArcChainHops(primaryPos, primaryKey, candidates, maxHops: 1, maxHopRangePx: 220f, capped);
+            Assert(capped.Count == 1, "maxHops=1 must cap selections at 1");
+        }
+
+        private static void TestProstheticWeaponCyberArcPacketRoundTripAndBounds()
+        {
+            Assert((byte)AegisNetHeader.CyberArc == 6, "AegisNetHeader.CyberArc must equal 6");
+            Assert(AegisCyberArcPacket.FlagBladeSlash == 1, "FlagBladeSlash == 1 << 0");
+            Assert(AegisCyberArcPacket.FlagOverloadOrDisrupt == 2, "FlagOverloadOrDisrupt == 1 << 1");
+            Assert(AegisCyberArcPacket.FlagFulgurium == 4, "FlagFulgurium == 1 << 2");
+
+            // Verify ShieldEventHub.OnCyberWeaponVfx dispatch & unsubscribe safety
+            int received = 0;
+            ushort lastId = 0;
+            byte lastFlags = 0;
+            Action<CyberWeaponVfxEventArgs> handler = args =>
+            {
+                received++;
+                lastId = args.ItemId;
+                lastFlags = args.Flags;
+            };
+
+            ShieldEventHub.OnCyberWeaponVfx += handler;
+            try
+            {
+                ShieldEventHub.RaiseCyberWeaponVfx(new CyberWeaponVfxEventArgs(
+                    itemId: 707,
+                    flags: AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagFulgurium,
+                    startWorld: new Vector2(10f, 20f),
+                    endWorld: new Vector2(90f, 35f),
+                    chainCount: 0,
+                    chain1World: new Vector2(0.5f, 76f),
+                    chain2World: Vector2.Zero,
+                    arcColor: ProstheticWeaponManager.BladeColorFulgurium));
+
+                Assert(received == 1 && lastId == 707 &&
+                       lastFlags == (AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagFulgurium),
+                    "ShieldEventHub.OnCyberWeaponVfx must deliver exact payload");
+            }
+            finally
+            {
+                ShieldEventHub.OnCyberWeaponVfx -= handler;
+            }
+
+            // Real Barotrauma INetSerializableStruct wire round-trip for both blade slash & arc bolt variants
+            try
+            {
+                static T RoundTrip<T>(T value) where T : struct, INetSerializableStruct
+                {
+                    var writeMsg = new WriteOnlyMessage();
+                    value.Write(writeMsg);
+                    var readMsg = new ReadOnlyMessage(writeMsg.Buffer, isCompressed: false, 0, writeMsg.LengthBytes, sender: null);
+                    return INetSerializableStruct.Read<T>(readMsg);
+                }
+
+                var slashOut = RoundTrip(new AegisCyberArcPacket
+                {
+                    ItemId = 901,
+                    Flags = AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagOverloadOrDisrupt,
+                    StartX = -50.5f,
+                    StartY = 12.25f,
+                    EndX = 24.75f,
+                    EndY = 48.0f,
+                    ChainCount = 0,
+                    Chain1X = 0.785f,
+                    Chain1Y = 76f,
+                    Chain2X = 0f,
+                    Chain2Y = 0f,
+                    ArcColor = ProstheticWeaponManager.BladeColorStd
+                });
+                Assert(slashOut.ItemId == 901 &&
+                       slashOut.Flags == (AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagOverloadOrDisrupt) &&
+                       slashOut.ChainCount == 0,
+                    "AegisCyberArcPacket blade slash round-trip");
+                AssertNear(slashOut.Chain1X, 0.785f, 0.001f, "Blade slash swingAngle preserved");
+                AssertNear(slashOut.Chain1Y, 76f, 0.01f, "Blade slash length preserved");
+            }
+            finally
+            {
+                AegisNetPacketCache.PurgePluginTypesFromNetCache();
+            }
+        }
+
+        private static void TestProstheticWeaponDualProstheticPairingAllowsBulwarkPlusWeaponArm()
+        {
+            ShieldDefinitions.EnsureLoaded();
+
+            // 1. Canonical ID constants match XML identifiers & stay OUTSIDE ShieldDefinitions.Definitions
+            Assert(ShieldDefinitions.IdAegisBladeArm == "aegis_blade_arm", "IdAegisBladeArm constant");
+            Assert(ShieldDefinitions.IdAegisEnergyBlade == "aegis_energy_blade", "IdAegisEnergyBlade constant");
+            Assert(ShieldDefinitions.IdAegisArcArm == "aegis_arc_arm", "IdAegisArcArm constant");
+            Assert(ShieldDefinitions.IdAegisArcEmitter == "aegis_arc_emitter", "IdAegisArcEmitter constant");
+            Assert(!ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisBladeArm, out _),
+                "aegis_blade_arm must NOT be registered in ShieldDefinitions.Definitions");
+            Assert(!ShieldDefinitions.TryGet(ShieldDefinitions.IdAegisArcArm, out _),
+                "aegis_arc_arm must NOT be registered in ShieldDefinitions.Definitions");
+
+            // 2. Built-in fallback audio definitions exist for both cybernetic weapon sound events
+            Assert(ShieldDefinitions.TryGetSound("EnergyBladeSlash", out var bladeSfx) && bladeSfx.VanillaPaths.Length > 0,
+                "EnergyBladeSlash sound event must resolve with vanilla fallback paths");
+            Assert(ShieldDefinitions.TryGetSound("ArcDisruptorFire", out var arcSfx) && arcSfx.VanillaPaths.Length > 0,
+                "ArcDisruptorFire sound event must resolve with vanilla fallback paths");
+
+            // 3. Single-arm shield-cap allows Bulwark Shield Arm (Left) + Blade or Arc Arm (Right) (and vice versa),
+            //    while still blocking 2x Bulwark Shield Arms simultaneously!
+            Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.RightHandProsthetic, isItemProstheticShield: false, oppositeSlotHasDifferentProstheticShield: true),
+                "Installing Blade/Arc arm in RightHandProsthetic alongside Bulwark Shield Arm in Left must be ALLOWED");
+            Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.LeftHandProsthetic, isItemProstheticShield: false, oppositeSlotHasDifferentProstheticShield: true),
+                "Installing Blade/Arc arm in LeftHandProsthetic alongside Bulwark Shield Arm in Right must be ALLOWED");
+            Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.LeftHandProsthetic, isItemProstheticShield: true, oppositeSlotHasDifferentProstheticShield: false),
+                "Installing Bulwark Shield Arm in Left alongside Blade/Arc arm in Right must be ALLOWED");
+            Assert(PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.RightHandProsthetic, isItemProstheticShield: true, oppositeSlotHasDifferentProstheticShield: true),
+                "Installing two Bulwark Shield Arms simultaneously must remain REJECTED");
         }
 
         private static void DummyBadParamNamePatch(Character __instance, float nonExistentParamName) { }
@@ -3903,7 +4503,7 @@ namespace AegisEnergyShields
                 typeof(ShieldStateStore),
                 "ItemLoadPostfix");
 
-            // 3. PersonalDamagePatches hooks (5 distinct targets, 6 handlers)
+            // 3. PersonalDamagePatches hooks (9 distinct targets, 10 handlers)
             MethodInfo? damageLimbTarget = Patches.PersonalDamagePatches.FindDamageLimbMethod();
             VerifyHook(
                 "Character.ApplyAttack(...)",
@@ -3930,6 +4530,26 @@ namespace AegisEnergyShields
                 Patches.PersonalDamagePatches.FindAnimUpdateAfterPhysicsMethod(),
                 typeof(Patches.PersonalDamagePatches),
                 "AnimControllerUpdateAfterPhysicsPostfix");
+            VerifyHook(
+                "Character.ApplyMovementLimits(Vector2, float)",
+                Patches.PersonalDamagePatches.FindApplyMovementLimitsMethod(),
+                typeof(Patches.PersonalDamagePatches),
+                "ApplyMovementLimitsPostfix");
+            VerifyHook(
+                "Propulsion.Use(float, Character)",
+                Patches.PersonalDamagePatches.FindPropulsionUseMethod(),
+                typeof(Patches.PersonalDamagePatches),
+                "PropulsionUsePrefix");
+            VerifyHook(
+                "CharacterInventory.CanBePutInSlot(Item, int, bool, bool)",
+                Patches.PersonalDamagePatches.FindCanBePutInSlotMethod(),
+                typeof(Patches.PersonalDamagePatches),
+                "CharacterInventoryCanBePutInSlotPostfix");
+            VerifyHook(
+                "RangedWeapon.Use(float, Character)",
+                Patches.PersonalDamagePatches.FindRangedWeaponUseMethod(),
+                typeof(Patches.PersonalDamagePatches),
+                "RangedWeaponUsePostfix");
 
             // 4. SubmarineShieldManager hooks (8 distinct targets, 9 handlers)
             VerifyHook(
@@ -4102,11 +4722,11 @@ namespace AegisEnergyShields
                 typeof(Client.ShieldInterfaceHud),
                 "ControllerDrawHudPostfix");
 
-            Assert(distinctTargets.Count == 43, $"Expected 43 distinct Client Harmony target methods, validated {distinctTargets.Count}");
-            Assert(totalHandlersValidated == 51, $"Expected 51 Client Harmony patch handlers, validated {totalHandlersValidated}");
+            Assert(distinctTargets.Count == 47, $"Expected 47 distinct Client Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 55, $"Expected 55 Client Harmony patch handlers, validated {totalHandlersValidated}");
 #else
-            Assert(distinctTargets.Count == 36, $"Expected 36 distinct Server Harmony target methods, validated {distinctTargets.Count}");
-            Assert(totalHandlersValidated == 44, $"Expected 44 Server Harmony patch handlers, validated {totalHandlersValidated}");
+            Assert(distinctTargets.Count == 40, $"Expected 40 distinct Server Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 48, $"Expected 48 Server Harmony patch handlers, validated {totalHandlersValidated}");
 #endif
 
             // Negative validator checks: confirm misspelled parameter name and incompatible type are rejected

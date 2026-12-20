@@ -22,10 +22,16 @@ namespace AegisEnergyShields
 
         private static readonly Identifier IdAfflictionActive = new Identifier(ShieldDefinitions.AfflictionShieldActive);
         private static readonly Identifier IdAfflictionEmp = new Identifier(ShieldDefinitions.AfflictionShieldEmpDisrupted);
+        private static readonly Identifier IdAfflictionAnchored = new Identifier(ShieldDefinitions.AfflictionAnchored);
         private static readonly Identifier IdStun = new Identifier("stun");
         private static readonly Identifier IdEmp = new Identifier("emp");
         private static readonly Identifier TagMobileBattery = new Identifier("mobilebattery");
         private static readonly Identifier IdFulguriumBattery = new Identifier("fulguriumbatterycell");
+
+        private static readonly InvSlotType[] AnySlotOnly =
+        {
+            InvSlotType.Any
+        };
 
         private static readonly InvSlotType[] DirectionalSlots =
         {
@@ -266,6 +272,161 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
+        /// Returns true if <paramref name="def"/> is a cybernetic prosthetic personal shield
+        /// (e.g. <c>aegis_prosthetic_arm</c>), subject to the single-arm installation limit.
+        /// </summary>
+        public static bool IsProstheticShieldDef(ShieldDefinition? def)
+        {
+            return def != null &&
+                   def.Category == ShieldCategory.PersonalDirectional &&
+                   !string.IsNullOrEmpty(def.Slot) &&
+                   def.Slot.IndexOf("Prosthetic", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// Returns true if <paramref name="item"/> is an installed or unequipped prosthetic shield item.
+        /// </summary>
+        public static bool IsProstheticShieldItem(Item? item)
+        {
+            return item != null &&
+                   !item.Removed &&
+                   ShieldDefinitions.TryGet(item, out var def) &&
+                   IsProstheticShieldDef(def);
+        }
+
+        /// <summary>
+        /// Pure testable single-arm installation rule: rejects placing a prosthetic shield into
+        /// <see cref="InvSlotType.LeftHandProsthetic"/> or <see cref="InvSlotType.RightHandProsthetic"/>
+        /// when the opposite prosthetic slot already holds a different prosthetic shield item.
+        /// </summary>
+        public static bool ShouldRejectDualProstheticSlot(
+            InvSlotType targetSlot,
+            bool isItemProstheticShield,
+            bool oppositeSlotHasDifferentProstheticShield)
+        {
+            if (!isItemProstheticShield || !oppositeSlotHasDifferentProstheticShield) { return false; }
+            return targetSlot == InvSlotType.LeftHandProsthetic || targetSlot == InvSlotType.RightHandProsthetic;
+        }
+
+        /// <summary>
+        /// Evaluates whether putting <paramref name="item"/> into slot <paramref name="slotIndex"/> of
+        /// <paramref name="inv"/> would violate the single-arm prosthetic shield limit.
+        /// Moving the same installed arm from Left to Right (or swapping on the same arm) remains allowed.
+        /// </summary>
+        public static bool ShouldRejectDualProstheticEquip(CharacterInventory? inv, Item? item, int slotIndex)
+        {
+            if (inv == null || item == null || item.Removed || inv.SlotTypes == null) { return false; }
+            if (slotIndex < 0 || slotIndex >= inv.SlotTypes.Length) { return false; }
+
+            InvSlotType targetSlot = inv.SlotTypes[slotIndex];
+            if (targetSlot != InvSlotType.LeftHandProsthetic && targetSlot != InvSlotType.RightHandProsthetic)
+            {
+                return false;
+            }
+
+            if (!IsProstheticShieldItem(item))
+            {
+                return false;
+            }
+
+            InvSlotType oppositeSlot = targetSlot == InvSlotType.LeftHandProsthetic
+                ? InvSlotType.RightHandProsthetic
+                : InvSlotType.LeftHandProsthetic;
+            var oppositeItem = inv.GetItemInLimbSlot(oppositeSlot);
+            bool oppositeHasDifferent = oppositeItem != null &&
+                                        !oppositeItem.Removed &&
+                                        !ReferenceEquals(oppositeItem, item) &&
+                                        IsProstheticShieldItem(oppositeItem);
+
+            return ShouldRejectDualProstheticSlot(targetSlot, true, oppositeHasDifferent);
+        }
+
+        /// <summary>
+        /// Pure testable movement-lock gate: returns true when <paramref name="state"/> represents an
+        /// operational shield configured with <see cref="ShieldDefinition.ImmobilizeWhileProjecting"/>
+        /// that is actively projecting (including RMB hold-to-aim when <c>AutoActivateOnAim</c> is set).
+        /// </summary>
+        public static bool ShouldImmobilizeForState(ShieldRuntimeState? state, bool isAiming)
+        {
+            if (state == null || state.ShieldDef == null) { return false; }
+            if (!state.ShieldDef.ImmobilizeWhileProjecting) { return false; }
+            if (!state.IsEnabled ||
+                state.IsInterferenceDisabled ||
+                !state.HasPower ||
+                state.LockoutTimer > 0f ||
+                state.EmpLockoutTimer > 0f ||
+                state.CurrentHp <= 0.001f)
+            {
+                return false;
+            }
+            if (state.Item != null && state.Item.Removed) { return false; }
+            if (state.ShieldDef.AutoActivateOnAim && !isAiming) { return false; }
+            return true;
+        }
+
+        /// <summary>
+        /// Stateless live movement-lock check called by Harmony movement &amp; propulsion hooks on
+        /// Singleplayer, Dedicated Server, and Multiplayer Client prediction.
+        /// Guarantees zero sticky lockouts when the shield breaks, loses power, gets EMP'd, is toggled off, or is unequipped.
+        /// </summary>
+        public static bool ShouldImmobilizeCharacter(Character? character)
+        {
+            if (character == null || character.Removed || character.IsDead || character.Inventory == null)
+            {
+                return false;
+            }
+
+            var inv = character.Inventory;
+            for (int i = 0; i < DirectionalSlots.Length; i++)
+            {
+                InvSlotType slot = DirectionalSlots[i];
+                var item = inv.GetItemInLimbSlot(slot);
+                if (item == null || item.Removed) { continue; }
+                if (!ShieldStateStore.TryGet(item, out var st) || st == null) { continue; }
+                if (!st.ShieldDef.ImmobilizeWhileProjecting || !IsValidActiveEquipSlot(st.ShieldDef, slot)) { continue; }
+
+                bool isAiming =
+#if CLIENT
+                    (AegisShieldsMod.IsAuthoritative || ReferenceEquals(character, Character.Controlled))
+                        ? ShieldControlDispatcher.IsCharacterAiming(character)
+                        : (st.IsAimProjecting || ShieldControlDispatcher.IsCharacterAiming(character));
+#else
+                    ShieldControlDispatcher.IsCharacterAiming(character);
+#endif
+                if (ShouldImmobilizeForState(st, isAiming))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Server-authoritative runtime failsafe evicting a second installed prosthetic shield arm
+        /// (e.g. from legacy saves, sub editor spawns, or console commands that bypass inventory slot checks).
+        /// </summary>
+        private static void EnforceSingleProstheticEquipped(Character character)
+        {
+            if (character == null || character.Inventory == null) { return; }
+            var inv = character.Inventory;
+
+            var leftItem = inv.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic);
+            var rightItem = inv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic);
+            if (leftItem == null || rightItem == null || leftItem.Removed || rightItem.Removed) { return; }
+            if (ReferenceEquals(leftItem, rightItem)) { return; }
+            if (!IsProstheticShieldItem(leftItem) || !IsProstheticShieldItem(rightItem)) { return; }
+
+            bool movedToAny = inv.TryPutItem(rightItem, character, AnySlotOnly, createNetworkEvent: true);
+            if (!movedToAny && ReferenceEquals(inv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic), rightItem))
+            {
+                rightItem.Drop(character, createNetworkEvent: true, setTransform: true);
+            }
+
+            NotifyPlayer(character, "Only one Aegis-Link Cybernetic Shield Arm can be installed at a time.");
+        }
+
+        /// <summary>
         /// Resolves the friendly team for a deployed Sanctuary Dome.
         /// Prefers explicit persisted <see cref="ShieldRuntimeState.OwnerTeam"/> (updated when players deploy/toggle),
         /// never inheriting <see cref="CharacterTeamType.None"/> from wrecks, beacons, or abandoned outposts.
@@ -415,13 +576,20 @@ namespace AegisEnergyShields
 
         private void UpdateCharacterShields(Character character, float dt, double now, bool syncAfflictions)
         {
+            EnforceSingleProstheticEquipped(character);
+
             _scratchEquipped.Clear();
             _scratch360.Clear();
 
             CollectEquippedShield(character, InvSlotType.LeftHand, _scratchEquipped, _scratch360);
             CollectEquippedShield(character, InvSlotType.RightHand, _scratchEquipped, _scratch360);
+            int countBeforeProsthetics = _scratchEquipped.Count;
             CollectEquippedShield(character, InvSlotType.LeftHandProsthetic, _scratchEquipped, _scratch360);
-            CollectEquippedShield(character, InvSlotType.RightHandProsthetic, _scratchEquipped, _scratch360);
+            // Single-arm failsafe: never tick/activate a second prosthetic shield if Left already holds one
+            if (_scratchEquipped.Count == countBeforeProsthetics)
+            {
+                CollectEquippedShield(character, InvSlotType.RightHandProsthetic, _scratchEquipped, _scratch360);
+            }
             CollectEquippedShield(character, InvSlotType.Bag, _scratchEquipped, _scratch360);
             CollectEquippedShield(character, InvSlotType.OuterClothes, _scratchEquipped, _scratch360);
 
@@ -430,6 +598,11 @@ namespace AegisEnergyShields
                 if (syncAfflictions)
                 {
                     ClearHudAfflictions(character);
+                }
+                else if (character.CharacterHealth != null &&
+                         character.CharacterHealth.GetAfflictionStrengthByIdentifier(IdAfflictionAnchored, true) > 0f)
+                {
+                    character.CharacterHealth.ReduceAfflictionOnAllLimbs(IdAfflictionAnchored, 1000f);
                 }
                 return;
             }
@@ -470,6 +643,7 @@ namespace AegisEnergyShields
             float bestActivePct = 0f;
             float maxEmpTimer = 0f;
             bool anyActive = false;
+            bool anyAnchored = false;
 
             for (int i = 0; i < _scratchEquipped.Count; i++)
             {
@@ -599,10 +773,15 @@ namespace AegisEnergyShields
                     }
                 }
 
-                if (state.IsOperational && (!def.AutoActivateOnAim || state.IsAimProjecting))
+                bool isProjecting = state.IsOperational && (!def.AutoActivateOnAim || state.IsAimProjecting);
+                if (isProjecting)
                 {
                     anyActive = true;
                     bestActivePct = Math.Max(bestActivePct, state.NormalizedCharge * 100f);
+                    if (def.ImmobilizeWhileProjecting)
+                    {
+                        anyAnchored = true;
+                    }
                 }
                 if (state.EmpLockoutTimer > maxEmpTimer)
                 {
@@ -612,9 +791,16 @@ namespace AegisEnergyShields
                 EmitStateChangedIfNeeded(state, now);
             }
 
+            var health = character.CharacterHealth;
+            bool currentlyHasAnchored = health != null &&
+                                        health.GetAfflictionStrengthByIdentifier(IdAfflictionAnchored, true) > 0.1f;
             if (syncAfflictions)
             {
-                SyncHudAfflictions(character, anyActive ? bestActivePct : 0f, maxEmpTimer);
+                SyncHudAfflictions(character, anyActive ? bestActivePct : 0f, maxEmpTimer, anyAnchored);
+            }
+            else if (health != null && anyAnchored != currentlyHasAnchored)
+            {
+                SyncSingleAffliction(health, character.AnimController?.MainLimb, IdAfflictionAnchored, anyAnchored ? 100f : 0f);
             }
         }
 
@@ -1035,6 +1221,9 @@ namespace AegisEnergyShields
 
         // ---- Combat Interception Pipeline ----
 
+        internal static bool IsDisallowedFriendlyFireForPair(Character target, Character? attacker)
+            => IsDisallowedFriendlyFire(target, attacker, null);
+
         private static bool IsDisallowedFriendlyFire(Character target, Character? attacker, IEnumerable<Affliction>? afflictions)
         {
             if (attacker == null || ReferenceEquals(attacker, target)) { return false; }
@@ -1072,7 +1261,7 @@ namespace AegisEnergyShields
             if (dmg <= 0.001f) { return false; }
 
             Vector2 origin = attacker != null ? attacker.WorldPosition : (worldPosition - impulseDirection * 120f);
-            return PredictClientShieldCoverage(target, origin, worldPosition, impulseDirection, dmg);
+            return PredictClientShieldCoverage(target, attacker, origin, worldPosition, impulseDirection, dmg);
         }
 
         public bool PredictClientLimbBlocked(
@@ -1093,11 +1282,12 @@ namespace AegisEnergyShields
             if (dmg <= 0.001f) { return false; }
 
             Vector2 origin = attacker != null ? attacker.WorldPosition : worldPosition;
-            return PredictClientShieldCoverage(target, origin, worldPosition, worldPosition - origin, dmg);
+            return PredictClientShieldCoverage(target, attacker, origin, worldPosition, worldPosition - origin, dmg);
         }
 
         private static bool PredictClientShieldCoverage(
             Character target,
+            Character? attacker,
             Vector2 attackOrigin,
             Vector2 limbHitPos,
             Vector2 impulseDir,
@@ -1119,7 +1309,55 @@ namespace AegisEnergyShields
                 }
             }
 
-            // Check synced Directional Shield(s) (read-only TryGet; straight planar barrier for Aegis-IV, 110° arc for Prosthetic Arm(s))
+            // Check synced allied Heavy Bulwark arcs sheltering this character
+            var personal = ShieldStateStore.ActivePersonalShields;
+            if (personal.Count > 0)
+            {
+                Vector2 effectiveOrigin = (attackOrigin - target.WorldPosition).LengthSquared() >= 1f
+                    ? attackOrigin
+                    : (target.WorldPosition - impulseDir * 120f);
+                for (int i = 0; i < personal.Count; i++)
+                {
+                    var st = personal[i];
+                    if (!TryResolveActiveProstheticBulwark(
+                            st,
+                            attacker,
+                            out Character? bearer,
+                            out _,
+                            out Vector2 arcCenter,
+                            out Vector2 aimDir,
+                            out float facingDeg,
+                            out float radiusPx,
+                            out float arcWidthDeg) ||
+                        bearer == null ||
+                        ReferenceEquals(bearer, target) ||
+                        !ReferenceEquals(bearer.Submarine, target.Submarine) ||
+                        !IsFriendlyToBearer(bearer, target))
+                    {
+                        continue;
+                    }
+
+                    if (st.CurrentHp >= estimatedDamage &&
+                        ShieldMath.TryTestBulwarkArcBlock(
+                            arcCenter,
+                            radiusPx,
+                            aimDir,
+                            facingDeg,
+                            arcWidthDeg,
+                            bearer.WorldPosition,
+                            isBearerTarget: false,
+                            effectiveOrigin,
+                            target.WorldPosition,
+                            limbHitPos,
+                            out _,
+                            out _))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            // Check synced Directional Shield(s) (read-only TryGet; straight planar barrier for Aegis-IV, 170° Heavy Bulwark arc for Prosthetic Arm)
             var inv = target.Inventory;
             if (inv != null)
             {
@@ -1165,68 +1403,6 @@ namespace AegisEnergyShields
         }
 #endif
 
-        private static bool TryResolveProstheticEmitterWorld(
-            Character bearer,
-            Item? item,
-            InvSlotType equippedSlot,
-            float aimAngleDeg,
-            out Vector2 emitterWorld,
-            out Vector2 aimDir)
-        {
-            emitterWorld = Vector2.Zero;
-            aimDir = ShieldMath.AngleDegToVector(aimAngleDeg);
-            if (bearer == null || bearer.Removed || bearer.AnimController is not { SimplePhysicsEnabled: false } anim)
-            {
-                return false;
-            }
-
-            InvSlotType resolvedSlot = equippedSlot;
-            if (resolvedSlot != InvSlotType.LeftHandProsthetic && resolvedSlot != InvSlotType.RightHandProsthetic)
-            {
-                var inv = bearer.Inventory;
-                if (inv != null && item != null)
-                {
-                    if (ReferenceEquals(inv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic), item))
-                    {
-                        resolvedSlot = InvSlotType.RightHandProsthetic;
-                    }
-                    else if (ReferenceEquals(inv.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic), item))
-                    {
-                        resolvedSlot = InvSlotType.LeftHandProsthetic;
-                    }
-                }
-            }
-
-            if (resolvedSlot != InvSlotType.LeftHandProsthetic && resolvedSlot != InvSlotType.RightHandProsthetic)
-            {
-                return false;
-            }
-
-            bool isRight = resolvedSlot == InvSlotType.RightHandProsthetic;
-            var forearm = anim.GetLimb(isRight ? LimbType.RightForearm : LimbType.LeftForearm, excludeSevered: true);
-            var hand = anim.GetLimb(isRight ? LimbType.RightHand : LimbType.LeftHand, excludeSevered: true);
-
-            bool hasForearm = forearm != null && !forearm.Removed && !forearm.IsSevered && forearm.body != null;
-            bool hasHand = hand != null && !hand.Removed && !hand.IsSevered && hand.body != null;
-            if (!hasForearm && !hasHand)
-            {
-                return false;
-            }
-
-            Vector2 baseEmitter = (hasForearm && hasHand)
-                ? Vector2.Lerp(forearm!.WorldPosition, hand!.WorldPosition, 0.35f)
-                : (hasForearm ? forearm!.WorldPosition : hand!.WorldPosition);
-
-            if (!float.IsFinite(baseEmitter.X) || !float.IsFinite(baseEmitter.Y) ||
-                Vector2.DistanceSquared(baseEmitter, bearer.WorldPosition) > 220f * 220f)
-            {
-                return false;
-            }
-
-            emitterWorld = baseEmitter + aimDir * ShieldMath.ProstheticEmitterForwardOffsetPx;
-            return true;
-        }
-
         private static bool IsDirectionalShieldBlockingHit(
             ShieldRuntimeState dirShield,
             Character bearer,
@@ -1244,7 +1420,7 @@ namespace AegisEnergyShields
             impactAngleDeg = ShieldMath.VectorToAngleDeg(toThreat);
 
             // Aegis-IV projects a straight planar barrier anchored to the handheld shield item;
-            // Aegis-Link Cybernetic Arm retains its 110° full-body frontal arc and projects hit VFX onto the forearm dish.
+            // Aegis-Link Cybernetic Arm projects a body-anchored 170° / 145 px Heavy Bulwark arc.
             if (dirShield.ShieldDef.Identifier.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase))
             {
                 if (!ShieldMath.TryGetPersonalStraightBarrier(
@@ -1282,17 +1458,49 @@ namespace AegisEnergyShields
                 return false;
             }
 
+            if (dirShield.ShieldDef.ProtectAlliesInArc)
+            {
+                Vector2 effectiveOrigin = (attackOrigin - bearer.WorldPosition).LengthSquared() >= 1f
+                    ? attackOrigin
+                    : (bearer.WorldPosition - fallbackImpulseDir * 120f);
+                Vector2 aimDir = ShieldMath.AngleDegToVector(aimAngleDeg);
+                Vector2 arcCenter = ShieldMath.ComputeProstheticArcCenter(bearer.WorldPosition, aimDir);
+                float radiusPx = GetEffectiveProstheticRadius(dirShield.ShieldDef);
+
+                if (ShieldMath.TryTestBulwarkArcBlock(
+                        arcCenter,
+                        radiusPx,
+                        aimDir,
+                        aimAngleDeg,
+                        dirShield.ShieldDef.ArcWidthDegrees,
+                        bearer.WorldPosition,
+                        isBearerTarget: true,
+                        effectiveOrigin,
+                        bearer.WorldPosition,
+                        limbHitPos,
+                        out Vector2 arcHit,
+                        out float hitAng))
+                {
+                    shieldHitPos = arcHit;
+                    impactAngleDeg = hitAng;
+                    return true;
+                }
+
+                return false;
+            }
+
             bool blocked = toThreat.LengthSquared() > 1f &&
                            ShieldMath.IsAngleInArc(impactAngleDeg, aimAngleDeg, dirShield.ShieldDef.ArcWidthDegrees);
-            if (blocked &&
-                dirShield.ShieldDef.Identifier.Equals(ShieldDefinitions.IdAegisProsthetic, StringComparison.OrdinalIgnoreCase) &&
-                TryResolveProstheticEmitterWorld(bearer, dirShield.Item, equippedSlot, aimAngleDeg, out Vector2 emitterWorld, out Vector2 aimDir))
+            if (blocked && IsProstheticShieldDef(dirShield.ShieldDef))
             {
+                Vector2 aimDir = ShieldMath.AngleDegToVector(aimAngleDeg);
+                float radiusPx = GetEffectiveProstheticRadius(dirShield.ShieldDef);
                 shieldHitPos = ShieldMath.ProjectPointOntoProstheticArc(
-                    emitterWorld,
+                    bearer.WorldPosition,
                     aimDir,
                     toThreat,
-                    dirShield.ShieldDef.ArcWidthDegrees);
+                    dirShield.ShieldDef.ArcWidthDegrees,
+                    radiusPx);
             }
             return blocked;
         }
@@ -1358,7 +1566,14 @@ namespace AegisEnergyShields
                 remainingRatio *= domeOverflow;
             }
 
-            // 4. Layer 2: Personal Directional Shield(s) (LeftHand/RightHand Aegis-IV straight barrier, Left/Right Prosthetic Aegis-Link 110° arcs)
+            // 3b. Layer 1.5: Allied Heavy Bulwark Arc (shelters teammates behind a raised prosthetic bulwark)
+            if (remainingRatio > 0.001f &&
+                TryInterceptAlliedBulwarkForTarget(target, attackOrigin, worldPosition, impulseDirection, absorbableDamage * remainingRatio, hasEmp, hasEnergy, attacker, out float bulwarkOverflow))
+            {
+                remainingRatio *= bulwarkOverflow;
+            }
+
+            // 4. Layer 2: Personal Directional Shield(s) (LeftHand/RightHand Aegis-IV straight barrier, Left/Right Prosthetic Aegis-Link Heavy Bulwark)
             if (remainingRatio > 0.001f)
             {
                 remainingRatio = AbsorbWithPersonalDirectionalLayers(target, attackOrigin, worldPosition, impulseDirection, absorbableDamage, remainingRatio, hasEmp, hasEnergy);
@@ -1410,6 +1625,7 @@ namespace AegisEnergyShields
             var inv = target.Inventory;
             if (inv == null || remainingRatio <= 0.001f) { return remainingRatio; }
 
+            var expScope = ShieldStateStore.CurrentExplosionScope;
             float aimAngle = GetCharacterAimAngleDeg(target);
             ShieldRuntimeState? seen0 = null, seen1 = null, seen2 = null;
 
@@ -1418,6 +1634,10 @@ namespace AegisEnergyShields
                 InvSlotType slot = DirectionalSlots[i];
                 var item = inv.GetItemInLimbSlot(slot);
                 if (!TryGetOperationalDirectional(target, item, slot, out var dirShield))
+                {
+                    continue;
+                }
+                if (expScope != null && dirShield.Item != null && expScope.EvaluatedPersonalBulwarkIds.Contains(dirShield.Item.ID))
                 {
                     continue;
                 }
@@ -1604,7 +1824,14 @@ namespace AegisEnergyShields
                 remainingRatio *= domeOverflow;
             }
 
-            // Layer 2: Directional Personal Shield(s) (straight barrier for Aegis-IV, 110° arc for Prosthetic Arm(s))
+            // Layer 1.5: Allied Heavy Bulwark Arc
+            if (remainingRatio > 0.001f &&
+                TryInterceptAlliedBulwarkForTarget(target, origin, worldPosition, worldPosition - origin, absorbableDamage * remainingRatio, hasEmp, hasEnergy, attacker, out float bulwarkOverflow))
+            {
+                remainingRatio *= bulwarkOverflow;
+            }
+
+            // Layer 2: Directional Personal Shield(s) (straight barrier for Aegis-IV, Heavy Bulwark arc for Prosthetic Arm)
             if (remainingRatio > 0.001f)
             {
                 remainingRatio = AbsorbWithPersonalDirectionalLayers(target, origin, worldPosition, worldPosition - origin, absorbableDamage, remainingRatio, hasEmp, hasEnergy);
@@ -1781,6 +2008,193 @@ namespace AegisEnergyShields
             return false;
         }
 
+        internal static float GetEffectiveProstheticRadius(ShieldDefinition? def)
+        {
+            if (def != null && def.RadiusPx > 1f)
+            {
+                return def.RadiusPx;
+            }
+            return ShieldMath.ProstheticDefaultRadiusPx;
+        }
+
+        internal static bool IsFriendlyToBearer(Character bearer, Character? other, Submarine? otherSub = null)
+        {
+            if (bearer == null) { return false; }
+            if (other != null)
+            {
+                if (ReferenceEquals(bearer, other)) { return true; }
+                if (other.TeamID == bearer.TeamID) { return true; }
+                if ((bearer.TeamID == CharacterTeamType.Team1 && other.TeamID == CharacterTeamType.FriendlyNPC) ||
+                    (bearer.TeamID == CharacterTeamType.FriendlyNPC && other.TeamID == CharacterTeamType.Team1))
+                {
+                    return true;
+                }
+            }
+            if (otherSub != null && otherSub.TeamID == bearer.TeamID)
+            {
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Resolves an actively raised Heavy Bulwark prosthetic directional arc (<see cref="ShieldDefinition.ProtectAlliesInArc"/>)
+        /// for mid-flight projectile/hitscan wall interception, ally melee cover, and blast sheltering.
+        /// </summary>
+        internal static bool TryResolveActiveProstheticBulwark(
+            ShieldRuntimeState? state,
+            Character? attacker,
+            out Character? bearer,
+            out InvSlotType equippedSlot,
+            out Vector2 arcCenter,
+            out Vector2 aimDir,
+            out float facingDeg,
+            out float radiusPx,
+            out float arcWidthDeg)
+        {
+            bearer = null;
+            equippedSlot = InvSlotType.None;
+            arcCenter = Vector2.Zero;
+            aimDir = Vector2.UnitX;
+            facingDeg = 0f;
+            radiusPx = ShieldMath.ProstheticDefaultRadiusPx;
+            arcWidthDeg = 170f;
+
+            if (state?.Item == null || state.Item.Removed || state.ShieldDef == null) { return false; }
+            if (!state.ShieldDef.ProtectAlliesInArc || state.ShieldDef.Category != ShieldCategory.PersonalDirectional)
+            {
+                return false;
+            }
+
+            bearer = state.OwnerCharacter ?? state.Item.ParentInventory?.Owner as Character;
+            if (bearer == null || bearer.Removed || bearer.IsDead || bearer.Inventory == null)
+            {
+                return false;
+            }
+
+            if (ReferenceEquals(bearer.Inventory.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic), state.Item))
+            {
+                equippedSlot = InvSlotType.LeftHandProsthetic;
+            }
+            else if (ReferenceEquals(bearer.Inventory.GetItemInLimbSlot(InvSlotType.RightHandProsthetic), state.Item))
+            {
+                equippedSlot = InvSlotType.RightHandProsthetic;
+            }
+            else
+            {
+                return false;
+            }
+
+            if (!IsValidActiveEquipSlot(state.ShieldDef, equippedSlot))
+            {
+                return false;
+            }
+
+            if (AegisShieldsMod.IsAuthoritative && state.ShieldDef.AutoActivateOnAim && state.IsOperational)
+            {
+                bool aimingNow = ShieldControlDispatcher.IsCharacterAiming(bearer);
+                if (state.IsAimProjecting != aimingNow)
+                {
+                    state.IsAimProjecting = aimingNow;
+                    state.MarkDirty();
+                }
+            }
+
+            if (!CanAbsorbPersonalHit(state))
+            {
+                return false;
+            }
+
+            if (attacker != null && ReferenceEquals(attacker, bearer))
+            {
+                return false;
+            }
+
+            if (IsDisallowedFriendlyFire(bearer, attacker, null))
+            {
+                return false;
+            }
+
+            facingDeg = AegisShieldsMod.IsAuthoritative ? GetCharacterAimAngleDeg(bearer) : state.FacingAngleDeg;
+            aimDir = ShieldMath.AngleDegToVector(facingDeg);
+            arcCenter = ShieldMath.ComputeProstheticArcCenter(bearer.WorldPosition, aimDir);
+            radiusPx = GetEffectiveProstheticRadius(state.ShieldDef);
+            arcWidthDeg = state.ShieldDef.ArcWidthDegrees;
+            return true;
+        }
+
+        private bool TryInterceptAlliedBulwarkForTarget(
+            Character target,
+            Vector2 attackOrigin,
+            Vector2 limbHitPos,
+            Vector2 fallbackImpulseDir,
+            float rawDamage,
+            bool isEmp,
+            bool isEnergy,
+            Character? attacker,
+            out float overflowRatio)
+        {
+            overflowRatio = 1f;
+            var personal = ShieldStateStore.ActivePersonalShields;
+            if (personal.Count == 0 || rawDamage <= 0.001f) { return false; }
+
+            var expScope = ShieldStateStore.CurrentExplosionScope;
+            Vector2 effectiveOrigin = (attackOrigin - target.WorldPosition).LengthSquared() >= 1f
+                ? attackOrigin
+                : (target.WorldPosition - fallbackImpulseDir * 120f);
+
+            for (int i = 0; i < personal.Count; i++)
+            {
+                var st = personal[i];
+                if (expScope != null && st?.Item != null && expScope.EvaluatedPersonalBulwarkIds.Contains(st.Item.ID))
+                {
+                    continue;
+                }
+
+                if (!TryResolveActiveProstheticBulwark(
+                        st,
+                        attacker,
+                        out Character? bearer,
+                        out _,
+                        out Vector2 arcCenter,
+                        out Vector2 aimDir,
+                        out float facingDeg,
+                        out float radiusPx,
+                        out float arcWidthDeg) ||
+                    bearer == null ||
+                    ReferenceEquals(bearer, target) ||
+                    !ReferenceEquals(bearer.Submarine, target.Submarine) ||
+                    !IsFriendlyToBearer(bearer, target))
+                {
+                    continue;
+                }
+
+                if (!ShieldMath.TryTestBulwarkArcBlock(
+                        arcCenter,
+                        radiusPx,
+                        aimDir,
+                        facingDeg,
+                        arcWidthDeg,
+                        bearer.WorldPosition,
+                        isBearerTarget: false,
+                        effectiveOrigin,
+                        target.WorldPosition,
+                        limbHitPos,
+                        out Vector2 arcHitPos,
+                        out float hitAngleDeg))
+                {
+                    continue;
+                }
+
+                st!.FacingAngleDeg = facingDeg;
+                var res = ApplyDamageToShieldState(st, rawDamage, isEmp, isEnergy, arcHitPos, hitAngleDeg, 1.0f);
+                overflowRatio = res.OverflowRatio;
+                return true;
+            }
+
+            return false;
+        }
+
         /// <summary>
         /// Resolves an actively raised <c>aegis_directional_shield</c> straight planar barrier for mid-flight
         /// projectile and hitscan wall interception. Skips the bearer's own shots, disallowed friendly fire,
@@ -1871,7 +2285,8 @@ namespace AegisEnergyShields
 
         /// <summary>
         /// Mid-flight swept-segment interception against actively raised <c>aegis_directional_shield</c>
-        /// straight hardlight barriers, protecting both the bearer and teammates behind the wall.
+        /// straight hardlight barriers AND Heavy Bulwark prosthetic arcs (<see cref="ShieldDefinition.ProtectAlliesInArc"/>),
+        /// protecting both the bearer and teammates behind the shield while permitting one-way outward friendly fire.
         /// </summary>
         public bool TryInterceptPersonalBarrierAttack(
             Vector2 segmentStart,
@@ -1883,7 +2298,9 @@ namespace AegisEnergyShields
             Character? attacker,
             out ShieldRuntimeState? hitShield,
             out Vector2 hitWorldPos,
-            out float overflowRatio)
+            out float overflowRatio,
+            Vector2? launchWorldPos = null,
+            Submarine? launchSub = null)
         {
             hitShield = null;
             hitWorldPos = segmentEnd;
@@ -1892,15 +2309,16 @@ namespace AegisEnergyShields
             var personal = ShieldStateStore.ActivePersonalShields;
             if (personal.Count == 0 || rawDamage <= 0f) { return false; }
 
+            Vector2 effectiveLaunchPos = launchWorldPos ?? segmentStart;
             float bestT = float.MaxValue;
             ShieldRuntimeState? bestShield = null;
             Vector2 bestPos = segmentEnd;
-            Vector2 bestForward = Vector2.UnitX;
+            float bestImpactAngleDeg = 0f;
 
             for (int i = 0; i < personal.Count; i++)
             {
                 var st = personal[i];
-                if (!TryResolveActiveStraightBarrier(
+                if (TryResolveActiveStraightBarrier(
                         st,
                         attacker,
                         velocity,
@@ -1910,30 +2328,72 @@ namespace AegisEnergyShields
                         out Vector2 edgeAxis,
                         out float barrierHalfH))
                 {
+                    float halfSpan = barrierHalfH + 6f;
+                    Vector2 segA = faceCenter - edgeAxis * halfSpan;
+                    Vector2 segB = faceCenter + edgeAxis * halfSpan;
+                    if (ShieldMath.TryIntersectSegments(segmentStart, segmentEnd, segA, segB, out Vector2 candidateHit, out float t) &&
+                        t < bestT)
+                    {
+                        bestT = t;
+                        bestShield = st;
+                        bestPos = candidateHit;
+                        bestImpactAngleDeg = ShieldMath.VectorToAngleDeg(forward);
+                    }
                     continue;
                 }
 
-                float halfSpan = barrierHalfH + 6f;
-                Vector2 segA = faceCenter - edgeAxis * halfSpan;
-                Vector2 segB = faceCenter + edgeAxis * halfSpan;
-                if (!ShieldMath.TryIntersectSegments(segmentStart, segmentEnd, segA, segB, out Vector2 candidateHit, out float t))
+                if (TryResolveActiveProstheticBulwark(
+                        st,
+                        attacker,
+                        out Character? bearer,
+                        out _,
+                        out Vector2 arcCenter,
+                        out Vector2 aimDir,
+                        out float facingDeg,
+                        out float radiusPx,
+                        out float arcWidthDeg) &&
+                    bearer != null)
                 {
-                    continue;
-                }
+                    if (!ShieldMath.TryIntersectSegmentTurretArc(
+                            segmentStart,
+                            segmentEnd,
+                            arcCenter,
+                            radiusPx,
+                            facingDeg,
+                            arcWidthDeg,
+                            out Vector2 candidateHit,
+                            out float t,
+                            out float hitAngleDeg))
+                    {
+                        continue;
+                    }
 
-                if (t < bestT)
-                {
+                    if (t >= bestT) { continue; }
+
+                    bool isFriendly = IsFriendlyToBearer(bearer, attacker, launchSub);
+                    if (st.ShieldDef.OneWayFriendlyFire &&
+                        ShieldMath.IsOutwardFriendlyBulwarkShot(
+                            effectiveLaunchPos,
+                            candidateHit,
+                            velocity,
+                            arcCenter,
+                            aimDir,
+                            radiusPx,
+                            isFriendly))
+                    {
+                        continue;
+                    }
+
                     bestT = t;
                     bestShield = st;
                     bestPos = candidateHit;
-                    bestForward = forward;
+                    bestImpactAngleDeg = hitAngleDeg;
                 }
             }
 
             if (bestShield == null) { return false; }
 
-            float impactAngle = ShieldMath.VectorToAngleDeg(bestForward);
-            var res = ApplyDamageToShieldState(bestShield, rawDamage, isEmp, isEnergy, bestPos, impactAngle, 1.0f);
+            var res = ApplyDamageToShieldState(bestShield, rawDamage, isEmp, isEnergy, bestPos, bestImpactAngleDeg, 1.0f);
             hitShield = bestShield;
             hitWorldPos = bestPos;
             overflowRatio = res.OverflowRatio;
@@ -2793,13 +3253,15 @@ namespace AegisEnergyShields
 #endif
         }
 
-        private static void SyncHudAfflictions(Character character, float activeShieldPct, float empLockoutSec)
+        private static void SyncHudAfflictions(Character character, float activeShieldPct, float empLockoutSec, bool isAnchored)
         {
             var health = character.CharacterHealth;
             if (health == null) { return; }
 
-            SyncSingleAffliction(health, character.AnimController?.MainLimb, IdAfflictionActive, activeShieldPct);
-            SyncSingleAffliction(health, character.AnimController?.MainLimb, IdAfflictionEmp, empLockoutSec > 0.1f ? Math.Clamp(empLockoutSec * 10f, 5f, 100f) : 0f);
+            var mainLimb = character.AnimController?.MainLimb;
+            SyncSingleAffliction(health, mainLimb, IdAfflictionActive, activeShieldPct);
+            SyncSingleAffliction(health, mainLimb, IdAfflictionEmp, empLockoutSec > 0.1f ? Math.Clamp(empLockoutSec * 10f, 5f, 100f) : 0f);
+            SyncSingleAffliction(health, mainLimb, IdAfflictionAnchored, isAnchored ? 100f : 0f);
         }
 
         private static void ClearHudAfflictions(Character character)
@@ -2814,6 +3276,10 @@ namespace AegisEnergyShields
             if (health.GetAfflictionStrengthByIdentifier(IdAfflictionEmp, true) > 0f)
             {
                 health.ReduceAfflictionOnAllLimbs(IdAfflictionEmp, 1000f);
+            }
+            if (health.GetAfflictionStrengthByIdentifier(IdAfflictionAnchored, true) > 0f)
+            {
+                health.ReduceAfflictionOnAllLimbs(IdAfflictionAnchored, 1000f);
             }
         }
 

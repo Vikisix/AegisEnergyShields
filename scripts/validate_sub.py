@@ -49,12 +49,14 @@ def resolve_baro_paths() -> Tuple[Path, Path]:
 
 BARO_ROOT, DLC_ROOT = resolve_baro_paths()
 
-ALL_15_BASE_AEGIS_ITEMS = {
+ALL_17_BASE_AEGIS_ITEMS = {
     "aegis_directional_shield",
     "helios_personal_shield",
     "sanctuary_dome_projector",
     "vanguard_phase_harness",
     "aegis_prosthetic_arm",
+    "aegis_blade_arm",
+    "aegis_arc_arm",
     "subshield_core_360",
     "subshield_phase_emp",
     "subshield_emitter_small",
@@ -350,9 +352,14 @@ def main() -> int:
                 errors.append(f"Unknown Item identifier '{ident}' (ID={eid})")
             if ident in dlc_ids:
                 errors.append(f"Forbidden DLC Item identifier '{ident}' (ID={eid})")
+            if ident in ("aegis_energy_blade", "aegis_arc_emitter") and child.attrib.get("HiddenInGame", "").lower() == "true":
+                errors.append(
+                    f"Prosthetic child weapon '{ident}' (ID={eid}) must NOT set HiddenInGame='True' "
+                    "(SwappableProsthetic never clears HiddenInGame on deploy)"
+                )
 
-    # 3. Verify ALL 15/15 Base Aegis Items are present
-    missing_aegis = sorted(ALL_15_BASE_AEGIS_ITEMS - used_item_idents)
+    # 3. Verify ALL 17/17 Base Aegis Items are present
+    missing_aegis = sorted(ALL_17_BASE_AEGIS_ITEMS - used_item_idents)
     if missing_aegis:
         errors.append(f"Missing required Aegis items in tutorial sub ({len(missing_aegis)}): {missing_aegis}")
 
@@ -710,7 +717,7 @@ def main() -> int:
     print(
         f"PASS: {sub_path.name} — {len(structures)} Structures, {len(hulls)} Hulls, {len(gaps)} Gaps, "
         f"{len(waypoints)} WayPoints ({human_spawns} Human, {cargo_spawns} Cargo), "
-        f"{len(items)} Items ({signal_wires} active wires, 15/15 Aegis base items, 0 DLC items), "
+        f"{len(items)} Items ({signal_wires} active wires, 17/17 Aegis base items, 0 DLC items), "
         f"Ballast {ballast_vol/total_vol*100:.2f}%, Preview {prev_w}x{prev_h} PNG, 0 errors, {len(warnings)} warnings."
     )
     return 0

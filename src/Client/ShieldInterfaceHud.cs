@@ -2319,13 +2319,13 @@ namespace AegisEnergyShields.Client
             };
 
             panel.StatusValueText = new GUITextBlock(
-                new RectTransform(new Vector2(0.92f, 0.78f), frame.RectTransform, Anchor.Center),
+                new RectTransform(new Vector2(0.96f, 0.82f), frame.RectTransform, Anchor.Center),
                 string.Empty,
                 textColor: UiTextNormal,
                 font: GUIStyle.SmallFont,
                 textAlignment: Alignment.Center)
             {
-                Padding = new Vector4(4f, 0f, 4f, 0f),
+                Padding = new Vector4(3f, 0f, 3f, 0f),
                 AutoScaleHorizontal = true,
                 AutoScaleVertical = true,
                 CanBeFocused = false
@@ -3656,17 +3656,30 @@ namespace AegisEnergyShields.Client
             {
                 case PanelArchetype.PersonalDirectional:
                 {
-                    bool aiming = ShieldControlDispatcher.IsCharacterAiming(Character.Controlled) || state.IsAimProjecting;
+                    Character? controlled = Character.Controlled;
+                    bool aiming = controlled != null
+                        ? ShieldControlDispatcher.IsCharacterAiming(controlled)
+                        : state.IsAimProjecting;
+                    bool isAnchored = state.ShieldDef.ImmobilizeWhileProjecting &&
+                                      state.IsOperational &&
+                                      (!state.ShieldDef.AutoActivateOnAim || aiming);
                     string dirStatus = statusShort;
                     Color dirCol = statusCol;
-                    if (state.ShieldDef.AutoActivateOnAim &&
-                        status == ShieldStatusKind.Online &&
-                        !aiming)
+                    if (isAnchored)
                     {
-                        dirStatus = GetLoc("shield.ui.holdrmb", "Hold RMB to aim");
+                        dirStatus = GetLoc("shield.ui.status.anchored", "Anchored");
+                        dirCol = UiOrange;
+                    }
+                    else if (state.ShieldDef.AutoActivateOnAim &&
+                             status == ShieldStatusKind.Online &&
+                             !aiming)
+                    {
+                        dirStatus = state.ShieldDef.ImmobilizeWhileProjecting
+                            ? GetLoc("shield.ui.holdrmb.anchor", "Hold RMB: Anchor Shield")
+                            : GetLoc("shield.ui.holdrmb", "Hold RMB to aim");
                         dirCol = UiTextNormal;
                     }
-                    int combinedKey = ((int)status << 12) | ((aiming ? 1 : 0) << 11) | (cellInt + 2);
+                    int combinedKey = ((int)status << 13) | ((isAnchored ? 1 : 0) << 12) | ((aiming ? 1 : 0) << 11) | (cellInt + 2);
                     if (combinedKey != panel.CacheCellPct)
                     {
                         panel.CacheCellPct = combinedKey;

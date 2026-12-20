@@ -43,16 +43,21 @@ namespace AegisEnergyShields.Client
 
         private const int MaxRipples = 96;
         private const int MaxDischargeRings = 24;
+        private const int MaxCyberArcBolts = 32;
+        private const int MaxBladeSlashes = 32;
+        private const float CyberArcBoltDurationSec = 0.22f;
+        private const float BladeSlashDurationSec = 0.18f;
         private const int RoundedBoxEdgeSegments = 6;
         private const int RoundedBoxCornerSegments = 8;
         private const int RoundedBoxTotalSegments = (RoundedBoxEdgeSegments + RoundedBoxCornerSegments) * 4;
         private const int MaxMeshQuads = 72;
 
-        // Tactical forearm-projected dish geometry for aegis_prosthetic_arm (shared with ShieldMath & client self-tests)
+        // Heavy Bulwark body-anchored arc geometry for aegis_prosthetic_arm (single source of truth in ShieldMath)
+        internal const float ProstheticDefaultRadiusPx = ShieldMath.ProstheticDefaultRadiusPx;
         internal const float ProstheticArcCenterBackOffsetPx = ShieldMath.ProstheticArcCenterBackOffsetPx;
-        internal const float ProstheticArcInnerRadiusPx = ShieldMath.ProstheticArcInnerRadiusPx;
-        internal const float ProstheticArcOuterRadiusPx = ShieldMath.ProstheticArcOuterRadiusPx;
-        internal const float ProstheticArcOuterFeatherPx = ShieldMath.ProstheticArcOuterFeatherPx;
+        internal const float ProstheticArcInnerRatio = ShieldMath.ProstheticArcInnerRatio;
+        internal const float ProstheticArcFeatherRatio = ShieldMath.ProstheticArcFeatherRatio;
+        private const float ProstheticEmitterForwardOffsetPx = 4f;
 
         private static readonly InvSlotType[] DirectionalRenderSlots =
         {
@@ -92,6 +97,32 @@ namespace AegisEnergyShields.Client
             public float Intensity;
         }
 
+        private struct ActiveCyberArcBolt
+        {
+            public Vector2 StartWorld;
+            public Vector2 EndWorld;
+            public byte ChainCount;
+            public Vector2 Chain1World;
+            public Vector2 Chain2World;
+            public Color Color;
+            public bool IsOverload;
+            public bool IsFulgurium;
+            public uint Seed;
+            public float Age;
+            public float Duration;
+        }
+
+        private struct ActiveBladeSlash
+        {
+            public Vector2 StartWorld;
+            public Vector2 EndWorld;
+            public Color Color;
+            public bool IsDisrupt;
+            public bool IsFulgurium;
+            public float Age;
+            public float Duration;
+        }
+
         private struct SmoothedPersonalAura
         {
             public Vector2 RelCenterWorld;
@@ -103,11 +134,14 @@ namespace AegisEnergyShields.Client
 
         private readonly List<ActiveRipple> _ripples = new List<ActiveRipple>(MaxRipples);
         private readonly List<ActiveDischargeRing> _dischargeRings = new List<ActiveDischargeRing>(MaxDischargeRings);
+        private readonly List<ActiveCyberArcBolt> _cyberArcBolts = new List<ActiveCyberArcBolt>(MaxCyberArcBolts);
+        private readonly List<ActiveBladeSlash> _bladeSlashes = new List<ActiveBladeSlash>(MaxBladeSlashes);
         private readonly VertexPositionColorTexture[] _meshVerts = new VertexPositionColorTexture[MaxMeshQuads * 4];
         private readonly HashSet<ushort> _projectingSealIds = new HashSet<ushort>();
         private readonly Dictionary<ushort, float> _visualBarrelAngles = new Dictionary<ushort, float>();
         private readonly Dictionary<ushort, SmoothedPersonalAura> _personalAuraCache = new Dictionary<ushort, SmoothedPersonalAura>();
         private readonly List<ushort> _stalePersonalAuraIds = new List<ushort>(16);
+        private uint _cyberVfxSeedCounter = 1u;
 
         private Texture2D? _hexGridTexture;
         private Texture2D? _uiAtlasTexture;
@@ -162,6 +196,8 @@ namespace AegisEnergyShields.Client
         {
             _ripples.Clear();
             _dischargeRings.Clear();
+            _cyberArcBolts.Clear();
+            _bladeSlashes.Clear();
             _projectingSealIds.Clear();
             _visualBarrelAngles.Clear();
             _personalAuraCache.Clear();
@@ -253,6 +289,91 @@ namespace AegisEnergyShields.Client
             });
         }
 
+        public void EnqueueCyberArcBolt(
+            Vector2 startWorld,
+            Vector2 endWorld,
+            byte chainCount,
+            Vector2 chain1World,
+            Vector2 chain2World,
+            Color arcColor,
+            bool isOverload,
+            bool isFulgurium)
+        {
+            if (!float.IsFinite(startWorld.X) || !float.IsFinite(startWorld.Y) ||
+                !float.IsFinite(endWorld.X) || !float.IsFinite(endWorld.Y))
+            {
+                return;
+            }
+
+            if (_cyberArcBolts.Count >= MaxCyberArcBolts)
+            {
+                _cyberArcBolts.RemoveAt(0);
+            }
+
+            byte clampedChains = (byte)Math.Clamp((int)chainCount, 0, 2);
+            if (clampedChains >= 1 && (!float.IsFinite(chain1World.X) || !float.IsFinite(chain1World.Y)))
+            {
+                clampedChains = 0;
+            }
+            if (clampedChains >= 2 && (!float.IsFinite(chain2World.X) || !float.IsFinite(chain2World.Y)))
+            {
+                clampedChains = 1;
+            }
+
+            Color resolvedColor = arcColor.A == 0
+                ? (isFulgurium ? new Color(255, 218, 112, 255) : new Color(152, 198, 255, 255))
+                : arcColor;
+
+            _cyberArcBolts.Add(new ActiveCyberArcBolt
+            {
+                StartWorld = startWorld,
+                EndWorld = endWorld,
+                ChainCount = clampedChains,
+                Chain1World = chain1World,
+                Chain2World = chain2World,
+                Color = resolvedColor,
+                IsOverload = isOverload,
+                IsFulgurium = isFulgurium,
+                Seed = unchecked(++_cyberVfxSeedCounter * 747796405u + 2891336453u),
+                Age = 0f,
+                Duration = CyberArcBoltDurationSec
+            });
+        }
+
+        public void EnqueueBladeSlash(
+            Vector2 startWorld,
+            Vector2 endWorld,
+            Color slashColor,
+            bool isDisrupt,
+            bool isFulgurium)
+        {
+            if (!float.IsFinite(startWorld.X) || !float.IsFinite(startWorld.Y) ||
+                !float.IsFinite(endWorld.X) || !float.IsFinite(endWorld.Y))
+            {
+                return;
+            }
+
+            if (_bladeSlashes.Count >= MaxBladeSlashes)
+            {
+                _bladeSlashes.RemoveAt(0);
+            }
+
+            Color resolvedColor = slashColor.A == 0
+                ? (isFulgurium ? new Color(255, 216, 110, 255) : new Color(118, 245, 255, 255))
+                : slashColor;
+
+            _bladeSlashes.Add(new ActiveBladeSlash
+            {
+                StartWorld = startWorld,
+                EndWorld = endWorld,
+                Color = resolvedColor,
+                IsDisrupt = isDisrupt,
+                IsFulgurium = isFulgurium,
+                Age = 0f,
+                Duration = BladeSlashDurationSec
+            });
+        }
+
         public void TriggerScreenBreakFlash(float strength, bool isEmp)
         {
             _screenBreakFlashDuration = 0.75f;
@@ -292,6 +413,34 @@ namespace AegisEnergyShields.Client
                 else
                 {
                     _dischargeRings[i] = d;
+                }
+            }
+
+            for (int i = _cyberArcBolts.Count - 1; i >= 0; i--)
+            {
+                var b = _cyberArcBolts[i];
+                b.Age += dt;
+                if (b.Age >= b.Duration)
+                {
+                    _cyberArcBolts.RemoveAt(i);
+                }
+                else
+                {
+                    _cyberArcBolts[i] = b;
+                }
+            }
+
+            for (int i = _bladeSlashes.Count - 1; i >= 0; i--)
+            {
+                var s = _bladeSlashes[i];
+                s.Age += dt;
+                if (s.Age >= s.Duration)
+                {
+                    _bladeSlashes.RemoveAt(i);
+                }
+                else
+                {
+                    _bladeSlashes[i] = s;
                 }
             }
 
@@ -460,92 +609,171 @@ namespace AegisEnergyShields.Client
         private static void SyncClientShieldLights()
         {
             var all = ShieldStateStore.AllTrackedStates;
-            if (all.Count == 0) { return; }
-
-            double now = Timing.TotalTime;
-            for (int i = 0; i < all.Count; i++)
+            if (all.Count > 0)
             {
-                var state = all[i];
-                var item = state?.Item;
-                if (state == null || item == null || item.Removed) { continue; }
-
-                bool operational = state.IsOperational;
-                bool shouldBeOn = operational && !state.IsCollapsed && !state.IsEmpDisrupted;
-
-                if (shouldBeOn && state.ShieldDef.AutoActivateOnAim)
+                double now = Timing.TotalTime;
+                for (int i = 0; i < all.Count; i++)
                 {
-                    Character? owner = state.OwnerCharacter ?? item.ParentInventory?.Owner as Character;
-                    shouldBeOn = owner != null && !owner.Removed && !owner.IsDead && IsDirectionalShieldAimProjecting(owner, state);
-                }
+                    var state = all[i];
+                    var item = state?.Item;
+                    if (state == null || item == null || item.Removed) { continue; }
 
-                if (shouldBeOn && state.ShieldDef.Category == ShieldCategory.Personal360)
-                {
-                    shouldBeOn = IsEquippedPersonal360OnLivingHuman(item);
-                }
+                    bool operational = state.IsOperational;
+                    bool shouldBeOn = operational && !state.IsCollapsed && !state.IsEmpDisrupted;
 
-                if (shouldBeOn && state.ShieldDef.Category == ShieldCategory.DeployableDome && item.ParentInventory != null)
-                {
-                    shouldBeOn = false;
-                }
+                    if (shouldBeOn && state.ShieldDef.AutoActivateOnAim)
+                    {
+                        Character? owner = state.OwnerCharacter ?? item.ParentInventory?.Owner as Character;
+                        shouldBeOn = owner != null && !owner.Removed && !owner.IsDead && IsDirectionalShieldAimProjecting(owner, state);
+                    }
 
-                if (shouldBeOn && state.ShieldDef.IsSubmarine)
-                {
-                    if (item.ParentInventory != null || IsDetachedAttachable(item))
+                    if (shouldBeOn && state.ShieldDef.Category == ShieldCategory.Personal360)
+                    {
+                        shouldBeOn = IsEquippedPersonal360OnLivingHuman(item);
+                    }
+
+                    if (shouldBeOn && state.ShieldDef.Category == ShieldCategory.DeployableDome && item.ParentInventory != null)
                     {
                         shouldBeOn = false;
                     }
+
+                    if (shouldBeOn && state.ShieldDef.IsSubmarine)
+                    {
+                        if (item.ParentInventory != null || IsDetachedAttachable(item))
+                        {
+                            shouldBeOn = false;
+                        }
+                    }
+
+                    float pct = state.NormalizedCharge;
+                    bool recentHit = (now - state.LastHitTime) < 0.35;
+                    Color targetColor;
+                    float pulseFreq;
+                    float pulseAmt;
+                    if (recentHit)
+                    {
+                        targetColor = Color.Lerp(state.ShieldDef.ShieldColor, new Color(232, 253, 255, 255), 0.7f);
+                        pulseFreq = 8.0f;
+                        pulseAmt = 0.45f;
+                    }
+                    else if (pct < 0.15f)
+                    {
+                        targetColor = state.ShieldDef.CollapseColor;
+                        pulseFreq = 6.5f;
+                        pulseAmt = 0.75f;
+                    }
+                    else if (pct < 0.40f)
+                    {
+                        targetColor = state.ShieldDef.LowColor;
+                        pulseFreq = 3.2f;
+                        pulseAmt = 0.45f;
+                    }
+                    else if (state.OverchargeMode)
+                    {
+                        targetColor = Color.Lerp(state.ShieldDef.ShieldColor, Color.White, 0.35f);
+                        pulseFreq = 2.4f;
+                        pulseAmt = 0.30f;
+                    }
+                    else
+                    {
+                        targetColor = state.ShieldDef.ShieldColor;
+                        pulseFreq = 0.65f;
+                        pulseAmt = 0.16f;
+                    }
+
+                    ApplyLightComponents(item, shouldBeOn, targetColor, pulseFreq, pulseAmt);
+                }
+            }
+
+            SyncProstheticWeaponLights();
+        }
+
+        private static void SyncProstheticWeaponLights()
+        {
+            var items = Item.ItemList;
+            if (items == null || items.Count == 0) { return; }
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                Item? item = items[i];
+                if (item == null || item.Removed) { continue; }
+
+                bool isBladeWeapon = ProstheticWeaponManager.IsBladeWeapon(item);
+                bool isArcEmitter = !isBladeWeapon && ProstheticWeaponManager.IsArcEmitter(item);
+                if (isBladeWeapon || isArcEmitter)
+                {
+                    bool shouldBeOn = false;
+                    bool isFulgurium = false;
+                    float condRatio = 0f;
+
+                    if (!item.IsHidden &&
+                        item.ParentInventory?.Owner is Character owner &&
+                        !owner.Removed && !owner.IsDead && owner.IsHuman && owner.Inventory != null &&
+                        (ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.LeftHand), item) ||
+                         ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.RightHand), item)))
+                    {
+                        if (ProstheticWeaponManager.TryGetWeaponBatteryState(item, out bool hasPower, out isFulgurium, out condRatio) && hasPower)
+                        {
+                            shouldBeOn = true;
+                        }
+                    }
+
+                    Color targetColor = isBladeWeapon
+                        ? (isFulgurium ? new Color(255, 215, 112, 165) : new Color(96, 244, 255, 155))
+                        : (isFulgurium ? new Color(255, 208, 108, 170) : new Color(185, 142, 255, 160));
+                    float pulseFreq = condRatio < 0.15f ? 6.0f : (isBladeWeapon ? 2.6f : 2.0f);
+                    float pulseAmt = condRatio < 0.15f ? 0.65f : 0.22f;
+
+                    ApplyLightComponents(item, shouldBeOn, targetColor, pulseFreq, pulseAmt);
+                    continue;
                 }
 
-                float pct = state.NormalizedCharge;
-                bool recentHit = (now - state.LastHitTime) < 0.35;
-                Color targetColor;
-                float pulseFreq;
-                float pulseAmt;
-                if (recentHit)
+                bool isBladeArm = ProstheticWeaponManager.IsBladeArm(item);
+                bool isArcArm = !isBladeArm && ProstheticWeaponManager.IsArcArm(item);
+                if (isBladeArm || isArcArm)
                 {
-                    targetColor = Color.Lerp(state.ShieldDef.ShieldColor, new Color(232, 253, 255, 255), 0.7f);
-                    pulseFreq = 8.0f;
-                    pulseAmt = 0.45f;
-                }
-                else if (pct < 0.15f)
-                {
-                    targetColor = state.ShieldDef.CollapseColor;
-                    pulseFreq = 6.5f;
-                    pulseAmt = 0.75f;
-                }
-                else if (pct < 0.40f)
-                {
-                    targetColor = state.ShieldDef.LowColor;
-                    pulseFreq = 3.2f;
-                    pulseAmt = 0.45f;
-                }
-                else if (state.OverchargeMode)
-                {
-                    targetColor = Color.Lerp(state.ShieldDef.ShieldColor, Color.White, 0.35f);
-                    pulseFreq = 2.4f;
-                    pulseAmt = 0.30f;
-                }
-                else
-                {
-                    targetColor = state.ShieldDef.ShieldColor;
-                    pulseFreq = 0.65f;
-                    pulseAmt = 0.16f;
-                }
+                    bool shouldBeOn = false;
+                    bool isDeployed = false;
+                    bool isFulgurium = false;
 
-                foreach (var light in item.GetComponents<LightComponent>())
-                {
-                    if (light == null) { continue; }
+                    if (item.ParentInventory?.Owner is Character owner &&
+                        !owner.Removed && !owner.IsDead && owner.IsHuman && owner.Inventory != null &&
+                        (ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic), item) ||
+                         ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.RightHandProsthetic), item)))
+                    {
+                        if (ProstheticWeaponManager.TryGetParentArmBatteryState(item, out isDeployed, out bool hasPower, out isFulgurium) && hasPower)
+                        {
+                            shouldBeOn = true;
+                        }
+                    }
 
-                    // For wearable-nested lights (e.g. ambidextrous Left/Right prosthetic Wearables),
-                    // only enable the LightComponent whose Wearable is currently attached to a limb body.
-                    bool lightShouldBeOn = shouldBeOn && (light.Parent is not Wearable || light.ParentBody != null);
-                    light.IsOn = lightShouldBeOn;
-                    if (!lightShouldBeOn) { continue; }
+                    int alpha = isDeployed ? (isFulgurium ? 165 : 150) : (isFulgurium ? 82 : 70);
+                    Color targetColor = isBladeArm
+                        ? (isFulgurium ? new Color(255, 212, 110, alpha) : new Color(96, 242, 255, alpha))
+                        : (isFulgurium ? new Color(255, 205, 105, alpha) : new Color(195, 145, 255, alpha));
+                    float pulseFreq = isDeployed ? 2.2f : 0.75f;
+                    float pulseAmt = isDeployed ? 0.22f : 0.14f;
 
-                    light.LightColor = targetColor;
-                    light.PulseFrequency = pulseFreq;
-                    light.PulseAmount = pulseAmt;
+                    ApplyLightComponents(item, shouldBeOn, targetColor, pulseFreq, pulseAmt);
                 }
+            }
+        }
+
+        private static void ApplyLightComponents(Item item, bool shouldBeOn, Color targetColor, float pulseFreq, float pulseAmt)
+        {
+            foreach (var light in item.GetComponents<LightComponent>())
+            {
+                if (light == null) { continue; }
+
+                // For wearable-nested lights (e.g. ambidextrous Left/Right prosthetic Wearables),
+                // only enable the LightComponent whose Wearable is currently attached to a limb body.
+                bool lightShouldBeOn = shouldBeOn && (light.Parent is not Wearable || light.ParentBody != null);
+                light.IsOn = lightShouldBeOn;
+                if (!lightShouldBeOn) { continue; }
+
+                light.LightColor = targetColor;
+                light.PulseFrequency = pulseFreq;
+                light.PulseAmount = pulseAmt;
             }
         }
 
@@ -704,7 +932,10 @@ namespace AegisEnergyShields.Client
             if (ShieldStateStore.AllTrackedStates.Count == 0 &&
                 inst._ripples.Count == 0 &&
                 inst._dischargeRings.Count == 0 &&
-                Character.Controlled?.ViewTarget is not Item)
+                inst._cyberArcBolts.Count == 0 &&
+                inst._bladeSlashes.Count == 0 &&
+                Character.Controlled?.ViewTarget is not Item &&
+                !HasAnyDeployedProstheticWeapon())
             {
                 return;
             }
@@ -734,7 +965,9 @@ namespace AegisEnergyShields.Client
                 inst.DrawBreachSeals(spriteBatch, cam, now);
                 inst.DrawSanctuaryDomes(spriteBatch, cam, now);
                 inst.DrawPersonalShields(spriteBatch, cam, now);
+                inst.DrawDeployedProstheticWeapons(spriteBatch, cam, now);
                 inst.DrawRipplesAndDischarges(spriteBatch, cam, now);
+                inst.DrawCyberWeaponVfx(spriteBatch, cam);
 
                 spriteBatch.End();
             }
@@ -1706,7 +1939,7 @@ namespace AegisEnergyShields.Client
                 var inv = c.Inventory;
                 if (inv == null) { continue; }
 
-                if (!IsBoundsNearWorldView(c.DrawPosition, 220f, 220f, worldView)) { continue; }
+                if (!IsBoundsNearWorldView(c.DrawPosition, 260f, 260f, worldView)) { continue; }
 
                 // Check OuterClothes & Bag 360° personal shields (read-only TryGet)
                 ShieldRuntimeState? outer360 = TryGetRenderable360Slot(inv.GetItemInLimbSlot(InvSlotType.OuterClothes));
@@ -1744,7 +1977,7 @@ namespace AegisEnergyShields.Client
                 }
 
                 // Check Directional buckler / prosthetic arm shield(s) across all directional slots
-                // (supports single Left/Right prosthetic, dual Left+Right prosthetics, and handheld + prosthetic)
+                // (supports single Left or Right prosthetic, and handheld + prosthetic)
                 ShieldRuntimeState? drawn0 = null, drawn1 = null, drawn2 = null;
                 for (int s = 0; s < DirectionalRenderSlots.Length; s++)
                 {
@@ -1955,7 +2188,7 @@ namespace AegisEnergyShields.Client
             float facingDeg;
             if (ReferenceEquals(character, Character.Controlled) || AegisShieldsMod.IsAuthoritative)
             {
-                Vector2 cursorDelta = character.CursorWorldPosition - baseEmitterWorld;
+                Vector2 cursorDelta = character.CursorWorldPosition - charWorld;
                 facingDeg = cursorDelta.LengthSquared() > 4f
                     ? ShieldMath.VectorToAngleDeg(cursorDelta)
                     : ResolveCharacterFacingDeg(character, state);
@@ -1966,98 +2199,131 @@ namespace AegisEnergyShields.Client
             }
 
             Vector2 aimDir = ShieldMath.AngleDegToVector(facingDeg);
-            Vector2 emitterWorld = baseEmitterWorld + aimDir * ShieldMath.ProstheticEmitterForwardOffsetPx;
-            Vector2 arcCenterWorld = ShieldMath.ComputeProstheticArcCenter(emitterWorld, aimDir);
+            Vector2 emitterWorld = baseEmitterWorld + aimDir * ProstheticEmitterForwardOffsetPx;
+            Vector2 arcCenterWorld = ShieldMath.ComputeProstheticArcCenter(charWorld, aimDir);
             Vector2 emitterDraw = WorldToDraw(emitterWorld);
             Vector2 arcCenterDraw = WorldToDraw(arcCenterWorld);
-            float arcDeg = Math.Clamp(state.ShieldDef.ArcWidthDegrees, 30f, 240f);
+            float arcDeg = Math.Clamp(state.ShieldDef.ArcWidthDegrees, 30f, 359f);
 
-            const float innerR = ProstheticArcInnerRadiusPx;
-            const float outerR = ProstheticArcOuterRadiusPx;
-            const float outerFeatherR = ProstheticArcOuterFeatherPx;
-            const float hexOuterR = outerR + ShieldMath.ProstheticArcHexOuterExtendPx;
-            const int arcSegments = 18;
-            const float endFeatherFrac = 0.18f;
+            float outerR = state.ShieldDef.RadiusPx > 1f ? state.ShieldDef.RadiusPx : ProstheticDefaultRadiusPx;
+            float bandWidth = Math.Clamp(outerR * (1f - ProstheticArcInnerRatio), 18f, 38f);
+            float innerR = Math.Max(16f, outerR - bandWidth);
+            float outerFeather = Math.Clamp(outerR * ProstheticArcFeatherRatio, 8f, 18f);
+            float outerFeatherR = outerR + outerFeather;
+            float hexOuterR = outerR + outerFeather * 0.80f;
+            const int arcSegments = 28;
+            const float endFeatherFrac = 0.16f;
 
             Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
-            float breath = 0.90f + 0.10f * (0.5f + 0.5f * (float)Math.Sin(now * 2.8));
+            Color flashTint = Color.Lerp(tint, new Color(232, 253, 255, 255), 0.60f);
+            float breath = 0.88f + 0.12f * (0.5f + 0.5f * (float)Math.Sin(now * 2.4));
 
-            float mistPeak = Math.Clamp((0.18f * breath + hitBoost * 0.34f) * alphaMult, 0.05f, 0.74f);
-            float hexPeak = Math.Clamp((0.26f * breath + hitBoost * 0.44f) * alphaMult, 0.08f, 0.86f);
-            float crestAlpha = Math.Clamp((0.54f * breath + hitBoost * 0.44f) * alphaMult, 0.18f, 0.98f);
+            float impactAngleDeg = state.LastImpactAngleDeg;
+            bool hasLocalizedHit = hitBoost > 0.01f && state.LastHitWorldPos != Vector2.Zero;
+            if (hasLocalizedHit)
+            {
+                Vector2 hitDelta = state.LastHitWorldPos - arcCenterWorld;
+                if (hitDelta.LengthSquared() >= 1e-4f)
+                {
+                    float rawHitDeg = ShieldMath.VectorToAngleDeg(hitDelta);
+                    float halfArc = arcDeg * 0.5f;
+                    impactAngleDeg = ShieldMath.NormalizeAngleDeg(
+                        facingDeg + Math.Clamp(ShieldMath.DeltaAngleDeg(rawHitDeg, facingDeg), -halfArc, halfArc));
+                }
+            }
 
-            // 1. Soft 3-stop radial + angular-tapered forearm holo-mist (0.0 -> peak -> 0.0)
+            float mistBasePeak = Math.Clamp((0.14f * breath + hitBoost * 0.22f) * alphaMult, 0.04f, 0.72f);
+            float mistLobeBoost = 0.28f * alphaMult;
+            float hexBasePeak = Math.Clamp((0.20f * breath + hitBoost * 0.26f) * alphaMult, 0.05f, 0.84f);
+            float hexLobeBoost = 0.34f * alphaMult;
+            float crestBaseAlpha = Math.Clamp((0.42f * breath + hitBoost * 0.34f) * alphaMult, 0.12f, 0.96f);
+            float crestLobeBoost = 0.36f * alphaMult;
+
+            // 1. Soft 3-stop radial + angular-tapered bulwark holo-mist (0.0 -> peak -> 0.0) with localized impact lobe
             if (GUI.WhiteTexture != null)
             {
                 DrawFadingCircularArcStrip(
                     sb, GUI.WhiteTexture, arcCenterDraw, innerR, outerR,
                     facingDeg, arcDeg, arcSegments, endFeatherFrac,
-                    tint, innerAlpha: 0f, outerAlpha: mistPeak,
-                    uvScroll: 0f, invTile: 0f, layerDepth: 0.054f);
+                    tint, flashTint,
+                    innerBaseAlpha: 0f, outerBaseAlpha: mistBasePeak,
+                    innerLobeBoost: 0f, outerLobeBoost: mistLobeBoost,
+                    impactAngleDeg, hitBoost, uvScroll: 0f, invTile: 0f, layerDepth: 0.054f);
 
                 DrawFadingCircularArcStrip(
                     sb, GUI.WhiteTexture, arcCenterDraw, outerR, outerFeatherR,
                     facingDeg, arcDeg, arcSegments, endFeatherFrac,
-                    tint, innerAlpha: mistPeak, outerAlpha: 0f,
-                    uvScroll: 0f, invTile: 0f, layerDepth: 0.052f);
+                    tint, flashTint,
+                    innerBaseAlpha: mistBasePeak, outerBaseAlpha: 0f,
+                    innerLobeBoost: mistLobeBoost, outerLobeBoost: 0f,
+                    impactAngleDeg, hitBoost, uvScroll: 0f, invTile: 0f, layerDepth: 0.052f);
             }
 
-            // 2. Scrolled 3-stop hex lattice tuned to the tactical forearm dish
+            // 2. Scrolled 3-stop hex lattice across the heavy directional bulwark arc
             if (_hexGridTexture is { IsDisposed: false } hexTex)
             {
-                float uvScroll = (float)(now * 0.14);
+                float uvScroll = (float)(now * 0.10);
                 DrawFadingCircularArcStrip(
                     sb, hexTex, arcCenterDraw, innerR, outerR,
                     facingDeg, arcDeg, arcSegments, endFeatherFrac,
-                    tint, innerAlpha: 0f, outerAlpha: hexPeak,
-                    uvScroll, invTile: 1f / 96f, layerDepth: 0.049f);
+                    tint, flashTint,
+                    innerBaseAlpha: 0f, outerBaseAlpha: hexBasePeak,
+                    innerLobeBoost: 0f, outerLobeBoost: hexLobeBoost,
+                    impactAngleDeg, hitBoost, uvScroll, invTile: 1f / 128f, layerDepth: 0.049f);
 
                 DrawFadingCircularArcStrip(
                     sb, hexTex, arcCenterDraw, outerR, hexOuterR,
                     facingDeg, arcDeg, arcSegments, endFeatherFrac,
-                    tint, innerAlpha: hexPeak, outerAlpha: 0f,
-                    uvScroll, invTile: 1f / 96f, layerDepth: 0.047f);
+                    tint, flashTint,
+                    innerBaseAlpha: hexBasePeak, outerBaseAlpha: 0f,
+                    innerLobeBoost: hexLobeBoost, outerLobeBoost: 0f,
+                    impactAngleDeg, hitBoost, uvScroll, invTile: 1f / 128f, layerDepth: 0.047f);
             }
 
-            // 3. Two subtle projector filaments fanning forward from the forearm emitter plate to the dish shoulders
-            float leftShoulderRad = -(facingDeg - arcDeg * 0.42f) * ShieldMath.DegToRad;
-            float rightShoulderRad = -(facingDeg + arcDeg * 0.42f) * ShieldMath.DegToRad;
-            Vector2 leftShoulderDraw = arcCenterDraw + new Vector2(MathF.Cos(leftShoulderRad), MathF.Sin(leftShoulderRad)) * outerR;
-            Vector2 rightShoulderDraw = arcCenterDraw + new Vector2(MathF.Cos(rightShoulderRad), MathF.Sin(rightShoulderRad)) * outerR;
-            Color filamentCol = WithAdditiveAlpha(tint, crestAlpha * 0.45f);
-            ShapeExtensions.DrawLine(sb, emitterDraw, leftShoulderDraw, filamentCol, 1.3f);
-            ShapeExtensions.DrawLine(sb, emitterDraw, rightShoulderDraw, filamentCol, 1.3f);
+            // 3. Three additive projector fan filaments linking the forearm emitter plate to the inner bulwark arc
+            float filamentTargetR = innerR + bandWidth * 0.35f;
+            if (Vector2.DistanceSquared(emitterDraw, arcCenterDraw) < filamentTargetR * filamentTargetR)
+            {
+                float centerBeamAlpha = Math.Clamp((0.18f * breath + hitBoost * 0.24f) * alphaMult, 0.04f, 0.48f);
+                float sideBeamAlpha = Math.Clamp((0.12f * breath + hitBoost * 0.18f) * alphaMult, 0.03f, 0.36f);
+                float shoulderOffsetDeg = arcDeg * 0.32f;
 
-            // 4. Delicate angular-tapered crest (no hard radial end-caps)
+                Vector2 apexInnerDraw = arcCenterDraw + new Vector2(aimDir.X, -aimDir.Y) * filamentTargetR;
+                float leftShoulderRad = -(facingDeg - shoulderOffsetDeg) * ShieldMath.DegToRad;
+                float rightShoulderRad = -(facingDeg + shoulderOffsetDeg) * ShieldMath.DegToRad;
+                Vector2 leftShoulderDraw = arcCenterDraw + new Vector2(MathF.Cos(leftShoulderRad), MathF.Sin(leftShoulderRad)) * filamentTargetR;
+                Vector2 rightShoulderDraw = arcCenterDraw + new Vector2(MathF.Cos(rightShoulderRad), MathF.Sin(rightShoulderRad)) * filamentTargetR;
+
+                ShapeExtensions.DrawLine(sb, emitterDraw, apexInnerDraw, WithAdditiveAlpha(tint, centerBeamAlpha), 1.5f);
+                ShapeExtensions.DrawLine(sb, emitterDraw, leftShoulderDraw, WithAdditiveAlpha(tint, sideBeamAlpha), 1.15f);
+                ShapeExtensions.DrawLine(sb, emitterDraw, rightShoulderDraw, WithAdditiveAlpha(tint, sideBeamAlpha), 1.15f);
+            }
+
+            // 4. Angular-tapered bulwark crest with localized impact glow lobe
             DrawFadingCircularArcCrest(
                 sb, arcCenterDraw, outerR, facingDeg, arcDeg, arcSegments, endFeatherFrac,
-                tint, crestAlpha, thickness: 2.0f);
+                tint, flashTint, crestBaseAlpha, crestLobeBoost,
+                impactAngleDeg, hitBoost, thickness: 2.3f);
 
-            // 5. Forearm emitter-node flare + dish apex & localized impact glint
+            // 5. Forearm emitter-node flare + bulwark apex & localized impact glint
             if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
             {
-                float nodeScale = 0.11f + 0.015f * (float)Math.Sin(now * 6.0) + hitBoost * 0.05f;
-                Color nodeCol = WithAdditiveAlpha(Color.Lerp(tint, Color.White, 0.25f), crestAlpha * 0.80f);
+                float nodeScale = 0.16f + 0.02f * (float)Math.Sin(now * 6.0) + hitBoost * 0.06f;
+                Color nodeCol = WithAdditiveAlpha(Color.Lerp(tint, Color.White, 0.25f), Math.Clamp(crestBaseAlpha * 0.85f, 0.14f, 0.88f));
                 sb.Draw(atlasTex, emitterDraw, RectGlowFlare, nodeCol, 0f, AtlasFxOrigin, nodeScale, SpriteEffects.None, 0.042f);
 
                 Vector2 apexDraw = arcCenterDraw + new Vector2(aimDir.X, -aimDir.Y) * outerR;
-                bool hasLocalizedHit = hitBoost > 0.01f && state.LastHitWorldPos != Vector2.Zero;
                 Color apexCol = (!hasLocalizedHit && hitBoost > 0.01f)
-                    ? WithAdditiveAlpha(Color.Lerp(tint, Color.White, 0.55f), Math.Clamp(crestAlpha * 0.65f + hitBoost * 0.35f, 0.2f, 0.98f))
-                    : WithAdditiveAlpha(tint, crestAlpha * 0.56f);
-                float apexScale = (!hasLocalizedHit && hitBoost > 0.01f) ? (0.17f + hitBoost * 0.09f) : 0.16f;
+                    ? WithAdditiveAlpha(flashTint, Math.Clamp(crestBaseAlpha * 0.65f + hitBoost * 0.35f, 0.20f, 0.98f))
+                    : WithAdditiveAlpha(tint, Math.Clamp(crestBaseAlpha * 0.56f, 0.10f, 0.62f));
+                float apexScale = (!hasLocalizedHit && hitBoost > 0.01f) ? (0.24f + hitBoost * 0.10f) : 0.20f;
                 sb.Draw(atlasTex, apexDraw, RectGlowFlare, apexCol, 0f, AtlasFxOrigin, apexScale, SpriteEffects.None, 0.040f);
 
                 if (hasLocalizedHit)
                 {
-                    Vector2 hitGlintWorld = ShieldMath.ProjectPointOntoProstheticArc(
-                        emitterWorld,
-                        aimDir,
-                        state.LastHitWorldPos - arcCenterWorld,
-                        arcDeg,
-                        outerR);
-                    Color hitCol = WithAdditiveAlpha(Color.Lerp(tint, Color.White, 0.55f), Math.Clamp(hitBoost * 0.92f, 0.2f, 0.98f));
-                    sb.Draw(atlasTex, WorldToDraw(hitGlintWorld), RectGlowFlare, hitCol, 0f, AtlasFxOrigin, 0.21f + hitBoost * 0.11f, SpriteEffects.None, 0.038f);
+                    Vector2 hitGlintWorld = arcCenterWorld + ShieldMath.AngleDegToVector(impactAngleDeg) * outerR;
+                    Color hitCol = WithAdditiveAlpha(flashTint, Math.Clamp(hitBoost * 0.94f, 0.20f, 0.98f));
+                    sb.Draw(atlasTex, WorldToDraw(hitGlintWorld), RectGlowFlare, hitCol, 0f, AtlasFxOrigin, 0.28f + hitBoost * 0.14f, SpriteEffects.None, 0.038f);
                 }
             }
         }
@@ -2503,6 +2769,558 @@ namespace AegisEnergyShields.Client
                         SpriteEffects.None,
                         0.025f);
                 }
+            }
+        }
+
+        // ---- Cybernetic Prosthetic Weapon Glow, Hardlight Slash Crescents & Arc Disruptor Lightning ----
+
+        private static bool HasAnyDeployedProstheticWeapon()
+        {
+            var chars = Character.CharacterList;
+            if (chars == null || chars.Count == 0) { return false; }
+
+            for (int i = 0; i < chars.Count; i++)
+            {
+                Character? c = chars[i];
+                if (c == null || c.Removed || c.IsDead || !c.Enabled || !c.IsHuman || c.InvisibleTimer > 0f) { continue; }
+                var inv = c.Inventory;
+                if (inv == null) { continue; }
+
+                Item? right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
+                if (right != null && !right.Removed &&
+                    (ProstheticWeaponManager.IsBladeWeapon(right) || ProstheticWeaponManager.IsArcEmitter(right)))
+                {
+                    return true;
+                }
+
+                Item? left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
+                if (left != null && !left.Removed && !ReferenceEquals(left, right) &&
+                    (ProstheticWeaponManager.IsBladeWeapon(left) || ProstheticWeaponManager.IsArcEmitter(left)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void DrawDeployedProstheticWeapons(SpriteBatch sb, Camera cam, double now)
+        {
+            var chars = Character.CharacterList;
+            if (chars == null || chars.Count == 0) { return; }
+
+            Rectangle worldView = cam.WorldView;
+            for (int i = 0; i < chars.Count; i++)
+            {
+                Character? c = chars[i];
+                if (c == null || c.Removed || c.IsDead || !c.Enabled || !c.IsHuman || c.InvisibleTimer > 0f) { continue; }
+                var inv = c.Inventory;
+                if (inv == null) { continue; }
+
+                if (!IsBoundsNearWorldView(c.DrawPosition, 200f, 200f, worldView)) { continue; }
+
+                Item? right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
+                if (right != null && !right.Removed && !right.IsHidden)
+                {
+                    DrawDeployedProstheticWeaponInHand(sb, c, right, isRightHand: true, now);
+                }
+
+                Item? left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
+                if (left != null && !left.Removed && !left.IsHidden && !ReferenceEquals(left, right))
+                {
+                    DrawDeployedProstheticWeaponInHand(sb, c, left, isRightHand: false, now);
+                }
+            }
+        }
+
+        private void DrawDeployedProstheticWeaponInHand(
+            SpriteBatch sb,
+            Character character,
+            Item item,
+            bool isRightHand,
+            double now)
+        {
+            if (ProstheticWeaponManager.IsBladeWeapon(item))
+            {
+                if (ProstheticWeaponManager.TryGetWeaponBatteryState(item, out bool hasPower, out bool isFulgurium, out float condRatio) && hasPower)
+                {
+                    DrawDeployedEnergyBladeGlow(sb, character, item, isRightHand, isFulgurium, condRatio, now);
+                }
+                return;
+            }
+
+            if (ProstheticWeaponManager.IsArcEmitter(item))
+            {
+                if (ProstheticWeaponManager.TryGetWeaponBatteryState(item, out bool hasPower, out bool isFulgurium, out float condRatio) && hasPower)
+                {
+                    DrawDeployedArcEmitterGlow(sb, character, item, isRightHand, isFulgurium, condRatio, now);
+                }
+            }
+        }
+
+        private static void ResolveHeldWeaponDrawBasis(
+            Character character,
+            Item item,
+            bool isRightHand,
+            out Vector2 anchorDraw,
+            out Vector2 fwdDraw,
+            out Vector2 perpDraw)
+        {
+            if (item.body != null && item.body.Enabled)
+            {
+                anchorDraw = WorldToDraw(item.body.DrawPosition);
+                ShieldMath.ComputeStraightBarrierBasis(item.body.DrawRotation, item.body.Dir, out Vector2 worldFwd, out Vector2 worldEdge);
+                fwdDraw = new Vector2(worldFwd.X, -worldFwd.Y);
+                perpDraw = new Vector2(worldEdge.X, -worldEdge.Y);
+                return;
+            }
+
+            Vector2 fallbackWorld = character.DrawPosition;
+            if (character.AnimController is { SimplePhysicsEnabled: false } anim)
+            {
+                var hand = anim.GetLimb(isRightHand ? LimbType.RightHand : LimbType.LeftHand, excludeSevered: true);
+                if (hand != null && !hand.Removed && !hand.IsSevered && hand.body != null &&
+                    float.IsFinite(hand.DrawPosition.X) && float.IsFinite(hand.DrawPosition.Y))
+                {
+                    fallbackWorld = hand.DrawPosition;
+                }
+            }
+
+            Vector2 dirWorld = character.CursorWorldPosition - fallbackWorld;
+            if (!float.IsFinite(dirWorld.X) || !float.IsFinite(dirWorld.Y) || dirWorld.LengthSquared() < 4f)
+            {
+                dirWorld = new Vector2(character.AnimController != null && character.AnimController.Dir < 0f ? -1f : 1f, 0f);
+            }
+            else
+            {
+                dirWorld.Normalize();
+            }
+
+            anchorDraw = WorldToDraw(fallbackWorld);
+            fwdDraw = new Vector2(dirWorld.X, -dirWorld.Y);
+            perpDraw = new Vector2(-fwdDraw.Y, fwdDraw.X);
+        }
+
+        private void DrawDeployedEnergyBladeGlow(
+            SpriteBatch sb,
+            Character character,
+            Item item,
+            bool isRightHand,
+            bool isFulgurium,
+            float conditionRatio,
+            double now)
+        {
+            ResolveHeldWeaponDrawBasis(character, item, isRightHand, out Vector2 anchorDraw, out Vector2 fwdDraw, out Vector2 perpDraw);
+
+            float scale = float.IsFinite(item.Scale) ? Math.Max(0.1f, item.Scale) : 0.5f;
+            float spriteW = item.Sprite != null && item.Sprite.size.X > 1f ? item.Sprite.size.X : 112f;
+            float spriteH = item.Sprite != null && item.Sprite.size.Y > 1f ? item.Sprite.size.Y : 28f;
+            float originX = (item.Sprite != null && float.IsFinite(item.Sprite.Origin.X)) ? Math.Clamp(item.Sprite.Origin.X, 0f, spriteW) : spriteW * 0.15f;
+            float originY = (item.Sprite != null && float.IsFinite(item.Sprite.Origin.Y)) ? Math.Clamp(item.Sprite.Origin.Y, 0f, spriteH) : spriteH * 0.5f;
+
+            float centerOffY = (originY - spriteH * 0.5f) * scale;
+            Vector2 spineBase = anchorDraw + perpDraw * centerOffY;
+
+            float emitterX = (spriteW * 0.22f - originX) * scale;
+            float bladeStartX = (spriteW * 0.20f - originX) * scale;
+            float bladeTipX = (spriteW * 1.03f - originX) * scale;
+            float bladeLen = Math.Max(18f, bladeTipX - bladeStartX);
+            float halfThick = Math.Clamp(spriteH * scale * 0.28f, 2.6f, 6.4f);
+
+            Vector2 emitterPos = spineBase + fwdDraw * emitterX;
+            Vector2 bladeStart = spineBase + fwdDraw * bladeStartX;
+            Vector2 bladeShoulder = bladeStart + fwdDraw * (bladeLen * 0.22f);
+            Vector2 bladeUpperMid = bladeStart + fwdDraw * (bladeLen * 0.66f);
+            Vector2 bladeTip = bladeStart + fwdDraw * bladeLen;
+
+            float pulse = 0.5f + 0.5f * MathF.Sin((float)(now * 7.5 + item.ID * 0.37));
+            float powerScale = conditionRatio < 0.15f
+                ? (0.50f + 0.50f * (0.5f + 0.5f * MathF.Sin((float)(now * 24.0))))
+                : (0.88f + 0.12f * pulse);
+
+            Color outerCol = isFulgurium ? new Color(255, 200, 82, 255) : new Color(72, 232, 255, 255);
+            Color midCol = isFulgurium ? new Color(180, 246, 255, 255) : new Color(148, 246, 255, 255);
+            Color coreCol = isFulgurium ? new Color(255, 252, 224, 255) : new Color(235, 254, 255, 255);
+
+            // 1. Soft tapered outer plasma halo
+            Color haloCol = WithAdditiveAlpha(outerCol, 0.28f * powerScale);
+            ShapeExtensions.DrawLine(sb, bladeStart, bladeUpperMid, haloCol, halfThick * 2.15f);
+            ShapeExtensions.DrawLine(sb, bladeUpperMid, bladeTip, haloCol, halfThick * 1.15f);
+
+            // 2. Vibrant tapered hardlight blade body
+            Color bodyCol = WithAdditiveAlpha(midCol, 0.58f * powerScale);
+            ShapeExtensions.DrawLine(sb, bladeStart, bladeUpperMid, bodyCol, halfThick * 1.05f);
+            ShapeExtensions.DrawLine(sb, bladeUpperMid, bladeTip, bodyCol, halfThick * 0.52f);
+
+            // 3. Crisp angular beveled cutting-edge contours
+            Color edgeCol = WithAdditiveAlpha(outerCol, 0.48f * powerScale);
+            Vector2 upShoulder = bladeShoulder + perpDraw * (halfThick * 0.85f);
+            Vector2 upMid = bladeUpperMid + perpDraw * (halfThick * 0.58f);
+            Vector2 loShoulder = bladeShoulder - perpDraw * (halfThick * 0.85f);
+            Vector2 loMid = bladeUpperMid - perpDraw * (halfThick * 0.58f);
+            ShapeExtensions.DrawLine(sb, bladeStart, upShoulder, edgeCol, 1.15f);
+            ShapeExtensions.DrawLine(sb, upShoulder, upMid, edgeCol, 1.10f);
+            ShapeExtensions.DrawLine(sb, upMid, bladeTip, edgeCol, 0.95f);
+            ShapeExtensions.DrawLine(sb, bladeStart, loShoulder, edgeCol, 1.15f);
+            ShapeExtensions.DrawLine(sb, loShoulder, loMid, edgeCol, 1.10f);
+            ShapeExtensions.DrawLine(sb, loMid, bladeTip, edgeCol, 0.95f);
+
+            // 4. White-hot tapered central plasma spine
+            Color spineCol = WithAdditiveAlpha(coreCol, 0.94f * powerScale);
+            ShapeExtensions.DrawLine(sb, bladeStart, bladeUpperMid, spineCol, 1.65f);
+            ShapeExtensions.DrawLine(sb, bladeUpperMid, bladeTip, spineCol, 0.90f);
+
+            // 5. Wrist emitter core flare + razor tip glint
+            if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
+            {
+                float emitterScale = (0.16f + 0.025f * pulse) * (isFulgurium ? 1.12f : 1.0f);
+                Color emitterGlow = WithAdditiveAlpha(Color.Lerp(outerCol, Color.White, 0.35f), 0.80f * powerScale);
+                sb.Draw(atlasTex, emitterPos, RectGlowFlare, emitterGlow, 0f, AtlasFxOrigin, emitterScale, SpriteEffects.None, 0.041f);
+
+                float tipScale = 0.095f + 0.015f * pulse;
+                Color tipGlow = WithAdditiveAlpha(coreCol, 0.65f * powerScale);
+                sb.Draw(atlasTex, bladeTip, RectGlowFlare, tipGlow, 0f, AtlasFxOrigin, tipScale, SpriteEffects.None, 0.040f);
+            }
+        }
+
+        private void DrawDeployedArcEmitterGlow(
+            SpriteBatch sb,
+            Character character,
+            Item item,
+            bool isRightHand,
+            bool isFulgurium,
+            float conditionRatio,
+            double now)
+        {
+            ResolveHeldWeaponDrawBasis(character, item, isRightHand, out Vector2 anchorDraw, out Vector2 fwdDraw, out Vector2 perpDraw);
+
+            float scale = float.IsFinite(item.Scale) ? Math.Max(0.1f, item.Scale) : 0.5f;
+            float spriteW = item.Sprite != null && item.Sprite.size.X > 1f ? item.Sprite.size.X : 120f;
+            float spriteH = item.Sprite != null && item.Sprite.size.Y > 1f ? item.Sprite.size.Y : 36f;
+            float originX = (item.Sprite != null && float.IsFinite(item.Sprite.Origin.X)) ? Math.Clamp(item.Sprite.Origin.X, 0f, spriteW) : spriteW * 0.25f;
+            float originY = (item.Sprite != null && float.IsFinite(item.Sprite.Origin.Y)) ? Math.Clamp(item.Sprite.Origin.Y, 0f, spriteH) : spriteH * 0.5f;
+
+            float centerOffY = (originY - spriteH * 0.5f) * scale;
+            Vector2 spineBase = anchorDraw + perpDraw * centerOffY;
+
+            float muzzleX = (spriteW * 0.94f - originX) * scale;
+            float prongHalfSep = Math.Clamp(spriteH * scale * 0.28f, 3.2f, 7.5f);
+            Vector2 muzzlePos = spineBase + fwdDraw * muzzleX;
+            Vector2 prongTop = muzzlePos + perpDraw * prongHalfSep;
+            Vector2 prongBot = muzzlePos - perpDraw * prongHalfSep;
+
+            float pulse = 0.5f + 0.5f * MathF.Sin((float)(now * 9.0 + item.ID * 0.53));
+            float powerScale = conditionRatio < 0.15f
+                ? (0.45f + 0.55f * (0.5f + 0.5f * MathF.Sin((float)(now * 26.0))))
+                : (0.80f + 0.20f * pulse);
+
+            Color outerCol = isFulgurium ? new Color(255, 208, 102, 255) : new Color(172, 134, 255, 255);
+            Color coreCol = isFulgurium ? new Color(255, 250, 224, 255) : new Color(224, 245, 255, 255);
+
+            // Subtle crackling spark bridging the twin emitter prongs
+            uint crackleStep = (uint)(now * 22.0);
+            float jitter = HashSignedUnit((uint)item.ID ^ (crackleStep * 2654435761u)) * 3.0f;
+            Vector2 sparkMid = muzzlePos + fwdDraw * (2.5f + MathF.Abs(jitter) * 0.6f) + perpDraw * (jitter * 0.5f);
+            ShapeExtensions.DrawLine(sb, prongTop, sparkMid, WithAdditiveAlpha(outerCol, 0.55f * powerScale), 1.6f);
+            ShapeExtensions.DrawLine(sb, sparkMid, prongBot, WithAdditiveAlpha(outerCol, 0.55f * powerScale), 1.6f);
+            ShapeExtensions.DrawLine(sb, prongTop, sparkMid, WithAdditiveAlpha(coreCol, 0.80f * powerScale), 0.75f);
+            ShapeExtensions.DrawLine(sb, sparkMid, prongBot, WithAdditiveAlpha(coreCol, 0.80f * powerScale), 0.75f);
+
+            if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
+            {
+                float glowScale = (0.14f + 0.03f * pulse) * (isFulgurium ? 1.12f : 1.0f);
+                sb.Draw(atlasTex, muzzlePos, RectGlowFlare, WithAdditiveAlpha(outerCol, 0.68f * powerScale), 0f, AtlasFxOrigin, glowScale, SpriteEffects.None, 0.041f);
+            }
+        }
+
+        private void DrawCyberWeaponVfx(SpriteBatch sb, Camera cam)
+        {
+            if (_bladeSlashes.Count == 0 && _cyberArcBolts.Count == 0) { return; }
+
+            Rectangle worldView = cam.WorldView;
+            for (int i = 0; i < _bladeSlashes.Count; i++)
+            {
+                var slash = _bladeSlashes[i];
+                DrawBladeSlashCrescent(sb, cam, in slash, worldView);
+            }
+
+            for (int i = 0; i < _cyberArcBolts.Count; i++)
+            {
+                var bolt = _cyberArcBolts[i];
+                DrawCyberArcBolt(sb, cam, in bolt, worldView);
+            }
+        }
+
+        private void DrawBladeSlashCrescent(SpriteBatch sb, Camera cam, in ActiveBladeSlash slash, Rectangle worldView)
+        {
+            Vector2 boundsCenter = (slash.StartWorld + slash.EndWorld) * 0.5f;
+            float boundsHalf = Vector2.Distance(slash.StartWorld, slash.EndWorld) * 0.5f + 128f;
+            if (!IsBoundsNearWorldView(boundsCenter, boundsHalf, boundsHalf, worldView)) { return; }
+
+            float t = Math.Clamp(slash.Age / Math.Max(0.01f, slash.Duration), 0f, 1f);
+            float alpha = (1f - t) * (1f - t * 0.40f);
+            if (alpha <= 0.01f) { return; }
+
+            Vector2 delta = slash.EndWorld - slash.StartWorld;
+            float rawDist = delta.Length();
+            Vector2 unitDir = rawDist >= 4f ? (delta / rawDist) : Vector2.UnitX;
+            float arcRadius = Math.Clamp(rawDist, 36f, 88f);
+            Vector2 arcCenterWorld = slash.EndWorld - unitDir * arcRadius;
+            Vector2 arcCenterDraw = WorldToDraw(arcCenterWorld);
+
+            float impactDeg = ShieldMath.VectorToAngleDeg(unitDir);
+            float sweepDeg = slash.IsDisrupt ? 116f : 92f;
+            float expand = t * 14f;
+            float outerR = arcRadius + expand;
+            float innerR = Math.Max(14f, arcRadius - 6f + expand * 0.7f);
+            float coreR = outerR + 1.5f;
+
+            const int segs = 14;
+            float startDeg = impactDeg - sweepDeg * 0.5f;
+            float stepDeg = sweepDeg / segs;
+
+            Color trailCol = slash.Color;
+            Color coreCol = Color.Lerp(trailCol, Color.White, slash.IsFulgurium ? 0.65f : 0.78f);
+            float outerThick = MathHelper.Lerp(slash.IsDisrupt ? 5.6f : 4.2f, 1.1f, t);
+            float innerThick = MathHelper.Lerp(2.4f, 0.7f, t);
+            float coreThick = MathHelper.Lerp(slash.IsDisrupt ? 2.4f : 1.9f, 0.6f, t);
+
+            float startDrawRad = -startDeg * ShieldMath.DegToRad;
+            Vector2 prevDir = new Vector2(MathF.Cos(startDrawRad), MathF.Sin(startDrawRad));
+            for (int k = 1; k <= segs; k++)
+            {
+                float curDeg = startDeg + k * stepDeg;
+                float curDrawRad = -curDeg * ShieldMath.DegToRad;
+                Vector2 curDir = new Vector2(MathF.Cos(curDrawRad), MathF.Sin(curDrawRad));
+
+                float uMid = (k - 0.5f) / segs;
+                float taper = ComputeArcEndpointFade(uMid, 0.32f);
+                if (taper > 0.01f)
+                {
+                    ShapeExtensions.DrawLine(sb, arcCenterDraw + prevDir * innerR, arcCenterDraw + curDir * innerR, WithAdditiveAlpha(trailCol, alpha * 0.36f * taper), innerThick);
+                    ShapeExtensions.DrawLine(sb, arcCenterDraw + prevDir * outerR, arcCenterDraw + curDir * outerR, WithAdditiveAlpha(trailCol, alpha * 0.76f * taper), outerThick);
+                    ShapeExtensions.DrawLine(sb, arcCenterDraw + prevDir * coreR, arcCenterDraw + curDir * coreR, WithAdditiveAlpha(coreCol, alpha * 0.96f * taper), coreThick);
+                }
+
+                prevDir = curDir;
+            }
+
+            Vector2 impactDraw = WorldToDraw(slash.EndWorld);
+            Vector2 tangentDraw = new Vector2(unitDir.Y, unitDir.X);
+            Vector2 fwdDraw = new Vector2(unitDir.X, -unitDir.Y);
+
+            // Tangential plasma sparks spraying off the cut point
+            int sparkPairs = slash.IsDisrupt ? 3 : 2;
+            float sparkReach = MathHelper.Lerp(10f, slash.IsDisrupt ? 44f : 28f, t);
+            for (int s = 1; s <= sparkPairs; s++)
+            {
+                float sign = (s % 2 == 0) ? 1f : -1f;
+                Vector2 dir = Vector2.Normalize(tangentDraw * (sign * (0.75f + 0.15f * s)) + fwdDraw * (0.28f * s));
+                Vector2 p0 = impactDraw + dir * (sparkReach * 0.30f);
+                Vector2 p1 = impactDraw + dir * sparkReach;
+                ShapeExtensions.DrawLine(sb, p0, p1, WithAdditiveAlpha(coreCol, alpha * 0.85f), slash.IsDisrupt ? 1.8f : 1.4f);
+            }
+
+            if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
+            {
+                float flareScale = (slash.IsDisrupt ? 0.54f : 0.34f) * (0.70f + 0.55f * (1f - t));
+                sb.Draw(atlasTex, impactDraw, RectGlowFlare, WithAdditiveAlpha(coreCol, alpha * 0.96f), -t * 1.8f, AtlasFxOrigin, flareScale, SpriteEffects.None, 0.028f);
+
+                if (slash.IsDisrupt)
+                {
+                    float ringRadius = MathHelper.Lerp(14f, 62f, t);
+                    sb.Draw(atlasTex, impactDraw, RectHitRipple, WithAdditiveAlpha(trailCol, alpha * 0.88f), t * 2.2f, AtlasFxOrigin, (ringRadius * 2f) / 128f, SpriteEffects.None, 0.030f);
+                }
+            }
+
+            if (slash.IsDisrupt && t < 0.65f)
+            {
+                SubmitPositionalDistortion(cam, slash.EndWorld, (1f - t / 0.65f) * 0.038f, 84f);
+            }
+        }
+
+        private void DrawCyberArcBolt(SpriteBatch sb, Camera cam, in ActiveCyberArcBolt bolt, Rectangle worldView)
+        {
+            float minX = MathF.Min(bolt.StartWorld.X, bolt.EndWorld.X);
+            float maxX = MathF.Max(bolt.StartWorld.X, bolt.EndWorld.X);
+            float minY = MathF.Min(bolt.StartWorld.Y, bolt.EndWorld.Y);
+            float maxY = MathF.Max(bolt.StartWorld.Y, bolt.EndWorld.Y);
+            if (bolt.ChainCount >= 1)
+            {
+                minX = MathF.Min(minX, bolt.Chain1World.X);
+                maxX = MathF.Max(maxX, bolt.Chain1World.X);
+                minY = MathF.Min(minY, bolt.Chain1World.Y);
+                maxY = MathF.Max(maxY, bolt.Chain1World.Y);
+            }
+            if (bolt.ChainCount >= 2)
+            {
+                minX = MathF.Min(minX, bolt.Chain2World.X);
+                maxX = MathF.Max(maxX, bolt.Chain2World.X);
+                minY = MathF.Min(minY, bolt.Chain2World.Y);
+                maxY = MathF.Max(maxY, bolt.Chain2World.Y);
+            }
+
+            Vector2 boundsCenter = new Vector2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
+            float halfW = (maxX - minX) * 0.5f + 64f;
+            float halfH = (maxY - minY) * 0.5f + 64f;
+            if (!IsBoundsNearWorldView(boundsCenter, halfW, halfH, worldView)) { return; }
+
+            float t = Math.Clamp(bolt.Age / Math.Max(0.01f, bolt.Duration), 0f, 1f);
+            float alpha = (1f - t) * (1f - t * 0.35f);
+            if (alpha <= 0.01f) { return; }
+
+            uint animStep = (uint)(bolt.Age / 0.036f);
+            Color outerCol = bolt.Color;
+            Color coreCol = Color.Lerp(outerCol, Color.White, 0.82f);
+
+            float primaryOuterThick = MathHelper.Lerp(bolt.IsOverload ? 3.8f : 3.0f, 1.3f, t);
+            float primaryCoreThick = MathHelper.Lerp(bolt.IsOverload ? 1.8f : 1.4f, 0.65f, t);
+            float primaryJitter = bolt.IsOverload ? 20f : 15f;
+
+            // Primary beam Start -> End (6-10 jagged segments)
+            DrawJaggedLightningSegment(
+                sb, bolt.StartWorld, bolt.EndWorld,
+                outerCol, coreCol, alpha,
+                primaryOuterThick, primaryCoreThick, primaryJitter,
+                bolt.Seed, animStep, minSegs: 6, maxSegs: 10);
+
+            // Secondary braided overload filament on Anti-Alien / EMP overload hits
+            if (bolt.IsOverload)
+            {
+                Color overloadTint = bolt.IsFulgurium ? new Color(255, 224, 128, 255) : new Color(205, 130, 255, 255);
+                DrawJaggedLightningSegment(
+                    sb, bolt.StartWorld, bolt.EndWorld,
+                    overloadTint, coreCol, alpha * 0.55f,
+                    primaryOuterThick * 0.58f, primaryCoreThick * 0.55f, primaryJitter * 1.25f,
+                    bolt.Seed ^ 0xA511E9B3u, animStep + 1u, minSegs: 6, maxSegs: 9);
+            }
+
+            // Chain hop 1: End -> Chain1
+            if (bolt.ChainCount >= 1)
+            {
+                DrawJaggedLightningSegment(
+                    sb, bolt.EndWorld, bolt.Chain1World,
+                    outerCol, coreCol, alpha * 0.88f,
+                    primaryOuterThick * 0.82f, primaryCoreThick * 0.82f, 14f,
+                    bolt.Seed ^ 0x63D83595u, animStep, minSegs: 6, maxSegs: 8);
+            }
+
+            // Chain hop 2: Chain1 -> Chain2
+            if (bolt.ChainCount >= 2)
+            {
+                DrawJaggedLightningSegment(
+                    sb, bolt.Chain1World, bolt.Chain2World,
+                    outerCol, coreCol, alpha * 0.74f,
+                    primaryOuterThick * 0.68f, primaryCoreThick * 0.68f, 12f,
+                    bolt.Seed ^ 0x9E3779B9u, animStep, minSegs: 6, maxSegs: 8);
+            }
+
+            // Node flares at muzzle, primary impact, and chain jump nodes
+            if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
+            {
+                Vector2 muzzleDraw = WorldToDraw(bolt.StartWorld);
+                Vector2 endDraw = WorldToDraw(bolt.EndWorld);
+
+                float muzzleScale = (0.26f + (bolt.IsFulgurium ? 0.06f : 0f)) * (1f - t * 0.45f);
+                sb.Draw(atlasTex, muzzleDraw, RectGlowFlare, WithAdditiveAlpha(coreCol, alpha * 0.90f), t * 1.5f, AtlasFxOrigin, muzzleScale, SpriteEffects.None, 0.029f);
+
+                float impactScale = (bolt.IsOverload ? 0.62f : 0.40f) * (0.75f + 0.50f * (1f - t));
+                sb.Draw(atlasTex, endDraw, RectGlowFlare, WithAdditiveAlpha(coreCol, alpha * 0.98f), -t * 2.2f, AtlasFxOrigin, impactScale, SpriteEffects.None, 0.026f);
+
+                if (bolt.IsOverload && t < 0.78f)
+                {
+                    float overloadT = t / 0.78f;
+                    float ringRadius = MathHelper.Lerp(18f, 88f, overloadT);
+                    Color ringCol = bolt.IsFulgurium ? new Color(255, 215, 110, 255) : new Color(195, 120, 255, 255);
+                    sb.Draw(atlasTex, endDraw, RectHitRipple, WithAdditiveAlpha(ringCol, (1f - overloadT) * 0.90f), overloadT * 2.4f, AtlasFxOrigin, (ringRadius * 2f) / 128f, SpriteEffects.None, 0.028f);
+                }
+
+                if (bolt.ChainCount >= 1)
+                {
+                    Vector2 c1Draw = WorldToDraw(bolt.Chain1World);
+                    float c1Scale = (bolt.IsOverload ? 0.42f : 0.30f) * (0.75f + 0.45f * (1f - t));
+                    sb.Draw(atlasTex, c1Draw, RectGlowFlare, WithAdditiveAlpha(coreCol, alpha * 0.90f), t * 2.0f, AtlasFxOrigin, c1Scale, SpriteEffects.None, 0.027f);
+                }
+
+                if (bolt.ChainCount >= 2)
+                {
+                    Vector2 c2Draw = WorldToDraw(bolt.Chain2World);
+                    float c2Scale = (bolt.IsOverload ? 0.34f : 0.24f) * (0.75f + 0.45f * (1f - t));
+                    sb.Draw(atlasTex, c2Draw, RectGlowFlare, WithAdditiveAlpha(coreCol, alpha * 0.82f), -t * 2.0f, AtlasFxOrigin, c2Scale, SpriteEffects.None, 0.027f);
+                }
+            }
+
+            if (bolt.IsOverload && t < 0.72f)
+            {
+                SubmitPositionalDistortion(cam, bolt.EndWorld, (1f - t / 0.72f) * 0.045f, 112f);
+            }
+        }
+
+        private static void DrawJaggedLightningSegment(
+            SpriteBatch sb,
+            Vector2 startWorld,
+            Vector2 endWorld,
+            Color outerColor,
+            Color coreColor,
+            float alpha,
+            float outerThickness,
+            float coreThickness,
+            float maxJitterPx,
+            uint seed,
+            uint animStep,
+            int minSegs,
+            int maxSegs)
+        {
+            Vector2 a = WorldToDraw(startWorld);
+            Vector2 b = WorldToDraw(endWorld);
+            Vector2 diff = b - a;
+            float len = diff.Length();
+            if (len < 2f) { return; }
+
+            int segs = Math.Clamp((int)MathF.Round(len / 52f), Math.Max(2, minSegs), Math.Min(10, maxSegs));
+            Vector2 dir = diff / len;
+            Vector2 perp = new Vector2(-dir.Y, dir.X);
+            float jitterAmp = MathF.Min(maxJitterPx, len * 0.14f);
+            float segLen = len / segs;
+
+            Span<Vector2> pts = stackalloc Vector2[11];
+            pts[0] = a;
+            pts[segs] = b;
+
+            uint stepSalt = unchecked(seed ^ (animStep * 2654435761u));
+            for (int k = 1; k < segs; k++)
+            {
+                float frac = (float)k / segs;
+                float env = MathF.Sin(frac * MathHelper.Pi);
+                float latNoise = HashSignedUnit(unchecked(stepSalt ^ ((uint)k * 2246822519u)));
+                float lonNoise = HashSignedUnit(unchecked(stepSalt ^ ((uint)k * 3266489917u) ^ 0x517CC1B7u));
+                Vector2 basePt = a + diff * frac;
+                pts[k] = basePt + perp * (latNoise * jitterAmp * env) + dir * (lonNoise * segLen * 0.16f);
+            }
+
+            Color haloCol = WithAdditiveAlpha(outerColor, alpha * 0.34f);
+            Color bodyCol = WithAdditiveAlpha(outerColor, alpha * 0.86f);
+            Color innerCol = WithAdditiveAlpha(coreColor, alpha * 0.98f);
+            float haloThick = outerThickness * 2.1f;
+
+            for (int k = 0; k < segs; k++)
+            {
+                ShapeExtensions.DrawLine(sb, pts[k], pts[k + 1], haloCol, haloThick);
+                ShapeExtensions.DrawLine(sb, pts[k], pts[k + 1], bodyCol, outerThickness);
+                ShapeExtensions.DrawLine(sb, pts[k], pts[k + 1], innerCol, coreThickness);
+            }
+        }
+
+        private static float HashSignedUnit(uint seed)
+        {
+            unchecked
+            {
+                seed ^= seed >> 16;
+                seed *= 0x7FEB352Du;
+                seed ^= seed >> 15;
+                seed *= 0x846CA68Bu;
+                seed ^= seed >> 16;
+                return ((seed & 0xFFFFu) / 32767.5f) - 1f;
             }
         }
 

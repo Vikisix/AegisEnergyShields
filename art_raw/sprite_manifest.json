@@ -1,5 +1,23 @@
 {
   "AegisIconsAtlas.png" : {
+    "aegis_arc_arm" : [
+      448,
+      0,
+      64,
+      64
+    ],
+    "aegis_arc_emitter" : [
+      64,
+      192,
+      64,
+      64
+    ],
+    "aegis_blade_arm" : [
+      384,
+      0,
+      64,
+      64
+    ],
     "aegis_data_blueprint" : [
       448,
       128,
@@ -9,6 +27,12 @@
     "aegis_directional_shield" : [
       0,
       0,
+      64,
+      64
+    ],
+    "aegis_energy_blade" : [
+      0,
+      192,
       64,
       64
     ],
@@ -259,6 +283,90 @@
       0,
       64,
       296
+    ],
+    "arc_arm_emissive" : [
+      868,
+      192,
+      28,
+      56
+    ],
+    "arc_arm_forearm" : [
+      808,
+      192,
+      28,
+      56
+    ],
+    "arc_arm_hand" : [
+      840,
+      192,
+      24,
+      24
+    ],
+    "arc_arm_retracted" : [
+      900,
+      192,
+      28,
+      56
+    ],
+    "arc_arm_world" : [
+      768,
+      192,
+      36,
+      88
+    ],
+    "arc_weapon_emissive" : [
+      896,
+      288,
+      120,
+      36
+    ],
+    "arc_weapon_extended" : [
+      768,
+      288,
+      120,
+      36
+    ],
+    "blade_arm_emissive" : [
+      860,
+      0,
+      24,
+      56
+    ],
+    "blade_arm_forearm" : [
+      804,
+      0,
+      24,
+      56
+    ],
+    "blade_arm_hand" : [
+      832,
+      0,
+      24,
+      24
+    ],
+    "blade_arm_retracted" : [
+      888,
+      0,
+      24,
+      56
+    ],
+    "blade_arm_world" : [
+      768,
+      0,
+      32,
+      88
+    ],
+    "blade_weapon_emissive" : [
+      888,
+      96,
+      112,
+      28
+    ],
+    "blade_weapon_extended" : [
+      768,
+      96,
+      112,
+      28
     ],
     "helios_belt_emissive" : [
       192,

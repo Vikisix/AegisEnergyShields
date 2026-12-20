@@ -78,6 +78,7 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.status.sealing",
     "shield.ui.status.interference",
     "shield.ui.status.nobattery",
+    "shield.ui.status.anchored",
     "shield.ui.nobattery",
     "shield.ui.integrity",
     "shield.ui.powerload",
@@ -108,6 +109,7 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.empresist",
     "shield.ui.radius",
     "shield.ui.holdrmb",
+    "shield.ui.holdrmb.anchor",
     "shield.tooltip.domeradius",
     "shield.ui.target.allgrid",
     "shield.ui.target.allgridfmt",
@@ -663,6 +665,60 @@ def main() -> int:
                         )
                     if "radius" not in tkeys:
                         err(f"Bug #4 regression in {ipath.name} ({iid}): <TriggerComponent> missing circular radius")
+            elif iid in ("aegis_blade_arm", "aegis_arc_arm"):
+                expected_child = "aegis_energy_blade" if iid == "aegis_blade_arm" else "aegis_arc_emitter"
+                wearables = item.findall("Wearable")
+                slot_sets = {w.attrib.get("slots", "") for w in wearables}
+                if len(wearables) != 2 or not any("LeftHandProsthetic" in s for s in slot_sets) or not any("RightHandProsthetic" in s for s in slot_sets):
+                    err(f"Prosthetic regression in {ipath.name} ({iid}): must define dual LeftHandProsthetic & RightHandProsthetic <Wearable> blocks")
+                for w in wearables:
+                    for spr in list(w.findall("Sprite")) + list(w.findall("sprite")):
+                        sname = spr.attrib.get("name", "")
+                        if "Hand Extended" in sname:
+                            cond = spr.find("Conditional")
+                            if cond is None or cond.attrib.get("mode") != "0":
+                                err(f"Prosthetic regression in {ipath.name} ({iid}): '{sname}' must set <Conditional mode='0' .../> on both arms")
+                swp = item.find("SwappableProsthetic")
+                if swp is None:
+                    err(f"Prosthetic regression in {ipath.name} ({iid}): missing <SwappableProsthetic>")
+                elif any(k.lower() == "forcemode" for k in swp.attrib):
+                    err(f"Prosthetic regression in {ipath.name} ({iid}): <SwappableProsthetic> must NOT set ForceMode (must remain toggleable Mode 0 <-> Mode 1)")
+                ic = item.find("ItemContainer")
+                if ic is None:
+                    err(f"Prosthetic regression in {ipath.name} ({iid}): missing locked child-spawning <ItemContainer>")
+                else:
+                    ic_ci = {k.lower(): v for k, v in ic.attrib.items()}
+                    if ic_ci.get("locked", "").lower() != "true" or ic_ci.get("spawnwithidonce", "").lower() != "true" or ic_ci.get("spawnwithid", "") != expected_child:
+                        err(f"Prosthetic regression in {ipath.name} ({iid}): parent <ItemContainer> must set locked='true' SpawnWithIdOnce='true' spawnwithid='{expected_child}'")
+                    if any("mobilebattery" in (c.attrib.get("items", "").lower()) for c in ic.findall("Containable")):
+                        err(f"Prosthetic regression in {ipath.name} ({iid}): parent <ItemContainer> must NOT contain mobilebattery (must live on child '{expected_child}')")
+                raw_item_xml = ET.tostring(item, encoding="unicode")
+                if "%ModDir:homeandharbor%" in raw_item_xml:
+                    err(f"DLC-free regression in {ipath.name} ({iid}): base item XML must not reference %ModDir:homeandharbor%")
+            elif iid in ("aegis_energy_blade", "aegis_arc_emitter"):
+                if item.attrib.get("hideinmenus", "").lower() != "true":
+                    err(f"Prosthetic child regression in {ipath.name} ({iid}): must set hideinmenus='true'")
+                ic = item.find("ItemContainer")
+                if ic is None or not any("mobilebattery" in c.attrib.get("items", "").lower() for c in ic.findall("Containable")):
+                    err(f"Prosthetic child regression in {ipath.name} ({iid}): must define removable <ItemContainer> containing mobilebattery")
+                has_on_not_contained_remove = any(
+                    se.attrib.get("type", "").lower() == "onnotcontained" and se.find("Remove") is not None
+                    for se in item.iter("StatusEffect")
+                )
+                if not has_on_not_contained_remove:
+                    err(f"Prosthetic child regression in {ipath.name} ({iid}): missing <StatusEffect type='OnNotContained'><Remove /></StatusEffect>")
+                if iid == "aegis_arc_emitter":
+                    rw = item.find("RangedWeapon")
+                    if rw is None:
+                        err(f"Prosthetic child regression in {ipath.name} ({iid}): missing <RangedWeapon>")
+                    else:
+                        reqs = rw.findall("RequiredItems") + rw.findall("RequiredItem")
+                        if not any(
+                            "mobilebattery" in r.attrib.get("items", "").lower()
+                            and r.attrib.get("excludebroken", "").lower() == "true"
+                            for r in reqs
+                        ):
+                            err(f"Prosthetic child regression in {ipath.name} ({iid}): <RangedWeapon> must require mobilebattery with excludebroken='true'")
             # Check ItemCatalogBlueprint targets later
 
     # Standard UI, XML Prompt & Removed-Stealth/Silent Regression Checks (Content/**/*.xml)
@@ -893,6 +949,29 @@ def main() -> int:
                     if sid in ("aegis_directional_shield", "aegis_prosthetic_arm"):
                         if sh.attrib.get("autoActivateOnAim", "").lower() != "true":
                             err(f"Bug #7 regression: ShieldDefinitions.xml '{sid}' must set autoActivateOnAim='true'")
+                    if sid == "aegis_prosthetic_arm":
+                        for req_bool in ("oneWayFriendlyFire", "immobilizeWhileProjecting", "protectAlliesInArc"):
+                            if sh.attrib.get(req_bool, "").lower() != "true":
+                                err(
+                                    f"Heavy Bulwark regression: ShieldDefinitions.xml '{sid}' must set {req_bool}='true'"
+                                )
+                        for num_attr, lo, hi in (("radiusPx", 100.0, 220.0), ("arcWidthDeg", 140.0, 200.0)):
+                            raw_num = sh.attrib.get(num_attr)
+                            if raw_num is None:
+                                err(f"Heavy Bulwark regression: ShieldDefinitions.xml '{sid}' missing {num_attr}")
+                            else:
+                                try:
+                                    val = float(raw_num)
+                                    if not (lo <= val <= hi):
+                                        err(
+                                            f"Heavy Bulwark regression: ShieldDefinitions.xml '{sid}' "
+                                            f"{num_attr}={val} out of range ({lo}..{hi})"
+                                        )
+                                except ValueError as exc:
+                                    err(
+                                        f"Heavy Bulwark regression: ShieldDefinitions.xml '{sid}' "
+                                        f"invalid float for {num_attr}: {exc}"
+                                    )
                     if sid == "sanctuary_dome_projector":
                         if sh.attrib.get("defaultEnabled", "").lower() != "false":
                             err("Bug #4 regression: ShieldDefinitions.xml 'sanctuary_dome_projector' must set defaultEnabled='false'")

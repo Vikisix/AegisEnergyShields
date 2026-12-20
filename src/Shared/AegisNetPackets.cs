@@ -18,7 +18,8 @@ namespace AegisEnergyShields
         Break = 2,
         Discharge = 3,
         Control = 4,
-        RequestSync = 5
+        RequestSync = 5,
+        CyberArc = 6
     }
 
     /// <summary>
@@ -237,6 +238,56 @@ namespace AegisEnergyShields
     {
         [NetworkSerialize]
         public byte Version;
+    }
+
+    /// <summary>
+    /// Server -&gt; Client compact cybernetic prosthetic weapon VFX packet covering both
+    /// Hardlight Energy Blade powered slashes (<see cref="FlagBladeSlash"/>) and
+    /// Anti-Alien Arc Disruptor jagged primary + up to 2 chain-arc lightning bolts.
+    /// Uses fixed-size primitive fields only (zero heap arrays, zero <c>sbyte</c>) for minimal
+    /// wire overhead and guaranteed <see cref="INetSerializableStruct"/> compatibility.
+    /// </summary>
+    public struct AegisCyberArcPacket : INetSerializableStruct
+    {
+        public const byte FlagBladeSlash = 1 << 0;
+        public const byte FlagOverloadOrDisrupt = 1 << 1;
+        public const byte FlagFulgurium = 1 << 2;
+
+        [NetworkSerialize]
+        public ushort ItemId;
+
+        [NetworkSerialize]
+        public byte Flags;
+
+        [NetworkSerialize]
+        public float StartX;
+
+        [NetworkSerialize]
+        public float StartY;
+
+        [NetworkSerialize]
+        public float EndX;
+
+        [NetworkSerialize]
+        public float EndY;
+
+        [NetworkSerialize]
+        public byte ChainCount;
+
+        [NetworkSerialize]
+        public float Chain1X;
+
+        [NetworkSerialize]
+        public float Chain1Y;
+
+        [NetworkSerialize]
+        public float Chain2X;
+
+        [NetworkSerialize]
+        public float Chain2Y;
+
+        [NetworkSerialize]
+        public Color ArcColor;
     }
 
     /// <summary>

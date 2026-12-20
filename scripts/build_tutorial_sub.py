@@ -3,7 +3,7 @@
 Aegis Energy Shields — Parametric Tutorial & Testing Submarine Generator.
 
 Builds ``mod/Content/Submarines/AegisProvingGround.sub`` ("AEV-01 Aegis Proving Ground"),
-a 100% DLC-free, watertight 2-deck Tier 1 (1,000 mk) submarine featuring ALL 15 base
+a 100% DLC-free, watertight 2-deck Tier 1 (1,000 mk) submarine featuring ALL 17 base
 Aegis Energy Shields items organized into 4 numbered guided tutorial stations, strict
 <= 5 wires per ConnectionPanel pin, zero overlapping machines, and a pure-stdlib
 640x368 PNG blueprint preview image.
@@ -1647,10 +1647,47 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         64,
         extra_attrs={"aegis_enabled": "false", "aegis_domeradius": "180.0"},
     )
-    # Also place 2 spare batterycells + 2 spare fulguriumbatterycells in Locker A's extra slots (13/20 used)
+
+    # Toggleable SwappableProsthetic weapon arms (3-level nested containment: arm -> child weapon -> batterycell)
+    p_blade_arm = sb.add_contained_item("aegis_blade_arm", -350, UPPER_BOT + 100, 18, 48, scale="0.55")
+    p_blade_wep = sb.add_contained_item(
+        "aegis_energy_blade",
+        -350,
+        UPPER_BOT + 100,
+        56,
+        14,
+        scale="0.5",
+    )
+    p_blade_cell = sb.add_contained_item("batterycell", -350, UPPER_BOT + 100, 14, 24)
+    sb.set_contained(p_blade_wep, [p_blade_cell], slots=1, auto_fill=False)
+    sb.set_contained(p_blade_arm, [p_blade_wep], slots=1, auto_fill=False)
+    blade_arm_ic = sb._item_by_id[p_blade_arm].find("ItemContainer")
+    if blade_arm_ic is not None:
+        blade_arm_ic.attrib["AlwaysContainedItemsSpawned"] = "True"
+        blade_arm_ic.attrib["Locked"] = "True"
+
+    p_arc_arm = sb.add_contained_item("aegis_arc_arm", -350, UPPER_BOT + 100, 20, 48, scale="0.55")
+    p_arc_wep = sb.add_contained_item(
+        "aegis_arc_emitter",
+        -350,
+        UPPER_BOT + 100,
+        60,
+        18,
+        scale="0.5",
+    )
+    p_arc_cell = sb.add_contained_item("batterycell", -350, UPPER_BOT + 100, 14, 24)
+    sb.set_contained(p_arc_wep, [p_arc_cell], slots=1, auto_fill=False)
+    sb.set_contained(p_arc_arm, [p_arc_wep], slots=1, auto_fill=False)
+    arc_arm_ic = sb._item_by_id[p_arc_arm].find("ItemContainer")
+    if arc_arm_ic is not None:
+        arc_arm_ic.attrib["AlwaysContainedItemsSpawned"] = "True"
+        arc_arm_ic.attrib["Locked"] = "True"
+
+    # Also place 2 spare batterycells + 2 spare fulguriumbatterycells in Locker A's extra slots (15/20 used)
     locker_a_contents = [
         p_aegis_loaded, p_aegis_empty, p_helios_1, p_helios_2,
-        p_vanguard_1, p_vanguard_2, p_prosth_1, p_prosth_2, p_dome_spare,
+        p_vanguard_1, p_vanguard_2, p_prosth_1, p_prosth_2,
+        p_blade_arm, p_arc_arm, p_dome_spare,
         sb.add_contained_item("batterycell", -350, UPPER_BOT + 100, 14, 24),
         sb.add_contained_item("batterycell", -350, UPPER_BOT + 100, 14, 24),
         sb.add_contained_item("fulguriumbatterycell", -350, UPPER_BOT + 100, 14, 24),
@@ -2289,7 +2326,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
 
     desc = (
         "AEV-01 Aegis Proving Ground — Official Tutorial & Testing Vessel for Aegis Energy Shields. "
-        "Features 4 guided interactive stations covering all 15 base mod items: Bridge Shield Console & Periscopes "
+        "Features 4 guided interactive stations covering all 17 base mod items: Bridge Shield Console & Periscopes "
         "(Station 1), Capacitor-Buffered Aegis-360 Base & Aegis-720 Heavy Shield Cores + Auto-Track Demo (Station 2), Personal Shields Armory "
         "(Station 3), and Breach-Seal, Wired Sanctuary Dome & EVA Exterior Retrofit Airlock (Station 4)."
     )

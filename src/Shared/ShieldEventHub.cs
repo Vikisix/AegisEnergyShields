@@ -48,6 +48,42 @@ namespace AegisEnergyShields
     }
 
     /// <summary>
+    /// Payload emitted when a cybernetic weapon prosthetic triggers authoritative VFX
+    /// (Hardlight Energy Blade powered slash or Anti-Alien Arc Disruptor primary + chain-arc bolts).
+    /// </summary>
+    public readonly struct CyberWeaponVfxEventArgs
+    {
+        public ushort ItemId { get; }
+        public byte Flags { get; }
+        public Vector2 StartWorld { get; }
+        public Vector2 EndWorld { get; }
+        public byte ChainCount { get; }
+        public Vector2 Chain1World { get; }
+        public Vector2 Chain2World { get; }
+        public Color ArcColor { get; }
+
+        public CyberWeaponVfxEventArgs(
+            ushort itemId,
+            byte flags,
+            Vector2 startWorld,
+            Vector2 endWorld,
+            byte chainCount,
+            Vector2 chain1World,
+            Vector2 chain2World,
+            Color arcColor)
+        {
+            ItemId = itemId;
+            Flags = flags;
+            StartWorld = startWorld;
+            EndWorld = endWorld;
+            ChainCount = chainCount;
+            Chain1World = chain1World;
+            Chain2World = chain2World;
+            ArcColor = arcColor;
+        }
+    }
+
+    /// <summary>
     /// Shared event bus linking core shield managers, Client rendering/HUD, and Server networking
     /// inside <c>AegisEnergyShieldsClient.dll</c> and <c>AegisEnergyShieldsServer.dll</c>.
     /// All events are raised safely and cleared on <c>Stop()</c>.
@@ -70,6 +106,9 @@ namespace AegisEnergyShields
 
         private static Action<ShieldDischargeEventArgs>? _onShieldDischargeVfx;
         private static Action<ShieldDischargeEventArgs>[] _onShieldDischargeVfxCache = Array.Empty<Action<ShieldDischargeEventArgs>>();
+
+        private static Action<CyberWeaponVfxEventArgs>? _onCyberWeaponVfx;
+        private static Action<CyberWeaponVfxEventArgs>[] _onCyberWeaponVfxCache = Array.Empty<Action<CyberWeaponVfxEventArgs>>();
 
         private static Action<ShieldRuntimeState>? _onShieldStateChanged;
         private static Action<ShieldRuntimeState>[] _onShieldStateChangedCache = Array.Empty<Action<ShieldRuntimeState>>();
@@ -113,6 +152,13 @@ namespace AegisEnergyShields
         {
             add { Subscribe(ref _onShieldDischargeVfx, ref _onShieldDischargeVfxCache, value); }
             remove { Unsubscribe(ref _onShieldDischargeVfx, ref _onShieldDischargeVfxCache, value); }
+        }
+
+        /// <summary>Fired when the Hardlight Energy Blade slashes or the Arc Disruptor fires.</summary>
+        public static event Action<CyberWeaponVfxEventArgs>? OnCyberWeaponVfx
+        {
+            add { Subscribe(ref _onCyberWeaponVfx, ref _onCyberWeaponVfxCache, value); }
+            remove { Unsubscribe(ref _onCyberWeaponVfx, ref _onCyberWeaponVfxCache, value); }
         }
 
         /// <summary>Fired when a tracked shield's networked runtime state changes materially.</summary>
@@ -218,6 +264,16 @@ namespace AegisEnergyShields
             }
         }
 
+        public static void RaiseCyberWeaponVfx(in CyberWeaponVfxEventArgs args)
+        {
+            var handlers = _onCyberWeaponVfxCache;
+            for (int i = 0; i < handlers.Length; i++)
+            {
+                try { handlers[i](args); }
+                catch (Exception ex) { AegisShieldsMod.LogError($"OnCyberWeaponVfx handler error: {ex.Message}"); }
+            }
+        }
+
         public static void RaiseShieldStateChanged(ShieldRuntimeState state)
         {
             var handlers = _onShieldStateChangedCache;
@@ -262,6 +318,8 @@ namespace AegisEnergyShields
                 _onShieldBreakVfxCache = Array.Empty<Action<ShieldBreakEventArgs>>();
                 _onShieldDischargeVfx = null;
                 _onShieldDischargeVfxCache = Array.Empty<Action<ShieldDischargeEventArgs>>();
+                _onCyberWeaponVfx = null;
+                _onCyberWeaponVfxCache = Array.Empty<Action<CyberWeaponVfxEventArgs>>();
                 _onShieldStateChanged = null;
                 _onShieldStateChangedCache = Array.Empty<Action<ShieldRuntimeState>>();
                 _onRoundStarted = null;

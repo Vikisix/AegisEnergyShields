@@ -48,6 +48,7 @@ namespace AegisEnergyShields.Client
             ShieldEventHub.OnShieldHitVfx += HandleLocalHitVfx;
             ShieldEventHub.OnShieldBreakVfx += HandleLocalBreakVfx;
             ShieldEventHub.OnShieldDischargeVfx += HandleLocalDischargeVfx;
+            ShieldEventHub.OnCyberWeaponVfx += HandleLocalCyberWeaponVfx;
             ShieldEventHub.OnRoundStarted += HandleRoundStarted;
             ShieldEventHub.OnRoundEnded += HandleRoundEnded;
 
@@ -75,6 +76,7 @@ namespace AegisEnergyShields.Client
             ShieldEventHub.OnShieldHitVfx -= HandleLocalHitVfx;
             ShieldEventHub.OnShieldBreakVfx -= HandleLocalBreakVfx;
             ShieldEventHub.OnShieldDischargeVfx -= HandleLocalDischargeVfx;
+            ShieldEventHub.OnCyberWeaponVfx -= HandleLocalCyberWeaponVfx;
             ShieldEventHub.OnRoundStarted -= HandleRoundStarted;
             ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
 
@@ -199,6 +201,7 @@ namespace AegisEnergyShields.Client
                 net.RegisterHandler<AegisNetHeader, AegisHitPacket>(AegisNetHeader.Hit, OnReceiveHitPacket);
                 net.RegisterHandler<AegisNetHeader, AegisBreakPacket>(AegisNetHeader.Break, OnReceiveBreakPacket);
                 net.RegisterHandler<AegisNetHeader, AegisDischargePacket>(AegisNetHeader.Discharge, OnReceiveDischargePacket);
+                net.RegisterHandler<AegisNetHeader, AegisCyberArcPacket>(AegisNetHeader.CyberArc, OnReceiveCyberArcPacket);
                 _receiversRegistered = true;
             }
             catch (Exception ex)
@@ -495,6 +498,62 @@ namespace AegisEnergyShields.Client
                 AegisShieldsMod.LogWarning($"ShieldClientNet Discharge handle error: {ex.Message}");
             }
         }
+
+        private void OnReceiveCyberArcPacket(AegisCyberArcPacket packet)
+        {
+            if (!_initialized || !IsMultiplayerClient) { return; }
+
+            try
+            {
+                if (!float.IsFinite(packet.StartX) || !float.IsFinite(packet.StartY) ||
+                    !float.IsFinite(packet.EndX) || !float.IsFinite(packet.EndY))
+                {
+                    return;
+                }
+
+                byte chainCount = (byte)Math.Clamp((int)packet.ChainCount, 0, 2);
+                Vector2 chain1 = Vector2.Zero;
+                Vector2 chain2 = Vector2.Zero;
+                if (chainCount >= 1)
+                {
+                    if (float.IsFinite(packet.Chain1X) && float.IsFinite(packet.Chain1Y))
+                    {
+                        chain1 = new Vector2(packet.Chain1X, packet.Chain1Y);
+                    }
+                    else
+                    {
+                        chainCount = 0;
+                    }
+                }
+                if (chainCount >= 2)
+                {
+                    if (float.IsFinite(packet.Chain2X) && float.IsFinite(packet.Chain2Y))
+                    {
+                        chain2 = new Vector2(packet.Chain2X, packet.Chain2Y);
+                    }
+                    else
+                    {
+                        chainCount = 1;
+                    }
+                }
+
+                var args = new CyberWeaponVfxEventArgs(
+                    packet.ItemId,
+                    packet.Flags,
+                    new Vector2(packet.StartX, packet.StartY),
+                    new Vector2(packet.EndX, packet.EndY),
+                    chainCount,
+                    chain1,
+                    chain2,
+                    packet.ArcColor);
+
+                DispatchCyberWeaponVfx(in args);
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"ShieldClientNet CyberArc handle error: {ex.Message}");
+            }
+        }
 #endif
 
         // ---- Singleplayer Direct ShieldEventHub Handlers ----
@@ -516,6 +575,12 @@ namespace AegisEnergyShields.Client
         {
             if (IsMultiplayerClient) { return; }
             DispatchDischargeVfx(args);
+        }
+
+        private void HandleLocalCyberWeaponVfx(CyberWeaponVfxEventArgs args)
+        {
+            if (IsMultiplayerClient) { return; }
+            DispatchCyberWeaponVfx(in args);
         }
 
         // ---- Unified Local VFX + Distortion + Audio Dispatch ----
@@ -569,6 +634,47 @@ namespace AegisEnergyShields.Client
                 args.Intensity);
 
             PlayShieldSound("KineticDischarge", args.WorldPos, Math.Clamp(0.8f + args.Intensity * 0.25f, 0.7f, 1.1f));
+        }
+
+        private void DispatchCyberWeaponVfx(in CyberWeaponVfxEventArgs args)
+        {
+            if (!float.IsFinite(args.StartWorld.X) || !float.IsFinite(args.StartWorld.Y) ||
+                !float.IsFinite(args.EndWorld.X) || !float.IsFinite(args.EndWorld.Y))
+            {
+                return;
+            }
+
+            bool isBladeSlash = (args.Flags & AegisCyberArcPacket.FlagBladeSlash) != 0;
+            bool isOverloadOrDisrupt = (args.Flags & AegisCyberArcPacket.FlagOverloadOrDisrupt) != 0;
+            bool isFulgurium = (args.Flags & AegisCyberArcPacket.FlagFulgurium) != 0;
+
+            var renderer = ShieldWorldRenderer.Instance;
+            if (isBladeSlash)
+            {
+                renderer?.EnqueueBladeSlash(
+                    args.StartWorld,
+                    args.EndWorld,
+                    args.ArcColor,
+                    isOverloadOrDisrupt,
+                    isFulgurium);
+
+                Vector2 soundPos = args.EndWorld != Vector2.Zero ? args.EndWorld : args.StartWorld;
+                PlayShieldSound("EnergyBladeSlash", soundPos, isOverloadOrDisrupt ? 1.05f : 0.92f);
+            }
+            else
+            {
+                renderer?.EnqueueCyberArcBolt(
+                    args.StartWorld,
+                    args.EndWorld,
+                    args.ChainCount,
+                    args.Chain1World,
+                    args.Chain2World,
+                    args.ArcColor,
+                    isOverloadOrDisrupt,
+                    isFulgurium);
+
+                PlayShieldSound("ArcDisruptorFire", args.StartWorld, isOverloadOrDisrupt ? 1.08f : 0.95f);
+            }
         }
 
         private static void CheckAndTriggerLocalBreakFlash(ShieldBreakEventArgs args, ShieldWorldRenderer? renderer)

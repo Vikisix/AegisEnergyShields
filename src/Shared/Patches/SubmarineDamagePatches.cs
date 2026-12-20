@@ -53,6 +53,22 @@ namespace AegisEnergyShields.Patches
         private static readonly ConditionalWeakTable<ExplosionContextScope, List<TurretBlastRecord>> TurretBlastTable =
             new ConditionalWeakTable<ExplosionContextScope, List<TurretBlastRecord>>();
 
+        private struct BulwarkBlastRecord
+        {
+            public Character Bearer;
+            public Submarine? Submarine;
+            public Vector2 ArcCenter;
+            public Vector2 AimDir;
+            public Vector2 BearerPos;
+            public float FacingDeg;
+            public float RadiusPx;
+            public float ArcWidthDeg;
+            public float OverflowRatio;
+        }
+
+        private static readonly ConditionalWeakTable<ExplosionContextScope, List<BulwarkBlastRecord>> BulwarkBlastTable =
+            new ConditionalWeakTable<ExplosionContextScope, List<BulwarkBlastRecord>>();
+
         internal static MethodInfo? FindStructureAddDamageIndexMethod() =>
             HarmonyTargetResolver.FindMethodByPrefix(
                 typeof(Structure),
@@ -796,6 +812,101 @@ namespace AegisEnergyShields.Patches
                     }
                 }
             }
+
+            // 3c. Evaluate external explosions against actively raised Heavy Bulwark prosthetic arcs
+            //     so the arc absorbs the blast ONCE for both the bearer and sheltered allies behind it.
+            var personal = ShieldStateStore.ActivePersonalShields;
+            if (pMgr != null && personal.Count > 0)
+            {
+                for (int i = 0; i < personal.Count; i++)
+                {
+                    var st = personal[i];
+                    if (!PersonalShieldManager.TryResolveActiveProstheticBulwark(
+                            st,
+                            attacker: null,
+                            out Character? bearer,
+                            out _,
+                            out Vector2 arcCenter,
+                            out Vector2 aimDir,
+                            out float facingDeg,
+                            out float radiusPx,
+                            out float arcWidthDeg) ||
+                        bearer == null)
+                    {
+                        continue;
+                    }
+
+                    if (attacker != null && !ReferenceEquals(attacker, bearer) &&
+                        PersonalShieldManager.IsDisallowedFriendlyFireForPair(bearer, attacker))
+                    {
+                        continue;
+                    }
+
+                    // Skip double-draining if already 100% shielded by submarine hull shield or Sanctuary Dome
+                    if (bearer.Submarine != null && bearer.CurrentHull != null && scope.IsSubmarineFullyShielded(bearer.Submarine))
+                    {
+                        continue;
+                    }
+                    if (IsPointInsideAbsorbedDome(bearer.WorldPosition, scope))
+                    {
+                        continue;
+                    }
+                    // Interior blasts inside a different submarine cannot hit this bearer through separate hulls
+                    if (originHull != null && !ReferenceEquals(originHull.Submarine, bearer.Submarine))
+                    {
+                        continue;
+                    }
+
+                    Vector2 deltaFromArc = worldPosition - arcCenter;
+                    float dist = deltaFromArc.Length();
+                    if (dist <= radiusPx || dist > radiusPx + range)
+                    {
+                        continue;
+                    }
+
+                    float angleToBlast = ShieldMath.VectorToAngleDeg(deltaFromArc);
+                    if (!ShieldMath.IsAngleInArc(angleToBlast, facingDeg, arcWidthDeg))
+                    {
+                        continue;
+                    }
+
+                    Vector2 dirFromArc = deltaFromArc / dist;
+                    Vector2 boundaryPt = arcCenter + dirFromArc * radiusPx;
+                    float distToEdge = Math.Max(0f, dist - radiusPx);
+                    float falloff = Math.Clamp(1f - (distToEdge / Math.Max(1f, range)) * 0.75f, 0.25f, 1.0f);
+                    float subRatio = (bearer.Submarine != null && bearer.CurrentHull != null)
+                        ? scope.GetSubmarineOverflowRatio(bearer.Submarine)
+                        : 1.0f;
+
+                    st.FacingAngleDeg = facingDeg;
+                    var res = pMgr.ApplyDamageToShieldState(
+                        st,
+                        baseDmg * falloff * subRatio,
+                        isEmp,
+                        isEnergy,
+                        boundaryPt,
+                        angleToBlast,
+                        1.0f);
+
+                    if (res.Absorbed > 0f || res.Broke)
+                    {
+                        scope.EvaluatedPersonalBulwarkIds.Add(st.Item.ID);
+                        var list = BulwarkBlastTable.GetOrCreateValue(scope);
+                        list.Add(new BulwarkBlastRecord
+                        {
+                            Bearer = bearer,
+                            Submarine = bearer.Submarine,
+                            ArcCenter = arcCenter,
+                            AimDir = aimDir,
+                            BearerPos = bearer.WorldPosition,
+                            FacingDeg = facingDeg,
+                            RadiusPx = radiusPx,
+                            ArcWidthDeg = arcWidthDeg,
+                            OverflowRatio = res.OverflowRatio
+                        });
+                    }
+                }
+            }
         }
 
         private static Exception? ExplosionExplodeFinalizer(Explosion __instance, ExplosionScopeState? __state, Exception? __exception)
@@ -816,6 +927,7 @@ namespace AegisEnergyShields.Patches
                 if (__state.Scope != null)
                 {
                     TurretBlastTable.Remove(__state.Scope);
+                    BulwarkBlastTable.Remove(__state.Scope);
                 }
                 ShieldStateStore.EndExplosionScope(__state.Scope);
             }
@@ -832,11 +944,13 @@ namespace AegisEnergyShields.Patches
 
             var scope = ShieldStateStore.CurrentExplosionScope;
             bool hasTurretBlasts = scope != null && HasRecordedTurretBlasts(scope);
+            bool hasBulwarkBlasts = scope != null && HasRecordedBulwarkBlasts(scope);
             if (scope == null ||
                 (scope.AbsorbedSubmarines.Count == 0 &&
                  scope.AbsorbedDomeIds.Count == 0 &&
                  scope.SubOverflowRatios.Count == 0 &&
                  !hasTurretBlasts &&
+                 !hasBulwarkBlasts &&
                  scope.ProjectileOverflowScale >= 0.999f))
             {
                 return;
@@ -862,8 +976,13 @@ namespace AegisEnergyShields.Patches
                                        TryGetTurretBlastOverflowForPoint(scope, ch.Submarine, ch.WorldPosition, out turretOverflow);
                 bool protectedByTurret = coveredByTurret && turretOverflow <= 0.001f;
                 bool protectedByDome = !protectedBySub && !protectedByTurret && IsPointInsideAbsorbedDome(ch.WorldPosition, scope);
+                float bulwarkOverflow = 1.0f;
+                bool coveredByBulwark = !protectedBySub && !protectedByTurret && !protectedByDome &&
+                                        hasBulwarkBlasts &&
+                                        TryGetBulwarkBlastOverflowForCharacter(scope, worldPosition, ch, out bulwarkOverflow);
+                bool protectedByBulwark = coveredByBulwark && bulwarkOverflow <= 0.001f;
 
-                if (protectedBySub || protectedByTurret || protectedByDome)
+                if (protectedBySub || protectedByTurret || protectedByDome || protectedByBulwark)
                 {
                     if (__instance.IgnoredCharacters != null && __instance.IgnoredCharacters.Add(ch))
                     {
@@ -873,13 +992,21 @@ namespace AegisEnergyShields.Patches
                     continue;
                 }
 
-                // Propagate partial submarine, turret-local, or projectile overflow ratio to DamageLimb for this character
+                // Propagate partial submarine, turret-local, bulwark, or projectile overflow ratio to DamageLimb for this character
+                bool inSubWithPartialOverflow = ch.CurrentHull != null && ch.Submarine != null &&
+                                                scope.GetSubmarineOverflowRatio(ch.Submarine) < 0.999f;
                 float ratio = (ch.CurrentHull != null && ch.Submarine != null)
                     ? scope.GetSubmarineOverflowRatio(ch.Submarine)
                     : scope.ProjectileOverflowScale;
                 if (coveredByTurret)
                 {
                     ratio = Math.Min(ratio, turretOverflow);
+                }
+                if (coveredByBulwark)
+                {
+                    ratio = inSubWithPartialOverflow
+                        ? Math.Min(ratio, bulwarkOverflow)
+                        : (ratio * bulwarkOverflow);
                 }
                 if (ratio < 0.999f)
                 {
@@ -1174,6 +1301,64 @@ namespace AegisEnergyShields.Patches
                 }
             }
             return false;
+        }
+
+        private static bool HasRecordedBulwarkBlasts(ExplosionContextScope scope)
+        {
+            return BulwarkBlastTable.TryGetValue(scope, out var list) && list != null && list.Count > 0;
+        }
+
+        private static bool TryGetBulwarkBlastOverflowForCharacter(
+            ExplosionContextScope scope,
+            Vector2 blastWorldPos,
+            Character target,
+            out float overflowRatio)
+        {
+            overflowRatio = 1.0f;
+            if (!BulwarkBlastTable.TryGetValue(scope, out var list) || list == null || list.Count == 0)
+            {
+                return false;
+            }
+
+            bool covered = false;
+            float minOverflow = 1.0f;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var rec = list[i];
+                if (rec.Bearer == null || rec.Bearer.Removed) { continue; }
+
+                bool isBearer = ReferenceEquals(target, rec.Bearer);
+                if (!isBearer &&
+                    (!ReferenceEquals(target.Submarine, rec.Submarine) ||
+                     !PersonalShieldManager.IsFriendlyToBearer(rec.Bearer, target)))
+                {
+                    continue;
+                }
+
+                if (ShieldMath.TryTestBulwarkArcBlock(
+                        rec.ArcCenter,
+                        rec.RadiusPx,
+                        rec.AimDir,
+                        rec.FacingDeg,
+                        rec.ArcWidthDeg,
+                        rec.BearerPos,
+                        isBearer,
+                        blastWorldPos,
+                        target.WorldPosition,
+                        target.WorldPosition,
+                        out _,
+                        out _))
+                {
+                    covered = true;
+                    if (rec.OverflowRatio < minOverflow)
+                    {
+                        minOverflow = rec.OverflowRatio;
+                    }
+                }
+            }
+
+            overflowRatio = covered ? Math.Clamp(minOverflow, 0f, 1f) : 1.0f;
+            return covered;
         }
 
         private static void ApplyMeleeRepulsion(Character attacker, Submarine sub, Vector2 hitWorldPos, ShieldRuntimeState shield)

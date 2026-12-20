@@ -26,6 +26,7 @@ namespace AegisEnergyShields.Server
         private const float NewClientSyncDelaySec = 0.75f;
         private const int MaxShieldsPerPacket = 64;
         private const int MaxHitsPerSecPerBucket = 15;
+        private const int MaxCyberVfxPerSecPerItem = 20;
         private const int MaxControlPacketsPerSecPerClient = 30;
         private const double SyncRequestCooldownSec = 2.0;
 
@@ -48,6 +49,7 @@ namespace AegisEnergyShields.Server
         private readonly List<(ushort ItemId, BroadcastSnapshot Snap)> _scratchDirtyList = new List<(ushort, BroadcastSnapshot)>(32);
         private readonly List<(ushort ItemId, BroadcastSnapshot Snap)> _scratchFlushList = new List<(ushort, BroadcastSnapshot)>(32);
         private readonly Dictionary<int, Queue<double>> _hitTimestampsByBucket = new Dictionary<int, Queue<double>>();
+        private readonly Dictionary<ushort, Queue<double>> _cyberVfxTimestampsByItem = new Dictionary<ushort, Queue<double>>();
         private readonly Dictionary<byte, Queue<double>> _ctrlTimestampsByClient = new Dictionary<byte, Queue<double>>();
         private readonly Dictionary<byte, double> _lastSyncRequestByClient = new Dictionary<byte, double>();
         private readonly Dictionary<byte, double> _pendingClientFullSync = new Dictionary<byte, double>();
@@ -68,6 +70,7 @@ namespace AegisEnergyShields.Server
             ShieldEventHub.OnShieldHitVfx += HandleShieldHit;
             ShieldEventHub.OnShieldBreakVfx += HandleShieldBreak;
             ShieldEventHub.OnShieldDischargeVfx += HandleShieldDischarge;
+            ShieldEventHub.OnCyberWeaponVfx += HandleCyberWeaponVfx;
             ShieldEventHub.OnShieldStateChanged += HandleShieldStateChanged;
             ShieldEventHub.OnRoundStarted += HandleRoundStarted;
             ShieldEventHub.OnRoundEnded += HandleRoundEnded;
@@ -94,6 +97,7 @@ namespace AegisEnergyShields.Server
             ShieldEventHub.OnShieldHitVfx -= HandleShieldHit;
             ShieldEventHub.OnShieldBreakVfx -= HandleShieldBreak;
             ShieldEventHub.OnShieldDischargeVfx -= HandleShieldDischarge;
+            ShieldEventHub.OnCyberWeaponVfx -= HandleCyberWeaponVfx;
             ShieldEventHub.OnShieldStateChanged -= HandleShieldStateChanged;
             ShieldEventHub.OnRoundStarted -= HandleRoundStarted;
             ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
@@ -268,6 +272,7 @@ namespace AegisEnergyShields.Server
             _scratchDirtyList.Clear();
             _scratchFlushList.Clear();
             _hitTimestampsByBucket.Clear();
+            _cyberVfxTimestampsByItem.Clear();
             _ctrlTimestampsByClient.Clear();
             _lastSyncRequestByClient.Clear();
             _pendingClientFullSync.Clear();
@@ -656,6 +661,64 @@ namespace AegisEnergyShields.Server
 
             SendToInGameClients(net, clients, AegisNetHeader.Discharge, packet);
 #endif
+        }
+
+        private void HandleCyberWeaponVfx(CyberWeaponVfxEventArgs args)
+        {
+#if SERVER
+            var server = GameMain.Server;
+            var net = AegisServices.GameNetwork;
+            if (server == null || server.ServerPeer == null || net == null) { return; }
+
+            var clients = server.ConnectedClients;
+            if (clients == null || clients.Count == 0) { return; }
+
+            if (!TryConsumeCyberVfxRateSlot(args.ItemId, Timing.TotalTime))
+            {
+                return;
+            }
+
+            byte safeChainCount = (byte)Math.Min((int)args.ChainCount, ProstheticWeaponManager.ArcMaxChainHops);
+            var packet = new AegisCyberArcPacket
+            {
+                ItemId = args.ItemId,
+                Flags = args.Flags,
+                StartX = float.IsFinite(args.StartWorld.X) ? args.StartWorld.X : 0f,
+                StartY = float.IsFinite(args.StartWorld.Y) ? args.StartWorld.Y : 0f,
+                EndX = float.IsFinite(args.EndWorld.X) ? args.EndWorld.X : 0f,
+                EndY = float.IsFinite(args.EndWorld.Y) ? args.EndWorld.Y : 0f,
+                ChainCount = safeChainCount,
+                Chain1X = float.IsFinite(args.Chain1World.X) ? args.Chain1World.X : 0f,
+                Chain1Y = float.IsFinite(args.Chain1World.Y) ? args.Chain1World.Y : 0f,
+                Chain2X = float.IsFinite(args.Chain2World.X) ? args.Chain2World.X : 0f,
+                Chain2Y = float.IsFinite(args.Chain2World.Y) ? args.Chain2World.Y : 0f,
+                ArcColor = args.ArcColor
+            };
+
+            SendToInGameClients(net, clients, AegisNetHeader.CyberArc, packet);
+#endif
+        }
+
+        private bool TryConsumeCyberVfxRateSlot(ushort itemId, double now)
+        {
+            if (!_cyberVfxTimestampsByItem.TryGetValue(itemId, out var queue))
+            {
+                queue = new Queue<double>(MaxCyberVfxPerSecPerItem + 1);
+                _cyberVfxTimestampsByItem[itemId] = queue;
+            }
+
+            while (queue.Count > 0 && now - queue.Peek() >= 1.0)
+            {
+                queue.Dequeue();
+            }
+
+            if (queue.Count >= MaxCyberVfxPerSecPerItem)
+            {
+                return false;
+            }
+
+            queue.Enqueue(now);
+            return true;
         }
 
         private bool TryConsumeHitRateSlot(int bucketKey, double now)

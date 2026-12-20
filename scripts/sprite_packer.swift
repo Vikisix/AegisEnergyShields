@@ -1187,7 +1187,7 @@ func fallbackHardware(_ name: String) -> RGBAImage {
             drawRivets(ctx, pts: [(50, 74), (206, 74), (50, 240), (206, 240)], r: 4)
         }
 
-    case "aegis_prosthetic_arm":
+        case "aegis_prosthetic_arm":
         return renderTopLeft(width: 96, height: 264) { ctx in
             // Elbow joint at top, forearm vertical, articulated mechanical hand at bottom (matches Prosthetics.png!)
             drawMetalRect(ctx, CGRect(x: 24, y: 8, width: 48, height: 40), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 14, lw: 3)
@@ -1203,6 +1203,110 @@ func fallbackHardware(_ name: String) -> RGBAImage {
                 ctx.setStrokeColor(hexColor(Palette.outline)); ctx.setLineWidth(2)
                 ctx.move(to: CGPoint(x: fx, y: 226)); ctx.addLine(to: CGPoint(x: fx, y: 252)); ctx.strokePath()
             }
+        }
+
+    case "aegis_blade_arm":
+        return renderTopLeft(width: 96, height: 264) { ctx in
+            // Elbow socket (top), tapered ceramic-white blade-housing forearm, articulated cybernetic hand (bottom)
+            drawMetalRect(ctx, CGRect(x: 24, y: 8, width: 48, height: 38), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 14, lw: 3)
+            drawMetalRect(ctx, CGRect(x: 22, y: 40, width: 52, height: 144), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 12, lw: 3.5)
+            // Side blade-projector emitter track & cyan focusing channel
+            drawMetalRect(ctx, CGRect(x: 62, y: 50, width: 18, height: 128), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 5, lw: 2.5)
+            ctx.setFillColor(hexColor(Palette.deepRecess)); ctx.fill(CGRect(x: 34, y: 54, width: 20, height: 114))
+            drawGlowOrb(ctx, cx: 44, cy: 112, r: 22, hex: Palette.cyan)
+            ctx.setFillColor(hexColor(Palette.cyan, 0.96)); ctx.fill(CGRect(x: 40, y: 58, width: 8, height: 106))
+            ctx.setFillColor(hexColor(Palette.cyanCore, 0.95)); ctx.fill(CGRect(x: 68, y: 60, width: 6, height: 108))
+            // Wrist actuator & articulated cybernetic hand
+            drawMetalRect(ctx, CGRect(x: 26, y: 184, width: 44, height: 22), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 6, lw: 3)
+            drawMetalRect(ctx, CGRect(x: 22, y: 206, width: 52, height: 48), topHex: Palette.titanium, botHex: Palette.slate, radius: 10, lw: 3)
+            for fx in [30, 41, 52, 62] {
+                ctx.setStrokeColor(hexColor(Palette.outline)); ctx.setLineWidth(2)
+                ctx.move(to: CGPoint(x: fx, y: 226)); ctx.addLine(to: CGPoint(x: fx, y: 252)); ctx.strokePath()
+            }
+            drawRivets(ctx, pts: [(30, 50), (30, 172), (58, 50), (58, 172)], r: 2.4)
+        }
+
+    case "aegis_energy_blade":
+        return renderTopLeft(width: 224, height: 56) { ctx in
+            // Horizontal RIGHT-pointing deployed hardlight plasma blade (wrist cuff left -> glowing tapered blade right)
+            drawMetalRect(ctx, CGRect(x: 6, y: 12, width: 54, height: 32), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 8, lw: 3)
+            drawMetalRect(ctx, CGRect(x: 52, y: 8, width: 22, height: 40), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 5, lw: 3)
+            // Emitter nozzle & energy containment core
+            ctx.setFillColor(hexColor(Palette.deepRecess)); ctx.fill(CGRect(x: 16, y: 22, width: 32, height: 12))
+            ctx.setFillColor(hexColor(Palette.cyan, 0.95)); ctx.fill(CGRect(x: 18, y: 24, width: 28, height: 8))
+            drawGlowOrb(ctx, cx: 76, cy: 28, r: 22, hex: Palette.cyan)
+            // Tapered hardlight plasma blade polygon
+            let outerBlade = CGMutablePath()
+            outerBlade.move(to: CGPoint(x: 72, y: 14))
+            outerBlade.addLine(to: CGPoint(x: 190, y: 18))
+            outerBlade.addLine(to: CGPoint(x: 218, y: 28))
+            outerBlade.addLine(to: CGPoint(x: 184, y: 39))
+            outerBlade.addLine(to: CGPoint(x: 72, y: 42))
+            outerBlade.closeSubpath()
+            ctx.addPath(outerBlade); ctx.setFillColor(hexColor(Palette.cyanDeep, 0.88)); ctx.fillPath()
+            ctx.addPath(outerBlade); ctx.setStrokeColor(hexColor(Palette.cyan, 1.0)); ctx.setLineWidth(2.5); ctx.strokePath()
+            // Bright inner cyan-white energy core spine
+            let coreBlade = CGMutablePath()
+            coreBlade.move(to: CGPoint(x: 74, y: 22))
+            coreBlade.addLine(to: CGPoint(x: 188, y: 24))
+            coreBlade.addLine(to: CGPoint(x: 212, y: 28))
+            coreBlade.addLine(to: CGPoint(x: 184, y: 32))
+            coreBlade.addLine(to: CGPoint(x: 74, y: 34))
+            coreBlade.closeSubpath()
+            ctx.addPath(coreBlade); ctx.setFillColor(hexColor(Palette.cyanCore, 0.98)); ctx.fillPath()
+            drawRivets(ctx, pts: [(14, 18), (14, 38), (62, 16), (62, 40)], r: 2.2)
+        }
+
+    case "aegis_arc_arm":
+        return renderTopLeft(width: 108, height: 264) { ctx in
+            // Heavy elbow + Tesla-coil ceramic-white/slate forearm + violet arc rings + cybernetic hand
+            drawMetalRect(ctx, CGRect(x: 26, y: 8, width: 56, height: 40), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 14, lw: 3)
+            drawMetalRect(ctx, CGRect(x: 18, y: 40, width: 72, height: 144), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 14, lw: 3.5)
+            // Recessed high-voltage capacitor chamber + brass induction coils
+            drawMetalRect(ctx, CGRect(x: 32, y: 54, width: 44, height: 114), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 8, lw: 2.5)
+            drawGlowOrb(ctx, cx: 54, cy: 110, r: 28, hex: Palette.violet)
+            for ry in [68, 92, 116, 140] as [CGFloat] {
+                drawMetalRect(ctx, CGRect(x: 24, y: ry, width: 60, height: 10), topHex: Palette.brass, botHex: 0x6E4422, radius: 3, lw: 2)
+                ctx.setFillColor(hexColor(Palette.violet, 0.95)); ctx.fill(CGRect(x: 42, y: ry + 2, width: 24, height: 6))
+            }
+            // Wrist coupling & cybernetic hand
+            drawMetalRect(ctx, CGRect(x: 30, y: 184, width: 48, height: 22), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 6, lw: 3)
+            drawMetalRect(ctx, CGRect(x: 26, y: 206, width: 56, height: 48), topHex: Palette.titanium, botHex: Palette.slate, radius: 10, lw: 3)
+            for fx in [34, 46, 58, 68] {
+                ctx.setStrokeColor(hexColor(Palette.outline)); ctx.setLineWidth(2)
+                ctx.move(to: CGPoint(x: fx, y: 226)); ctx.addLine(to: CGPoint(x: fx, y: 252)); ctx.strokePath()
+            }
+            drawRivets(ctx, pts: [(26, 50), (82, 50), (26, 174), (82, 174)], r: 2.6)
+        }
+
+    case "aegis_arc_emitter":
+        return renderTopLeft(width: 240, height: 72) { ctx in
+            // Horizontal RIGHT-pointing twin-prong forearm arc/EMP disruptor barrel
+            drawMetalRect(ctx, CGRect(x: 8, y: 14, width: 92, height: 44), topHex: Palette.ceramicWhite, botHex: Palette.slate, radius: 10, lw: 3.5)
+            // High-voltage capacitor window on rear cuff
+            drawMetalRect(ctx, CGRect(x: 22, y: 24, width: 58, height: 24), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 6, lw: 2.5)
+            drawGlowOrb(ctx, cx: 52, cy: 36, r: 22, hex: Palette.violet)
+            ctx.setFillColor(hexColor(Palette.violet, 0.95)); ctx.fill(CGRect(x: 28, y: 31, width: 46, height: 10))
+            // Brass induction collar
+            drawMetalRect(ctx, CGRect(x: 94, y: 10, width: 22, height: 52), topHex: Palette.brass, botHex: 0x6E4422, radius: 5, lw: 3)
+            // Upper & lower focusing arc prongs
+            drawMetalRect(ctx, CGRect(x: 112, y: 12, width: 114, height: 14), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 5, lw: 2.5)
+            drawMetalRect(ctx, CGRect(x: 112, y: 46, width: 114, height: 14), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 5, lw: 2.5)
+            // Coil ribs & electric arc discharge channel between prongs
+            for cx in [132, 162, 192] as [CGFloat] {
+                ctx.setFillColor(hexColor(Palette.brass)); ctx.fill(CGRect(x: cx, y: 10, width: 8, height: 18))
+                ctx.fill(CGRect(x: cx, y: 44, width: 8, height: 18))
+            }
+            drawGlowOrb(ctx, cx: 214, cy: 36, r: 24, hex: Palette.violet)
+            ctx.setStrokeColor(hexColor(Palette.violet, 0.98)); ctx.setLineWidth(4.0)
+            ctx.move(to: CGPoint(x: 116, y: 36)); ctx.addLine(to: CGPoint(x: 146, y: 30))
+            ctx.addLine(to: CGPoint(x: 174, y: 41)); ctx.addLine(to: CGPoint(x: 202, y: 32))
+            ctx.addLine(to: CGPoint(x: 228, y: 36)); ctx.strokePath()
+            ctx.setStrokeColor(hexColor(Palette.cyanCore, 0.95)); ctx.setLineWidth(1.8)
+            ctx.move(to: CGPoint(x: 116, y: 36)); ctx.addLine(to: CGPoint(x: 146, y: 30))
+            ctx.addLine(to: CGPoint(x: 174, y: 41)); ctx.addLine(to: CGPoint(x: 202, y: 32))
+            ctx.addLine(to: CGPoint(x: 228, y: 36)); ctx.strokePath()
+            drawRivets(ctx, pts: [(16, 20), (16, 52), (88, 20), (88, 52)], r: 2.5)
         }
 
     case "aegis_data_blueprint":
@@ -1457,7 +1561,7 @@ func fetch(_ name: String, hint: ChromaHint = .magenta) -> RGBAImage {
     return res.img
 }
 
-// Fetch all 19 hardware sprites (17 base/frontal + 2 dedicated RIGHT-facing side-profile wearables)
+// Fetch all 23 hardware sprites (17 base/frontal + 2 side-profile wearables + 4 prosthetic weapon sprites)
 let sAegisDir      = fetch("aegis_directional_shield", hint: .magenta)
 let sHelios        = fetch("helios_personal_shield", hint: .magenta)
 let sHeliosSide    = fetch("helios_personal_shield_side", hint: .magenta)
@@ -1465,6 +1569,10 @@ let sSanctuary     = fetch("sanctuary_dome_projector", hint: .magenta)
 let sVanguard      = fetch("vanguard_phase_harness", hint: .green)
 let sVanguardSide  = fetch("vanguard_phase_harness_side", hint: .green)
 let sProsthetic    = fetch("aegis_prosthetic_arm", hint: .magenta)
+let sBladeArm      = fetch("aegis_blade_arm", hint: .magenta)
+let sEnergyBlade   = fetch("aegis_energy_blade", hint: .magenta)
+let sArcArm        = fetch("aegis_arc_arm", hint: .green)
+let sArcEmitter    = fetch("aegis_arc_emitter", hint: .green)
 let sDataDrive     = fetch("aegis_data_blueprint", hint: .magenta)
 let sCore360       = fetch("subshield_core_360", hint: .magenta)
 let sPhaseEmp      = fetch("subshield_phase_emp", hint: .green)
@@ -1559,6 +1667,50 @@ blit(pHeliosSideFit, into: &pHeliosSideCell, x: (112 - 84) / 2, y: (56 - 48) / 2
 let pHeliosSideGlow = makeEmissiveGlow(pHeliosSideCell, accentHex: Palette.cyan)
 blit(pHeliosSideCell, into: &personalAtlas, x: 640, y: 0);  record("PersonalShields.png", "helios_belt_side_intact",   640, 0,  112, 56)
 blit(pHeliosSideGlow, into: &personalAtlas, x: 640, y: 64); record("PersonalShields.png", "helios_belt_side_emissive", 640, 64, 112, 56)
+
+// Far right block (x=768..1016): SwappableProsthetic Arm Weapons (Hardlight Energy Blade Arm & Anti-Alien Arc Disruptor Arm)
+// Row A (y=0..124): Hardlight Energy Blade Arm (aegis_blade_arm + aegis_energy_blade)
+let pBladeWorld   = trimAndFit(sBladeArm, targetW: 32, targetH: 88, pad: 1)
+let pBladeForearm = trimAndFit(cropFraction(sBladeArm, yStart: 0.0, yEnd: 0.72), targetW: 24, targetH: 56, pad: 1)
+let pBladeHand    = trimAndFit(cropFraction(sBladeArm, yStart: 0.70, yEnd: 1.0), targetW: 24, targetH: 24, pad: 1)
+let pBladeGlow    = makeEmissiveGlow(pBladeForearm, accentHex: Palette.cyan)
+let pBladeRetract = renderTopLeft(width: 24, height: 56) { ctx in
+    // Compact stowed forearm blade-projector rail (drawn along forearm in Mode 0)
+    drawMetalRect(ctx, CGRect(x: 13, y: 6, width: 9, height: 44), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 3, lw: 1.5)
+    ctx.setFillColor(hexColor(Palette.deepRecess)); ctx.fill(CGRect(x: 15, y: 12, width: 5, height: 32))
+    ctx.setFillColor(hexColor(Palette.cyan, 0.85)); ctx.fill(CGRect(x: 16, y: 14, width: 3, height: 28))
+}
+let pBladeWeapon  = trimAndFit(sEnergyBlade, targetW: 112, targetH: 28, pad: 1)
+let pBladeWepGlow = makeEmissiveGlow(pBladeWeapon, accentHex: Palette.cyan)
+blit(pBladeWorld,   into: &personalAtlas, x: 768, y: 0);  record("PersonalShields.png", "blade_arm_world",       768, 0,  32,  88)
+blit(pBladeForearm, into: &personalAtlas, x: 804, y: 0);  record("PersonalShields.png", "blade_arm_forearm",     804, 0,  24,  56)
+blit(pBladeHand,    into: &personalAtlas, x: 832, y: 0);  record("PersonalShields.png", "blade_arm_hand",        832, 0,  24,  24)
+blit(pBladeGlow,    into: &personalAtlas, x: 860, y: 0);  record("PersonalShields.png", "blade_arm_emissive",    860, 0,  24,  56)
+blit(pBladeRetract, into: &personalAtlas, x: 888, y: 0);  record("PersonalShields.png", "blade_arm_retracted",   888, 0,  24,  56)
+blit(pBladeWeapon,  into: &personalAtlas, x: 768, y: 96); record("PersonalShields.png", "blade_weapon_extended", 768, 96, 112, 28)
+blit(pBladeWepGlow, into: &personalAtlas, x: 888, y: 96); record("PersonalShields.png", "blade_weapon_emissive", 888, 96, 112, 28)
+
+// Row B (y=192..324): Anti-Alien Arc/EMP Disruptor Arm (aegis_arc_arm + aegis_arc_emitter)
+let pArcWorld   = trimAndFit(sArcArm, targetW: 36, targetH: 88, pad: 1)
+let pArcForearm = trimAndFit(cropFraction(sArcArm, yStart: 0.0, yEnd: 0.72), targetW: 28, targetH: 56, pad: 1)
+let pArcHand    = trimAndFit(cropFraction(sArcArm, yStart: 0.70, yEnd: 1.0), targetW: 24, targetH: 24, pad: 1)
+let pArcGlow    = makeEmissiveGlow(pArcForearm, accentHex: Palette.violet)
+let pArcRetract = renderTopLeft(width: 28, height: 56) { ctx in
+    // Compact stowed twin-prong arc coil shroud (drawn along forearm in Mode 0)
+    drawMetalRect(ctx, CGRect(x: 14, y: 6, width: 12, height: 44), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 3, lw: 1.5)
+    drawMetalRect(ctx, CGRect(x: 15, y: 14, width: 10, height: 6), topHex: Palette.brass, botHex: 0x6E4422, radius: 2, lw: 1.2)
+    drawMetalRect(ctx, CGRect(x: 15, y: 34, width: 10, height: 6), topHex: Palette.brass, botHex: 0x6E4422, radius: 2, lw: 1.2)
+    ctx.setFillColor(hexColor(Palette.violet, 0.90)); ctx.fill(CGRect(x: 18, y: 22, width: 4, height: 10))
+}
+let pArcWeapon  = trimAndFit(sArcEmitter, targetW: 120, targetH: 36, pad: 1)
+let pArcWepGlow = makeEmissiveGlow(pArcWeapon, accentHex: Palette.violet)
+blit(pArcWorld,   into: &personalAtlas, x: 768, y: 192); record("PersonalShields.png", "arc_arm_world",       768, 192, 36,  88)
+blit(pArcForearm, into: &personalAtlas, x: 808, y: 192); record("PersonalShields.png", "arc_arm_forearm",     808, 192, 28,  56)
+blit(pArcHand,    into: &personalAtlas, x: 840, y: 192); record("PersonalShields.png", "arc_arm_hand",        840, 192, 24,  24)
+blit(pArcGlow,    into: &personalAtlas, x: 868, y: 192); record("PersonalShields.png", "arc_arm_emissive",    868, 192, 28,  56)
+blit(pArcRetract, into: &personalAtlas, x: 900, y: 192); record("PersonalShields.png", "arc_arm_retracted",   900, 192, 28,  56)
+blit(pArcWeapon,  into: &personalAtlas, x: 768, y: 288); record("PersonalShields.png", "arc_weapon_extended", 768, 288, 120, 36)
+blit(pArcWepGlow, into: &personalAtlas, x: 896, y: 288); record("PersonalShields.png", "arc_weapon_emissive", 896, 288, 120, 36)
 
 personalAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("PersonalShields.png"))
 
@@ -1666,6 +1818,8 @@ let iconSpecs: [(Int, Int, String, RGBAImage, UInt32, Bool)] = [
     (3, 0, "vanguard_phase_harness",     sVanguard,      Palette.violet,  false),
     (4, 0, "aegis_prosthetic_arm",       sProsthetic,    Palette.cyan,    false),
     (5, 0, "subshield_capacitor_loader", sCapLoader,     Palette.cyan,    false),
+    (6, 0, "aegis_blade_arm",            sBladeArm,      Palette.cyan,    false),
+    (7, 0, "aegis_arc_arm",              sArcArm,        Palette.violet,  false),
     // Row 1 (Submarine / Devices)
     (0, 1, "subshield_core_360",         sCore360,       Palette.cyan,    false),
     (1, 1, "subshield_emitter_small",    sEmitSmPreview, Palette.cyan,    false),
@@ -1684,6 +1838,9 @@ let iconSpecs: [(Int, Int, String, RGBAImage, UInt32, Bool)] = [
     (5, 2, "blueprint_subshield_console",     sConsole,    Palette.cyan,    true),
     (6, 2, "blueprint_sanctuary_dome",        sSanctuary,  Palette.emerald, true),
     (7, 2, "aegis_data_blueprint",            sDataDrive,  Palette.cyan,    false),
+    // Row 3 (Deployed Prosthetic Weapon Hotbar Icons — (2,3)..(7,3) reserved for future prosthetics)
+    (0, 3, "aegis_energy_blade",              sEnergyBlade, Palette.cyan,   false),
+    (1, 3, "aegis_arc_emitter",               sArcEmitter,  Palette.violet, false),
 ]
 
 for (col, row, key, img, accent, isBP) in iconSpecs {

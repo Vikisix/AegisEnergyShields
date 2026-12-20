@@ -8,7 +8,7 @@
 #      - Full RuntimeHelpers.PrepareMethod JIT check against real unpublicized game DLLs
 #      - ShieldDefinitions.Load() + mod/Content/ShieldDefinitions.xml parse
 #      - Real Barotrauma.SubmarineInfo load for AegisProvingGround.sub (Client pass)
-#      - SelfTests.RunAll() (>= 67 passed, 0 failed)
+#      - SelfTests.RunAll() (>= 75 passed, 0 failed)
 #      - Live 0Harmony Patch + UnpatchSelf gate (all targets resolve, 0 missing hooks, 0 remaining after unpatch)
 #      - Collectible AssemblyLoadContext unload gate (mirrors PluginUnloadVerifier)
 #   3. Static XML, Sprite, and Submarine validators
@@ -25,7 +25,7 @@ export PATH="$PATH:/usr/local/share/dotnet"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 GAME_VERSION="1.15.40.0"
-MIN_SELF_TESTS="${AEGIS_MIN_TESTS:-67}"
+MIN_SELF_TESTS="${AEGIS_MIN_TESTS:-75}"
 HOST_OS="$(uname -s)"
 
 SMOKE_ONLY=0

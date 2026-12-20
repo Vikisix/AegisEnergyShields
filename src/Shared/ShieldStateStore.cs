@@ -322,6 +322,7 @@ namespace AegisEnergyShields
         public HashSet<Submarine> EvaluatedSubmarines { get; } = new HashSet<Submarine>();
         public Dictionary<Submarine, float> SubOverflowRatios { get; } = new Dictionary<Submarine, float>();
         public HashSet<ushort> AbsorbedDomeIds { get; } = new HashSet<ushort>();
+        public HashSet<ushort> EvaluatedPersonalBulwarkIds { get; } = new HashSet<ushort>();
         public HashSet<ushort> DedupEmpCharacterIds { get; } = new HashSet<ushort>();
         public List<(ShieldRuntimeState State, float LockoutSec)> PendingEmpLockouts { get; } =
             new List<(ShieldRuntimeState, float)>();

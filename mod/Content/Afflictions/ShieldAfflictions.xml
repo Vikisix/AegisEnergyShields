@@ -37,4 +37,23 @@
     <Effect minstrength="0" maxstrength="100" strengthchange="-10" />
     <icon texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="128,0,128,128" color="255,158,61,255" origin="0,0" />
   </Affliction>
+
+  <Affliction
+    name=""
+    identifier="energyshield_anchored"
+    description=""
+    type="shielddebuff"
+    targets="human"
+    isbuff="false"
+    limbspecific="false"
+    indicatorlimb="Torso"
+    activationthreshold="0"
+    showiconthreshold="1"
+    showinhealthscannerthreshold="1"
+    maxstrength="100"
+    healableinmedicalclinic="false"
+    iconcolors="255,158,61,255;255,158,61,255">
+    <Effect minstrength="0" maxstrength="100" strengthchange="-100" />
+    <icon texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" color="255,158,61,255" origin="0,0" />
+  </Affliction>
 </Afflictions>

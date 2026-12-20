@@ -66,6 +66,34 @@ namespace AegisEnergyShields.Patches
                 nameof(AnimController.UpdateAnimationsAfterPhysicsStep),
                 Type.EmptyTypes);
 
+        internal static MethodInfo? FindApplyMovementLimitsMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Character),
+                nameof(Character.ApplyMovementLimits),
+                new[] { typeof(Vector2), typeof(float) },
+                preferredExactLength: 2);
+
+        internal static MethodInfo? FindPropulsionUseMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Propulsion),
+                nameof(Propulsion.Use),
+                new[] { typeof(float), typeof(Character) },
+                preferredExactLength: 2);
+
+        internal static MethodInfo? FindCanBePutInSlotMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(CharacterInventory),
+                nameof(CharacterInventory.CanBePutInSlot),
+                new[] { typeof(Item), typeof(int), typeof(bool), typeof(bool) },
+                preferredExactLength: 4);
+
+        internal static MethodInfo? FindRangedWeaponUseMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(RangedWeapon),
+                nameof(RangedWeapon.Use),
+                new[] { typeof(float), typeof(Character) },
+                preferredExactLength: 2);
+
         public static void Register(Harmony harmony)
         {
             // 1. Character.ApplyAttack (version-resilient prefix match across 8+ params)
@@ -142,6 +170,58 @@ namespace AegisEnergyShields.Patches
             else
             {
                 AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate AnimController.UpdateAnimationsAfterPhysicsStep().");
+            }
+
+            // 6. Character.ApplyMovementLimits (Heavy Bulwark anchor lock: zero voluntary walking/climbing/swimming while projecting)
+            var applyMovementLimitsMethod = FindApplyMovementLimitsMethod();
+            if (applyMovementLimitsMethod != null)
+            {
+                harmony.Patch(
+                    applyMovementLimitsMethod,
+                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(ApplyMovementLimitsPostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate Character.ApplyMovementLimits(Vector2, float).");
+            }
+
+            // 7. Propulsion.Use (block underwater scooter propulsion bypass while anchored by Heavy Bulwark)
+            var propulsionUseMethod = FindPropulsionUseMethod();
+            if (propulsionUseMethod != null)
+            {
+                harmony.Patch(
+                    propulsionUseMethod,
+                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(PropulsionUsePrefix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate Propulsion.Use(float, Character).");
+            }
+
+            // 8. CharacterInventory.CanBePutInSlot (prevent installing two prosthetic shield arms simultaneously)
+            var canBePutInSlotMethod = FindCanBePutInSlotMethod();
+            if (canBePutInSlotMethod != null)
+            {
+                harmony.Patch(
+                    canBePutInSlotMethod,
+                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(CharacterInventoryCanBePutInSlotPostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate CharacterInventory.CanBePutInSlot(Item, int, bool, bool).");
+            }
+
+            // 9. RangedWeapon.Use (Anti-Alien Arc Disruptor Prosthetic authoritative hitscan arc + chain-arc)
+            var rangedUseMethod = FindRangedWeaponUseMethod();
+            if (rangedUseMethod != null)
+            {
+                harmony.Patch(
+                    rangedUseMethod,
+                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(RangedWeaponUsePostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate RangedWeapon.Use(float, Character).");
             }
         }
 
@@ -425,6 +505,20 @@ namespace AegisEnergyShields.Patches
         private static void MeleeWeaponHandleImpactPostfix(MeleeWeapon __instance, Fixture targetFixture)
         {
             if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || targetFixture == null) { return; }
+
+            if (ProstheticWeaponManager.IsBladeWeapon(__instance.Item))
+            {
+                try
+                {
+                    ProstheticWeaponManager.Instance?.HandleBladeImpact(__instance, targetFixture);
+                }
+                catch (Exception ex)
+                {
+                    AegisShieldsMod.LogError($"MeleeWeapon.HandleImpact blade patch error: {ex.Message}");
+                }
+                return;
+            }
+
             if (!__instance.Item.Prefab.Identifier.Value.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase))
             {
                 return;
@@ -538,6 +632,52 @@ namespace AegisEnergyShields.Patches
 
             hand.Disabled = true;
             anim.HandIK(hand, targetSim, armTorque, handTorque, 15f);
+        }
+
+        private static void ApplyMovementLimitsPostfix(Character __instance, ref Vector2 __result)
+        {
+            if (__instance != null && PersonalShieldManager.ShouldImmobilizeCharacter(__instance))
+            {
+                __result = Vector2.Zero;
+            }
+        }
+
+        private static bool PropulsionUsePrefix(Character character, ref bool __result)
+        {
+            if (character != null && PersonalShieldManager.ShouldImmobilizeCharacter(character))
+            {
+                __result = false;
+                return false;
+            }
+            return true;
+        }
+
+        private static void CharacterInventoryCanBePutInSlotPostfix(
+            CharacterInventory __instance,
+            Item item,
+            int i,
+            ref bool __result)
+        {
+            if (!__result) { return; }
+            if (PersonalShieldManager.ShouldRejectDualProstheticEquip(__instance, item, i))
+            {
+                __result = false;
+            }
+        }
+
+        private static void RangedWeaponUsePostfix(RangedWeapon __instance, Character character, bool __result)
+        {
+            if (!__result || !AegisShieldsMod.IsAuthoritative || __instance?.Item == null) { return; }
+            if (!ProstheticWeaponManager.IsArcEmitter(__instance.Item)) { return; }
+
+            try
+            {
+                ProstheticWeaponManager.Instance?.HandleArcDisruptorUse(__instance, character);
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogError($"RangedWeapon.Use arc disruptor patch error: {ex.Message}");
+            }
         }
 
         internal static void HandleConnectionSignal(

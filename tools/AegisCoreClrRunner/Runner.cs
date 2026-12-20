@@ -30,9 +30,9 @@ namespace AegisCoreClrRunner
 
     public static class Runner
     {
-        private const int DefaultMinSelfTests = 67;
-        private const int MinClientPatchedMethods = 43;
-        private const int MinServerPatchedMethods = 36;
+        private const int DefaultMinSelfTests = 75;
+        private const int MinClientPatchedMethods = 47;
+        private const int MinServerPatchedMethods = 40;
         private const string GateHarmonyId = "aegis.energy.shields.coreclr_gate";
         private const int MaxUnloadGcPasses = 10;
 

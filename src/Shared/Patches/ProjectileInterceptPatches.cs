@@ -208,7 +208,7 @@ namespace AegisEnergyShields.Patches
             }
         }
 
-        private static bool HasAnyActivePersonalStraightBarrier()
+        private static bool HasAnyActivePersonalBarrier()
         {
             var personal = ShieldStateStore.ActivePersonalShields;
             for (int i = 0; i < personal.Count; i++)
@@ -216,8 +216,9 @@ namespace AegisEnergyShields.Patches
                 var st = personal[i];
                 if (st?.Item != null &&
                     !st.Item.Removed &&
-                    st.ShieldDef.Identifier.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase) &&
-                    st.IsOperational)
+                    st.IsOperational &&
+                    (st.ShieldDef.Identifier.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase) ||
+                     (st.ShieldDef.ProtectAlliesInArc && st.ShieldDef.Category == ShieldCategory.PersonalDirectional)))
                 {
                     return true;
                 }
@@ -274,7 +275,7 @@ namespace AegisEnergyShields.Patches
             }
 
             // Fast early-out BEFORE allocating TrackTable entries or GetStatusEffectsOfType iterators
-            bool hasPersonalBarrier = HasAnyActivePersonalStraightBarrier();
+            bool hasPersonalBarrier = HasAnyActivePersonalBarrier();
             if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0 && !hasPersonalBarrier)
             {
                 return true;
@@ -449,8 +450,9 @@ namespace AegisEnergyShields.Patches
                 }
             }
 
-            // 2c. Check actively raised handheld Aegis-IV straight hardlight barriers
-            if (pMgr != null && hasPersonalBarrier && HasCandidatePersonalBarrierIntersection(p0, p1, vel, attacker))
+            // 2c. Check actively raised handheld Aegis-IV straight barriers & Heavy Bulwark prosthetic arcs
+            if (pMgr != null && hasPersonalBarrier &&
+                HasCandidatePersonalBarrierIntersection(track.LaunchWorldPos, p0, p1, vel, attacker, launchSub))
             {
                 if (!threatExtracted)
                 {
@@ -468,7 +470,9 @@ namespace AegisEnergyShields.Patches
                     attacker,
                     out _,
                     out Vector2 barrierHitPos,
-                    out float barrierOverflow))
+                    out float barrierOverflow,
+                    track.LaunchWorldPos,
+                    launchSub))
                 {
                     if (barrierOverflow <= 0.001f)
                     {
@@ -486,13 +490,19 @@ namespace AegisEnergyShields.Patches
             return true;
         }
 
-        private static bool HasCandidatePersonalBarrierIntersection(Vector2 p0, Vector2 p1, Vector2 vel, Character? attacker)
+        private static bool HasCandidatePersonalBarrierIntersection(
+            Vector2 launchPos,
+            Vector2 p0,
+            Vector2 p1,
+            Vector2 vel,
+            Character? attacker,
+            Submarine? launchSub)
         {
             var personal = ShieldStateStore.ActivePersonalShields;
             for (int i = 0; i < personal.Count; i++)
             {
                 var st = personal[i];
-                if (!PersonalShieldManager.TryResolveActiveStraightBarrier(
+                if (PersonalShieldManager.TryResolveActiveStraightBarrier(
                         st,
                         attacker,
                         vel,
@@ -502,14 +512,56 @@ namespace AegisEnergyShields.Patches
                         out Vector2 edgeAxis,
                         out float barrierHalfH))
                 {
+                    float halfSpan = barrierHalfH + 6f;
+                    Vector2 segA = faceCenter - edgeAxis * halfSpan;
+                    Vector2 segB = faceCenter + edgeAxis * halfSpan;
+                    if (ShieldMath.TryIntersectSegments(p0, p1, segA, segB, out _, out _))
+                    {
+                        return true;
+                    }
                     continue;
                 }
 
-                float halfSpan = barrierHalfH + 6f;
-                Vector2 segA = faceCenter - edgeAxis * halfSpan;
-                Vector2 segB = faceCenter + edgeAxis * halfSpan;
-                if (ShieldMath.TryIntersectSegments(p0, p1, segA, segB, out _, out _))
+                if (PersonalShieldManager.TryResolveActiveProstheticBulwark(
+                        st,
+                        attacker,
+                        out Character? bearer,
+                        out _,
+                        out Vector2 arcCenter,
+                        out Vector2 aimDir,
+                        out float facingDeg,
+                        out float radiusPx,
+                        out float arcWidthDeg) &&
+                    bearer != null)
                 {
+                    if (!ShieldMath.TryIntersectSegmentTurretArc(
+                            p0,
+                            p1,
+                            arcCenter,
+                            radiusPx,
+                            facingDeg,
+                            arcWidthDeg,
+                            out Vector2 candidateHit,
+                            out _,
+                            out _))
+                    {
+                        continue;
+                    }
+
+                    bool isFriendly = PersonalShieldManager.IsFriendlyToBearer(bearer, attacker, launchSub);
+                    if (st.ShieldDef.OneWayFriendlyFire &&
+                        ShieldMath.IsOutwardFriendlyBulwarkShot(
+                            launchPos,
+                            candidateHit,
+                            vel,
+                            arcCenter,
+                            aimDir,
+                            radiusPx,
+                            isFriendly))
+                    {
+                        continue;
+                    }
+
                     return true;
                 }
             }
@@ -544,7 +596,7 @@ namespace AegisEnergyShields.Patches
             __state = null;
             if (__instance?.Item == null || __instance.Item.Removed) { return true; }
             if (dir.LengthSquared() < 1e-6f) { return true; }
-            bool hasPersonalBarrier = HasAnyActivePersonalStraightBarrier();
+            bool hasPersonalBarrier = HasAnyActivePersonalBarrier();
             if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.ActiveDomes.Count == 0 && !hasPersonalBarrier) { return true; }
 
             bool isAuthoritative = AegisShieldsMod.IsAuthoritative;
@@ -568,7 +620,7 @@ namespace AegisEnergyShields.Patches
             float bestSubTurretAngle = 0f;
             ShieldRuntimeState? bestDome = null;
             ShieldRuntimeState? bestPersonalBarrier = null;
-            Vector2 bestPersonalForward = Vector2.UnitX;
+            float bestPersonalHitAngleDeg = 0f;
             Vector2 bestHitPos = endWorldPos;
             bool bestOriginInside = false;
 
@@ -713,14 +765,14 @@ namespace AegisEnergyShields.Patches
                 }
             }
 
-            // Also test actively raised handheld Aegis-IV straight hardlight barriers along the hitscan ray
+            // Also test actively raised handheld Aegis-IV straight barriers & Heavy Bulwark prosthetic arcs along the hitscan ray
             if (hasPersonalBarrier)
             {
                 var personal = ShieldStateStore.ActivePersonalShields;
                 for (int i = 0; i < personal.Count; i++)
                 {
                     var st = personal[i];
-                    if (!PersonalShieldManager.TryResolveActiveStraightBarrier(
+                    if (PersonalShieldManager.TryResolveActiveStraightBarrier(
                             st,
                             attacker,
                             unitDir,
@@ -730,29 +782,80 @@ namespace AegisEnergyShields.Patches
                             out Vector2 edgeAxis,
                             out float barrierHalfH))
                     {
+                        float halfSpan = barrierHalfH + 6f;
+                        Vector2 segA = faceCenter - edgeAxis * halfSpan;
+                        Vector2 segB = faceCenter + edgeAxis * halfSpan;
+                        if (ShieldMath.TryIntersectSegments(startWorldPos, endWorldPos, segA, segB, out Vector2 hitPos, out float tNorm))
+                        {
+                            // Convert normalized segment parameter [0, 1] into pixel distance [0, maxRange] to match bestT units
+                            float tDist = tNorm * maxRange;
+                            if (tDist < bestT)
+                            {
+                                bestT = tDist;
+                                bestSub = null;
+                                bestSubTurret = null;
+                                bestDome = null;
+                                bestPersonalBarrier = st;
+                                bestPersonalHitAngleDeg = ShieldMath.VectorToAngleDeg(forward);
+                                bestHitPos = hitPos;
+                                bestOriginInside = false;
+                            }
+                        }
                         continue;
                     }
 
-                    float halfSpan = barrierHalfH + 6f;
-                    Vector2 segA = faceCenter - edgeAxis * halfSpan;
-                    Vector2 segB = faceCenter + edgeAxis * halfSpan;
-                    if (!ShieldMath.TryIntersectSegments(startWorldPos, endWorldPos, segA, segB, out Vector2 hitPos, out float tNorm))
+                    if (PersonalShieldManager.TryResolveActiveProstheticBulwark(
+                            st,
+                            attacker,
+                            out Character? bearer,
+                            out _,
+                            out Vector2 arcCenter,
+                            out Vector2 aimDir,
+                            out float facingDeg,
+                            out float radiusPx,
+                            out float arcWidthDeg) &&
+                        bearer != null)
                     {
-                        continue;
+                        if (!ShieldMath.TryIntersectRayTurretArc(
+                                startWorldPos,
+                                unitDir,
+                                maxRange,
+                                arcCenter,
+                                radiusPx,
+                                facingDeg,
+                                arcWidthDeg,
+                                out Vector2 hitPos,
+                                out float distPx,
+                                out float hitAngleDeg))
+                        {
+                            continue;
+                        }
+
+                        if (distPx >= bestT) { continue; }
+
+                        bool isFriendly = PersonalShieldManager.IsFriendlyToBearer(bearer, attacker, launchSub);
+                        if (st.ShieldDef.OneWayFriendlyFire &&
+                            ShieldMath.IsOutwardFriendlyBulwarkShot(
+                                startWorldPos,
+                                hitPos,
+                                unitDir,
+                                arcCenter,
+                                aimDir,
+                                radiusPx,
+                                isFriendly))
+                        {
+                            continue;
+                        }
+
+                        bestT = distPx;
+                        bestSub = null;
+                        bestSubTurret = null;
+                        bestDome = null;
+                        bestPersonalBarrier = st;
+                        bestPersonalHitAngleDeg = hitAngleDeg;
+                        bestHitPos = hitPos;
+                        bestOriginInside = false;
                     }
-
-                    // Convert normalized segment parameter [0, 1] into pixel distance [0, maxRange] to match bestT units
-                    float tDist = tNorm * maxRange;
-                    if (tDist >= bestT) { continue; }
-
-                    bestT = tDist;
-                    bestSub = null;
-                    bestSubTurret = null;
-                    bestDome = null;
-                    bestPersonalBarrier = st;
-                    bestPersonalForward = forward;
-                    bestHitPos = hitPos;
-                    bestOriginInside = false;
                 }
             }
 
@@ -864,14 +967,13 @@ namespace AegisEnergyShields.Patches
             }
             else if (bestPersonalBarrier != null && PersonalShieldManager.Instance != null)
             {
-                float angle = ShieldMath.VectorToAngleDeg(bestPersonalForward);
                 var res = PersonalShieldManager.Instance.ApplyDamageToShieldState(
                     bestPersonalBarrier,
                     rawDamage,
                     isEmp,
                     isEnergy,
                     bestHitPos,
-                    angle,
+                    bestPersonalHitAngleDeg,
                     1.0f);
                 engaged = res.Absorbed > 0f || res.Broke;
                 overflow = res.OverflowRatio;

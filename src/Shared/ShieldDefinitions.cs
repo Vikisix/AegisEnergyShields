@@ -126,6 +126,8 @@ namespace AegisEnergyShields
         public float CreatureSlowFactor { get; set; } = 0.55f;
         public float CreaturePushForce { get; set; } = 18.0f;
         public bool AutoActivateOnAim { get; set; }
+        public bool ImmobilizeWhileProjecting { get; set; }
+        public bool ProtectAlliesInArc { get; set; }
         public int InterferencePriority { get; set; }
 
         // Submarine capabilities & deterioration
@@ -218,6 +220,12 @@ namespace AegisEnergyShields
         public const string IdVanguardHarness = "vanguard_phase_harness";
         public const string IdAegisProsthetic = "aegis_prosthetic_arm";
 
+        // Cybernetic Weapon Prosthetic identifiers (intentionally outside ShieldDefinitions.Definitions)
+        public const string IdAegisBladeArm = "aegis_blade_arm";
+        public const string IdAegisEnergyBlade = "aegis_energy_blade";
+        public const string IdAegisArcArm = "aegis_arc_arm";
+        public const string IdAegisArcEmitter = "aegis_arc_emitter";
+
         // Canonical Submarine / Outpost Shield identifiers
         public const string IdSubCore360 = "subshield_core_360";
         public const string IdSubEmitterSmall = "subshield_emitter_small";
@@ -233,6 +241,7 @@ namespace AegisEnergyShields
         // Affliction identifiers
         public const string AfflictionShieldActive = "energyshield_active";
         public const string AfflictionShieldEmpDisrupted = "energyshield_emp_disrupted";
+        public const string AfflictionAnchored = "energyshield_anchored";
 
         // Upgrade & Shipyard Swap identifiers
         public const string UpgradeIdCapacity = "aegis_shield_capacity";
@@ -285,7 +294,8 @@ namespace AegisEnergyShields
                 "paralysis",
                 "hallucinating",
                 "energyshield_active",
-                "energyshield_emp_disrupted"
+                "energyshield_emp_disrupted",
+                "energyshield_anchored"
             };
 
         private static readonly HashSet<string> BypassedAfflictionTypes =
@@ -1096,15 +1106,19 @@ namespace AegisEnergyShields
                 Identifier = IdAegisProsthetic,
                 Category = ShieldCategory.PersonalDirectional,
                 Slot = "LeftHandProsthetic,RightHandProsthetic",
-                MaxHp = 80f,
-                ArcWidthDegrees = 110f,
-                RechargeDelay = 4.5f,
-                CollapseLockout = 7.5f,
+                MaxHp = 260f,
+                ArcWidthDegrees = 170f,
+                RadiusPx = 145f,
+                OneWayFriendlyFire = true,
+                ImmobilizeWhileProjecting = true,
+                ProtectAlliesInArc = true,
+                RechargeDelay = 5.0f,
+                CollapseLockout = 8.5f,
                 EmpLockoutDuration = 8.0f,
-                RechargeRate = 16f,
-                IdleBatteryDrainPerSec = 0.85f,
-                RechargeBatteryCostPerHp = 0.25f,
-                ImpactBatteryCostPerHp = 0.05f,
+                RechargeRate = 22f,
+                IdleBatteryDrainPerSec = 1.10f,
+                RechargeBatteryCostPerHp = 0.20f,
+                ImpactBatteryCostPerHp = 0.04f,
                 EmpMultiplier = 3.5f,
                 EnergyMultiplier = 1.5f,
                 AutoActivateOnAim = true,
@@ -1334,6 +1348,8 @@ namespace AegisEnergyShields
             AddSound("KineticDischarge", "Content/Items/Weapons/WEAPONS_electricalDischarge1.ogg;Content/Items/Weapons/StunBaton1.ogg", "%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_chaosBazookaShot.ogg", 0.9f, 1000f, false);
             AddSound("RechargeFull", "Content/Items/Alien/AlienButton.ogg;Content/Items/Reactor/ReactorTemperatureBoostUp.ogg", "%ModDir:homeandharbor%/Content/Items/Prosthetics/OTHER_prostheticToolSwitch.ogg", 0.6f, 450f, false);
             AddSound("LowShieldAlarm", "Content/Items/AlarmBuzzerLoop.ogg;Content/Items/Reactor/ReactorOverheatAlarm.ogg", "", 0.4f, 1200f, true);
+            AddSound("EnergyBladeSlash", "Content/Items/Weapons/StunBaton1.ogg;Content/Items/Weapons/StunBaton2.ogg;Content/Items/Weapons/StunBaton3.ogg;Content/Items/Weapons/StunBaton4.ogg", "", 0.85f, 700f, false);
+            AddSound("ArcDisruptorFire", "Content/Items/Weapons/WEAPONS_electricalDischarge1.ogg;Content/Items/Weapons/WEAPONS_electricalDischarge2.ogg;Content/Items/Weapons/TaserShot1.ogg;Content/Items/Weapons/TaserShot2.ogg", "%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire1.ogg;%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire2.ogg", 0.95f, 1400f, false);
         }
 
         private static void AddSound(string eventName, string vanillaCsv, string dlcCsv, float gain, float range, bool loop)
@@ -1468,6 +1484,8 @@ namespace AegisEnergyShields
                     def.CreatureSlowFactor = GetFloatAttr(el, def.CreatureSlowFactor, "creatureSlowFactor");
                     def.CreaturePushForce = GetFloatAttr(el, def.CreaturePushForce, "creaturePushForce");
                     def.AutoActivateOnAim = GetBoolAttr(el, def.AutoActivateOnAim, "autoActivateOnAim");
+                    def.ImmobilizeWhileProjecting = GetBoolAttr(el, def.ImmobilizeWhileProjecting, "immobilizeWhileProjecting", "immobilizeWhileActive");
+                    def.ProtectAlliesInArc = GetBoolAttr(el, def.ProtectAlliesInArc, "protectAlliesInArc");
                     def.InterferencePriority = (int)Math.Round(GetFloatAttr(el, def.InterferencePriority, "interferencePriority"));
 
                     def.DefaultEnabled = GetBoolAttr(el, def.DefaultEnabled, "defaultEnabled");

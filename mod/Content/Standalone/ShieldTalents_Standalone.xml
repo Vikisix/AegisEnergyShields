@@ -26,7 +26,7 @@
     <Talent identifier="pacificationkit">
       <Icon texture="Content/UI/TalentsIcons3.png" sheetindex="4,3" sheetelementsize="128,128" />
       <Description tag="talentdescription.unlockrecipe">
-        <Replace tag="[itemname]" value="entityname.autoshotgun,entityname.stungundartfulgurium,entityname.riotshield,entityname.sanctuary_dome_projector,entityname.vanguard_phase_harness,entityname.aegis_prosthetic_arm" color="gui.orange" />
+        <Replace tag="[itemname]" value="entityname.autoshotgun,entityname.stungundartfulgurium,entityname.riotshield,entityname.sanctuary_dome_projector,entityname.vanguard_phase_harness,entityname.aegis_prosthetic_arm,entityname.aegis_blade_arm,entityname.aegis_arc_arm" color="gui.orange" />
       </Description>
       <AddedRecipe itemidentifier="autoshotgun" />
       <AddedRecipe itemidentifier="stungundartfulgurium" />
@@ -34,6 +34,8 @@
       <AddedRecipe itemidentifier="sanctuary_dome_projector" />
       <AddedRecipe itemidentifier="vanguard_phase_harness" />
       <AddedRecipe itemidentifier="aegis_prosthetic_arm" />
+      <AddedRecipe itemidentifier="aegis_blade_arm" />
+      <AddedRecipe itemidentifier="aegis_arc_arm" />
     </Talent>
 
     <!-- Engineer Primary: Submarine of Things -->
@@ -60,7 +62,7 @@
         <Replace tag="[stunseconds]" value="4" color="gui.green" />
       </Description>
       <Description tag="talentdescription.unlockrecipe">
-        <Replace tag="[itemname]" value="entityname.arcemitter,entityname.subshield_phase_emp,entityname.vanguard_phase_harness,entityname.aegis_prosthetic_arm" color="gui.orange" />
+        <Replace tag="[itemname]" value="entityname.arcemitter,entityname.subshield_phase_emp,entityname.vanguard_phase_harness,entityname.aegis_prosthetic_arm,entityname.aegis_arc_arm" color="gui.orange" />
       </Description>
       <AbilityGroupInterval interval="1">
         <Abilities>
@@ -107,6 +109,7 @@
       <AddedRecipe itemidentifier="subshield_phase_emp" />
       <AddedRecipe itemidentifier="vanguard_phase_harness" />
       <AddedRecipe itemidentifier="aegis_prosthetic_arm" />
+      <AddedRecipe itemidentifier="aegis_arc_arm" />
     </Talent>
 
     <!-- Mechanic Primary: Retrofit -->

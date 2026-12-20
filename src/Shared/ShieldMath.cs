@@ -79,13 +79,14 @@ namespace AegisEnergyShields
         public const float AegisStraightBarrierSpriteWidthPx = 64f;
         public const float AegisStraightBarrierSpriteHeightPx = 296f;
 
-        // Tactical forearm-projected dish geometry for aegis_prosthetic_arm (shared across renderer, hit-VFX projection, and self-tests)
+        // Heavy Bulwark body-anchored directional arc geometry for aegis_prosthetic_arm
+        // (shared across renderer, mid-flight interception, melee/explosion ally cover, and self-tests)
         public const float ProstheticEmitterForwardOffsetPx = 4f;
-        public const float ProstheticArcCenterBackOffsetPx = 14f;
-        public const float ProstheticArcInnerRadiusPx = 26f;
-        public const float ProstheticArcOuterRadiusPx = 40f;
-        public const float ProstheticArcOuterFeatherPx = 48f;
-        public const float ProstheticArcHexOuterExtendPx = 7f;
+        public const float ProstheticDefaultRadiusPx = 145f;
+        public const float ProstheticArcCenterBackOffsetPx = 18f;
+        public const float ProstheticArcInnerRatio = 0.76f;
+        public const float ProstheticArcFeatherRatio = 0.11f;
+        public const float ProstheticAllyShelterBehindMaxMult = 2.2f;
         private const float Epsilon = 1e-5f;
 
         /// <summary>Normalizes any angle in degrees into [0, 360).</summary>
@@ -602,42 +603,42 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Computes the forearm-projected prosthetic shield's center of curvature behind
-        /// <paramref name="emitterWorld"/> along <c>-aimDir</c> so the curved hardlight dish
-        /// hovers cleanly ahead of the hand while keeping all inner mist and arc tips strictly in front of the emitter.
+        /// Computes the Heavy Bulwark prosthetic shield's body-anchored center of curvature slightly behind
+        /// <paramref name="characterWorldPos"/> along <c>-aimDir</c> so the large curved barrier wraps cleanly
+        /// around the wearer and sheltered allies while keeping the forearm emitter inside the inner arc.
         /// </summary>
-        public static Vector2 ComputeProstheticArcCenter(Vector2 emitterWorld, Vector2 aimDir)
+        public static Vector2 ComputeProstheticArcCenter(Vector2 characterWorldPos, Vector2 aimDir)
         {
             float lenSq = aimDir.LengthSquared();
             if (!float.IsFinite(lenSq) || lenSq < 1e-8f)
             {
-                return emitterWorld;
+                return characterWorldPos;
             }
             Vector2 unitAim = MathF.Abs(lenSq - 1f) > 1e-4f ? (aimDir / MathF.Sqrt(lenSq)) : aimDir;
-            return emitterWorld - unitAim * ProstheticArcCenterBackOffsetPx;
+            return characterWorldPos - unitAim * ProstheticArcCenterBackOffsetPx;
         }
 
         /// <summary>
-        /// Projects a world-space threat/hit direction onto the outer crest of the prosthetic forearm
-        /// hardlight dish centered at <see cref="ComputeProstheticArcCenter"/>, clamping the angular offset
+        /// Projects a world-space threat/hit direction onto the outer crest of the Heavy Bulwark prosthetic
+        /// arc centered at <see cref="ComputeProstheticArcCenter"/>, clamping the angular offset
         /// within <c>±arcWidthDeg / 2</c> of <paramref name="aimDir"/> so hit ripples and crest glints
-        /// always land directly on the rendered forearm arc.
+        /// always land directly on the rendered bulwark arc.
         /// </summary>
         public static Vector2 ProjectPointOntoProstheticArc(
-            Vector2 emitterWorld,
+            Vector2 characterWorldPos,
             Vector2 aimDir,
             Vector2 hitDir,
             float arcWidthDeg,
-            float radiusPx = ProstheticArcOuterRadiusPx)
+            float radiusPx = ProstheticDefaultRadiusPx)
         {
             float aimLenSq = aimDir.LengthSquared();
             Vector2 unitAim = (float.IsFinite(aimLenSq) && aimLenSq >= 1e-8f)
                 ? (MathF.Abs(aimLenSq - 1f) > 1e-4f ? (aimDir / MathF.Sqrt(aimLenSq)) : aimDir)
                 : Vector2.UnitX;
 
-            Vector2 arcCenter = emitterWorld - unitAim * ProstheticArcCenterBackOffsetPx;
-            float safeRadius = (float.IsFinite(radiusPx) && radiusPx > 0f) ? radiusPx : ProstheticArcOuterRadiusPx;
-            float halfArcDeg = Math.Clamp(float.IsFinite(arcWidthDeg) ? arcWidthDeg : 110f, 10f, 240f) * 0.5f;
+            Vector2 arcCenter = characterWorldPos - unitAim * ProstheticArcCenterBackOffsetPx;
+            float safeRadius = (float.IsFinite(radiusPx) && radiusPx > 0f) ? radiusPx : ProstheticDefaultRadiusPx;
+            float halfArcDeg = Math.Clamp(float.IsFinite(arcWidthDeg) ? arcWidthDeg : 170f, 10f, 359f) * 0.5f;
 
             float aimDeg = VectorToAngleDeg(unitAim);
             float hitLenSq = hitDir.LengthSquared();
@@ -650,6 +651,162 @@ namespace AegisEnergyShields
             }
 
             return arcCenter + AngleDegToVector(clampedDeg) * safeRadius;
+        }
+
+        /// <summary>
+        /// Evaluates the one-way outward friendly-fire rule for the Heavy Bulwark curved directional arc.
+        /// Allows friendly fire originating inside the pocket moving outward AND allies standing further back
+        /// behind the bulwark shooting forward past its curved shoulders to pass through UNBLOCKED.
+        /// </summary>
+        public static bool IsOutwardFriendlyBulwarkShot(
+            Vector2 launchPos,
+            Vector2 hitPos,
+            Vector2 velocity,
+            Vector2 arcCenter,
+            Vector2 aimDir,
+            float radiusPx,
+            bool isFriendlyTeam)
+        {
+            if (!isFriendlyTeam) { return false; }
+
+            float safeR = (float.IsFinite(radiusPx) && radiusPx > Epsilon) ? radiusPx : ProstheticDefaultRadiusPx;
+            bool originInside = IsPointInsideCircle(launchPos, arcCenter, safeR);
+            if (IsOutwardFriendlyShot(launchPos, hitPos, velocity, arcCenter, safeR, safeR, originInside, isFriendlyTeam: true))
+            {
+                return true;
+            }
+
+            float aimLenSq = aimDir.LengthSquared();
+            if (!originInside && float.IsFinite(aimLenSq) && aimLenSq >= 1e-8f)
+            {
+                Vector2 unitAim = MathF.Abs(aimLenSq - 1f) > 1e-4f ? (aimDir / MathF.Sqrt(aimLenSq)) : aimDir;
+                if (Vector2.Dot(launchPos - arcCenter, unitAim) <= safeR * 0.25f &&
+                    Vector2.Dot(velocity, unitAim) > 0f)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Evaluates whether an incoming attack from <paramref name="attackOrigin"/> toward the bearer or a
+        /// sheltered ally behind a Heavy Bulwark curved directional arc is intercepted.
+        /// External attacks are tested geometrically against the outer arc via <see cref="TryIntersectSegmentTurretArc"/>;
+        /// close-quarters melee lunges inside the pocket are blocked only from the frontal arc (flanking/rear attacks bypass).
+        /// </summary>
+        public static bool TryTestBulwarkArcBlock(
+            Vector2 arcCenter,
+            float radiusPx,
+            Vector2 aimDir,
+            float facingDeg,
+            float arcWidthDeg,
+            Vector2 bearerPos,
+            bool isBearerTarget,
+            Vector2 attackOrigin,
+            Vector2 targetPos,
+            Vector2 limbHitPos,
+            out Vector2 arcHitPos,
+            out float hitAngleDeg)
+        {
+            arcHitPos = limbHitPos;
+            hitAngleDeg = NormalizeAngleDeg(facingDeg);
+
+            if (!float.IsFinite(radiusPx) || radiusPx <= Epsilon || !float.IsFinite(arcWidthDeg) || arcWidthDeg <= 0f)
+            {
+                return false;
+            }
+
+            float aimLenSq = aimDir.LengthSquared();
+            Vector2 unitAim = (float.IsFinite(aimLenSq) && aimLenSq >= 1e-8f)
+                ? (MathF.Abs(aimLenSq - 1f) > 1e-4f ? (aimDir / MathF.Sqrt(aimLenSq)) : aimDir)
+                : AngleDegToVector(facingDeg);
+
+            // 1. Non-bearer allies must sit inside the concave pocket or in the shadow behind the arc plane
+            if (!isBearerTarget)
+            {
+                Vector2 targetRel = targetPos - arcCenter;
+                float targetDistSq = targetRel.LengthSquared();
+                float pocketR = radiusPx + 12f;
+                float maxBehindR = radiusPx * ProstheticAllyShelterBehindMaxMult;
+                bool inPocket = targetDistSq <= pocketR * pocketR;
+                bool inBehindShadow = !inPocket &&
+                                      targetDistSq <= maxBehindR * maxBehindR &&
+                                      Vector2.Dot(targetRel, unitAim) <= 0f;
+                if (!inPocket && !inBehindShadow)
+                {
+                    return false;
+                }
+            }
+
+            float originDistSq = Vector2.DistanceSquared(attackOrigin, arcCenter);
+
+            // 2. External threat: exact swept intersection against the outer circular bulwark arc
+            if (originDistSq > radiusPx * radiusPx)
+            {
+                if (TryIntersectSegmentTurretArc(
+                        attackOrigin,
+                        limbHitPos,
+                        arcCenter,
+                        radiusPx,
+                        facingDeg,
+                        arcWidthDeg,
+                        out Vector2 hitPt,
+                        out _,
+                        out float ang))
+                {
+                    arcHitPos = hitPt;
+                    hitAngleDeg = ang;
+                    return true;
+                }
+
+                if (Vector2.DistanceSquared(limbHitPos, targetPos) > Epsilon * Epsilon &&
+                    TryIntersectSegmentTurretArc(
+                        attackOrigin,
+                        targetPos,
+                        arcCenter,
+                        radiusPx,
+                        facingDeg,
+                        arcWidthDeg,
+                        out hitPt,
+                        out _,
+                        out ang))
+                {
+                    arcHitPos = hitPt;
+                    hitAngleDeg = ang;
+                    return true;
+                }
+
+                return false;
+            }
+
+            // 3. Close-quarters melee lunge originating inside the pocket: block frontal arc, allow rear/flank bypass
+            Vector2 toThreat = attackOrigin - bearerPos;
+            if (toThreat.LengthSquared() < 1f)
+            {
+                return false;
+            }
+
+            float threatAngle = VectorToAngleDeg(toThreat);
+            if (!IsAngleInArc(threatAngle, facingDeg, arcWidthDeg))
+            {
+                return false;
+            }
+
+            if (!isBearerTarget)
+            {
+                // Close-range attacker inside the pocket is only blocked for an ally if the bearer stands between them
+                if (Vector2.Dot(toThreat, unitAim) <= 0f ||
+                    Vector2.Dot(targetPos - bearerPos, unitAim) > 0f)
+                {
+                    return false;
+                }
+            }
+
+            arcHitPos = ProjectPointOntoProstheticArc(bearerPos, unitAim, toThreat, arcWidthDeg, radiusPx);
+            hitAngleDeg = VectorToAngleDeg(arcHitPos - arcCenter);
+            return true;
         }
 
         /// <summary>

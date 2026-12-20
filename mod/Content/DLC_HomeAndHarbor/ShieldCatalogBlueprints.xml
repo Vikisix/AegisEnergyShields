@@ -93,7 +93,7 @@
 
   <!-- Descendant Data Storage Recipe Unlock Drive -->
   <Item name="" description="" identifier="aegis_data_blueprint" category="Misc" tags="smallitem"
-        UnlockedRecipeInToolTip="aegis_directional_shield;helios_personal_shield;sanctuary_dome_projector;aegis_prosthetic_arm"
+        UnlockedRecipeInToolTip="aegis_directional_shield;helios_personal_shield;sanctuary_dome_projector;aegis_prosthetic_arm;aegis_blade_arm"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
     <Price baseprice="1200" minavailable="1" maxavailable="1" sold="false">
       <Price storeidentifier="merchantarmorydescendants" sold="true">
@@ -111,7 +111,7 @@
     <Body width="110" height="44" density="8" />
     <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
       <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
-      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="aegis_directional_shield,helios_personal_shield,sanctuary_dome_projector,aegis_prosthetic_arm" disabledeltatime="true">
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="aegis_directional_shield,helios_personal_shield,sanctuary_dome_projector,aegis_prosthetic_arm,aegis_blade_arm" disabledeltatime="true">
         <Conditional Condition="lte 0" />
         <RemoveItem />
       </StatusEffect>

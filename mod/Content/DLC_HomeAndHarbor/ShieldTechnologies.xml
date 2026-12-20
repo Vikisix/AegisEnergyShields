@@ -14,6 +14,9 @@
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.aegis_prosthetic_arm" />
     </Unlock>
+    <Unlock tag="technologyunlock.recipe">
+      <Replace tag="[item]" value="entityname.aegis_blade_arm" />
+    </Unlock>
     <Unlock tag="technologyunlock.catalogitem">
       <Replace tag="[item]" value="entityname.sanctuary_dome_projector" />
     </Unlock>
@@ -63,6 +66,9 @@
     <Prerequisite identifiers="aegis_hull_containment,experimentalweaponry" />
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.vanguard_phase_harness" />
+    </Unlock>
+    <Unlock tag="technologyunlock.recipe">
+      <Replace tag="[item]" value="entityname.aegis_arc_arm" />
     </Unlock>
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.subshield_phase_emp" />
