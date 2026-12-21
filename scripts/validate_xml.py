@@ -101,8 +101,6 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.crush360only",
     "shield.ui.discharge",
     "shield.ui.phasecharge",
-    "shield.ui.fleet",
-    "shield.ui.fleetsummary",
     "shield.ui.nosubshields",
     "shield.ui.cell",
     "shield.ui.domecoverage",
@@ -116,8 +114,6 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.pressure.seal",
     "shield.ui.pressure.hull",
     "shield.tooltip.domeradius",
-    "shield.ui.target.allgrid",
-    "shield.ui.target.allgridfmt",
     "shield.ui.target.none",
     "shield.ui.target.tooltip",
     "shield.ui.emp",
@@ -760,7 +756,6 @@ def main() -> int:
             err("filelist.xml missing <PluginInfo file='%ModDir%/Content/PluginInfo.xml' /> under Base Content")
 
         # Check conditionals & FileGroups
-        saw_neq_hh = False
         saw_eq_hh = False
         dlc_content_types: list[str] = []
         for elem in fl_root.iter():
@@ -777,9 +772,7 @@ def main() -> int:
                 dep_cond = elem.attrib.get("dependencies", "")
                 if "!homeandharbor" in dep_cond:
                     err("FORBIDDEN conditional syntax '!homeandharbor' — must use 'neq homeandharbor'")
-                if dep_cond == "neq homeandharbor":
-                    saw_neq_hh = True
-                elif dep_cond == "homeandharbor":
+                if dep_cond == "homeandharbor":
                     saw_eq_hh = True
 
         for fg in fl_root.findall("FileGroup"):
@@ -789,8 +782,11 @@ def main() -> int:
                     if child.tag != "Conditional":
                         dlc_content_types.append(child.tag)
 
-        if not saw_neq_hh:
-            err("filelist.xml missing standalone <FileGroup> with <Conditional dependencies='neq homeandharbor' />")
+        base_item_entries = [i.attrib.get("file", "") for i in fl_root.findall("Item")]
+        if "%ModDir%/Content/Items/ShieldBlueprints.xml" not in base_item_entries:
+            err("filelist.xml missing <Item file='%ModDir%/Content/Items/ShieldBlueprints.xml' /> under Base Content")
+        if (mod_dir / "Content/Standalone/ShieldTalents_Standalone.xml").exists():
+            err("Retired standalone talent override still present: mod/Content/Standalone/ShieldTalents_Standalone.xml must be removed")
         if not saw_eq_hh:
             err("filelist.xml missing DLC <FileGroup> with <Conditional dependencies='homeandharbor' />")
         sub_entries = [
@@ -873,6 +869,7 @@ def main() -> int:
         mod_dir / "Content/Items/PersonalShields.xml",
         mod_dir / "Content/Items/SubmarineShields.xml",
         mod_dir / "Content/Items/ShieldRetrofitKits.xml",
+        mod_dir / "Content/Items/ShieldBlueprints.xml",
         mod_dir / "Content/DLC_HomeAndHarbor/ShieldCatalogBlueprints.xml",
     ]
     prosthetic_items: dict[str, tuple[str, ET.Element]] = {}
@@ -970,6 +967,23 @@ def main() -> int:
                         f"Fabricator slot regression in {rel_str} ({iid}): <Fabricate> has {len(req_items)} "
                         "<RequiredItem> entries (vanilla Fabricator input inventory holds max 5 slots)"
                     )
+                for req_skill in fab.findall("RequiredSkill"):
+                    skill_id = req_skill.attrib.get("identifier", "<unnamed>")
+                    raw_lvl = req_skill.attrib.get("level", "")
+                    try:
+                        lvl_val = float(raw_lvl)
+                    except ValueError:
+                        err(
+                            f"Fabricator skill regression in {rel_str} ({iid}): <RequiredSkill identifier='{skill_id}'> "
+                            f"has non-numeric level='{raw_lvl}'"
+                        )
+                    else:
+                        if lvl_val < 0.0 or lvl_val > 80.0:
+                            err(
+                                f"Barotrauma quality-inversion bug guard in {rel_str} ({iid}): "
+                                f"<RequiredSkill identifier='{skill_id}' level='{raw_lvl}'> must lie in [0, 80] "
+                                "(vanilla Fabricator.GetFabricatedItemQuality inverts +2 quality at level >= 84 and divides by zero at 100)"
+                            )
 
             is_item_prefab = root.tag == "Items"
             item_attrs_ci = {k.lower(): v for k, v in item_el.attrib.items()}
@@ -1525,6 +1539,22 @@ def main() -> int:
                 f"UI typography regression in src/Client/ShieldInterfaceHud.cs: found {digital_font_count} "
                 "occurrence(s) of 'GUIStyle.DigitalFont' (must be 0; use SubHeadingFont/Font/SmallFont)"
             )
+        for forbidden_hud_tok in (
+            "shield.ui.target.allgrid",
+            "shield.ui.target.allgridfmt",
+            "RefreshConsoleAllGrid",
+            "FormatAllGridLabel",
+        ):
+            if forbidden_hud_tok in hud_cs_text:
+                err(
+                    f"Removed All-Grid console regression in src/Client/ShieldInterfaceHud.cs: "
+                    f"forbidden token '{forbidden_hud_tok}' must not appear"
+                )
+        if re.search(r"\ball[\s-]+grid\b", hud_cs_text, re.IGNORECASE):
+            err(
+                "Removed All-Grid console regression in src/Client/ShieldInterfaceHud.cs: "
+                "found forbidden 'All Grid' reference (console must operate strictly per-unit)"
+            )
 
     # Check Afflictions
     aff_path = mod_dir / "Content/Afflictions/ShieldAfflictions.xml"
@@ -1795,6 +1825,11 @@ def main() -> int:
             for uitem in [x.strip() for x in ru.attrib.get("unlockitemidentifiers", "").split(",") if x.strip()]:
                 if uitem not in item_ids:
                     err(f"ShieldRecipeUnlocks.xml references unknown item '{uitem}'")
+                elif uitem not in recipe_required_item_ids:
+                    err(
+                        f"ShieldRecipeUnlocks.xml lists '{uitem}', which does not set requiresrecipe='true' "
+                        "(keep TechnologyRecipeUnlock aligned with recipe-gated items)"
+                    )
                 dlc_unlocked_items.add(uitem)
 
     osw_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldOutpostSwappables.xml"
@@ -1814,19 +1849,100 @@ def main() -> int:
             if target_id not in item_ids:
                 err(f"ItemCatalogBlueprint references unknown target item '{target_id}'")
 
-    # 9. Cross-reference Standalone Talents
-    tal_path = mod_dir / "Content/Standalone/ShieldTalents_Standalone.xml"
-    standalone_unlocked_items: set[str] = set()
-    if tal_path in parsed:
-        for ar in parsed[tal_path].iter("AddedRecipe"):
-            rid = ar.attrib.get("itemidentifier", "")
-            if rid in item_ids:
-                standalone_unlocked_items.add(rid)
+    # 9. Cross-reference Base Recipe Schematics (ShieldBlueprints.xml) & DLC Data Blueprints
+    base_bp_path = mod_dir / "Content/Items/ShieldBlueprints.xml"
+    base_blueprint_unlocked_items: set[str] = set()
+    blueprint_item_count = 0
 
-    # Every requiresrecipe="true" item MUST be unlocked in BOTH Standalone and DLC!
-    missing_standalone_unlocks = recipe_required_item_ids - standalone_unlocked_items
-    if missing_standalone_unlocks:
-        err(f"Items with requiresrecipe='true' missing Standalone talent unlock: {sorted(missing_standalone_unlocks)}")
+    def validate_consumable_blueprint_file(bpath: Path, is_base: bool) -> None:
+        nonlocal blueprint_item_count
+        if bpath not in parsed:
+            if is_base:
+                err(f"Missing base blueprint XML file: {bpath.relative_to(mod_dir)}")
+            return
+        rel_bpath = str(bpath.relative_to(mod_dir))
+        for item_el in parsed[bpath].findall("Item"):
+            iid = item_el.attrib.get("identifier", "<unnamed>")
+            # Skip DLC ItemCatalogBlueprint placement cards (not consumable recipe drives)
+            if item_el.find("ItemCatalogBlueprint") is not None:
+                continue
+
+            attrs_ci = {k.lower(): v for k, v in item_el.attrib.items()}
+            raw_tooltip = attrs_ci.get("unlockedrecipeintooltip")
+
+            unlock_se_attrs: list[str] = []
+            for se in item_el.iter("StatusEffect"):
+                se_ci = {k.lower(): v for k, v in se.attrib.items()}
+                val = se_ci.get("unlockrecipe")
+                if val is None:
+                    val = se_ci.get("unlockrecipes")
+                if val is not None:
+                    unlock_se_attrs.append(val)
+
+            if not is_base and raw_tooltip is None and not unlock_se_attrs:
+                continue
+
+            blueprint_item_count += 1
+
+            # 1) UnlockedRecipeInToolTip must exist, be non-empty, and use ';' (never ',')
+            tooltip_ids: set[str] = set()
+            if raw_tooltip is None or not raw_tooltip.strip():
+                err(f"Blueprint schema regression in {rel_bpath} ({iid}): missing non-empty UnlockedRecipeInToolTip attribute")
+            else:
+                if "," in raw_tooltip:
+                    err(
+                        f"Blueprint delimiter regression in {rel_bpath} ({iid}): UnlockedRecipeInToolTip='{raw_tooltip}' "
+                        "must use ';' delimiter (SerializableProperty.ParseStringArray splits strictly on ';', never ',')"
+                    )
+                tooltip_ids = {tok.strip() for tok in raw_tooltip.split(";") if tok.strip()}
+
+            # 2) StatusEffect unlockrecipe must exist, be non-empty, and use ',' (never ';')
+            se_ids: set[str] = set()
+            if not unlock_se_attrs:
+                err(f"Blueprint schema regression in {rel_bpath} ({iid}): missing <StatusEffect unlockrecipe='...'>")
+            else:
+                for raw_unlock in unlock_se_attrs:
+                    if not raw_unlock.strip():
+                        err(f"Blueprint schema regression in {rel_bpath} ({iid}): empty <StatusEffect unlockrecipe=''>")
+                        continue
+                    if ";" in raw_unlock:
+                        err(
+                            f"Blueprint delimiter regression in {rel_bpath} ({iid}): <StatusEffect unlockrecipe='{raw_unlock}'> "
+                            "must use ',' delimiter (never ';')"
+                        )
+                    se_ids.update(tok.strip() for tok in raw_unlock.split(",") if tok.strip())
+
+            # 3) Exact set parity between UnlockedRecipeInToolTip and StatusEffect unlockrecipe
+            if tooltip_ids and se_ids and tooltip_ids != se_ids:
+                err(
+                    f"Blueprint parity regression in {rel_bpath} ({iid}): UnlockedRecipeInToolTip={sorted(tooltip_ids)} "
+                    f"does not match StatusEffect unlockrecipe={sorted(se_ids)}"
+                )
+
+            # 4) Every referenced recipe identifier must exist and declare requiresrecipe="true"
+            for rid in sorted(tooltip_ids | se_ids):
+                if rid not in item_ids:
+                    err(f"Blueprint target regression in {rel_bpath} ({iid}): unknown recipe item identifier '{rid}'")
+                elif rid not in recipe_required_item_ids:
+                    err(
+                        f"Blueprint target regression in {rel_bpath} ({iid}): target item '{rid}' does not set "
+                        "requiresrecipe='true' on <Fabricate>"
+                    )
+
+            if is_base:
+                base_blueprint_unlocked_items.update(se_ids)
+
+    validate_consumable_blueprint_file(base_bp_path, is_base=True)
+    validate_consumable_blueprint_file(bp_path, is_base=False)
+
+    # Every requiresrecipe="true" item MUST be unlocked by base outpost blueprints (Standalone + DLC)
+    # AND by DLC TechnologyRecipeUnlock when Home & Harbor is active!
+    missing_base_blueprint_unlocks = recipe_required_item_ids - base_blueprint_unlocked_items
+    if missing_base_blueprint_unlocks:
+        err(
+            "Items with requiresrecipe='true' missing base blueprint unlock in ShieldBlueprints.xml: "
+            f"{sorted(missing_base_blueprint_unlocks)}"
+        )
     missing_dlc_unlocks = recipe_required_item_ids - dlc_unlocked_items
     if missing_dlc_unlocks:
         err(f"Items with requiresrecipe='true' missing DLC TechnologyRecipeUnlock: {sorted(missing_dlc_unlocks)}")
@@ -1906,6 +2022,19 @@ def main() -> int:
     for tkey in sorted(REQUIRED_TUTORIAL_KEYS):
         if tkey not in text_keys or not text_values.get(tkey):
             err(f"English.xml missing or empty tutorial key <{tkey}>")
+
+    for obsolete_key in ("shield.ui.target.allgrid", "shield.ui.target.allgridfmt"):
+        if obsolete_key in text_keys:
+            err(
+                f"Removed All-Grid console regression in English.xml: obsolete key <{obsolete_key}> must not exist"
+            )
+    if english_path.is_file():
+        english_raw = english_path.read_text(encoding="utf-8")
+        if re.search(r"\ball[\s-]+grid\b", english_raw, re.IGNORECASE):
+            err(
+                "Removed All-Grid console regression in English.xml: "
+                "found forbidden 'All Grid' copy (console must operate strictly per-unit)"
+            )
 
     station4_text = text_values.get("aegis.tutorial.station4", "")
     if re.search(r"\b(clamp|bolt|attach|mount|install)\b[^.\n]{0,100}\bwith a wrench\b", station4_text, re.IGNORECASE):

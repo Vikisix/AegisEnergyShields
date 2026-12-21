@@ -21,12 +21,12 @@ Complete player statistics, **360° Bubble vs. 30° Focus Mode** tradeoffs, craf
 
 ### 1.1 Cybernetic Weapon Arm Prosthetics (`SwappableProsthetic`, Vanilla v1.15+ & DLC)
 
-Both offensive arm prosthetics use Barotrauma's native toggleable **`SwappableProsthetic`** (`PreviousFireMode` toggles Left arm, `NextFireMode` toggles Right arm between **Mode 0 free hand** ↔ **Mode 1 deployed glowing weapon** with its removable `mobilebattery` slot right on the hotbar), and pair cleanly with **`aegis_prosthetic_arm`** on the opposite limb:
+Both offensive arm prosthetics use Barotrauma's native toggleable **`SwappableProsthetic`** (`PreviousFireMode` toggles Left arm, `NextFireMode` toggles Right arm between **Mode 0 free hand** ↔ **Mode 1 deployed glowing weapon** powered by a removable **`reactorfuel` rod** slot right on the hotbar — Uranium `1.0×`, Thorium `1.12×`, Fulgurium `1.25×`, Volatile Fulgurium `1.38×`), propagate crafted **`Quality`** (`+8% / +16% / +24%`) onto the deployed weapon, and pair cleanly with **`aegis_prosthetic_arm`** on the opposite limb:
 
-| Prosthetic Arm | Parent / Child IDs | Slot & Activation | Combat Stats & Battery Draw | Fulgurium & Special Mechanics |
+| Prosthetic Arm | Parent / Child IDs | Slot & Activation | Combat Stats & Fuel Rod Tiers | Special Mechanics |
 |---|---|---|---|---|
-| **Aegis Hardlight Blade Arm** | `aegis_blade_arm` → `aegis_energy_blade` | `LeftHandProsthetic` or `RightHandProsthetic` *(Fire Mode toggle)* | `0.75 s` reload, `105 px` range; **Powered:** `+24` burn, `+12` lacerations, `+16` EMP (`0.35` pen), `2.5%` battery/hit; **Unpowered fallback:** `10` lac / `2` struct / `3` item | **Fulgurium:** `1.25×` plasma damage, `0.50` penetration, `+22` EMP, `1.8%`/hit; EMP disrupts hostile personal shields (`3.5×` EMP / `1.5×` Energy) and slices `DamagedByMeleeWeapons` / alien doors (`+28` / `+35` Fulgurium) |
-| **Aegis Arc/EMP Disruptor Arm** | `aegis_arc_arm` → `aegis_arc_emitter` | `LeftHandProsthetic` or `RightHandProsthetic` *(Fire Mode toggle)* | `0.25 s` charge, `0.85 s` reload, `650 px` hitscan; **Baseline:** `14` shock, `14` burn, `0.6 s` stun, `15` EMP (`5.5%`/shot) | **Anti-Alien Overload (`2.35×` std / `2.50×` Fulgurium):** `+22`/`+28` direct `internaldamage` + flat `45`/`55` EMP spike vs. `IsMachine` / `ancientalien` / `EmpVulnerability > 0` (*Fractal/Portal Guardians*, *Defensebots*, *Repairbots*), damages alien ruin turrets/generators (`65` primary / `45` chain `×1.25` Fulgurium + drains generator charge), and chains up to **2 hops** (`220 px`, `0.65×`/`0.45×` falloff) while **strictly sparing friendly crew and friendly sub electronics** (`4.0%`/shot on Fulgurium) |
+| **Aegis Hardlight Blade Arm** | `aegis_blade_arm` → `aegis_energy_blade` | `LeftHandProsthetic` or `RightHandProsthetic` *(Fire Mode toggle)* | `0.75 s` reload, `115 px` range, `0.35` limb sever; **Powered (`1× reactorfuel`):** plasma burn, lacerations & EMP (`1.0×` Uranium / `1.12×` Thorium / `1.25×` Fulgurium / `1.38×` Volatile); **Unpowered fallback:** `10` lac / `0.2` stun | EMP disrupts hostile personal shields (`3.5×` EMP / `1.5×` Energy) and cuts `DamagedByMeleeWeapons` / alien doors; higher rod tiers boost penetration & plasma output and tint blade emissives dynamically |
+| **Aegis Arc/EMP Disruptor Arm** | `aegis_arc_arm` → `aegis_arc_emitter` | `LeftHandProsthetic` or `RightHandProsthetic` *(Fire Mode toggle)* | `0.25 s` charge, `0.85 s` reload, `650 px` hitscan, `Weapons 40` use skill; **`1× reactorfuel`** (`4` color/power tiers: Uranium → Volatile Fulgurium) | **Anti-Alien Overload (`2.35×–2.65×`):** direct `internaldamage` + flat EMP spike vs. `IsMachine` / `ancientalien` / `EmpVulnerability > 0` (*Fractal/Portal Guardians*, *Defensebots*, *Repairbots*), damages alien ruin turrets/generators, and chains up to **2 hops** (`220 px`) while **strictly sparing friendly crew and friendly sub electronics** |
 
 ---
 
@@ -57,103 +57,113 @@ Both offensive arm prosthetics use Barotrauma's native toggleable **`SwappablePr
 |---|---|---|---|---|---|
 | **Aegis Shield Capacitor Bank** | `subshield_capacitor` | `1,800 kW·min` / `450 kW·min` (`25%`) | `4,500 kW` / `1,200 kW` | `80%` | Buffers `~90 s` of Base Aegis-360 (`1,200 kW`) or `~45 s` of Heavy Aegis-720 (`2,400 kW`) sustain at 100% charge; smooth linear recharge (`ExponentialRechargeSpeed="False"`) |
 | **Turret Shield Capacitor Loader** | `subshield_capacitor_loader` | `900 kW·min` / `225 kW·min` (`25%`) | `2,800 kW` / `900 kW` | `80%` | Auto-installed when swapping a hardpoint to a Bastion emitter |
-| **Aegis Shield Control Console** | `subshield_console` | — | `80 kW` draw (`minVoltage="0.4"`) | — | Live submarine hull diagram + master/per-unit controls for **360° Cores & Fixed Retrofits** (+ passive read-only turret/Breach-Seal view) |
+| **Aegis Shield Control Console** | `subshield_console` | — | `80 kW` draw (`minVoltage="0.4"`) | — | Live submarine hull diagram + individual per-unit controls for **360° Cores & Fixed Retrofits** (manual one-at-a-time activation; multi-shield stacking preserved) + passive read-only turret/Breach-Seal view |
 
 ---
 
-## 3. Campaign Station Store Availability, Shipyard Swaps & Crafting Recipes
+## 3. 5-Biome Campaign Progression, Outpost Schematics, Shipyard Swaps & Crafting Recipes
 
-### 3.1 Outpost Merchant Availability (Biome 1–3 Campaign Progression)
+### 3.1 Outpost-Buyable Fabrication Schematics (`mod/Content/Items/ShieldBlueprints.xml`)
 
-All base items are stocked across vanilla Outpost, City, Engineering, Military, Armory, Medical, Research, and Mining merchants (alongside Home & Harbor Descendants stores) so crews on **vanilla submarines** can purchase, install, and expand shield systems starting in **Biome 1 (Cold Caverns)**:
+Aegis Energy Shields uses **13 base consumable fabrication schematics** (amber/gold-bordered holographic schematic cards in Outpost Stores, `aegis_data_blueprint_world` data cartridges in-world) available across all 5 Barotrauma biomes in **both Standalone and Home & Harbor DLC**. Hold **Right-Click** (~10 s) to learn a schematic permanently for your **entire crew** in SP & MP (saved to campaign saves via Barotrauma's native `GameSession.UnlockRecipe`); Client-side Outpost Store tooltips (`BlueprintShopTooltipPatch.cs`) automatically show `"This recipe has already been learned."` / `"not learned yet"` so crewmates never accidentally double-buy. Several schematics also spawn rarely in **wrecks and alien ruins**.
 
-| Item | Base Price | Min Difficulty (Biome) | Vanilla Specialist Stores *(min..max stock)* | Notes |
+- **Craft-Only Personal, Cybernetic, Dome & Diving Suit Gear (`sold="false"`):** All 9 personal items (`aegis_directional_shield`, `helios_personal_shield`, `sanctuary_dome_projector`, `aegis_blade_arm`, `aegis_prosthetic_arm`, `aegis_arc_arm`, `vanguard_phase_harness`, `aegis_combat_divingsuit`, `aegis_abyss_divingsuit`) are acquired by buying/finding their schematic and fabricating them on board — giving **Mechanical Engineering (`45–75`)** and **`<Quality>`** fabrication real campaign value.
+- **Always-Craftable Submarine Infrastructure (`requiresrecipe="false"`):** `subshield_console` (`1,100 mk`, `diff 0`) and `subshield_capacitor` (`1,400 mk`, `diff 0`) remain directly sold at Biome 1 stations **and** craftable without a schematic so vanilla submarines can retrofit smoothly.
+- **Dual-Path Submarine Shields:** `subshield_breachseal`, `subshield_retrofit_small`, `subshield_core_360`, and `subshield_retrofit_large` can be **bought finished** at specialist stations OR **crafted at major savings** once their schematic is learned. `subshield_phase_emp` (Heavy Core) is craft-only via schematic or installed in-place via Shipyard swap (`8,800 mk`).
+- **5-Biome Pacing:** Essential late-game schematics unlock by **The Great Sea (`diff 45`)** so crews can build and field Abyssal Suits and Heavy Cores *into* **Hydrothermal Wastes (`diff 60+`)**, where outposts are scarce and endgame marks fund final Tier-3 Outpost Shipyard Upgrades.
+
+| Schematic Identifier | Unlocks Recipe(s) | Base Price | Min Difficulty (Biome) | Primary Merchant Stores *(+ DLC Descendants Bonus)* |
+|---|---|---:|---:|---|
+| `blueprint_recipe_directional_shield` | `aegis_directional_shield` | `450 mk` | `0` *(Cold Caverns)* | Outpost, City, Armory, Military *(+ Descendants Armory)* |
+| `blueprint_recipe_helios_belt` | `helios_personal_shield` | `950 mk` | `15` *(Europan Ridge)* | Outpost, City, Engineering, Research, Armory *(+ Descendants Armory/Research)* |
+| `blueprint_recipe_hull_defense` | `subshield_breachseal`, `subshield_retrofit_small` | `1,600 mk` | `15` *(Europan Ridge)* | Outpost, City, Engineering, Military, Research *(+ Descendants Eng/Outpost)* |
+| `blueprint_recipe_sanctuary_dome` | `sanctuary_dome_projector` | `1,350 mk` | `20` *(Europan Ridge)* | Outpost (`0..1`), City, Engineering, Research, Military *(+ Descendants)* |
+| `blueprint_recipe_combat_divingsuit` | `aegis_combat_divingsuit` | `1,200 mk` | `20` *(Europan Ridge)* | Outpost (`0..1`), City, Engineering, Research, Armory *(+ Descendants)* |
+| `blueprint_recipe_subshield_core` | `subshield_core_360` | `1,800 mk` | `20` *(Europan Ridge)* | City, Engineering, Research, Military *(+ Descendants Eng/Outpost)* |
+| `blueprint_recipe_blade_arm` | `aegis_blade_arm` | `1,500 mk` | `22` *(Europan Ridge)* | City, Medical, Armory, Military, Research *(+ Descendants Armory)* |
+| `blueprint_recipe_prosthetic_arm` | `aegis_prosthetic_arm` | `1,800 mk` | `30` *(Aphotic Plateau)* | City, Medical, Research, Military, Engineering *(+ Descendants Armory)* |
+| `blueprint_recipe_arc_arm` | `aegis_arc_arm` | `2,100 mk` | `35` *(Aphotic Plateau)* | City, Research, Military, Medical, Armory *(+ Descendants; rare Alien Ruin loot)* |
+| `blueprint_recipe_retrofit_large` | `subshield_retrofit_large` | `2,200 mk` | `35` *(Aphotic Plateau)* | City, Engineering, Military, Research *(+ Descendants Eng/Armory)* |
+| `blueprint_recipe_vanguard_harness` | `vanguard_phase_harness` | `2,400 mk` | `45` *(The Great Sea)* | City, Military, Armory, Research *(+ Descendants; rare Wreck/Ruin loot)* |
+| `blueprint_recipe_abyss_divingsuit` | `aegis_abyss_divingsuit` | `2,600 mk` | `45` *(The Great Sea)* | City, Research, Military, Engineering *(+ Descendants Armory/Research)* |
+| `blueprint_recipe_heavy_core` | `subshield_phase_emp` | `3,000 mk` | `45` *(The Great Sea)* | City, Research, Military, Engineering *(+ Descendants Research/Eng)* |
+
+#### Direct Hardware Store & Shipyard Availability (Submarine Equipment)
+
+| Item | Base / Swap Price | Min Difficulty (Biome) | Acquisition & Stores | Notes |
 |---|---:|---:|---|---|
-| `aegis_directional_shield` | `450 mk` | `0` *(Cold Caverns)* | Outpost (`1..2`), City (`1..2`), Armory (`1..3`), Military (`1..3`), Research (`1..2`) | Starter personal directional barrier |
-| `subshield_console` | `1,100 mk` | `0` *(Cold Caverns)* | Outpost (`0..1`), City (`1..2`), Engineering (`1..2`), Research (`1..2`), Mine (`0..1`) | Central Bridge Shield Tactical Terminal |
-| `subshield_capacitor` | `1,400 mk` | `0` *(Cold Caverns)* | Outpost (`0..1`), City (`1..2`), Engineering (`1..3`), Research (`1..2`), Mine (`0..1`) | Inline `1,800 kW·min` surge buffer |
-| `subshield_breachseal` | `1,600 mk` | `5` *(Cold Caverns)* | Outpost (`0..1`), City (`1..2`), Engineering (`1..2`), Research (`1..2`) | Emergency bulkhead breach sealer |
-| `subshield_core_360` | `4,800 mk` | `10` *(Cold Caverns)* | Outpost (`0..1`), City (`1..1`), Engineering (`1..2`), Research (`1..1`), Military (`1..1`) | Mountable on any vanilla sub; swappable to Heavy Core at Shipyard |
-| `subshield_retrofit_small` | `3,200 mk` | `10` *(Cold Caverns)* | Outpost (`0..1`), City (`1..2`), Engineering (`1..2`), Military (`1..2`) | EVA exterior barrier; swappable to Heavy Retrofit at Shipyard |
-| `helios_personal_shield` | `900 mk` | `15` *(Europan Ridge)* | Outpost (`0..1`), City (`1..2`), Armory (`1..2`), Military (`1..2`), Research (`1..2`) | Bag-slot EVA-compatible 360° belt |
-| `sanctuary_dome_projector` | `1,250 mk` | `20` *(Europan Ridge)* | Outpost (`0..1`), City (`1..2`), Engineering (`1..2`), Research (`1..2`), Military (`1..2`) | Deployable `100–280 px` one-way dome |
-| `aegis_blade_arm` | `1,200 mk` | `20` *(Europan Ridge)* | City (`0..1`), Medical (`0..1`), Armory (`1..2`), Military (`1..2`) | Toggleable `Left`/`RightHandProsthetic` hardlight plasma blade (armor/shield/alien-door slicer) |
-| `aegis_combat_divingsuit` | `1,250 mk` | `20` *(Europan Ridge)* | Outpost (`0..1`), City (`1..2`), Engineering (`1..2`), Research (`1..2`), Military (`0..1`), Armory (`1..2`) | Tier-1 Shielded EVA Diving Suit (`170 HP`, `4,000 m` hull / `6,000 m` seal, O₂ + 1× Battery) |
-| `aegis_prosthetic_arm` | `1,400 mk` | `25` *(Europan Ridge)* | City (`0..1`), Medical (`1..2`), Research (`1..2`), Military (`0..1`) | Heavy bulwark `Left`/`RightHandProsthetic` (`170°`/`145 px` team-cover arc, roots while projecting; single-arm limit) |
-| `subshield_retrofit_large` | `5,800 mk` | `25` *(Europan Ridge)* | City (`0..1`), Engineering (`1..2`), Military (`1..2`), Research (`0..1`) | Also swappable in-place from Small Retrofit |
-| `aegis_arc_arm` | `1,600 mk` | `30` *(Aphotic Plateau)* | City (`0..1`), Medical (`0..1`), Research (`1..2`), Military (`0..1`) | Toggleable `Left`/`RightHandProsthetic` anti-alien arc/EMP disruptor (`650 px` hitscan + team-safe 2-hop chain) |
-| `subshield_phase_emp` | `6,800 mk` | `30` *(Aphotic Plateau)* | City (`0..1`), Engineering (`1..1`), Research (`1..1`), Military (`1..2`) | Also swappable in-place from Base Aegis-360 Core |
-| `vanguard_phase_harness` | `1,800 mk` | `35` *(Aphotic Plateau)* | City (`0..1`), Armory (`1..2`), Military (`1..2`), Research (`0..1`) | Heavy Tier-3 breacher harness |
-| `aegis_abyss_divingsuit` | `2,300 mk` | `35` *(Aphotic Plateau)* | City (`0..1`), Research (`1..2`), Military (`1..2`), Armory (`0..1`) | Tier-2 Deep-Abyss Shielded Diving Suit (`280 HP`, EMP `2.0×`, `5,750 m` hull / `10,000 m` seal, O₂ + 2× Battery) |
-| `subshield_emitter_small` / `_large` | `5,500` / `8,500 mk` | `0` *(Shipyard Swap)* | Shipyard **Customize** (`basicturret` / `largeturret`) | Auto-swaps linked loader to `subshield_capacitor_loader` |
+| `subshield_console` | `1,100 mk` | `0` *(Cold Caverns)* | Direct buy (Outpost, City, Eng, Research, Mine) **or** Craft *(no recipe required)* | Central Bridge Shield Tactical Terminal |
+| `subshield_capacitor` | `1,400 mk` | `0` *(Cold Caverns)* | Direct buy (Outpost, City, Eng, Research, Mine) **or** Craft *(no recipe required)* | Inline `1,800 kW·min` surge buffer |
+| `subshield_breachseal` | `2,000 mk` | `15` *(Europan Ridge)* | Direct buy (City, Eng, Research) **or** Craft via `blueprint_recipe_hull_defense` | Emergency bulkhead breach sealer |
+| `subshield_retrofit_small` | `3,600 mk` | `15` *(Europan Ridge)* | Direct buy (City, Eng, Military) / Shipyard swap **or** Craft via `blueprint_recipe_hull_defense` | EVA exterior barrier; swappable to Heavy Retrofit |
+| `subshield_core_360` | `5,400 mk` | `20` *(Europan Ridge)* | Direct buy (City, Eng, Research, Military) / Shipyard swap **or** Craft via `blueprint_recipe_subshield_core` | Mountable on any vanilla sub; swappable to Heavy Core |
+| `subshield_retrofit_large` | `6,200 mk` | `35` *(Aphotic Plateau)* | Direct buy (City, Eng, Military, Research) / Shipyard swap **or** Craft via `blueprint_recipe_retrofit_large` | Also swappable in-place from Small Retrofit |
+| `subshield_phase_emp` | `8,800 mk` | `45` *(The Great Sea)* | **Craft** via `blueprint_recipe_heavy_core` **or** Shipyard in-place swap from Base Core *(retail `sold="false"`)* | Heavy EMP-hardened 360° Hull Core |
+| `subshield_emitter_small` / `_large` | `6,000` / `9,800 mk` | Shipyard Swap | Shipyard **Customize** (`basicturret` / `largeturret`) | Auto-swaps linked loader to `subshield_capacitor_loader` |
 
 ### 3.2 Outpost Shipyard Upgrades & Generator Swapping
 
 #### Station Upgrade Tree (`mod/Content/Upgrades/ShieldUpgradeModules.xml`)
-Visit any Outpost Mechanic → **Upgrades** tab to level up **Energy Shields** (`shieldgenerators`, applying to all mounted Cores, Bastion Emitters, EVA Retrofits, and Breach-Seals) and **Shield Capacitors** (`shieldcapacitors`, applying to both `subshield_capacitor` and `subshield_capacitor_loader`). All upgrades apply live in SP & MP, persist across swaps and campaign transitions, and display in live tooltips on the **Aegis Shield Control Console**:
+Visit any Outpost Mechanic → **Upgrades** tab to level up **Energy Shields** (`shieldgenerators`, applying to all mounted Cores, Bastion Emitters, EVA Retrofits, and Breach-Seals) and **Shield Capacitors** (`shieldcapacitors`, applying to both `subshield_capacitor` and `subshield_capacitor_loader`). All upgrades apply live in SP & MP, persist across swaps and campaign transitions, stack multiplicatively with crafted `<Quality>`, and display in live tooltips on the **Aegis Shield Control Console**:
 
 | Upgrade Module | Category | Base Price | Max Level *(T1 / T2 / T3 + Class)* | Effect Per Level *(Cap)* |
 |---|---|---:|---|---|
 | **Containment Field Capacity** (`aegis_shield_capacity`) | `Energy Shields` | `2,000 mk` | `5` *(T1: `2`, T2: `3`, T3: `5`; Attack `+1`)* | **`+15%`** Max Shield HP & **`+10%`** physical durability *(up to `+75%` / `+90%` HP)* |
 | **Shield Recharge Rate** (`aegis_shield_recharge`) | `Energy Shields` | `1,800 mk` | `5` *(T1: `2`, T2: `3`, T3: `5`; Scout `+1`)* | **`+35%`** Shield Recharge Rate & **`-10%`** low-skill repair time *(up to `+175%` = `2.75×` at Lv.5 / `+210%` = `3.10×` on Scout Lv.6)* |
 | **Harmonic Power Efficiency** (`aegis_shield_efficiency`) | `Energy Shields` | `1,800 mk` | `5` *(T1: `2`, T2: `3`, T3: `5`; Transport `+1`)* | **`-10%`** idle, recharge, Focus Mode & Overcharge kW draw *(down to `0.40×` floor = up to `-60%` power)* |
-| **Rapid Recovery Coils** (`aegis_shield_reboot`) | `Energy Shields` | `2,000 mk` | `3` *(T1: `1`, T2: `2`, T3: `3`; Scout `+1`)* | **`-10%`** post-hit recharge delay, collapse lockout & EMP lockout *(floor `0.50×` = up to `-50%`)* + `-8%` repair skill req |
-| **Phase-Insulated Dampeners** (`aegis_shield_hardening`) | `Energy Shields` | `2,400 mk` | `3` *(T1: `1`, T2: `2`, T3: `3`; Attack `+1`)* | **`-12%`** incoming EMP & energy damage + **`-15%`** active emitter heat wear *(floor `0.50×`)* + `-10%` passive deterioration |
+| **Rapid Recovery Coils** (`aegis_shield_reboot`) | `Energy Shields` | `2,000 mk` | `3` *(T1: `0`, T2: `2`, T3: `3`; Scout `+1`)* | **`-10%`** post-hit recharge delay, collapse lockout & EMP lockout *(floor `0.50×` = up to `-50%`)* + `-8%` repair skill req *(unlocks on Tier 2+ subs)* |
+| **Phase-Insulated Dampeners** (`aegis_shield_hardening`) | `Energy Shields` | `2,400 mk` | `3` *(T1: `0`, T2: `2`, T3: `3`; Attack `+1`)* | **`-12%`** incoming EMP & energy damage + **`-15%`** active emitter heat wear *(floor `0.50×`)* + `-10%` passive deterioration *(unlocks on Tier 2+ subs)* |
 | **Shield Capacitor Overhaul** (`aegis_capacitor_overhaul`) | `Shield Capacitors` | `1,800 mk` | `4` *(T1: `1`, T2: `2`, T3: `4`; Transport `+1`)* | **`+15%`** capacitor storage capacity & **`+15%`** max recharge speed *(covers both Capacitor Banks & Turret Loaders)* |
 
 #### Shipyard Generator & Retrofit Swapping (`Customize → Energy Shields`)
-- **Base ↔ Heavy Core Swap (`swapidentifier="shieldcore"`):** Any wall-mounted `Aegis-360 Shield Core` (`4,800 mk`) can be upgraded in-place to an `Aegis-720 Heavy Shield Core` (`6,800 mk`) at any Outpost Shipyard (including on **vanilla submarines** where you bolted on a store-bought core — mounted swappable shields automatically enable `AllowSwapping`, while unmounted spares stay hidden). All 15 `ConnectionPanel` wires, wall mount, settings, and purchased `Energy Shields` upgrade levels carry over automatically, and previously owned cores remain free to re-swap back.
-- **Small ↔ Heavy EVA Retrofit Swap (`swapidentifier="shieldretrofit"`):** Installed exterior `Bastion Hull Retrofit Emitter (Small)` (`3,200 mk`) pods can likewise be swapped in-place to `Bastion Hull Retrofit Emitter (Heavy)` (`5,800 mk`) at stations preserving all 12 through-hull wires and hull orientation.
+- **Base ↔ Heavy Core Swap (`swapidentifier="shieldcore"`):** Any wall-mounted `Aegis-360 Shield Core` (`5,400 mk`) can be upgraded in-place to an `Aegis-720 Heavy Shield Core` (`8,800 mk`) at any Outpost Shipyard (including on **vanilla submarines** where you bolted on a store-bought or crafted core — mounted swappable shields automatically enable `AllowSwapping`, while unmounted spares stay hidden). All 15 `ConnectionPanel` wires, wall mount, settings, and purchased `Energy Shields` upgrade levels carry over automatically, and previously owned cores remain free to re-swap back.
+- **Small ↔ Heavy EVA Retrofit Swap (`swapidentifier="shieldretrofit"`):** Installed exterior `Bastion Hull Retrofit Emitter (Small)` (`3,600 mk`) pods can likewise be swapped in-place to `Bastion Hull Retrofit Emitter (Heavy)` (`6,200 mk`) at stations preserving all 12 through-hull wires and hull orientation.
 
-### 3.3 Crafting Recipes & Base Prices
+### 3.3 Crafting Recipes, Mechanical Engineering Gates & Quality Scaling
 
-All items craft on both standard **`fabricator`** and Home & Harbor **`descendantfabricator`** using vanilla base materials so the mod works without requiring DLC ownership.
+All craftable items fabricate on both standard **`fabricator`** and Home & Harbor **`descendantfabricator`** using vanilla base materials so the mod works without DLC ownership.
 
-| Item | Base Price | Skills Required | Ingredients |
+- **Mechanical Engineering Skill Gates (`45–75`, capped `<= 80`):** Every shield, prosthetic arm, dome, diving suit, and retrofit kit requires Mechanical Engineering (`30–40` for support infrastructure, `45–75` across Tier 1–4 shields), honoring Barotrauma's Mechanic fabricator identity while staying strictly below Barotrauma's `>= 84` quality-roll overflow threshold.
+- **Crafted `<Quality>` Scaling (`+8% / +16% / +24%`):** All 16 craftable devices (plus both deployed prosthetic child weapons) declare Barotrauma `<Quality>` tiers (`Normal / Good / Excellent / Masterwork`) with `Condition +10%/lvl` physical durability (and `StrikingPowerMultiplier` on Buckler `+10%/lvl` and Blade `+8%/lvl`), **and** apply `ShieldMath.QualityMultiplier(item.Quality)` (**`1.00× / 1.08× / 1.16× / 1.24×`**) to Aegis Shield Max HP, Shield Recharge Rate (stacking multiplicatively with Outpost upgrades on submarine shields), and deployed prosthetic weapon output (`aegis_blade_arm` / `aegis_arc_arm`, synced onto child weapons with zero double-dipping).
+
+| Item | Acquisition & Ref. Price | Skills Required | Ingredients |
 |---|---|---|---|
-| `aegis_directional_shield` | `450 mk` | Weapons `35`, Electrical `25` | 2× Titanium-Aluminium Alloy, 1× FPGA Circuit, 2× Copper, 1× Lithium, 1× Battery Cell |
-| `helios_personal_shield` | `900 mk` | Electrical `50`, Weapons `45` | 2× Physicorium, 2× Fulgurium, 2× FPGA Circuit, 1× Ballistic Fiber, 1× Fulgurium Battery Cell |
-| `sanctuary_dome_projector` | `1,250 mk` | Electrical `50`, Weapons `45` | 2× Physicorium, 2× Fulgurium, 2× Titanium-Aluminium Alloy, 2× FPGA Circuit, 1× Fulgurium Battery Cell |
-| `vanguard_phase_harness` | `1,800 mk` | Electrical `65`, Weapons `60` | 2× Dementonite, 2× Physicorium, 2× Fulgurium, 2× Titanium-Aluminium Alloy, 2× Ballistic Fiber |
-| `aegis_prosthetic_arm` | `1,400 mk` | Electrical `60`, Weapons `55` | 2× Titanium-Aluminium Alloy, 2× Physicorium, 1× Fulgurium, 2× FPGA Circuit, 1× Battery Cell |
-| `aegis_blade_arm` | `1,200 mk` | Weapons `50`, Electrical `45` | 2× Titanium-Aluminium Alloy, 2× Physicorium, 1× Fulgurium, 1× FPGA Circuit, 1× Battery Cell |
-| `aegis_arc_arm` | `1,600 mk` | Electrical `65`, Weapons `55` | 2× Titanium-Aluminium Alloy, 2× Physicorium, 2× Fulgurium, 2× FPGA Circuit, 1× Fulgurium Battery Cell |
-| `aegis_combat_divingsuit` | `1,250 mk` | Mechanical `45`, Electrical `45` | 1× Diving Suit, 2× Titanium-Aluminium Alloy, 1× Physicorium, 1× Fulgurium, 1× FPGA Circuit, 1× Battery Cell |
-| `aegis_abyss_divingsuit` | `2,300 mk` | Mechanical `65`, Electrical `65` | 1× Aegis-EVA Combat Containment Suit, 2× Dementonite, 2× Physicorium, 2× Fulgurium, 2× FPGA Circuit, 1× Fulgurium Battery Cell |
-| `subshield_core_360` | `4,800 mk` | Electrical `55`, Mechanical `45` | 4× Titanium-Aluminium Alloy, 3× Physicorium, 3× Fulgurium, 3× FPGA Circuit, 4× Copper |
-| `subshield_phase_emp` | `6,800 mk` | Electrical `65`, Mechanical `55` | 4× Dementonite, 3× Physicorium, 4× Fulgurium, 3× Titanium-Aluminium Alloy, 4× FPGA Circuit |
-| `subshield_breachseal` | `1,600 mk` | Electrical `45`, Mechanical `40` | 2× Titanium-Aluminium Alloy, 2× Physicorium, 2× FPGA Circuit, 2× Copper |
-| `subshield_capacitor` | `1,400 mk` | Electrical `45` | 2× Titanium-Aluminium Alloy, 2× Fulgurium, 4× Copper, 1× FPGA Circuit |
-| `subshield_console` | `1,100 mk` | Electrical `40` | 3× FPGA Circuit, 2× Titanium-Aluminium Alloy, 2× Plastic, 2× Copper |
-| `subshield_retrofit_small` | `3,200 mk` | Electrical `50`, Mechanical `50` | 3× Titanium-Aluminium Alloy, 2× Physicorium, 2× Fulgurium, 2× FPGA Circuit, 3× Copper |
-| `subshield_retrofit_large` | `5,800 mk` | Electrical `60`, Mechanical `55` | 4× Titanium-Aluminium Alloy, 3× Physicorium, 3× Fulgurium, 3× FPGA Circuit, 4× Copper |
-| `subshield_emitter_small` / `_large` | `5,500` / `8,500 mk` | Shipyard Hardpoint Swap | Installed at Shipyards (`basicturret` / `largeturret`) |
+| `aegis_directional_shield` | Craft-only (`450 mk` ref.) | **Mechanical `45`**, Weapons `35`, Electrical `30` | 2× Titanium-Aluminium Alloy, 1× FPGA Circuit, 2× Copper, 1× Lithium, 1× Battery Cell |
+| `helios_personal_shield` | Craft-only (`900 mk` ref.) | **Mechanical `55`**, Electrical `50` | 2× Physicorium, 2× Fulgurium, 2× FPGA Circuit, 1× Ballistic Fiber, 1× Fulgurium Battery Cell |
+| `sanctuary_dome_projector` | Craft-only (`1,250 mk` ref.) | **Mechanical `60`**, Electrical `55` | 2× Physicorium, 2× Fulgurium, 2× Titanium-Aluminium Alloy, 2× FPGA Circuit, 1× Fulgurium Battery Cell |
+| `aegis_blade_arm` | Craft-only (`1,200 mk` ref.) | **Mechanical `60`**, Weapons `50`, Electrical `45` | 2× Titanium-Aluminium Alloy, 2× Physicorium, 1× Fulgurium, 1× FPGA Circuit, **1× Fuel Rod** |
+| `aegis_prosthetic_arm` | Craft-only (`1,400 mk` ref.) | **Mechanical `70`**, Electrical `60`, Weapons `50` | 2× Titanium-Aluminium Alloy, 2× Physicorium, 1× Fulgurium, 2× FPGA Circuit, 1× Battery Cell |
+| `aegis_arc_arm` | Craft-only (`1,600 mk` ref.) | **Mechanical `72`**, Electrical `65`, Weapons `55` | 2× Titanium-Aluminium Alloy, 2× Physicorium, 2× Fulgurium, 2× FPGA Circuit, **1× Fulgurium Fuel Rod** |
+| `vanguard_phase_harness` | Craft-only (`1,800 mk` ref.) | **Mechanical `75`**, Electrical `68`, Weapons `60` | 2× Dementonite, 2× Physicorium, 2× Fulgurium, 2× Titanium-Aluminium Alloy, 2× Ballistic Fiber |
+| `aegis_combat_divingsuit` | Craft-only (`1,250 mk` ref.) | **Mechanical `55`**, Electrical `45` | 1× Diving Suit, 2× Titanium-Aluminium Alloy, 1× Physicorium, 1× Fulgurium, 1× FPGA Circuit |
+| `aegis_abyss_divingsuit` | Craft-only (`2,300 mk` ref.) | **Mechanical `75`**, Electrical `65` | 1× Aegis-EVA Combat Containment Suit, 2× Dementonite, 2× Physicorium, 2× Fulgurium, 2× FPGA Circuit |
+| `subshield_console` | Store `1,100 mk` / Craft *(no recipe)* | Electrical `40`, **Mechanical `30`** | 3× FPGA Circuit, 2× Titanium-Aluminium Alloy, 2× Plastic, 2× Copper |
+| `subshield_capacitor` | Store `1,400 mk` / Craft *(no recipe)* | Electrical `45`, **Mechanical `40`** | 2× Titanium-Aluminium Alloy, 2× Fulgurium, 4× Copper, 1× FPGA Circuit |
+| `subshield_breachseal` | Store `2,000 mk` / Craft | **Mechanical `50`**, Electrical `45` | 2× Titanium-Aluminium Alloy, 2× Physicorium, 2× FPGA Circuit, 2× Copper |
+| `subshield_retrofit_small` | Store/Swap `3,600 mk` / Craft | **Mechanical `55`**, Electrical `50` | 3× Titanium-Aluminium Alloy, 2× Physicorium, 2× Fulgurium, 2× FPGA Circuit, 3× Copper |
+| `subshield_core_360` | Store/Swap `5,400 mk` / Craft | **Mechanical `60`**, Electrical `55` | 4× Titanium-Aluminium Alloy, 3× Physicorium, 3× Fulgurium, 3× FPGA Circuit, 4× Copper |
+| `subshield_retrofit_large` | Store/Swap `6,200 mk` / Craft | **Mechanical `68`**, Electrical `60` | **2× Dementonite, 3× Titanium-Aluminium Alloy**, 3× Physicorium, 3× Fulgurium, 3× FPGA Circuit |
+| `subshield_phase_emp` | Swap `8,800 mk` / Craft *(retail `sold="false"`)* | **Mechanical `75`**, Electrical `70` | 4× Dementonite, 3× Physicorium, 4× Fulgurium, 3× Titanium-Aluminium Alloy, 4× FPGA Circuit |
+| `subshield_emitter_small` / `_large` | Shipyard Swap `6,000` / `9,800 mk` | Shipyard Hardpoint Swap | Installed at Shipyards (`basicturret` / `largeturret`) |
 
 ---
 
-## 4. Dual-Mode Progression (Standalone vs. Home & Harbor DLC)
+## 4. Dual-Mode Progression (Base Schematics vs. Home & Harbor DLC)
 
-### Standalone Mode (Without Home & Harbor Expansion)
-Loaded automatically via `<Conditional dependencies="neq homeandharbor" />` (`mod/Content/Standalone/ShieldTalents_Standalone.xml`), preserving all original vanilla talent effects while appending Aegis recipes:
-
-| Class & Talent | Recipes Unlocked |
-|---|---|
-| **Security — Weaponsmith** (`weaponsmith`) | `aegis_directional_shield`, `helios_personal_shield` |
-| **Security — Pacification Kit** (`pacificationkit`) | `sanctuary_dome_projector`, `vanguard_phase_harness`, `aegis_prosthetic_arm`, `aegis_blade_arm`, `aegis_arc_arm`, `aegis_combat_divingsuit`, `aegis_abyss_divingsuit` |
-| **Engineer — Submarine of Things** (`submarineofthings`) | `subshield_core_360`, `subshield_breachseal`, `subshield_capacitor`, `subshield_console` |
-| **Engineer — Lightning Wizard** (`lightningwizard`) | `subshield_phase_emp`, `vanguard_phase_harness`, `aegis_prosthetic_arm`, `aegis_arc_arm`, `aegis_abyss_divingsuit` |
-| **Mechanic — Retrofit** (`retrofit`) | `subshield_retrofit_small`, `subshield_retrofit_large`, `subshield_breachseal`, `sanctuary_dome_projector`, `subshield_console`, `aegis_combat_divingsuit`, `aegis_abyss_divingsuit` |
+### Unified Base / Standalone Mode (No DLC Required)
+- **Zero Vanilla Talent Overrides:** The legacy `mod/Content/Standalone/` directory (`ShieldTalents_Standalone.xml` `<Override><Talent>`) is retired and removed, eliminating load-order conflicts with vanilla talent overhaul mods.
+- **13 Outpost-Buyable Schematics (`mod/Content/Items/ShieldBlueprints.xml`):** Loaded unconditionally in `mod/filelist.xml`. Buy schematics from outpost/specialist merchants across Biomes 1–4 (or discover them rarely in wrecks and alien ruins) and hold **RMB** to permanently unlock fabrication recipes crew-wide in SP & MP. `subshield_console` and `subshield_capacitor` require no recipe and can always be fabricated.
 
 ### Home & Harbor Expansion Mode (DLC Active)
-Loaded automatically via `<Conditional dependencies="homeandharbor" />` (`mod/Content/DLC_HomeAndHarbor/`) and injected cleanly into the DLC Research Tree & Device Catalog by `DlcInteropPatches.cs`:
+Loaded automatically via `<Conditional dependencies="homeandharbor" />` (`mod/Content/DLC_HomeAndHarbor/`) and injected cleanly into the DLC Research Tree & Device Catalog by `DlcInteropPatches.cs`. Because DLC technologies call the exact same `GameSession.UnlockRecipe` store as base schematics, **both paths are 100% compatible and idempotent** — DLC crews can unlock recipes via Research Points (which also grant `devicecatalog` placement blueprints and outpost turret swaps) *or* via outpost-buyable schematics:
 
 | Research Node | Tier & Cost | Prerequisites | Unlocks |
 |---|---|---|---|
 | **Personal Containment Fields** (`aegis_personal_shielding`) | Advanced (`16`) | `professionalsecurity` | Fabricator recipes for `aegis_directional_shield`, `helios_personal_shield`, `sanctuary_dome_projector`, `aegis_prosthetic_arm`, `aegis_blade_arm`, `aegis_combat_divingsuit` + `blueprint_sanctuary_dome_projector` in `devicecatalog` |
-| **Hull Containment Engineering** (`aegis_hull_containment`) | Alien (`32`) | `descendantturrets` (*Energy Manipulation*) | Fabricator recipes and outpost/sub `devicecatalog` blueprints for `subshield_core_360`, `subshield_breachseal`, `subshield_capacitor`, `subshield_console`; fabricator recipes for `subshield_retrofit_small/large`; outpost/sub turret swaps `subshield_emitter_small/large` |
+| **Hull Containment Engineering** (`aegis_hull_containment`) | Alien (`32`) | `descendantturrets` (*Energy Manipulation*) | Fabricator recipes for `subshield_core_360`, `subshield_breachseal`, `subshield_retrofit_small`, `subshield_retrofit_large`; outpost/sub `devicecatalog` blueprints for `subshield_core_360`, `subshield_breachseal`, `subshield_capacitor`, `subshield_console`; outpost/sub turret swaps `subshield_emitter_small/large` |
 | **Heavy EMP-Hardened Shielding** (`aegis_phase_shielding`) | Alien (`45`) | `aegis_hull_containment` + `experimentalweaponry` | Fabricator recipes for `vanguard_phase_harness`, `subshield_phase_emp` (**Aegis-720 Heavy Shield Core**), `aegis_arc_arm`, and `aegis_abyss_divingsuit` + `devicecatalog` blueprint for `subshield_phase_emp` |
 
-- **Descendant Data Storage (`aegis_data_blueprint`, `1,200 mk`):** Consumable data drive sold by Descendant merchants that unlocks personal shield recipes directly on use.
+- **Descendant Containment Master Archive (`aegis_data_blueprint`, `4,200 mk`, `diff 35`, Descendants Rep `>= 40`):** High-reputation late-game Descendant bundle drive unlocking all 6 personal shield recipes at once (retains original identifier for existing DLC save compatibility without undercutting early biome schematics).
 
 ---
 
@@ -169,7 +179,7 @@ Loaded automatically via `<Conditional dependencies="homeandharbor" />` (`mod/Co
    - Operating a personal shield **underwater** cools emitter coils faster (**`-0.5 s` recharge delay**) at the cost of **`+25%` battery drain** and **`+25%` EMP / `+15%` energy vulnerability** — except purpose-built waterproof **`underwaterSealed`** diving suits (`aegis_combat_divingsuit` & `aegis_abyss_divingsuit`), which keep the `-0.5 s` water-cooling bonus while bypassing underwater drain & EMP/energy penalties.
 6. **Overcharge Mode:** Boosts absorption effectiveness by **`+35%`** and melee knockback by **`+35%`**, while wearing down emitter physical condition at **`2.5%/s`** (requiring Engineer/Mechanic repairs).
 7. **Personal Stacking, Single-Arm Prosthetic Limit & Field Interference:** You can freely pair directional shields (`LeftHand` Buckler and/or a single prosthetic arm) with **1 360°** shield (`Bag` or `OuterClothes`). However, only **one** `aegis_prosthetic_arm` shield may be installed at a time (either `LeftHandProsthetic` **or** `RightHandProsthetic` — equipping a second shield arm simultaneously is blocked in inventory/equip slots with a runtime eviction failsafe, while spares can still be carried in normal inventory). Offensive weapon arms (`aegis_blade_arm` and `aegis_arc_arm`) are **not** restricted by the shield-arm cap and pair cleanly on the opposite arm alongside `aegis_prosthetic_arm` (or with each other). Wearing **two 360° shields** simultaneously (e.g., Helios-360 Belt + Vanguard Harness) triggers **Field Interference**, disabling the lower-priority shield (`Helios` priority `1` < `Vanguard` priority `2`) unless the server sets `AllowDouble360Stacking = true`.
-8. **Survival Afflictions Always Bypass Shields:** Personal shields never grant immunity to `oxygenlow`, `pressure` *(except Vanguard's powered 4,000 m seal)*, `radiationsickness`, `poison`, `huskinfection`, `bloodloss`, `organdamage`, `nausea`, addictions, or `psychosis`—and internal submarine fires, reactor meltdowns, and welding repairs always bypass submarine shields.
+8. **Survival Afflictions Always Bypass Shields:** Personal shields never grant immunity to `oxygenlow`, `pressure` *(except Vanguard's powered `4,000 m` seal, Aegis-EVA Combat Suit's `4,000 m → 6,000 m` shielded seal, and Abyssal Aegis-Phase Suit's `5,750 m → 10,000 m` shielded seal)*, `radiationsickness`, `poison`, `huskinfection`, `bloodloss`, `organdamage`, `nausea`, addictions, or `psychosis`—and internal submarine fires, reactor meltdowns, and welding repairs always bypass submarine shields.
 9. **Tight Hull-Conformal 360° Contour & Strict Enemy-Only Kinetic Rim Repulsion:**
    - **Adaptive Rounded-Box 360° Envelope:** Submarine 360° Cores (`subshield_core_360` & `subshield_phase_emp`) conform tightly to each vessel's actual hull bounds (`+50 px` on tapered submarines like *Orca* / *Winterhalter* / *Berilia*, `~+77 px` with smooth `~142 px` pill corners on boxy hulls like *Dugong* / *AEV-01 Aegis Proving Ground*) with exact 1:1 visual, hitbox, Sonar, and Console MiniMap parity.
    - **Mass-Scaled Rim Repulsion (`20 Hz`):** Active 360° Cores (restricted to the aimed `30°` wedge in Focus Mode, with `+50%` knockback), Bastion Turrets / Fixed Retrofits (active outer arc), and Sanctuary Domes physically arrest and bounce **hostile** monsters and enemy pirates right at the visual shield rim using uniform ragdoll impulses (friendly crew, bots, and allied NPCs pass freely; creatures already inside submarine rooms are never pushed). Small swarmers (*Crawlers*, *Mudraptors*, pirate divers) bounce snappily, *Hammerheads* are cushioned and deflected, and *Molochs* / Abyssal bosses (*Latcher*, *Charybdis*, *Endworm*) resist knockback and grind heavily into the field.

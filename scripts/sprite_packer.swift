@@ -167,6 +167,7 @@ struct Palette {
     static let violet:       UInt32 = 0xFFA5FF
     static let violetDeep:   UInt32 = 0xA349A4
     static let amber:        UInt32 = 0xFF9E3D
+    static let recipeGold:   UInt32 = 0xE5A832
     static let crimson:      UInt32 = 0xFF3B4E
 }
 
@@ -2615,9 +2616,15 @@ blit(tLgBaseDmg, into: &turAtlas, x: 256, y: 640); record("SubShieldTurrets.png"
 turAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("SubShieldTurrets.png"))
 
 // -----------------------------------------------------------------------------
-// 4. AegisIconsAtlas.png (512x256, 64x64 grid — slot (5,0) = subshield_capacitor_loader)
+// 4. AegisIconsAtlas.png (512x512, 64x64 grid — Rows 0..3 hardware/DLC blueprints; Rows 4..5 recipe schematics)
 // -----------------------------------------------------------------------------
-var iconsAtlas = RGBAImage(width: 512, height: 256)
+var iconsAtlas = RGBAImage(width: 512, height: 512)
+
+// Synced 64x64 diving suit bust icons in AegisIconsAtlas.png (primary 128x128 icons live in ShieldDivingSuits.png)
+let combatBustEndFrac = 0.39
+let abyssBustEndFrac  = 0.41
+let combatIcon64 = makeDivingSuitBustIcon(sCombatStand, size: 64, bustEndFrac: combatBustEndFrac, padTop: 3, padBottom: 2, padSide: 1)
+let abyssIcon64  = makeDivingSuitBustIcon(sAbyssStand,  size: 64, bustEndFrac: abyssBustEndFrac,  padTop: 3, padBottom: 2, padSide: 1)
 
 // Composite turret preview icons (base + barrel combined)
 func composeTurretPreview(base: RGBAImage, barrel: RGBAImage) -> RGBAImage {
@@ -2660,6 +2667,21 @@ let iconSpecs: [(Int, Int, String, RGBAImage, UInt32, Bool)] = [
     // Row 3 (Deployed Prosthetic Weapon Hotbar Icons + Diving Suit Bust Icons — (4,3)..(7,3) reserved for future prosthetics)
     (0, 3, "aegis_energy_blade",              sEnergyBlade, Palette.cyan,   false),
     (1, 3, "aegis_arc_emitter",               sArcEmitter,  Palette.violet, false),
+    // Row 4 (Outpost-Buyable Fabrication Recipe Schematics — Amber/Gold #E5A832 Border)
+    (0, 4, "blueprint_recipe_directional_shield", sAegisDir,    Palette.recipeGold, true),
+    (1, 4, "blueprint_recipe_helios_belt",        sHelios,      Palette.recipeGold, true),
+    (2, 4, "blueprint_recipe_sanctuary_dome",     sSanctuary,   Palette.recipeGold, true),
+    (3, 4, "blueprint_recipe_blade_arm",          sEnergyBlade, Palette.recipeGold, true),
+    (4, 4, "blueprint_recipe_prosthetic_arm",     sProsthetic,  Palette.recipeGold, true),
+    (5, 4, "blueprint_recipe_arc_arm",            sArcEmitter,  Palette.recipeGold, true),
+    (6, 4, "blueprint_recipe_vanguard_harness",   sVanguard,    Palette.recipeGold, true),
+    (7, 4, "blueprint_recipe_combat_divingsuit",  combatIcon64, Palette.recipeGold, true),
+    // Row 5 (Outpost-Buyable Fabrication Recipe Schematics cont. — Amber/Gold #E5A832 Border)
+    (0, 5, "blueprint_recipe_abyss_divingsuit",   abyssIcon64,  Palette.recipeGold, true),
+    (1, 5, "blueprint_recipe_hull_defense",       sRetroSmall,  Palette.recipeGold, true),
+    (2, 5, "blueprint_recipe_subshield_core",     sCore360,     Palette.recipeGold, true),
+    (3, 5, "blueprint_recipe_retrofit_large",     sRetroLarge,  Palette.recipeGold, true),
+    (4, 5, "blueprint_recipe_heavy_core",         sPhaseEmp,    Palette.recipeGold, true),
 ]
 
 for (col, row, key, img, accent, isBP) in iconSpecs {
@@ -2668,11 +2690,6 @@ for (col, row, key, img, accent, isBP) in iconSpecs {
     record("AegisIconsAtlas.png", key, col * 64, row * 64, 64, 64)
 }
 
-// Synced 64x64 diving suit bust icons in AegisIconsAtlas.png (primary 128x128 icons live in ShieldDivingSuits.png)
-let combatBustEndFrac = 0.39
-let abyssBustEndFrac  = 0.41
-let combatIcon64 = makeDivingSuitBustIcon(sCombatStand, size: 64, bustEndFrac: combatBustEndFrac, padTop: 3, padBottom: 2, padSide: 1)
-let abyssIcon64  = makeDivingSuitBustIcon(sAbyssStand,  size: 64, bustEndFrac: abyssBustEndFrac,  padTop: 3, padBottom: 2, padSide: 1)
 blit(combatIcon64, into: &iconsAtlas, x: 2 * 64, y: 3 * 64)
 record("AegisIconsAtlas.png", "aegis_combat_divingsuit", 2 * 64, 3 * 64, 64, 64)
 blit(abyssIcon64,  into: &iconsAtlas, x: 3 * 64, y: 3 * 64)

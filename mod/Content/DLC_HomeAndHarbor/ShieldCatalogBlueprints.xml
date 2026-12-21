@@ -2,7 +2,7 @@
 <Items>
   <!-- Home & Harbor Outpost / Submarine Placeable Blueprints (ItemCatalogBlueprint) -->
   <Item name="" description="" identifier="blueprint_subshield_core_360" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="4800" canbespecial="false" sold="false">
+    <Price baseprice="5400" canbespecial="false" sold="false">
       <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="1">
         <Reputation faction="descendants" min="25" />
       </Price>
@@ -18,7 +18,7 @@
   </Item>
 
   <Item name="" description="" identifier="blueprint_subshield_breachseal" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="1600" canbespecial="false" sold="false">
+    <Price baseprice="2000" canbespecial="false" sold="false">
       <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="2" />
       <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2" />
       <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="2" />
@@ -32,7 +32,7 @@
   </Item>
 
   <Item name="" description="" identifier="blueprint_subshield_phase_emp" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="6800" canbespecial="false" sold="false">
+    <Price baseprice="8800" canbespecial="false" sold="false">
       <Price storeidentifier="merchantresearchdescendants" sold="true" maxavailable="1">
         <Reputation faction="descendants" min="40" />
       </Price>
@@ -91,18 +91,20 @@
     <ItemCatalogBlueprint ItemToPlaceIdentifier="sanctuary_dome_projector" InheritCatalogPropertiesFrom="devicecatalog" />
   </Item>
 
-  <!-- Descendant Data Storage Recipe Unlock Drive -->
-  <Item name="" description="" identifier="aegis_data_blueprint" category="Misc" tags="smallitem"
+  <!-- Descendant Master Archive Recipe Unlock Drive (Re-Tiered Late-Campaign Bundle) -->
+  <Item name="" description="" identifier="aegis_data_blueprint" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="aegis_directional_shield;helios_personal_shield;sanctuary_dome_projector;aegis_prosthetic_arm;aegis_blade_arm;aegis_combat_divingsuit"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="1200" minavailable="1" maxavailable="1" sold="false">
+    <Price baseprice="4200" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
       <Price storeidentifier="merchantarmorydescendants" sold="true">
-        <Reputation faction="descendants" min="15" />
+        <Reputation faction="descendants" min="40" />
       </Price>
       <Price storeidentifier="merchantresearchdescendants" sold="true">
-        <Reputation faction="descendants" min="15" />
+        <Reputation faction="descendants" min="40" />
       </Price>
-      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true">
+        <Reputation faction="descendants" min="40" />
+      </Price>
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
     <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="40" spawnprobability="0.015" />

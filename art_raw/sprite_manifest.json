@@ -226,6 +226,84 @@
       64,
       64
     ],
+    "blueprint_recipe_abyss_divingsuit" : [
+      0,
+      320,
+      64,
+      64
+    ],
+    "blueprint_recipe_arc_arm" : [
+      320,
+      256,
+      64,
+      64
+    ],
+    "blueprint_recipe_blade_arm" : [
+      192,
+      256,
+      64,
+      64
+    ],
+    "blueprint_recipe_combat_divingsuit" : [
+      448,
+      256,
+      64,
+      64
+    ],
+    "blueprint_recipe_directional_shield" : [
+      0,
+      256,
+      64,
+      64
+    ],
+    "blueprint_recipe_heavy_core" : [
+      256,
+      320,
+      64,
+      64
+    ],
+    "blueprint_recipe_helios_belt" : [
+      64,
+      256,
+      64,
+      64
+    ],
+    "blueprint_recipe_hull_defense" : [
+      64,
+      320,
+      64,
+      64
+    ],
+    "blueprint_recipe_prosthetic_arm" : [
+      256,
+      256,
+      64,
+      64
+    ],
+    "blueprint_recipe_retrofit_large" : [
+      192,
+      320,
+      64,
+      64
+    ],
+    "blueprint_recipe_sanctuary_dome" : [
+      128,
+      256,
+      64,
+      64
+    ],
+    "blueprint_recipe_subshield_core" : [
+      128,
+      320,
+      64,
+      64
+    ],
+    "blueprint_recipe_vanguard_harness" : [
+      384,
+      256,
+      64,
+      64
+    ],
     "blueprint_sanctuary_dome" : [
       384,
       128,

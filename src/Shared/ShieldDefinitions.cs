@@ -831,7 +831,11 @@ namespace AegisEnergyShields
             return TryGet(itemIdentifier, out var def) && def.IsSubmarine;
         }
 
-        public static float GetEffectiveMaxHp(ShieldDefinition def, bool hasFulguriumCell = false, int capacityUpgradeLevel = 0)
+        public static float GetEffectiveMaxHp(
+            ShieldDefinition def,
+            bool hasFulguriumCell = false,
+            int capacityUpgradeLevel = 0,
+            int itemQuality = 0)
         {
             float baseScale = def.IsPersonal ? Settings.PersonalShieldHpScale : Settings.SubShieldHpScale;
             float hp = def.MaxHp * baseScale;
@@ -842,6 +846,10 @@ namespace AegisEnergyShields
             if (capacityUpgradeLevel > 0)
             {
                 hp *= 1f + (GlobalRules.UpgradeCapacityBonusPerLevel * capacityUpgradeLevel);
+            }
+            if (itemQuality > 0)
+            {
+                hp *= ShieldMath.QualityMultiplier(itemQuality);
             }
             return Math.Max(10f, hp);
         }

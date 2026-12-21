@@ -9,15 +9,10 @@
   <Item file="%ModDir%/Content/Items/PersonalShields.xml" />
   <Item file="%ModDir%/Content/Items/SubmarineShields.xml" />
   <Item file="%ModDir%/Content/Items/ShieldRetrofitKits.xml" />
+  <Item file="%ModDir%/Content/Items/ShieldBlueprints.xml" />
   <UpgradeModules file="%ModDir%/Content/Upgrades/ShieldUpgradeModules.xml" />
   <ItemAssembly file="%ModDir%/Content/ItemAssemblies/AegisShieldAssemblies.xml" />
   <Submarine file="%ModDir%/Content/Submarines/AegisProvingGround.sub" />
-
-  <!-- Standalone Mode (Without Home & Harbor Expansion) -->
-  <FileGroup>
-    <Conditional dependencies="neq homeandharbor" />
-    <Talents file="%ModDir%/Content/Standalone/ShieldTalents_Standalone.xml" />
-  </FileGroup>
 
   <!-- Home & Harbor Expansion Mode (4 Separate ContentFile Types) -->
   <FileGroup>

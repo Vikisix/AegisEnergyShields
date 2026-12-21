@@ -213,8 +213,8 @@ namespace AegisEnergyShields
 
     /// <summary>
     /// Client -&gt; Server diegetic machine UI control command packet.
-    /// For <c>subshield_console</c>, <see cref="TargetItemId"/> = <c>0</c> targets the entire linked/sub grid,
-    /// whereas a non-zero <see cref="TargetItemId"/> scopes the command strictly to that mounted shield item.
+    /// For <c>subshield_console</c>, <see cref="TargetItemId"/> must be a non-zero mounted shield item ID
+    /// scoping the command strictly to that unit (<c>0</c> is rejected for console control and used only for direct personal/dome items).
     /// </summary>
     public struct AegisControlPacket : INetSerializableStruct
     {

@@ -123,6 +123,7 @@ namespace AegisEnergyShields
             RunCase("ConsoleOnly_DirectGeneratorControlRejected", TestConsoleOnlyDirectGeneratorControlRejected);
             RunCase("Console_DeterministicTargetOrder_And_SetFixedMode", TestConsoleDeterministicOrderAndSetFixedMode);
             RunCase("Console_PerUnitTargetItemId_Scoping_And_OutOfGridRejection", TestConsolePerUnitTargetScopingAndOutOfGridRejection);
+            RunCase("Console_NoAllGrid_IndividualManualActivation_PreservesStacking", TestConsoleNoAllGridIndividualManualActivationPreservesStacking);
 
             // Straight handheld barrier geometry & active battery drain regression tests
             RunCase("StraightBarrier_Basis_Segment_And_BlockMath", TestStraightBarrierBasisSegmentAndBlockMath);
@@ -181,7 +182,12 @@ namespace AegisEnergyShields
             RunCase("ExteriorMount_EvaluatePlacement_NullInvalidAndTagGuards", TestExteriorMountEvaluatePlacementNullInvalidAndTagGuards);
             RunCase("ExteriorMount_BodySurfaceSnap_FlushOffsetsAndClamping", TestExteriorMountBodySurfaceSnapFlushOffsetsAndClamping);
 
-            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 89 tests
+            // Crafting quality scaling (+8%/+16%/+24%), prosthetic weapon no-double-dip, recharge stacking & Client shop tooltip QoL
+            RunCase("Quality_Multiplier_Clamping_And_EffectiveMaxHp_Stacking", TestQualityMultiplierAndEffectiveMaxHpStacking);
+            RunCase("Quality_ProstheticWeapon_Multiplier_NoDoubleDip_And_Scaling", TestProstheticWeaponQualityMultiplierNoDoubleDip);
+            RunCase("Quality_RechargeStacking_And_ShopTooltip_Formatting", TestQualityRechargeStackingAndShopTooltipFormatting);
+
+            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 93 tests
             RunCase("Harmony_AllTargetsResolveAndBindParameters", TestAllHarmonyTargetsResolveAndBindParameters);
 
             return new TestSummary(passed, failed, logs);
@@ -2232,9 +2238,15 @@ namespace AegisEnergyShields
                 Assert(ordered[1].Item.ID == 30, "Order[1] must be Aegis-720 Heavy Core (ID 30)");
                 Assert(ordered[2].Item.ID == 40, "Order[2] must be Fixed EVA Retrofit (ID 40)");
 
-                // All-Grid SetFixedMode (targetItemId=0) is a clean no-op now that steerable turrets belong to Periscopes
-                bool lockedAll = mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 1f, targetItemId: 0);
-                Assert(!lockedAll, "Console All-Grid SetFixedMode(1) must return false when no console-managed unit supports FixedMode");
+                // Bulk targetItemId=0 is strictly rejected (no All-Grid mode), and per-unit SetFixedMode returns false on Cores/Fixed Retrofits
+                Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 1f, targetItemId: 0),
+                    "Console bulk SetFixedMode(targetItemId=0) must be rejected");
+                Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 1f, coreItem.ID),
+                    "Per-unit SetFixedMode on Core360 must return false");
+                Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 1f, phaseItem.ID),
+                    "Per-unit SetFixedMode on Heavy Core must return false");
+                Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 1f, retrofitItem.ID),
+                    "Per-unit SetFixedMode on Fixed Retrofit must return false");
                 Assert(!emitterState.FixedMode && !retrofitState.FixedMode && !coreState.FixedMode && !phaseState.FixedMode && !breachState.FixedMode,
                     "No shield should enter FixedMode via Console SetFixedMode");
             }
@@ -2354,6 +2366,193 @@ namespace AegisEnergyShields
                 Assert(RunConsoleOp(ShieldControlOp.SetEnabled, 1f, coreItem.ID),
                     "Explicitly linked console must allow controlling linked core");
                 Assert(coreState.IsEnabled, "Linked core must now be enabled");
+            }
+            finally
+            {
+                if (tempMgr != null)
+                {
+                    ShieldControlDispatcher.OnSubmarineControlRequested -= tempMgr.HandleSubmarineControlRequest;
+                }
+                ShieldStateStore.RestoreSnapshotForTesting(snapshot);
+            }
+        }
+
+        private static void TestConsoleNoAllGridIndividualManualActivationPreservesStacking()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var core360Def), "Missing subshield_core_360");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubPhaseEmp, out var phaseDef), "Missing subshield_phase_emp");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubRetrofitSmall, out var retrofitDef), "Missing subshield_retrofit_small");
+
+            var snapshot = ShieldStateStore.SnapshotTrackedForTesting();
+            SubmarineShieldManager? tempMgr = null;
+            if (SubmarineShieldManager.Instance == null)
+            {
+                tempMgr = new SubmarineShieldManager();
+                ShieldControlDispatcher.OnSubmarineControlRequested += tempMgr.HandleSubmarineControlRequest;
+            }
+            var mgr = SubmarineShieldManager.Instance ?? tempMgr!;
+
+            try
+            {
+                ShieldStateStore.ResetAll();
+                var sub = (Submarine)RuntimeHelpers.GetUninitializedObject(typeof(Submarine));
+
+                var console = CreateTestItem(600, ShieldDefinitions.IdSubConsole, sub);
+                var coreItem = CreateTestItem(601, ShieldDefinitions.IdSubCore360, sub);
+                var phaseItem = CreateTestItem(602, ShieldDefinitions.IdSubPhaseEmp, sub);
+                var retrofitItem = CreateTestItem(603, ShieldDefinitions.IdSubRetrofitSmall, sub);
+                AttachMockHoldable(retrofitItem, attachable: true, attached: true);
+
+                var coreState = new ShieldRuntimeState(coreItem, core360Def)
+                {
+                    IsEnabled = false,
+                    OverchargeMode = false,
+                    FocusMode = false,
+                    FixedMode = false,
+                    FacingAngleDeg = 15f,
+                    RechargeRatePct = 0.60f
+                };
+                var phaseState = new ShieldRuntimeState(phaseItem, phaseDef)
+                {
+                    IsEnabled = false,
+                    OverchargeMode = false,
+                    FocusMode = false,
+                    FixedMode = false,
+                    FacingAngleDeg = 45f,
+                    RechargeRatePct = 0.60f
+                };
+                var retrofitState = new ShieldRuntimeState(retrofitItem, retrofitDef)
+                {
+                    IsEnabled = false,
+                    OverchargeMode = false,
+                    FocusMode = false,
+                    FixedMode = false,
+                    MountCenterDeg = 90f,
+                    FacingAngleDeg = 90f,
+                    HasExplicitMountLimits = true,
+                    RechargeRatePct = 0.60f
+                };
+
+                ShieldStateStore.RegisterStateForTesting(coreItem, coreState);
+                ShieldStateStore.RegisterStateForTesting(phaseItem, phaseState);
+                ShieldStateStore.RegisterStateForTesting(retrofitItem, retrofitState);
+
+                bool RunConsoleOp(ShieldControlOp op, float val, ushort targetId)
+                {
+                    if (AegisShieldsMod.IsAuthoritative)
+                    {
+                        return ShieldControlDispatcher.ApplyControl(console, op, val, actor: null, targetItemId: targetId);
+                    }
+                    return mgr.HandleConsoleControl(console, op, val, targetId);
+                }
+
+                // 1. Bulk targetItemId == 0 must be strictly rejected across EVERY ShieldControlOp with zero mutations
+                ShieldControlOp[] allConsoleOps =
+                {
+                    ShieldControlOp.SetEnabled,
+                    ShieldControlOp.SetFocusMode,
+                    ShieldControlOp.SetOvercharge,
+                    ShieldControlOp.SetFixedMode,
+                    ShieldControlOp.SetFacingAngle,
+                    ShieldControlOp.SetRechargeRate
+                };
+                float[] testValues = { 1f, 1f, 1f, 1f, 225f, 0.25f };
+
+                for (int i = 0; i < allConsoleOps.Length; i++)
+                {
+                    Assert(!RunConsoleOp(allConsoleOps[i], testValues[i], 0),
+                        $"Console must reject bulk targetItemId=0 for {allConsoleOps[i]}");
+                }
+
+                Assert(!coreState.IsEnabled && !phaseState.IsEnabled && !retrofitState.IsEnabled,
+                    "Rejected targetItemId=0 SetEnabled must not enable any shield");
+                Assert(!coreState.OverchargeMode && !phaseState.OverchargeMode && !retrofitState.OverchargeMode,
+                    "Rejected targetItemId=0 SetOvercharge must not overcharge any shield");
+                Assert(!coreState.FocusMode && !phaseState.FocusMode && !retrofitState.FocusMode,
+                    "Rejected targetItemId=0 SetFocusMode must not focus any shield");
+                Assert(!coreState.FixedMode && !phaseState.FixedMode && !retrofitState.FixedMode,
+                    "Rejected targetItemId=0 SetFixedMode must not mutate FixedMode");
+                AssertNear(coreState.FacingAngleDeg, 15f, 0.01f, "Rejected targetItemId=0 SetFacingAngle must not mutate core angle");
+                AssertNear(phaseState.FacingAngleDeg, 45f, 0.01f, "Rejected targetItemId=0 SetFacingAngle must not mutate heavy core angle");
+                AssertNear(retrofitState.FacingAngleDeg, 90f, 0.01f, "Rejected targetItemId=0 SetFacingAngle must not mutate retrofit angle");
+                AssertNear(coreState.RechargeRatePct, 0.60f, 0.001f, "Rejected targetItemId=0 SetRechargeRate must not mutate core recharge");
+                AssertNear(phaseState.RechargeRatePct, 0.60f, 0.001f, "Rejected targetItemId=0 SetRechargeRate must not mutate heavy core recharge");
+                AssertNear(retrofitState.RechargeRatePct, 0.60f, 0.001f, "Rejected targetItemId=0 SetRechargeRate must not mutate retrofit recharge");
+
+                // 2. Individual manual activation preserves multi-shield stacking (activating B keeps A active!)
+                Assert(RunConsoleOp(ShieldControlOp.SetEnabled, 1f, coreItem.ID), "Manual enable of Base Core must succeed");
+                Assert(coreState.IsEnabled && !phaseState.IsEnabled && !retrofitState.IsEnabled,
+                    "Only Base Core should be enabled after first individual activation");
+
+                Assert(RunConsoleOp(ShieldControlOp.SetEnabled, 1f, phaseItem.ID), "Manual enable of Heavy Core must succeed");
+                Assert(coreState.IsEnabled && phaseState.IsEnabled && !retrofitState.IsEnabled,
+                    "Activating Heavy Core manually must leave Base Core ON (multi-shield stacking preserved)");
+
+                Assert(RunConsoleOp(ShieldControlOp.SetEnabled, 1f, retrofitItem.ID), "Manual enable of Retrofit must succeed");
+                Assert(coreState.IsEnabled && phaseState.IsEnabled && retrofitState.IsEnabled,
+                    "All three manually activated console shields must remain ON simultaneously");
+
+                Assert(RunConsoleOp(ShieldControlOp.SetEnabled, 0f, phaseItem.ID), "Manual disable of Heavy Core must succeed");
+                Assert(coreState.IsEnabled && !phaseState.IsEnabled && retrofitState.IsEnabled,
+                    "Disabling one shield must leave the other stacked shields ON");
+
+                // 3. Target selection & cycling strictly visits 1..N (zero All-Grid slot 0) and auto-selects active or first unit
+                var ordered = SubmarineShieldManager.GetConsoleTargetShields(console);
+                Assert(ordered.Count == 3 && ordered[0].Item.ID == 601 && ordered[1].Item.ID == 602 && ordered[2].Item.ID == 603,
+                    "Deterministic target order must be [Base Core, Heavy Core, Retrofit]");
+
+                // All OFF + unselected (0) -> auto-selects index 0 (first unit)
+                coreState.IsEnabled = false;
+                phaseState.IsEnabled = false;
+                retrofitState.IsEnabled = false;
+                ushort selId = 0;
+                var picked = SubmarineShieldManager.ResolveConsoleSelectedUnit(ordered, ref selId, out int selIdx, out bool changed);
+                Assert(picked != null && selId == 601 && selIdx == 0 && changed,
+                    "Unselected console with all shields OFF must auto-select first unit (601), never 0");
+
+                // Active unit present + unselected (0) -> auto-selects first enabled unit (602)
+                phaseState.IsEnabled = true;
+                selId = 0;
+                picked = SubmarineShieldManager.ResolveConsoleSelectedUnit(ordered, ref selId, out selIdx, out changed);
+                Assert(picked != null && selId == 602 && selIdx == 1 && changed,
+                    "Unselected console must auto-select currently enabled unit (602)");
+
+                // Forward cycle strictly visits 602 -> 603 -> 601 -> 602 (never 0!)
+                ushort n1 = SubmarineShieldManager.ComputeNextConsoleTargetId(ordered, 602, +1);
+                ushort n2 = SubmarineShieldManager.ComputeNextConsoleTargetId(ordered, n1, +1);
+                ushort n3 = SubmarineShieldManager.ComputeNextConsoleTargetId(ordered, n2, +1);
+                Assert(n1 == 603 && n2 == 601 && n3 == 602,
+                    $"Forward console cycle must wrap strictly over individual units (got {n1}, {n2}, {n3})");
+
+                // Backward cycle strictly visits 602 -> 601 -> 603 -> 602 (never 0!)
+                ushort p1 = SubmarineShieldManager.ComputeNextConsoleTargetId(ordered, 602, -1);
+                ushort p2 = SubmarineShieldManager.ComputeNextConsoleTargetId(ordered, p1, -1);
+                ushort p3 = SubmarineShieldManager.ComputeNextConsoleTargetId(ordered, p2, -1);
+                Assert(p1 == 601 && p2 == 603 && p3 == 602,
+                    $"Backward console cycle must wrap strictly over individual units (got {p1}, {p2}, {p3})");
+
+                // Detaching/removing currently selected unit (602) auto-selects active remaining unit (603)
+                retrofitState.IsEnabled = true;
+                var afterDetach = new List<ShieldRuntimeState> { coreState, retrofitState };
+                selId = 602;
+                picked = SubmarineShieldManager.ResolveConsoleSelectedUnit(afterDetach, ref selId, out selIdx, out changed);
+                Assert(picked != null && selId == 603 && selIdx == 1 && changed,
+                    "Detaching selected unit must auto-select active remaining unit (603), never 0");
+
+                // Single target stays fixed on that unit; empty list returns null / 0
+                var singleList = new List<ShieldRuntimeState> { coreState };
+                Assert(SubmarineShieldManager.ComputeNextConsoleTargetId(singleList, 601, +1) == 601 &&
+                       SubmarineShieldManager.ComputeNextConsoleTargetId(singleList, 601, -1) == 601,
+                    "Single-target cycle must remain on that unit");
+
+                var emptyList = new List<ShieldRuntimeState>();
+                selId = 603;
+                picked = SubmarineShieldManager.ResolveConsoleSelectedUnit(emptyList, ref selId, out selIdx, out changed);
+                Assert(picked == null && selId == 0 && selIdx == -1 && changed,
+                    "Empty target list must cleanly reset selection to 0 / null");
+                Assert(SubmarineShieldManager.ComputeNextConsoleTargetId(emptyList, 0, +1) == 0,
+                    "Cycling empty target list must return 0");
             }
             finally
             {
@@ -3006,9 +3205,10 @@ namespace AegisEnergyShields
                     "Per-unit SetFixedMode must be rejected on fixed retrofit");
                 AssertNear(mountedState.FacingAngleDeg, 90f, 0.01f, "Fixed retrofit facing stays locked at 90");
 
-                // All-Grid SetFacingAngle must leave fixed retrofit completely untouched
-                mgr.HandleConsoleControl(console, ShieldControlOp.SetFacingAngle, 210f, targetItemId: 0);
-                AssertNear(mountedState.FacingAngleDeg, 90f, 0.01f, "All-Grid SetFacingAngle must not rotate fixed retrofit");
+                // Bulk targetItemId=0 SetFacingAngle must be strictly rejected and leave fixed retrofit untouched
+                Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFacingAngle, 210f, targetItemId: 0),
+                    "Console bulk targetItemId=0 SetFacingAngle must be rejected");
+                AssertNear(mountedState.FacingAngleDeg, 90f, 0.01f, "Rejected targetItemId=0 SetFacingAngle must not rotate fixed retrofit");
 
                 // Power toggle, Overcharge, and Recharge Rate work cleanly on fixed retrofit
                 Assert(mgr.HandleConsoleControl(console, ShieldControlOp.SetEnabled, 0f, mountedRetrofit.ID) && !mountedState.IsEnabled,
@@ -5639,6 +5839,116 @@ namespace AegisEnergyShields
             AssertNear(snap.X, -200f, 0.01f, "Query past -halfLen must clamp snap X to -200");
         }
 
+        private static void TestQualityMultiplierAndEffectiveMaxHpStacking()
+        {
+            // 1. Exact clamping & per-tier +8% / +16% / +24% curve
+            AssertNear(ShieldMath.QualityMultiplier(-5), 1.00f, 1e-4f, "QualityMultiplier(-5) clamps to 1.00");
+            AssertNear(ShieldMath.QualityMultiplier(-1), 1.00f, 1e-4f, "QualityMultiplier(-1) clamps to 1.00");
+            AssertNear(ShieldMath.QualityMultiplier(0), 1.00f, 1e-4f, "QualityMultiplier(0) == 1.00");
+            AssertNear(ShieldMath.QualityMultiplier(1), 1.08f, 1e-4f, "QualityMultiplier(1) == 1.08");
+            AssertNear(ShieldMath.QualityMultiplier(2), 1.16f, 1e-4f, "QualityMultiplier(2) == 1.16");
+            AssertNear(ShieldMath.QualityMultiplier(3), 1.24f, 1e-4f, "QualityMultiplier(3) == 1.24");
+            AssertNear(ShieldMath.QualityMultiplier(4), 1.24f, 1e-4f, "QualityMultiplier(4) clamps to 1.24");
+            AssertNear(ShieldMath.QualityMultiplier(99), 1.24f, 1e-4f, "QualityMultiplier(99) clamps to 1.24");
+
+            // 2. Personal shield Max HP stacking multiplicatively with Fulgurium cell (+20%)
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Helios def exists");
+            float heliosQ0 = ShieldDefinitions.GetEffectiveMaxHp(heliosDef, hasFulguriumCell: false, capacityUpgradeLevel: 0, itemQuality: 0);
+            float heliosQ3 = ShieldDefinitions.GetEffectiveMaxHp(heliosDef, hasFulguriumCell: false, capacityUpgradeLevel: 0, itemQuality: 3);
+            AssertNear(heliosQ3, heliosQ0 * 1.24f, 0.05f, "Personal shield Q3 MaxHp == 1.24x Q0");
+
+            float heliosFulgQ0 = ShieldDefinitions.GetEffectiveMaxHp(heliosDef, hasFulguriumCell: true, capacityUpgradeLevel: 0, itemQuality: 0);
+            float heliosFulgQ3 = ShieldDefinitions.GetEffectiveMaxHp(heliosDef, hasFulguriumCell: true, capacityUpgradeLevel: 0, itemQuality: 3);
+            AssertNear(heliosFulgQ3, heliosFulgQ0 * 1.24f, 0.05f, "Personal shield Q3 stacks multiplicatively with Fulgurium cell");
+
+            // 3. Submarine shield Max HP stacking multiplicatively with Outpost Capacity upgrades (Lv.5 = 1.75x)
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var coreDef), "Base 360 core def exists");
+            float coreUpg5Q0 = ShieldDefinitions.GetEffectiveMaxHp(coreDef, hasFulguriumCell: false, capacityUpgradeLevel: 5, itemQuality: 0);
+            float coreUpg5Q1 = ShieldDefinitions.GetEffectiveMaxHp(coreDef, hasFulguriumCell: false, capacityUpgradeLevel: 5, itemQuality: 1);
+            float coreUpg5Q2 = ShieldDefinitions.GetEffectiveMaxHp(coreDef, hasFulguriumCell: false, capacityUpgradeLevel: 5, itemQuality: 2);
+            float coreUpg5Q3 = ShieldDefinitions.GetEffectiveMaxHp(coreDef, hasFulguriumCell: false, capacityUpgradeLevel: 5, itemQuality: 3);
+            AssertNear(coreUpg5Q1, coreUpg5Q0 * 1.08f, 0.1f, "Submarine shield Lv.5 + Q1 MaxHp == 1.08x");
+            AssertNear(coreUpg5Q2, coreUpg5Q0 * 1.16f, 0.1f, "Submarine shield Lv.5 + Q2 MaxHp == 1.16x");
+            AssertNear(coreUpg5Q3, coreUpg5Q0 * 1.24f, 0.1f, "Submarine shield Lv.5 + Q3 MaxHp == 1.24x");
+            AssertNear(
+                ShieldDefinitions.GetEffectiveMaxHp(coreDef, false, 5, -2),
+                coreUpg5Q0,
+                0.01f,
+                "Negative itemQuality clamps to 1.00x in GetEffectiveMaxHp");
+        }
+
+        private static void TestProstheticWeaponQualityMultiplierNoDoubleDip()
+        {
+            // 1. Without XML <Quality> bonus (0), falls back cleanly to ShieldMath.QualityMultiplier(effectiveQuality)
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(0f, -1), 1.00f, 1e-4f, "Weapon quality fallback Q(-1)");
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(0f, 0), 1.00f, 1e-4f, "Weapon quality fallback Q0");
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(0f, 1), 1.08f, 1e-4f, "Weapon quality fallback Q1");
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(0f, 2), 1.16f, 1e-4f, "Weapon quality fallback Q2");
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(0f, 3), 1.24f, 1e-4f, "Weapon quality fallback Q3");
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(0f, 7), 1.24f, 1e-4f, "Weapon quality fallback Q7 clamped");
+
+            // 2. With XML <Quality> bonus present, uses (1 + xmlBonus) directly with ZERO double-dipping
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(0.08f, 1), 1.08f, 1e-4f, "Weapon XML Q1 no double-dip");
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(0.16f, 2), 1.16f, 1e-4f, "Weapon XML Q2 no double-dip");
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(0.24f, 3), 1.24f, 1e-4f, "Weapon XML Q3 no double-dip");
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(0.30f, 3), 1.30f, 1e-4f, "Weapon custom XML 0.30 respected without double-dip");
+
+            // 3. Non-finite XML bonus safely falls back to ShieldMath.QualityMultiplier
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(float.NaN, 2), 1.16f, 1e-4f, "NaN xmlBonus falls back to Q2");
+            AssertNear(ProstheticWeaponManager.ComputeWeaponQualityMultiplier(float.PositiveInfinity, 3), 1.24f, 1e-4f, "Inf xmlBonus falls back to Q3");
+
+            // 4. End-to-end Blade & Arc damage scaling with Quality 3 (1.24x)
+            var bladeQ0 = ProstheticWeaponManager.ComputeBladeStrikeParams(ProstheticWeaponManager.ProfileUranium, 1.0f, 1.0f);
+            var bladeQ3 = ProstheticWeaponManager.ComputeBladeStrikeParams(ProstheticWeaponManager.ProfileUranium, 1.0f, ShieldMath.QualityMultiplier(3));
+            AssertNear(bladeQ3.BurnDamage, bladeQ0.BurnDamage * 1.24f, 0.01f, "Blade Q3 burn scales 1.24x");
+            AssertNear(bladeQ3.LacerationDamage, bladeQ0.LacerationDamage * 1.24f, 0.01f, "Blade Q3 laceration scales 1.24x");
+            AssertNear(bladeQ3.ItemDamageBonus, bladeQ0.ItemDamageBonus * 1.24f, 0.01f, "Blade Q3 item damage scales 1.24x");
+
+            var arcQ0 = ProstheticWeaponManager.ComputeArcDamageParams(true, ProstheticWeaponManager.ProfileUranium, 1.0f, 1.0f, isPrimary: true);
+            var arcQ3 = ProstheticWeaponManager.ComputeArcDamageParams(true, ProstheticWeaponManager.ProfileUranium, 1.0f, ShieldMath.QualityMultiplier(3), isPrimary: true);
+            AssertNear(arcQ3.ElectricShock, arcQ0.ElectricShock * 1.24f, 0.01f, "Arc Q3 overload shock scales 1.24x");
+            AssertNear(arcQ3.InternalDamage, arcQ0.InternalDamage * 1.24f, 0.01f, "Arc Q3 overload internal damage scales 1.24x");
+        }
+
+        private static void TestQualityRechargeStackingAndShopTooltipFormatting()
+        {
+            // Submarine recharge upgrade (+35%/lvl) stacks multiplicatively with item quality (+8%/lvl)
+            float upgMult = ShieldMath.ComputeRechargeRateMultiplier(5, 0.35f); // 2.75x
+            float q3Mult = ShieldMath.QualityMultiplier(3);                     // 1.24x
+            AssertNear(20f * upgMult * q3Mult, 68.2f, 0.05f, "Base Core Lv.5 Recharge + Q3 == 68.2 HP/s");
+
+#if CLIENT
+            // BlueprintShopTooltipPatch pure formatting, idempotency, and null guards
+            string learned = "This recipe has already been learned.";
+            string unlearned = "This recipe has not been learned yet.";
+
+            string withLearned = Client.BlueprintShopTooltipPatch.CombineTooltipWithBlueprintStatus(
+                "Aegis Schematic", learned, unlearned, allUnlocked: true, colorHex: "76FF7A");
+            Assert(withLearned == "Aegis Schematic\n‖color:76FF7A‖This recipe has already been learned.‖color:end‖",
+                "Shop tooltip appends green learned status line");
+
+            string withUnlearned = Client.BlueprintShopTooltipPatch.CombineTooltipWithBlueprintStatus(
+                "Aegis Schematic", learned, unlearned, allUnlocked: false, colorHex: "FFD84A");
+            Assert(withUnlearned == "Aegis Schematic\n‖color:FFD84A‖This recipe has not been learned yet.‖color:end‖",
+                "Shop tooltip appends yellow unlearned status line");
+
+            // Idempotency: never duplicate when status text is already present
+            string dedupLearned = Client.BlueprintShopTooltipPatch.CombineTooltipWithBlueprintStatus(
+                withLearned, learned, unlearned, allUnlocked: true, colorHex: "76FF7A");
+            Assert(dedupLearned == withLearned, "Shop tooltip must not duplicate existing learned line");
+
+            string dedupUnlearned = Client.BlueprintShopTooltipPatch.CombineTooltipWithBlueprintStatus(
+                withUnlearned, learned, unlearned, allUnlocked: false, colorHex: "FFD84A");
+            Assert(dedupUnlearned == withUnlearned, "Shop tooltip must not duplicate existing unlearned line");
+
+            // Null / empty session & recipe guards
+            Assert(!Client.BlueprintShopTooltipPatch.AreAllRecipesUnlocked(null, null, null), "Null recipes/session -> false");
+            Assert(!Client.BlueprintShopTooltipPatch.AreAllRecipesUnlocked(Array.Empty<Identifier>(), null, null), "Empty recipes -> false");
+            Assert(Client.BlueprintShopTooltipPatch.FormatBlueprintStatusSuffix("", "FFFFFF") == string.Empty, "Empty status text -> empty suffix");
+#endif
+        }
+
         private static void DummyBadParamNamePatch(Character __instance, float nonExistentParamName) { }
         private static void DummyBadParamTypePatch(Character __instance, string stun) { }
 
@@ -5955,9 +6265,14 @@ namespace AegisEnergyShields
                 AccessTools.Method(typeof(Holdable), nameof(Holdable.DrawHUD), new[] { typeof(SpriteBatch), typeof(Character) }),
                 typeof(Client.ShieldInterfaceHud),
                 "HoldableDrawHudPostfix");
+            VerifyHook(
+                "ItemPrefab.GetTooltip(Character)",
+                Client.BlueprintShopTooltipPatch.FindItemPrefabGetTooltipMethod(),
+                typeof(Client.BlueprintShopTooltipPatch),
+                "ItemPrefabGetTooltipPostfix");
 
-            Assert(distinctTargets.Count == 51, $"Expected 51 distinct Client Harmony target methods, validated {distinctTargets.Count}");
-            Assert(totalHandlersValidated == 62, $"Expected 62 Client Harmony patch handlers, validated {totalHandlersValidated}");
+            Assert(distinctTargets.Count == 52, $"Expected 52 distinct Client Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 63, $"Expected 63 Client Harmony patch handlers, validated {totalHandlersValidated}");
 #else
             Assert(distinctTargets.Count == 43, $"Expected 43 distinct Server Harmony target methods, validated {distinctTargets.Count}");
             Assert(totalHandlersValidated == 54, $"Expected 54 Server Harmony patch handlers, validated {totalHandlersValidated}");

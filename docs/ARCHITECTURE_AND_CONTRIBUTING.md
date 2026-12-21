@@ -36,10 +36,11 @@ AegisEnergyShields/
 │   │   ├── PersonalShieldManager.cs         # Personal shield & Sanctuary Dome runtime state machine
 │   │   ├── ProstheticWeaponManager.cs       # Hardlight Blade Arm & Anti-Alien Arc/EMP Disruptor Arm combat runtime
 │   │   ├── SubmarineShieldManager.cs        # Submarine/outpost shields, Periscope Hybrid T3, local Breach-Seal switch & Console scope
-│   │   ├── SelfTests.cs                     # 80 built-in unit tests (F3: aegis_selftest & CLI CoreCLR runner)
+│   │   ├── SelfTests.cs                     # 93 built-in unit tests (F3: aegis_selftest & CLI CoreCLR runner)
 │   │   └── Patches/                         # PersonalDamage, SubmarineDamage, ProjectileIntercept, ExteriorMount, DlcInterop
 │   ├── Client/                              # Compiled only into AegisEnergyShieldsClient.dll
 │   │   ├── AegisClientMod.cs                # Internal static Client bootstrapper (Init / OnContentLoaded / Stop)
+│   │   ├── BlueprintShopTooltipPatch.cs     # Client-only ItemPrefab.GetTooltip postfix showing "Already learned" status in Outpost Stores
 │   │   ├── ShieldClientNet.cs               # IGameNetwork client handler & throttled Control/RequestSync sender
 │   │   ├── ShieldWorldRenderer.cs           # LightManager.DebugDrawVertices post-lighting hex-grid, arcs & hit ripples
 │   │   ├── ShieldSonarOverlay.cs            # Sonar.DrawSonar active sector & bubble arcs + world-space HUD bars
@@ -61,7 +62,7 @@ AegisEnergyShields/
 │   ├── deploy_local.ps1                     # Native Windows PowerShell 5.1/7+ installer (Steam discovery, robocopy/junction, MOTW unblock)
 │   └── deploy_local.cmd                     # Double-clickable Windows launcher forwarding args/drag-and-drop to deploy_local.ps1
 └── mod/                                     # Distributable Barotrauma content package (zero stray dev files or assemblies.sig)
-    ├── filelist.xml                         # modversion="2.0.0", optional DLC dep, <PluginInfo>, base XMLs & <FileGroup>s
+    ├── filelist.xml                         # modversion="2.0.0", optional DLC dep, <PluginInfo>, base XMLs & optional DLC <FileGroup>
     ├── bin/                                 # Prebuilt cross-platform net8.0 native plugin assemblies
     │   ├── Client/Mac/AegisEnergyShieldsClient.dll
     │   ├── Client/Windows/AegisEnergyShieldsClient.dll
@@ -72,11 +73,10 @@ AegisEnergyShields/
         ├── ShieldDefinitions.xml            # Data-driven stats, Focus Mode & audio paths
         ├── Texts/English.xml                # All localization, diegetic UI & 16 aegis.setting.* strings
         ├── Afflictions/ShieldAfflictions.xml
-        ├── Items/                           # PersonalShields, SubmarineShields, ShieldRetrofitKits
+        ├── Items/                           # PersonalShields, SubmarineShields, ShieldRetrofitKits, ShieldBlueprints
         ├── Upgrades/ShieldUpgradeModules.xml
         ├── ItemAssemblies/AegisShieldAssemblies.xml
         ├── Submarines/AegisProvingGround.sub
-        ├── Standalone/ShieldTalents_Standalone.xml
         ├── DLC_HomeAndHarbor/               # 4 separate ContentFile XMLs (Technology, Unlocks, Swappables, Blueprints)
         └── Textures/                        # 10 power-of-two RGBA8 PNG atlases
 ```
@@ -111,7 +111,7 @@ Key engineering constraints verified directly against local Barotrauma `v1.15.34
    - Never call `MiniMap.CreateMiniMap(...)` inside `CustomInterface.CreateGUI()` (before `Hull.HullList` and `parent.Rect` are finalized)—always build lazily on first `UpdateHUDComponentSpecific` and pass `MiniMapSettings.Default` (never `default(MiniMapSettings)`).
    - Never use `[Obsolete]` `Submarine.CreateMiniMap(...)`, and remember `MiniMap.ScaleRectToUI(...)` returns coordinates relative to `(0, 0)`—always add `parentUiRect.Location`!
    - On `<PowerContainer>`, set `Capacity` before `Charge` and set `ExponentialRechargeSpeed="False"` on shield capacitor banks for predictable linear recharge curves. On circular `<TriggerComponent>`s, omit `width`/`height` and set `radius` (scaled by `1 / item.Scale` in world units).
-   - In `filelist.xml`, standalone negative dependency checks **must** use `<Conditional dependencies="neq homeandharbor" />` (never `!homeandharbor`), and the optional Home & Harbor `<Dependency>` uses `steamappids="3714450"` with `order="Above"`.
+   - In `filelist.xml`, base blueprints (`ShieldBlueprints.xml`) load unconditionally in Base Content (`mod/Content/Standalone/` is retired and removed), while the optional Home & Harbor `<Dependency>` uses `steamappids="3714450"` with `order="Above"` and its `<FileGroup>` gates DLC XMLs with `<Conditional dependencies="homeandharbor" />` (if adding negative dependency checks in Barotrauma, always use `neq <id>`, never `!<id>`).
 5. **Zero-Dependency Reflection Interop for Home & Harbor DLC:**
    - Never add `using HomeAndHarbor;` anywhere in C#.
    - `DlcInteropPatches.cs` guards everything behind `ShieldDefinitions.IsHomeAndHarborActive()`. During `OnLoadCompleted()`, it appends our 3 research nodes into `HomeAndHarbor.TechnologyTreePrefab.Tiers` (`ImmutableArray<TechnologyTier>`) via `AccessTools.TypeByName(...)` reflection and injects our 6 `<CatalogItem>` XML elements directly into `devicecatalog`'s `<ItemCatalog>` `ConfigElement` (so both `ItemCatalog.CreateGUI()` and `ItemCatalogBlueprint.InheritCatalogProperties()` see all Aegis blueprints without crashing). `Stop()` removes the injected XML elements and rolls back all mutated tier rows.
@@ -131,7 +131,7 @@ Both compiled targets (`AegisEnergyShieldsClient.dll` with `#if CLIENT` and `Aeg
   - Angle normalization & 0°/360° arc checks (`NormalizeAngleDeg`, `DeltaAngleDeg`, `IsAngleInArc`).
   - Adaptive hull-conformal rounded-box submarine envelopes (`SubmarineEnvelope`, `FitAdaptiveRoundedBox`, `TryGetSubmarineRoundedBox`, exact `O(1)` `EvaluateRoundedBoxSdf`, `TryIntersectSegmentRoundedBox`, `TryIntersectRayRoundedBox`, `SampleRoundedBoxAtBearing`, `IsOutwardFriendlyShot`) shared 1:1 across world rendering, Sonar, MiniMap, projectile/laser/explosion interception, and `20 Hz` enemy-only kinetic rim repulsion (`ComputeRimRepulsionMassFactor`, `ComputeRimBounceDeltaV`, `ComputeRimContactDrain`); turret rotation-limit CW↔CCW conversion & Edge-Clamp A1 stops (`ConvertTurretRotationLimitsToWorld`, `ConvertWorldMountToTurretRotationLimits`, `ComputeEffectiveTurretArc`, `ClampTurretBearing`, `MirrorAngleHorizontalDeg`) and turret-anchored local umbrella geometry (`TryTestTurretLocalCoverage`, `TryIntersectSegmentTurretArc`, `TryIntersectRayTurretArc`); full-body posture-adaptive Personal 360° oriented aura fitting (`CreateDefaultPersonal360Envelope`, `FitOrientedBodyEnvelope`); straight edge-projected handheld barrier geometry (`ComputeStraightBarrierBasis`, `TryGetPersonalStraightBarrier`, `TryIntersectSegments`, `TryTestStraightBarrierBlock`); plus body-anchored heavy prosthetic bulwark arc geometry (`ComputeProstheticArcCenter`, `IsOutwardFriendlyBulwarkShot`, `TryTestBulwarkArcBlock`).
   - Adjustable `100–280 px` Sanctuary Dome swept segment/ray circle interception, `(r/180)^1.5` power scaling (`ComputeDomeRadiusPowerScale`), and outward friendly-fire filter (`IsOutwardFriendlyShot`).
-  - Focus Mode & Outpost Upgrade helpers (`ComputeEffectiveArcWidthDeg`, `ComputeFocusDamageMultiplier`, `ComputeFocusKnockbackMultiplier`, `CanBufferCrushDepth`, `ComputeSubmarinePowerDemandKw`, `ComputeRechargeRateMultiplier`, `ComputeRebootTimeMultiplier`, `ComputeHardeningDamageMultiplier`, `ComputeHardeningWearMultiplier`, `ScreenDeltaToWorldBearingDeg`).
+  - Focus Mode, Outpost Upgrade & Quality helpers (`ComputeEffectiveArcWidthDeg`, `ComputeFocusDamageMultiplier`, `ComputeFocusKnockbackMultiplier`, `CanBufferCrushDepth`, `ComputeSubmarinePowerDemandKw`, `ComputeRechargeRateMultiplier`, `ComputeRebootTimeMultiplier`, `ComputeHardeningDamageMultiplier`, `ComputeHardeningWearMultiplier`, `QualityMultiplier` [`+8% / +16% / +24%` for Quality 1–3], `ScreenDeltaToWorldBearingDeg`).
   - Absorption/overflow & timer stepping (`ComputeAbsorption`, `StepShieldTimers`).
 - **`ShieldControlDispatcher`:** Unified singleplayer & multiplayer control gate (`ShieldControlOp` values `0,1,2,4,6,7,8,9`, incl. `TriggerPhaseDischarge = 8`, `SetDomeRadius = 9`; opcodes `3` & `5` reserved/ignored), `ApplyFocusMode`, server-synced aim check (`IsCharacterAiming` via `InputType.Aim`), value clamping (`ClampControlValue`), reach/ownership validation (`CanCharacterControlItem`), and dispatch to `PersonalShieldManager` / `SubmarineShieldManager`.
 - **Harmony Patch Modules (`src/Shared/Patches/`):**
@@ -143,9 +143,10 @@ Both compiled targets (`AegisEnergyShieldsClient.dll` with `#if CLIENT` and `Aeg
 
 ### Client (`src/Client/`) & Server (`src/Server/`)
 - **`AegisClientMod` & `AegisServerMod`:** `internal static class` target bootstrappers invoked by `AegisShieldsMod` (`Init(Harmony)` / `OnContentLoaded()` / `Stop()`).
+- **`BlueprintShopTooltipPatch.cs`:** Client-only Harmony postfix on `ItemPrefab.GetTooltip(Character)` appending vanilla `unlockedrecipe.true` / `unlockedrecipe.false` learning status onto outpost store tooltips for items defining `UnlockedRecipeInToolTip` (cleanly unpatched via `IHarmonyProvider` in `Stop()`).
 - **`ShieldWorldRenderer.cs`:** Post-lighting Harmony postfix on `LightManager.DebugDrawVertices` (inside `GameScreen.DrawMap` after `LightMap` multiplication and before `LosEffect`) plus `Item.Draw` postfix for smoothly slewing Bastion turret barrels & synced emitter `LightComponent` rotation, drawing smooth 3-stop radially faded adaptive rounded-box `hex_grid.png` shells & `30°` Focus arcs, turret-anchored local shield umbrellas (`300–500 px`) with projection filaments, world-space Periscope Gunner traversal stop fans & aim sightlines (`DrawPeriscopeTurretStops`, visible even while the turret shield is OFF), dynamic-radius Sanctuary domes with localized rim-contact flare, Breach-Seal patches, full-body posture-adaptive personal 360° auras, straight edge-projected `aegis_directional_shield` planar barriers & body-anchored `170°` (`145 px`) heavy prosthetic bulwark arcs with forearm emitter filaments and directional impact lobes, deployed `aegis_energy_blade` plasma edges + slash crescents, `aegis_arc_emitter` jagged multi-segment lightning & 2-hop chain bolts, hit-ripple rings (`AegisUIAtlas.png`), and per-frame decaying positional water distortion (`GameScreen.AddPositionalDistortion`).
 - **`ShieldSonarOverlay.cs`:** Harmony hook on `Sonar.DrawSonar` drawing disc-clipped adaptive rounded-box 360°/Focus shells, turret-anchored local Bastion/Retrofit umbrellas with faint legal sweep cones & mount pips, plus floating `HUDProgressBar` overlays (gated by `HasPower`, `ShowSonarOverlay`, and world-space interpolated `DrawPosition`).
-- **`ShieldInterfaceHud.cs`:** Replaces generic `<CustomInterface>` tickboxes with Barotrauma-native diegetic panels, lazy `MiniMap.CreateMiniMap` hull diagrams scoped strictly to Console-managed **360° Cores & Fixed EVA Retrofits** (`[cores]C · [retrofits]R`, `0–360°` Focus aiming) with **faint read-only passive overlays** of active Periscope turrets & Breach-Seals, a compact zero-allocation **Periscope Shield Gunner HUD** (`Controller.DrawHUD` postfix) showing status, integrity, capacitor/kW, clamped bearing + amber `STOP` badge, and Hybrid T3 control hint, live MP-synced Outpost upgrade summary tooltips (`SubmarineShieldManager.GetUpgradeLevel`), the docked Sanctuary Dome radius machine panel, vertically stacked personal HUD strips, and thorough `PluginUnloadVerifier`-safe delegate/child teardown in `Stop()`.
+- **`ShieldInterfaceHud.cs`:** Replaces generic `<CustomInterface>` tickboxes with Barotrauma-native diegetic panels, lazy `MiniMap.CreateMiniMap` hull diagrams scoped strictly to individual Console-managed **360° Cores & Fixed EVA Retrofits** (per-unit target cycling with `0–360°` Focus aiming, no bulk grid mode, preserving multi-shield stacking) with **faint read-only passive overlays** of active Periscope turrets & Breach-Seals, a compact zero-allocation **Periscope Shield Gunner HUD** (`Controller.DrawHUD` postfix) showing status, integrity, capacitor/kW, clamped bearing + amber `STOP` badge, and Hybrid T3 control hint, live MP-synced Outpost upgrade summary tooltips (`SubmarineShieldManager.GetUpgradeLevel`), the docked Sanctuary Dome radius machine panel, vertically stacked personal HUD strips, and thorough `PluginUnloadVerifier`-safe delegate/child teardown in `Stop()`.
 - **`ShieldServerNet.cs` & `ShieldClientNet.cs`:** Native `IGameNetwork` authoritative state sync, VFX broadcast, and client control transport.
 
 ---
@@ -173,7 +174,7 @@ All multiplayer traffic uses Barotrauma's native `IGameNetwork` (`ClientPacketHe
    - Add a `<Shield identifier="my_new_shield" archetype="..." ... />` entry in `mod/Content/ShieldDefinitions.xml`.
    - Define the `<Item identifier="my_new_shield">` in `PersonalShields.xml` or `SubmarineShields.xml` using standard Vanilla XML components and matching tags (`aegis_personal_shield` or `aegis_sub_shield`).
    - Add localized strings in `mod/Content/Texts/English.xml` and pack its sprite via `scripts/sprite_packer.swift`.
-   - Add crafting/unlock entries in `ShieldTalents_Standalone.xml` (Standalone) and `DLC_HomeAndHarbor/ShieldRecipeUnlocks.xml` (Home & Harbor).
+   - Add crafting/unlock entries in `mod/Content/Items/ShieldBlueprints.xml` (base outpost-buyable schematics — note `;` in `UnlockedRecipeInToolTip`, `,` in `StatusEffect unlockrecipe`, and keep all `<RequiredSkill level <= 80>` to avoid Barotrauma's `>= 84` quality-roll overflow) and `DLC_HomeAndHarbor/ShieldRecipeUnlocks.xml` (optional Home & Harbor Research Tree).
 
 ---
 
@@ -181,7 +182,7 @@ All multiplayer traffic uses Barotrauma's native `IGameNetwork` (`ClientPacketHe
 
 All 10 power-of-two RGBA8 PNG atlases in `mod/Content/Textures/` are built reproducibly from the **35** chroma-keyed hardware sources in `art_raw/` (17 base/frontal sprites + 2 dedicated RIGHT-facing side-profile worn sprites + 4 prosthetic weapon sprites + 12 diving suit sprites) plus procedural vector/hologram generators via `scripts/sprite_packer.swift`:
 
-- **Atlases Produced:** `AegisIconsAtlas.png` (`512×256`), `PersonalShields.png` (`1024×512` — left half `0..512` frontal floor/storage sprites; middle-right `512..752` dedicated RIGHT-facing side-profile worn sprites for `vanguard_phase_harness` at `512,0,128,180` and `helios_personal_shield` at `640,0,112,56` matching Vanilla `toolbelt` & DLC `bodyarmordescendant`; far-right `768..1016` toggleable `aegis_blade_arm` / `aegis_energy_blade` & `aegis_arc_arm` / `aegis_arc_emitter` sprites), `ShieldDivingSuits.png` (`1024×512` — Row 0 Tier-1 `aegis_combat_divingsuit` and Row 1 Tier-2 `aegis_abyss_divingsuit`: helmets + emissives, 1:1 `112×192` torso emissives at `856,0`/`856,256`, folded floor/crate, vertical/window/horizontal locker sprites), `AegisCombatSuitLimbs.png` (`512×256` — full 14-limb `HumanDefaultRagdoll.xml` spritesheet for `aegis_combat_divingsuit` with `0.88×` far-limb depth shading), `AegisAbyssSuitLimbs.png` (`512×256` — full 14-limb `HumanDefaultRagdoll.xml` spritesheet for `aegis_abyss_divingsuit` with `0.88×` far-limb depth shading), `SubShieldDevices.png` (`1024×1024`), `SubShieldTurrets.png` (`1024×1024`), `AegisSchematics.png` (`1024×512`), `AegisUIAtlas.png` (`512×512`), and seamless tileable `hex_grid.png` (`256×256`).
+- **Atlases Produced:** `AegisIconsAtlas.png` (`512×512` — Rows 0–3: hardware, weapon, diving-suit bust & DLC `devicecatalog` placement icons; Rows 4–5: 13 amber/gold `#E5A832`-bordered procedural fabrication recipe schematic cards), `PersonalShields.png` (`1024×512` — left half `0..512` frontal floor/storage sprites; middle-right `512..752` dedicated RIGHT-facing side-profile worn sprites for `vanguard_phase_harness` at `512,0,128,180` and `helios_personal_shield` at `640,0,112,56` matching Vanilla `toolbelt` & DLC `bodyarmordescendant`; far-right `768..1016` toggleable `aegis_blade_arm` / `aegis_energy_blade` & `aegis_arc_arm` / `aegis_arc_emitter` sprites), `ShieldDivingSuits.png` (`1024×512` — Row 0 Tier-1 `aegis_combat_divingsuit` and Row 1 Tier-2 `aegis_abyss_divingsuit`: helmets + emissives, 1:1 `112×192` torso emissives at `856,0`/`856,256`, folded floor/crate, vertical/window/horizontal locker sprites), `AegisCombatSuitLimbs.png` (`512×256` — full 14-limb `HumanDefaultRagdoll.xml` spritesheet for `aegis_combat_divingsuit` with `0.88×` far-limb depth shading), `AegisAbyssSuitLimbs.png` (`512×256` — full 14-limb `HumanDefaultRagdoll.xml` spritesheet for `aegis_abyss_divingsuit` with `0.88×` far-limb depth shading), `SubShieldDevices.png` (`1024×1024`), `SubShieldTurrets.png` (`1024×1024`), `AegisSchematics.png` (`1024×512`), `AegisUIAtlas.png` (`512×512`), and seamless tileable `hex_grid.png` (`256×256`).
 - **Rebuild All Atlases (zero external dependencies beyond macOS Xcode Command Line Tools):**
   ```bash
   swiftc -O scripts/sprite_packer.swift -o /tmp/aegis_sprite_packer && \
@@ -201,8 +202,8 @@ Run the full native v2.0 build, real CoreCLR verification, and validator suite b
 
 ```bash
 # 1. Publicize refs, build net8.0 Client+Server DLLs, retarget Mac/Windows/Linux Client DLLs,
-#    verify Cecil metadata, and run x86_64 Barotrauma CoreCLR JIT + 80/80 SelfTests +
-#    live Harmony gate (47 Client / 40 Server targets; 55 / 48 handlers) +
+#    verify Cecil metadata, and run x86_64 Barotrauma CoreCLR JIT + 93/93 SelfTests +
+#    live Harmony gate (52 Client / 43 Server targets; 63 / 54 handlers) +
 #    SubmarineInfo + collectible AssemblyLoadContext unload gate (macOS) + static validators
 ./scripts/build_and_test.sh
 
@@ -245,4 +246,4 @@ scripts\deploy_local.cmd
 
 By default, `deploy_local.ps1` performs a clean mirror copy (`robocopy /MIR`, excluding `.DS_Store`, `Thumbs.db`, and `desktop.ini`), unblocks Mark-of-the-Web on deployed DLLs, and aborts if `Barotrauma` or `DedicatedServer` is currently running so Windows file locks on loaded plugin DLLs do not break deployment (pass `-Force` to bypass). `deploy_local.cmd` launches `deploy_local.ps1` with `-NoProfile -ExecutionPolicy Bypass`, forwards CLI arguments and drag-and-drop folder paths, and pauses only when opened from Explorer.
 
-After deploying, launch Barotrauma (or fully restart it if files or DLLs were added/renamed/rebuilt in `LocalMods/`), approve the one-time community plugin prompt if shown, press `F3`, and run `aegis_selftest` to confirm all **80 unit tests** pass with zero F3 errors.
+After deploying, launch Barotrauma (or fully restart it if files or DLLs were added/renamed/rebuilt in `LocalMods/`), approve the one-time community plugin prompt if shown, press `F3`, and run `aegis_selftest` to confirm all **93 unit tests** pass with zero F3 errors.

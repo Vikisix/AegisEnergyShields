@@ -15,7 +15,7 @@ from pathlib import Path
 
 
 EXPECTED_ATLASES = {
-    "AegisIconsAtlas.png": (512, 256),
+    "AegisIconsAtlas.png": (512, 512),
     "PersonalShields.png": (1024, 512),
     "ShieldDivingSuits.png": (1024, 512),
     "AegisCombatSuitLimbs.png": (512, 256),

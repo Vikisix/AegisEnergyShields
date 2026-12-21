@@ -37,7 +37,7 @@ namespace AegisEnergyShields
         private static Func<Item, ShieldControlOp, float, Character?, bool>[] _personalControlCache =
             Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
 
-        /// <summary>Subscribed by <c>SubmarineShieldManager</c> for <c>subshield_console</c> (grid-wide and per-unit control).</summary>
+        /// <summary>Subscribed by <c>SubmarineShieldManager</c> for <c>subshield_console</c> (individual per-unit control).</summary>
         public static event Func<Item, ShieldControlOp, float, Character?, ushort, bool>? OnSubmarineControlRequested
         {
             add { Subscribe(ref _onSubmarineControlRequested, ref _subControlCache, value); }
@@ -191,8 +191,8 @@ namespace AegisEnergyShields
         /// <summary>
         /// Applies a sanitized control command authoritatively on Singleplayer or Server,
         /// routing to the owning shield manager and marking state dirty for network sync.
-        /// For <c>subshield_console</c>, <paramref name="targetItemId"/> = <c>0</c> targets all linked/sub shields,
-        /// while a non-zero value scopes the command strictly to that mounted shield item.
+        /// For <c>subshield_console</c>, <paramref name="targetItemId"/> must be a non-zero mounted shield item ID
+        /// scoping the command strictly to that unit (<c>0</c> is rejected for console control and used only for direct personal/dome items).
         /// </summary>
         public static bool ApplyControl(
             Item? item,

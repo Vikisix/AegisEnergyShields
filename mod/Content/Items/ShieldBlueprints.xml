@@ -1,0 +1,367 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Items>
+  <!-- Base Content Consumable Recipe Schematics (Standalone & Home & Harbor DLC) -->
+
+  <!-- 1. Biome 1 (Cold Caverns, diff 0): Aegis-IV Hardlight Buckler Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_directional_shield" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="aegis_directional_shield"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="450" minavailable="1" maxavailable="1" minleveldifficulty="0" sold="false">
+      <Price storeidentifier="merchantoutpost" sold="true" />
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantarmory" sold="true" />
+      <Price storeidentifier="merchantmilitary" sold="true" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" spawnprobability="0.02" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="0,256,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="aegis_directional_shield" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 2. Biome 2 (Europan Ridge, diff 15): Helios-360 Containment Belt Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_helios_belt" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="helios_personal_shield"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="950" minavailable="1" maxavailable="1" minleveldifficulty="15" sold="false">
+      <Price storeidentifier="merchantoutpost" sold="true" />
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantengineering" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantarmory" sold="true" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantresearchdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="15" spawnprobability="0.02" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="64,256,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="helios_personal_shield" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 3. Biome 2 (Europan Ridge, diff 20): Sanctuary Dome Projector Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_sanctuary_dome" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="sanctuary_dome_projector"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="1350" minavailable="1" maxavailable="1" minleveldifficulty="20" sold="false">
+      <Price storeidentifier="merchantoutpost" minavailable="0" maxavailable="1" sold="true" />
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantengineering" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantmilitary" sold="true" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantoutpostdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="20" spawnprobability="0.02" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="128,256,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="sanctuary_dome_projector" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 4. Biome 2 (Europan Ridge, diff 22): Aegis Hardlight Blade Arm Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_blade_arm" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="aegis_blade_arm"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="1500" minavailable="1" maxavailable="1" minleveldifficulty="22" sold="false">
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantmedical" sold="true" />
+      <Price storeidentifier="merchantarmory" sold="true" />
+      <Price storeidentifier="merchantmilitary" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="22" spawnprobability="0.015" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="192,256,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="aegis_blade_arm" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 5. Biome 3 (Aphotic Plateau, diff 30): Aegis-Link Cybernetic Shield Arm Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_prosthetic_arm" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="aegis_prosthetic_arm"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="1800" minavailable="1" maxavailable="1" minleveldifficulty="30" sold="false">
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantmedical" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantmilitary" sold="true" />
+      <Price storeidentifier="merchantengineering" sold="true" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="30" spawnprobability="0.015" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="256,256,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="aegis_prosthetic_arm" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 6. Biome 3 (Aphotic Plateau, diff 35): Aegis Arc/EMP Disruptor Arm Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_arc_arm" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="aegis_arc_arm"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="2100" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantmilitary" sold="true" />
+      <Price storeidentifier="merchantmedical" sold="true" />
+      <Price storeidentifier="merchantarmory" sold="true" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantresearchdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="35" spawnprobability="0.01" />
+    <PreferredContainer primary="ruinstorage,ruinstoragesmall" amount="1" spawnprobability="0.01" />
+    <PreferredContainer primary="ruinstoragelarge" amount="1" spawnprobability="0.03" />
+    <PreferredContainer primary="ruintreasure" amount="1" spawnprobability="0.06" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="320,256,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="aegis_arc_arm" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 7. Biome 4 (Great Sea, diff 45): Vanguard Phase-Capacitor Harness Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_vanguard_harness" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="vanguard_phase_harness"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="2400" minavailable="1" maxavailable="1" minleveldifficulty="45" sold="false">
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantmilitary" sold="true" />
+      <Price storeidentifier="merchantarmory" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantresearchdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="40" spawnprobability="0.01" />
+    <PreferredContainer primary="ruinstoragelarge" amount="1" spawnprobability="0.025" />
+    <PreferredContainer primary="ruintreasure" amount="1" spawnprobability="0.05" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="384,256,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="vanguard_phase_harness" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 8. Biome 2 (Europan Ridge, diff 20): Aegis-EVA Combat Containment Suit Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_combat_divingsuit" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="aegis_combat_divingsuit"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="1200" minavailable="1" maxavailable="1" minleveldifficulty="20" sold="false">
+      <Price storeidentifier="merchantoutpost" minavailable="0" maxavailable="1" sold="true" />
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantengineering" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantarmory" sold="true" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantoutpostdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="20" spawnprobability="0.02" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="448,256,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="aegis_combat_divingsuit" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 9. Biome 4 (Great Sea, diff 45): Abyssal Aegis-Phase Diving Suit Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_abyss_divingsuit" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="aegis_abyss_divingsuit"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="2600" minavailable="1" maxavailable="1" minleveldifficulty="45" sold="false">
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantmilitary" sold="true" />
+      <Price storeidentifier="merchantengineering" sold="true" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantresearchdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="40" spawnprobability="0.01" />
+    <PreferredContainer primary="ruintreasure" amount="1" spawnprobability="0.04" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="0,320,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="aegis_abyss_divingsuit" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 10. Biome 2 (Europan Ridge, diff 15): Hull Defense Engineering Bundle (Breach-Seal + Small Retrofit) -->
+  <Item name="" description="" identifier="blueprint_recipe_hull_defense" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="subshield_breachseal;subshield_retrofit_small"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="1600" minavailable="1" maxavailable="1" minleveldifficulty="15" sold="false">
+      <Price storeidentifier="merchantoutpost" sold="true" />
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantengineering" sold="true" />
+      <Price storeidentifier="merchantmilitary" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantengineeringdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantoutpostdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="15" spawnprobability="0.02" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="64,320,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="subshield_breachseal,subshield_retrofit_small" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 11. Biome 2 (Europan Ridge, diff 20): Aegis-360 Shield Core Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_subshield_core" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="subshield_core_360"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="1800" minavailable="1" maxavailable="1" minleveldifficulty="20" sold="false">
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantengineering" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantmilitary" sold="true" />
+      <Price storeidentifier="merchantengineeringdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantoutpostdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="20" spawnprobability="0.015" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="128,320,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="subshield_core_360" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 12. Biome 3 (Aphotic Plateau, diff 35): Bastion Heavy Hull Retrofit Emitter Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_retrofit_large" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="subshield_retrofit_large"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="2200" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantengineering" sold="true" />
+      <Price storeidentifier="merchantmilitary" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantengineeringdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantarmorydescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="35" spawnprobability="0.015" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="192,320,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="subshield_retrofit_large" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+
+  <!-- 13. Biome 4 (Great Sea, diff 45): Aegis-720 Heavy Shield Core Schematic -->
+  <Item name="" description="" identifier="blueprint_recipe_heavy_core" category="Misc" tags="smallitem,blueprint"
+        UnlockedRecipeInToolTip="subshield_phase_emp"
+        cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
+    <Price baseprice="3000" minavailable="1" maxavailable="1" minleveldifficulty="45" sold="false">
+      <Price storeidentifier="merchantcity" sold="true" />
+      <Price storeidentifier="merchantresearch" sold="true" />
+      <Price storeidentifier="merchantmilitary" sold="true" />
+      <Price storeidentifier="merchantengineering" sold="true" />
+      <Price storeidentifier="merchantresearchdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantengineeringdescendants" multiplier="0.9" sold="true" />
+      <Price storeidentifier="merchantplayeroutpost" sold="true" />
+    </Price>
+    <PreferredContainer primary="engcab" secondary="locker" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="40" spawnprobability="0.01" />
+    <PreferredContainer primary="ruinstoragelarge" amount="1" spawnprobability="0.02" />
+    <PreferredContainer primary="ruintreasure" amount="1" spawnprobability="0.05" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="256,320,64,64" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
+    <Body width="110" height="44" density="8" />
+    <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
+      <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="subshield_phase_emp" disabledeltatime="true">
+        <Conditional Condition="lte 0" />
+        <RemoveItem />
+      </StatusEffect>
+    </Holdable>
+  </Item>
+</Items>

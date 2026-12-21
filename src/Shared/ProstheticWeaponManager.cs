@@ -450,12 +450,15 @@ namespace AegisEnergyShields
         private readonly Dictionary<uint, Character> _scratchCharLookup = new Dictionary<uint, Character>(32);
         private readonly Dictionary<uint, Item> _scratchItemLookup = new Dictionary<uint, Item>(32);
         private readonly Dictionary<ushort, BladeSwingPrevState> _prevBladeSwingByItemId = new Dictionary<ushort, BladeSwingPrevState>(8);
+        private float _qualitySyncAccum;
 
         public void Initialize(Harmony harmony)
         {
             Instance = this;
+            _qualitySyncAccum = 0f;
             ShieldEventHub.OnRoundStarted += ClearScratchBuffers;
             ShieldEventHub.OnRoundEnded += ClearScratchBuffers;
+            ShieldEventHub.OnServerTick += OnServerTick;
         }
 
         public void OnLoadCompleted()
@@ -466,10 +469,39 @@ namespace AegisEnergyShields
         {
             ShieldEventHub.OnRoundStarted -= ClearScratchBuffers;
             ShieldEventHub.OnRoundEnded -= ClearScratchBuffers;
+            ShieldEventHub.OnServerTick -= OnServerTick;
             ClearScratchBuffers();
             if (ReferenceEquals(Instance, this))
             {
                 Instance = null;
+            }
+        }
+
+        private void OnServerTick(float dt)
+        {
+            _qualitySyncAccum += dt;
+            if (_qualitySyncAccum < 0.5f) { return; }
+            _qualitySyncAccum = 0f;
+
+            var chars = Character.CharacterList;
+            if (chars == null || chars.Count == 0) { return; }
+
+            for (int i = 0; i < chars.Count; i++)
+            {
+                Character? c = chars[i];
+                if (c == null || c.Removed || c.IsDead || c.Inventory == null) { continue; }
+
+                Item? leftArm = c.Inventory.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic);
+                if (IsBladeArm(leftArm) || IsArcArm(leftArm))
+                {
+                    SyncArmChildQuality(leftArm);
+                }
+
+                Item? rightArm = c.Inventory.GetItemInLimbSlot(InvSlotType.RightHandProsthetic);
+                if (IsBladeArm(rightArm) || IsArcArm(rightArm))
+                {
+                    SyncArmChildQuality(rightArm);
+                }
             }
         }
 
@@ -676,6 +708,149 @@ namespace AegisEnergyShields
             bool ok = TryGetParentArmFuelState(armItem, out isDeployed, out hasPower, out FuelRodProfile profile);
             isFulgurium = hasPower && profile.IsFulgurium;
             return ok;
+        }
+
+        /// <summary>
+        /// Computes the effective quality damage multiplier for a prosthetic child weapon without double-dipping:
+        /// uses the child item's XML &lt;Quality&gt; stat bonus (<c>1 + xmlQualityBonus</c>) when declared and non-zero,
+        /// otherwise falls back to <see cref="ShieldMath.QualityMultiplier"/> for <paramref name="effectiveQuality"/>.
+        /// </summary>
+        public static float ComputeWeaponQualityMultiplier(float xmlQualityBonus, int effectiveQuality)
+        {
+            if (float.IsFinite(xmlQualityBonus) && xmlQualityBonus > 1e-4f)
+            {
+                return Math.Clamp(1f + xmlQualityBonus, 1.0f, 3.0f);
+            }
+            return ShieldMath.QualityMultiplier(effectiveQuality);
+        }
+
+        /// <summary>
+        /// Locates the parent <c>aegis_blade_arm</c> or <c>aegis_arc_arm</c> owning <paramref name="weaponItem"/>,
+        /// handling both Mode 0 (retracted inside arm inventory) and Mode 1 (deployed in wearer's matching hand slot).
+        /// </summary>
+        public static Item? FindParentWeaponArm(Item? weaponItem, Character? user)
+        {
+            if (weaponItem == null || weaponItem.Removed) { return null; }
+
+            bool isBlade = IsBladeWeapon(weaponItem);
+            bool isArc = !isBlade && IsArcEmitter(weaponItem);
+            if (!isBlade && !isArc) { return null; }
+
+            if (weaponItem.ParentInventory?.Owner is Item ownerItem && !ownerItem.Removed &&
+                ((isBlade && IsBladeArm(ownerItem)) || (isArc && IsArcArm(ownerItem))))
+            {
+                return ownerItem;
+            }
+
+            CharacterInventory? charInv = (weaponItem.ParentInventory as CharacterInventory) ?? user?.Inventory;
+            if (charInv == null) { return null; }
+
+            if (charInv.IsInLimbSlot(weaponItem, InvSlotType.LeftHand))
+            {
+                Item? leftArm = charInv.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic);
+                if (leftArm != null && !leftArm.Removed && ((isBlade && IsBladeArm(leftArm)) || (isArc && IsArcArm(leftArm))))
+                {
+                    return leftArm;
+                }
+            }
+            else if (charInv.IsInLimbSlot(weaponItem, InvSlotType.RightHand))
+            {
+                Item? rightArm = charInv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic);
+                if (rightArm != null && !rightArm.Removed && ((isBlade && IsBladeArm(rightArm)) || (isArc && IsArcArm(rightArm))))
+                {
+                    return rightArm;
+                }
+            }
+
+            // Fallback scan of both prosthetic slots in case hand/slot binding transitioned mid-frame
+            Item? candLeft = charInv.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic);
+            if (candLeft != null && !candLeft.Removed && ((isBlade && IsBladeArm(candLeft)) || (isArc && IsArcArm(candLeft))))
+            {
+                return candLeft;
+            }
+            Item? candRight = charInv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic);
+            if (candRight != null && !candRight.Removed && ((isBlade && IsBladeArm(candRight)) || (isArc && IsArcArm(candRight))))
+            {
+                return candRight;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Propagates the parent prosthetic arm's crafted <see cref="Item.Quality"/> onto its spawned child weapon
+        /// (<c>aegis_energy_blade</c> or <c>aegis_arc_emitter</c>) and returns the effective clamped quality [0..3].
+        /// </summary>
+        public static int SyncChildWeaponQuality(Item? weaponItem, Character? user)
+        {
+            if (weaponItem == null || weaponItem.Removed) { return 0; }
+
+            Item? parentArm = FindParentWeaponArm(weaponItem, user);
+            if (parentArm != null)
+            {
+                int armQuality = Math.Clamp(parentArm.Quality, 0, 3);
+                if (weaponItem.Quality != armQuality)
+                {
+                    weaponItem.Quality = armQuality;
+                }
+                return Math.Max(armQuality, Math.Clamp(weaponItem.Quality, 0, 3));
+            }
+
+            return Math.Clamp(weaponItem.Quality, 0, 3);
+        }
+
+        /// <summary>
+        /// Propagates <paramref name="armItem"/>'s <see cref="Item.Quality"/> onto its child weapon whether stored
+        /// inside <c>OwnInventory</c> (Mode 0) or deployed in the wearer's matching hand slot (Mode 1).
+        /// </summary>
+        public static void SyncArmChildQuality(Item? armItem)
+        {
+            if (armItem == null || armItem.Removed) { return; }
+
+            bool isBlade = IsBladeArm(armItem);
+            bool isArc = !isBlade && IsArcArm(armItem);
+            if (!isBlade && !isArc) { return; }
+
+            int armQuality = Math.Clamp(armItem.Quality, 0, 3);
+            Item? childWeapon = null;
+
+            var ownInv = armItem.OwnInventory;
+            if (ownInv != null)
+            {
+                int cap = ownInv.Capacity;
+                for (int i = 0; i < cap; i++)
+                {
+                    Item? cand = ownInv.GetItemAt(i);
+                    if (cand != null && !cand.Removed && ((isBlade && IsBladeWeapon(cand)) || (isArc && IsArcEmitter(cand))))
+                    {
+                        childWeapon = cand;
+                        break;
+                    }
+                }
+            }
+
+            if (childWeapon == null && armItem.ParentInventory is CharacterInventory charInv)
+            {
+                Item? handItem = null;
+                if (charInv.IsInLimbSlot(armItem, InvSlotType.LeftHandProsthetic))
+                {
+                    handItem = charInv.GetItemInLimbSlot(InvSlotType.LeftHand);
+                }
+                else if (charInv.IsInLimbSlot(armItem, InvSlotType.RightHandProsthetic))
+                {
+                    handItem = charInv.GetItemInLimbSlot(InvSlotType.RightHand);
+                }
+
+                if (handItem != null && !handItem.Removed && ((isBlade && IsBladeWeapon(handItem)) || (isArc && IsArcEmitter(handItem))))
+                {
+                    childWeapon = handItem;
+                }
+            }
+
+            if (childWeapon != null && childWeapon.Quality != armQuality)
+            {
+                childWeapon.Quality = armQuality;
+            }
         }
 
         // ---- Pure Testable Math & Predicate Helpers ----
@@ -1356,8 +1531,11 @@ namespace AegisEnergyShields
                 }
             }
 
+            int effectiveQuality = SyncChildWeaponQuality(bladeItem, user);
             float meleeSkillMult = 1f + (user?.GetStatValue(StatTypes.MeleeAttackMultiplier) ?? 0f);
-            float qualityMult = 1f + bladeItem.GetQualityModifier(Quality.StatType.StrikingPowerMultiplier);
+            float qualityMult = ComputeWeaponQualityMultiplier(
+                bladeItem.GetQualityModifier(Quality.StatType.StrikingPowerMultiplier),
+                effectiveQuality);
             BladeStrikeParams strike = ComputeBladeStrikeParams(profile, meleeSkillMult, qualityMult);
 
             // Spend fuel rod condition cleanly (snapping residual <= 0.01 to 0 for native MP OnItemBroken sync)
@@ -1406,7 +1584,7 @@ namespace AegisEnergyShields
             else if (hitStructure != null && hitStructureSectionIdx >= 0)
             {
                 // Light hardlight scorch on destructible hulls/ruin walls
-                hitStructure.AddDamage(hitStructureSectionIdx, 6f * profile.DamageMult, user);
+                hitStructure.AddDamage(hitStructureSectionIdx, 6f * profile.DamageMult * qualityMult, user);
             }
 
             // Compute blade orientation & emit CyberWeaponVfxEventArgs (FlagBladeSlash)
@@ -1513,8 +1691,11 @@ namespace AegisEnergyShields
                 : ArcMaxRangePx;
 
             // 2. Hostile shield interception along [startWorld, endWorld] (with outward friendly passthrough!)
-            float rangedScaleMult = (1f + emitterItem.GetQualityModifier(Quality.StatType.FirepowerMultiplier) +
-                                     (user?.GetStatValue(StatTypes.RangedAttackMultiplier) ?? 0f)) *
+            int effectiveQuality = SyncChildWeaponQuality(emitterItem, user);
+            float qualityMult = ComputeWeaponQualityMultiplier(
+                emitterItem.GetQualityModifier(Quality.StatType.FirepowerMultiplier),
+                effectiveQuality);
+            float rangedScaleMult = (qualityMult + (user?.GetStatValue(StatTypes.RangedAttackMultiplier) ?? 0f)) *
                                     Math.Max(0.1f, weapon.WeaponDamageModifier);
 
             bool hitShieldBlocked = TryInterceptHostileShieldAlongRay(
@@ -1524,6 +1705,7 @@ namespace AegisEnergyShields
                 user,
                 emitterItem.Submarine,
                 profile,
+                qualityMult,
                 out Vector2 shieldHitPos,
                 out bool shieldAbsorbedFully);
 
@@ -1784,6 +1966,7 @@ namespace AegisEnergyShields
             Character? attacker,
             Submarine? launchSub,
             FuelRodProfile profile,
+            float qualityMult,
             out Vector2 bestHitPos,
             out bool absorbedFully)
         {
@@ -1981,7 +2164,8 @@ namespace AegisEnergyShields
                 return false;
             }
 
-            float shieldRawDmg = profile.IsPowered ? profile.ArcShieldHitRaw : ArcShieldHitRawStd;
+            float safeQuality = float.IsFinite(qualityMult) ? Math.Clamp(qualityMult, 0.5f, 3.0f) : 1.0f;
+            float shieldRawDmg = (profile.IsPowered ? profile.ArcShieldHitRaw : ArcShieldHitRawStd) * safeQuality;
             float overflow = 1.0f;
 
             if (bestCoreSub != null && SubmarineShieldManager.Instance != null)

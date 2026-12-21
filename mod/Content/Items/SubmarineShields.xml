@@ -6,8 +6,8 @@
         scale="0.5" isshootable="true" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
-    <Price baseprice="4800" sold="true" minleveldifficulty="10">
-      <Price storeidentifier="merchantoutpost" multiplier="1.25" minavailable="0" maxavailable="1" />
+    <Price baseprice="5400" sold="true" minleveldifficulty="20">
+      <Price storeidentifier="merchantoutpost" sold="false" />
       <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="1" />
       <Price storeidentifier="merchantengineering" multiplier="1.0" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="1" maxavailable="1" />
@@ -22,17 +22,20 @@
       <Item identifier="fpgacircuit" amount="2" />
     </Deconstruct>
     <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="45" requiresrecipe="true">
+      <RequiredSkill identifier="mechanical" level="60" />
       <RequiredSkill identifier="electrical" level="55" />
-      <RequiredSkill identifier="mechanical" level="45" />
       <RequiredItem identifier="titaniumaluminiumalloy" amount="4" />
       <RequiredItem identifier="physicorium" amount="3" />
       <RequiredItem identifier="fulgurium" amount="3" />
       <RequiredItem identifier="fpgacircuit" amount="3" />
       <RequiredItem identifier="copper" amount="4" />
     </Fabricate>
+    <Quality>
+      <QualityStat stattype="Condition" value="0.1" />
+    </Quality>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="0,1" origin="0.5,0.5" />
     <MinimapIcon name="Command_Aegis_Core360" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,0,128,128" />
-    <SwappableItem price="4800" origin="128,128" swapidentifier="shieldcore">
+    <SwappableItem price="5400" origin="128,128" swapidentifier="shieldcore">
       <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="512,0,256,389" />
     </SwappableItem>
     <UpgradePreviewSprite scale="1.5" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,128,128,80" origin="0.5,0.5" />
@@ -91,7 +94,7 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="1,1" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.01" sourcerect="0,0,256,256" canflipy="false" origin="0.5,0.5" />
     <MinimapIcon name="Command_Aegis_EmitterSmall" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
-    <SwappableItem price="5500" replacementonuninstall="turrethardpoint" origin="128,215" swapidentifier="basicturret">
+    <SwappableItem price="6000" replacementonuninstall="turrethardpoint" origin="128,215" swapidentifier="basicturret">
       <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="0,0,256,389" />
       <SwapConnectedItem tag="periscope" swapto="periscope" />
       <SwapConnectedItem tag="turretammosource" swapto="subshield_capacitor_loader" />
@@ -138,7 +141,7 @@
     <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.01" sourcerect="0,256,448,384" canflipy="false" origin="0.5,0.5" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.009" sourcerect="256,640,448,384" canflipy="false" origin="0.5,0.5" maxcondition="50" fadein="true" />
     <MinimapIcon name="Command_Aegis_EmitterLarge" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
-    <SwappableItem price="8500" replacementonuninstall="largeturrethardpoint" origin="224,371" swapidentifier="largeturret">
+    <SwappableItem price="9800" replacementonuninstall="largeturrethardpoint" origin="224,371" swapidentifier="largeturret">
       <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="256,0,256,389" />
       <SwapConnectedItem tag="periscope" swapto="periscope" />
       <SwapConnectedItem tag="turretammosource" swapto="subshield_capacitor_loader" />
@@ -182,8 +185,8 @@
         scale="0.5" isshootable="true" damagedbyexplosions="true" explosiondamagemultiplier="0.25"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor">
-    <Price baseprice="1600" sold="true" minleveldifficulty="5">
-      <Price storeidentifier="merchantoutpost" multiplier="1.2" minavailable="0" maxavailable="1" />
+    <Price baseprice="2000" sold="true" minleveldifficulty="15">
+      <Price storeidentifier="merchantoutpost" sold="false" />
       <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantengineering" multiplier="0.95" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="1" maxavailable="2" />
@@ -196,13 +199,16 @@
       <Item identifier="fpgacircuit" amount="1" />
     </Deconstruct>
     <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="30" requiresrecipe="true">
+      <RequiredSkill identifier="mechanical" level="50" />
       <RequiredSkill identifier="electrical" level="45" />
-      <RequiredSkill identifier="mechanical" level="40" />
       <RequiredItem identifier="titaniumaluminiumalloy" amount="2" />
       <RequiredItem identifier="physicorium" amount="2" />
       <RequiredItem identifier="fpgacircuit" amount="2" />
       <RequiredItem identifier="copper" amount="2" />
     </Fabricate>
+    <Quality>
+      <QualityStat stattype="Condition" value="0.1" />
+    </Quality>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="3,1" origin="0.5,0.5" />
     <UpgradePreviewSprite scale="1.6" texture="%ModDir%/Content/Textures/SubShieldDevices.png" sourcerect="512,512,128,128" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.8" sourcerect="512,512,128,128" origin="0.5,0.5" />
@@ -246,14 +252,14 @@
         scale="0.5" isshootable="true" damagedbyexplosions="true" explosiondamagemultiplier="0.15"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
-    <Price baseprice="6800" sold="true" minleveldifficulty="30">
+    <Price baseprice="8800" sold="false">
       <Price storeidentifier="merchantoutpost" sold="false" />
-      <Price storeidentifier="merchantcity" multiplier="1.15" minavailable="0" maxavailable="1" />
-      <Price storeidentifier="merchantengineering" multiplier="1.05" minavailable="1" maxavailable="1" />
-      <Price storeidentifier="merchantresearch" multiplier="1.05" minavailable="1" maxavailable="1" />
-      <Price storeidentifier="merchantmilitary" multiplier="1.0" minavailable="1" maxavailable="2" />
-      <Price storeidentifier="merchantresearchdescendants" multiplier="0.9" minavailable="1" maxavailable="1" />
-      <Price storeidentifier="merchantengineeringdescendants" multiplier="0.9" minavailable="1" maxavailable="1" />
+      <Price storeidentifier="merchantcity" multiplier="1.15" sold="false" />
+      <Price storeidentifier="merchantengineering" multiplier="1.05" sold="false" />
+      <Price storeidentifier="merchantresearch" multiplier="1.05" sold="false" />
+      <Price storeidentifier="merchantmilitary" multiplier="1.0" sold="false" />
+      <Price storeidentifier="merchantresearchdescendants" multiplier="0.9" sold="false" />
+      <Price storeidentifier="merchantengineeringdescendants" multiplier="0.9" sold="false" />
     </Price>
     <Deconstruct time="35">
       <Item identifier="dementonite" amount="2" />
@@ -262,17 +268,20 @@
       <Item identifier="fpgacircuit" amount="2" />
     </Deconstruct>
     <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="55" requiresrecipe="true">
-      <RequiredSkill identifier="electrical" level="65" />
-      <RequiredSkill identifier="mechanical" level="55" />
+      <RequiredSkill identifier="mechanical" level="75" />
+      <RequiredSkill identifier="electrical" level="70" />
       <RequiredItem identifier="dementonite" amount="4" />
       <RequiredItem identifier="physicorium" amount="3" />
       <RequiredItem identifier="fulgurium" amount="4" />
       <RequiredItem identifier="titaniumaluminiumalloy" amount="3" />
       <RequiredItem identifier="fpgacircuit" amount="4" />
     </Fabricate>
+    <Quality>
+      <QualityStat stattype="Condition" value="0.1" />
+    </Quality>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="4,1" origin="0.5,0.5" />
     <MinimapIcon name="Command_Aegis_PhaseEmp" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,0,128,128" />
-    <SwappableItem price="6800" origin="128,128" swapidentifier="shieldcore">
+    <SwappableItem price="8800" origin="128,128" swapidentifier="shieldcore">
       <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="768,0,256,389" />
     </SwappableItem>
     <UpgradePreviewSprite scale="1.5" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,128,128,80" origin="0.5,0.5" />
@@ -336,13 +345,17 @@
       <Item identifier="titaniumaluminiumalloy" amount="1" />
       <Item identifier="copper" amount="2" />
     </Deconstruct>
-    <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="25" requiresrecipe="true">
+    <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="25">
       <RequiredSkill identifier="electrical" level="45" />
+      <RequiredSkill identifier="mechanical" level="40" />
       <RequiredItem identifier="titaniumaluminiumalloy" amount="2" />
       <RequiredItem identifier="fulgurium" amount="2" />
       <RequiredItem identifier="copper" amount="4" />
       <RequiredItem identifier="fpgacircuit" amount="1" />
     </Fabricate>
+    <Quality>
+      <QualityStat stattype="Condition" value="0.1" />
+    </Quality>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="5,1" origin="0.5,0.5" />
     <UpgradePreviewSprite texture="Content/UI/WeaponUI.png" sourcerect="102,997,22,27" origin="0.5,0.45" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.8" sourcerect="0,512,128,160" origin="0.5,0.5" />
@@ -442,13 +455,17 @@
       <Item identifier="titaniumaluminiumalloy" amount="1" />
       <Item identifier="plastic" amount="1" />
     </Deconstruct>
-    <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="20" requiresrecipe="true">
+    <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="20">
       <RequiredSkill identifier="electrical" level="40" />
+      <RequiredSkill identifier="mechanical" level="30" />
       <RequiredItem identifier="fpgacircuit" amount="3" />
       <RequiredItem identifier="titaniumaluminiumalloy" amount="2" />
       <RequiredItem identifier="plastic" amount="2" />
       <RequiredItem identifier="copper" amount="2" />
     </Fabricate>
+    <Quality>
+      <QualityStat stattype="Condition" value="0.1" />
+    </Quality>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="6,1" origin="0.5,0.5" />
     <UpgradePreviewSprite texture="Content/UI/WeaponUI.png" sourcerect="64,987,28,20" origin="0.5,0.45" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.8" sourcerect="0,688,160,128" origin="0.5,0.5" />

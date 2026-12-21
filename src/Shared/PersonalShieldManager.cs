@@ -687,7 +687,8 @@ namespace AegisEnergyShields
                 InspectContainedBatteries(state.Item, out float totalBatteryCondition, out bool hasFulgurium);
                 state.HasFulguriumCell = hasFulgurium;
 
-                float targetMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, hasFulgurium);
+                int itemQuality = state.Item.Quality;
+                float targetMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, hasFulgurium, itemQuality: itemQuality);
                 if (Math.Abs(state.MaxHp - targetMaxHp) > 0.5f)
                 {
                     float ratio = state.MaxHp > 0.01f ? state.CurrentHp / state.MaxHp : 1f;
@@ -746,7 +747,9 @@ namespace AegisEnergyShields
                 }
 
                 // Step recharge timers & HP restoration (still recharges depleted HP while retracted!)
-                float rechargeRate = def.RechargeRate * (hasFulgurium ? ShieldDefinitions.GlobalRules.FulguriumRechargeMultiplier : 1.0f);
+                float rechargeRate = def.RechargeRate
+                    * (hasFulgurium ? ShieldDefinitions.GlobalRules.FulguriumRechargeMultiplier : 1.0f)
+                    * ShieldMath.QualityMultiplier(itemQuality);
                 float costPerHp = Math.Max(0.01f, def.RechargeBatteryCostPerHp);
                 float availableEnergyHp = state.HasPower ? (totalBatteryCondition / costPerHp) : 0f;
 
@@ -935,7 +938,8 @@ namespace AegisEnergyShields
             InspectContainedBatteries(item, out float totalBatteryCondition, out bool hasFulgurium);
 
             state.HasFulguriumCell = hasFulgurium;
-            float targetMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, hasFulgurium);
+            int itemQuality = item.Quality;
+            float targetMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, hasFulgurium, itemQuality: itemQuality);
             if (Math.Abs(state.MaxHp - targetMaxHp) > 0.5f)
             {
                 float ratio = state.MaxHp > 0.01f ? state.CurrentHp / state.MaxHp : 1f;
@@ -977,7 +981,9 @@ namespace AegisEnergyShields
                 }
             }
 
-            float rechargeRate = def.RechargeRate * (hasFulgurium ? ShieldDefinitions.GlobalRules.FulguriumRechargeMultiplier : 1.0f);
+            float rechargeRate = def.RechargeRate
+                * (hasFulgurium ? ShieldDefinitions.GlobalRules.FulguriumRechargeMultiplier : 1.0f)
+                * ShieldMath.QualityMultiplier(itemQuality);
             float costPerHp = Math.Max(0.01f, def.RechargeBatteryCostPerHp);
             float availableEnergyHp = gridPowered
                 ? rechargeRate * dt

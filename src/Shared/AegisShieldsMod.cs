@@ -373,6 +373,7 @@ namespace AegisEnergyShields
                 Client.ShieldWorldRenderer.RegisterPatches(harmony);
                 Client.ShieldSonarOverlay.RegisterPatches(harmony);
                 Client.ShieldInterfaceHud.RegisterPatches(harmony);
+                Client.BlueprintShopTooltipPatch.Register(harmony);
 #endif
 
                 patchedMethodCount = harmony.GetPatchedMethods().Count();

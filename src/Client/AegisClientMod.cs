@@ -38,6 +38,8 @@ namespace AegisEnergyShields.Client
             InterfaceHud = new ShieldInterfaceHud();
             InterfaceHud.Initialize(harmony);
 
+            BlueprintShopTooltipPatch.Register(harmony);
+
             Net = new ShieldClientNet();
             Net.Initialize();
 

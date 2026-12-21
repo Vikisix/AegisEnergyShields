@@ -32,7 +32,7 @@
 
   <UpgradeModule identifier="aegis_shield_reboot" maxlevel="3" categories="shieldgenerators" increaseontooltip="-10">
     <Price baseprice="2000" increaselow="+0%" increasehigh="+200%" />
-    <MaxLevel tier="1" level="1" />
+    <MaxLevel tier="1" level="0" />
     <MaxLevel tier="2" level="2" />
     <MaxLevel class="scout" level="+1" />
     <Repairable skillrequirementmultiplier="-8%" />
@@ -41,7 +41,7 @@
 
   <UpgradeModule identifier="aegis_shield_hardening" maxlevel="3" categories="shieldgenerators" increaseontooltip="-12">
     <Price baseprice="2400" increaselow="+0%" increasehigh="+200%" />
-    <MaxLevel tier="1" level="1" />
+    <MaxLevel tier="1" level="0" />
     <MaxLevel tier="2" level="2" />
     <MaxLevel class="attack" level="+1" />
     <Repairable deteriorationspeed="-10%" />

@@ -105,7 +105,7 @@ namespace AegisEnergyShields
                 ? Math.Clamp(def.ArcWidthDegrees, 10f, 360f)
                 : (def.DefaultSweepDegrees > 1f ? Math.Clamp(def.DefaultSweepDegrees, 10f, 360f) : 180f);
             DomeRadiusPx = def.RadiusPx > 1f ? def.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx;
-            MaxHp = ShieldDefinitions.GetEffectiveMaxHp(def);
+            MaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, itemQuality: item?.Quality ?? 0);
             CurrentHp = MaxHp;
             LivePowerDemandKw = 0f;
             AppliedPressureBoost = false;
@@ -953,7 +953,8 @@ namespace AegisEnergyShields
                 int capLevel = state.Item != null
                     ? SubmarineShieldManager.GetUpgradeLevel(state.Item, ShieldDefinitions.UpgradeIdCapacity)
                     : 0;
-                float freshMaxHp = ShieldDefinitions.GetEffectiveMaxHp(state.ShieldDef, false, capLevel);
+                int itemQuality = state.Item?.Quality ?? 0;
+                float freshMaxHp = ShieldDefinitions.GetEffectiveMaxHp(state.ShieldDef, false, capLevel, itemQuality);
                 state.MaxHp = freshMaxHp;
                 state.CurrentHp = freshMaxHp;
                 state.PhaseCharge = 0f;

@@ -16,7 +16,7 @@ namespace AegisEnergyShields
     /// Authoritative submarine &amp; outpost energy shield manager implementing <see cref="IAegisSharedModule"/>.
     /// Coordinates all 7 submarine/outpost shield prefabs (<c>subshield_core_360</c>, <c>subshield_emitter_small/large</c>,
     /// <c>subshield_retrofit_small/large</c>, <c>subshield_breachseal</c>, <c>subshield_phase_emp</c>),
-    /// plus <c>subshield_console</c> master controls, <c>subshield_capacitor</c>/<c>subshield_capacitor_loader</c>
+    /// plus <c>subshield_console</c> per-unit controls, <c>subshield_capacitor</c>/<c>subshield_capacitor_loader</c>
     /// buffering, dynamic reactor grid draw, two-tier Emergency Crush-Depth Pressure Buffering (+300 m Base / +500 m Heavy),
     /// Hardlight Breach-Sealing, Heavy Core EMP absorption, Shipyard upgrades, and ConnectionPanel/CustomInterface wiring.
     /// </summary>
@@ -1010,7 +1010,8 @@ namespace AegisEnergyShields
             int effLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdEfficiency);
             int hardeningLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdHardening);
 
-            float effectiveMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, false, capLevel);
+            int itemQuality = item.Quality;
+            float effectiveMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, false, capLevel, itemQuality);
 
             if (Math.Abs(state.MaxHp - effectiveMaxHp) > 0.5f)
             {
@@ -1109,6 +1110,7 @@ namespace AegisEnergyShields
             float rechargeSlider = Math.Clamp(state.RechargeRatePct, 0.10f, 1.0f);
             float rechargeRate = def.RechargeRate
                 * ShieldMath.ComputeRechargeRateMultiplier(rechargeLevel, rules.UpgradeRechargeBonusPerLevel)
+                * ShieldMath.QualityMultiplier(itemQuality)
                 * rechargeSlider;
 
             bool wantsRecharge = hasPower &&
@@ -2701,8 +2703,9 @@ namespace AegisEnergyShields
         /// <summary>
         /// Authoritative control handler subscribed to <see cref="ShieldControlDispatcher.OnSubmarineControlRequested"/>.
         /// Processes Barotrauma-native diegetic UI interactions (Singleplayer direct and Multiplayer <see cref="AegisControlPacket"/>)
-        /// strictly through <c>subshield_console</c> (grid-wide when <paramref name="targetItemId"/> is <c>0</c>, or scoped
-        /// to a single linked/same-sub shield unit when non-zero). Submarine shield generators/emitters/breach-seals are
+        /// strictly through <c>subshield_console</c> scoped to a single linked/same-sub shield unit (<paramref name="targetItemId"/> &gt; 0).
+        /// Bulk grid-wide console commands (<paramref name="targetItemId"/> == 0) are rejected so operators activate shields individually
+        /// one unit at a time while preserving multi-shield stacking. Submarine shield generators/emitters/breach-seals are
         /// hardware-only and reject direct UI control here (circuit wiring remains active via <see cref="HandleSubShieldSignal"/>).
         /// </summary>
         internal bool HandleSubmarineControlRequest(Item item, ShieldControlOp op, float value, Character? actor, ushort targetItemId)
@@ -2729,6 +2732,8 @@ namespace AegisEnergyShields
 
         internal bool HandleConsoleControl(Item console, ShieldControlOp op, float value, ushort targetItemId = 0)
         {
+            // Individual per-unit activation only: bulk All-Grid broadcast (targetItemId == 0) is strictly rejected.
+            if (targetItemId == 0) { return false; }
             if (console == null || console.Removed || console.Condition <= 0.1f) { return false; }
 
             var powered = GetPrimaryPowered(console);
@@ -2759,180 +2764,37 @@ namespace AegisEnergyShields
             {
                 GetConsoleTargetShields(console, targets);
 
-                // Per-unit scoped control: strictly validate targetItemId is within this console's target grid
-                // and avoid firing console broadcast wire outputs (which would clobber other wired shields).
-                if (targetItemId != 0)
+                // Per-unit scoped control: strictly validate targetItemId is within this console's target grid,
+                // leave all other shields untouched (preserving multi-shield stacking), and avoid firing console
+                // broadcast wire outputs (which would clobber other wired shields).
+                ShieldRuntimeState? target = null;
+                for (int i = 0; i < targets.Count; i++)
                 {
-                    ShieldRuntimeState? target = null;
-                    for (int i = 0; i < targets.Count; i++)
+                    var candidate = targets[i];
+                    if (candidate?.Item != null && !candidate.Item.Removed && candidate.Item.ID == targetItemId)
                     {
-                        var candidate = targets[i];
-                        if (candidate?.Item != null && !candidate.Item.Removed && candidate.Item.ID == targetItemId)
-                        {
-                            target = candidate;
-                            break;
-                        }
+                        target = candidate;
+                        break;
                     }
-
-                    if (target == null || target.ShieldDef == null)
-                    {
-                        return false;
-                    }
-
-                    bool applied = ApplySingleTargetConsoleOp(target, op, value);
-                    if (!applied)
-                    {
-                        return false;
-                    }
-
-                    target.MarkDirty();
-                    ShieldEventHub.RaiseShieldStateChanged(target);
-                    SyncConsoleStateFromTargets(console, cs);
-                    SyncConsoleCustomInterfaceStates(console, cs);
-                    SyncConsolesOnSubmarine(target.Item?.Submarine);
-                    return true;
                 }
 
-                // All-Grid broadcast control (targetItemId == 0)
-                switch (op)
+                if (target == null || target.ShieldDef == null)
                 {
-                    case ShieldControlOp.SetEnabled:
-                    {
-                        bool enabled = value >= 0.5f;
-                        bool prevOvercharge = cs.OverchargeAll;
-                        cs.MasterEnable = enabled;
-                        cs.LastEmittedMasterEnable = enabled;
-                        if (!enabled)
-                        {
-                            cs.OverchargeAll = false;
-                            cs.LastEmittedOverchargeAll = false;
-                        }
-
-                        for (int i = 0; i < targets.Count; i++)
-                        {
-                            var t = targets[i];
-                            t.IsEnabled = enabled;
-                            if (!enabled)
-                            {
-                                if (t.OverchargeMode) { t.OverchargeMode = false; }
-                                if (t.ShieldDef.BufferCrushDepth) { RefreshCrushBufferStatus(t.Item?.Submarine); }
-                            }
-                            t.MarkDirty();
-                            ShieldEventHub.RaiseShieldStateChanged(t);
-                        }
-
-                        TrySendSignal(console, enabled ? "1" : "0", "set_state_out");
-                        if (!enabled && prevOvercharge)
-                        {
-                            TrySendSignal(console, "0", "overcharge_out");
-                        }
-                        SyncConsoleCustomInterfaceStates(console, cs);
-                        return true;
-                    }
-
-                    case ShieldControlOp.SetFocusMode:
-                    {
-                        bool focus = value >= 0.5f;
-                        cs.FocusMode = focus;
-                        cs.LastEmittedFocusMode = focus;
-                        cs.SignalsInitialized = true;
-
-                        for (int i = 0; i < targets.Count; i++)
-                        {
-                            var t = targets[i];
-                            if (!t.ShieldDef.SupportsFocusMode) { continue; }
-                            ShieldControlDispatcher.ApplyFocusMode(t, focus);
-                            if (t.FocusMode && t.ShieldDef.BufferCrushDepth) { RefreshCrushBufferStatus(t.Item?.Submarine); }
-                            TrySendSignal(t.Item, t.FocusMode ? "1" : "0", "focus_mode_out");
-                            t.MarkDirty();
-                            ShieldEventHub.RaiseShieldStateChanged(t);
-                        }
-
-                        TrySendSignal(console, cs.FocusMode ? "1" : "0", "focus_mode_out");
-                        SyncConsoleCustomInterfaceStates(console, cs);
-                        return true;
-                    }
-
-                    case ShieldControlOp.SetOvercharge:
-                    {
-                        bool overcharge = value >= 0.5f;
-                        cs.OverchargeAll = overcharge;
-                        cs.LastEmittedOverchargeAll = overcharge;
-                        cs.SignalsInitialized = true;
-
-                        for (int i = 0; i < targets.Count; i++)
-                        {
-                            var t = targets[i];
-                            if (!t.ShieldDef.SupportsOvercharge) { continue; }
-                            t.OverchargeMode = overcharge;
-                            t.MarkDirty();
-                            ShieldEventHub.RaiseShieldStateChanged(t);
-                        }
-
-                        TrySendSignal(console, overcharge ? "1" : "0", "overcharge_out");
-                        SyncConsoleCustomInterfaceStates(console, cs);
-                        return true;
-                    }
-
-                    case ShieldControlOp.SetFixedMode:
-                    {
-                        bool fixedMode = value >= 0.5f;
-                        bool anyApplied = false;
-
-                        for (int i = 0; i < targets.Count; i++)
-                        {
-                            var t = targets[i];
-                            if (!t.ShieldDef.SupportsFixedMode) { continue; }
-                            t.FixedMode = fixedMode;
-                            t.MarkDirty();
-                            ShieldEventHub.RaiseShieldStateChanged(t);
-                            anyApplied = true;
-                        }
-
-                        return anyApplied;
-                    }
-
-                    case ShieldControlOp.SetFacingAngle:
-                    {
-                        float angle = ShieldMath.NormalizeAngleDeg(value);
-                        int rounded = (int)Math.Round(angle);
-                        cs.FacingAngleDeg = angle;
-                        cs.LastEmittedAngleDeg = rounded;
-                        cs.SignalsInitialized = true;
-
-                        for (int i = 0; i < targets.Count; i++)
-                        {
-                            var t = targets[i];
-                            if (!t.ShieldDef.SupportsSteering && !t.ShieldDef.SupportsFocusMode) { continue; }
-                            if (t.ShieldDef.Category == ShieldCategory.SubmarineDirectional && t.FixedMode) { continue; }
-                            t.FacingAngleDeg = ClampFacingForShield(t, angle);
-                            t.MarkDirty();
-                            ShieldEventHub.RaiseShieldStateChanged(t);
-                        }
-
-                        TrySendSignal(console, rounded.ToString(CultureInfo.InvariantCulture), "angle_out");
-                        return true;
-                    }
-
-                    case ShieldControlOp.SetRechargeRate:
-                    {
-                        float rate = Math.Clamp(value, 0.10f, 1.0f);
-                        cs.RechargeRatePct = rate;
-
-                        for (int i = 0; i < targets.Count; i++)
-                        {
-                            var t = targets[i];
-                            t.RechargeRatePct = rate;
-                            t.MarkDirty();
-                            ShieldEventHub.RaiseShieldStateChanged(t);
-                        }
-
-                        return true;
-                    }
-
-                    default:
-                        return false;
+                    return false;
                 }
+
+                bool applied = ApplySingleTargetConsoleOp(target, op, value);
+                if (!applied)
+                {
+                    return false;
+                }
+
+                target.MarkDirty();
+                ShieldEventHub.RaiseShieldStateChanged(target);
+                SyncConsoleStateFromTargets(console, cs);
+                SyncConsoleCustomInterfaceStates(console, cs);
+                SyncConsolesOnSubmarine(target.Item?.Submarine);
+                return true;
             }
             finally
             {
@@ -3369,6 +3231,107 @@ namespace AegisEnergyShields
             var result = new List<ShieldRuntimeState>();
             GetConsoleTargetShields(console, result);
             return result;
+        }
+
+        /// <summary>
+        /// Resolves the currently selected individual console shield from <paramref name="validTargets"/>
+        /// (never returning a bulk slot). Keeps <paramref name="currentSelectedId"/> when still present;
+        /// otherwise auto-selects the first currently enabled (<see cref="ShieldRuntimeState.IsEnabled"/>)
+        /// unit, falling back to <c>validTargets[0]</c>, or returns <c>null</c> (<c>0</c>) strictly when empty.
+        /// </summary>
+        internal static ShieldRuntimeState? ResolveConsoleSelectedUnit(
+            IReadOnlyList<ShieldRuntimeState>? validTargets,
+            ref ushort currentSelectedId,
+            out int selectedIndex,
+            out bool selectionChanged)
+        {
+            selectedIndex = -1;
+            selectionChanged = false;
+
+            if (validTargets == null || validTargets.Count == 0)
+            {
+                if (currentSelectedId != 0)
+                {
+                    currentSelectedId = 0;
+                    selectionChanged = true;
+                }
+                return null;
+            }
+
+            if (currentSelectedId != 0)
+            {
+                for (int i = 0; i < validTargets.Count; i++)
+                {
+                    var candidate = validTargets[i];
+                    if (candidate?.Item != null && candidate.Item.ID == currentSelectedId)
+                    {
+                        selectedIndex = i;
+                        return candidate;
+                    }
+                }
+            }
+
+            int fallbackIdx = 0;
+            for (int i = 0; i < validTargets.Count; i++)
+            {
+                var candidate = validTargets[i];
+                if (candidate?.Item != null && candidate.IsEnabled)
+                {
+                    fallbackIdx = i;
+                    break;
+                }
+            }
+
+            var chosen = validTargets[fallbackIdx];
+            ushort nextId = chosen?.Item?.ID ?? 0;
+            if (nextId != currentSelectedId)
+            {
+                currentSelectedId = nextId;
+                selectionChanged = true;
+            }
+            selectedIndex = fallbackIdx;
+            return chosen;
+        }
+
+        /// <summary>
+        /// Cycles the Bridge Console target selector strictly across individual units (<c>0..count-1</c>)
+        /// with no bulk slot. Returns <c>0</c> strictly when <paramref name="validTargets"/> is empty.
+        /// </summary>
+        internal static ushort ComputeNextConsoleTargetId(
+            IReadOnlyList<ShieldRuntimeState>? validTargets,
+            ushort currentSelectedId,
+            int delta)
+        {
+            if (validTargets == null || validTargets.Count == 0) { return 0; }
+            int count = validTargets.Count;
+
+            int curIdx = -1;
+            if (currentSelectedId != 0)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    if (validTargets[i]?.Item != null && validTargets[i].Item.ID == currentSelectedId)
+                    {
+                        curIdx = i;
+                        break;
+                    }
+                }
+            }
+
+            if (curIdx < 0)
+            {
+                ushort resolved = currentSelectedId;
+                ResolveConsoleSelectedUnit(validTargets, ref resolved, out curIdx, out _);
+                if (curIdx < 0) { curIdx = 0; }
+            }
+
+            if (count == 1)
+            {
+                return validTargets[0]?.Item?.ID ?? 0;
+            }
+
+            int nextIdx = ((curIdx + delta) % count + count) % count;
+            return validTargets[nextIdx]?.Item?.ID ?? 0;
         }
 
         private static void SyncConsoleStateFromTargets(Item console, ConsoleRuntimeState cs)
