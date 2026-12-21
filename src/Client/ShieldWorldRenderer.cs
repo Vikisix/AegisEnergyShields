@@ -693,10 +693,17 @@ namespace AegisEnergyShields.Client
                     float ignitePitch = Math.Clamp(0.95f + profile.Instability * 0.22f, 0.85f, 1.35f);
                     ShieldClientNet.Instance?.PlayShieldSound("EnergyBladeIgnite", emitterWorld, volumeScale: 1.0f, freqOverride: ignitePitch);
 
-                    int burstCount = 3 + (int)MathF.Round(profile.Instability * 4f);
-                    for (int b = 0; b < burstCount; b++)
+                    bool allowIgniteBurst = ShieldMath.ShouldSpawnIdleBladeEmbers(
+                        isRightHand,
+                        ShieldControlDispatcher.IsCharacterAiming(character),
+                        isSwinging: false);
+                    if (allowIgniteBurst)
                     {
-                        SpawnBladeEmber(emitterWorld, fwdWorld, perpWorld, in profile, isCollarVent: false, isSwingBurst: true);
+                        int burstCount = 3 + (int)MathF.Round(profile.Instability * 4f);
+                        for (int b = 0; b < burstCount; b++)
+                        {
+                            SpawnBladeEmber(emitterWorld, fwdWorld, perpWorld, in profile, isCollarVent: false, isSwingBurst: true);
+                        }
                     }
                 }
 
@@ -757,7 +764,8 @@ namespace AegisEnergyShields.Client
             }
 
             // Instability-driven world-space spark/ember shedding + swing tip fling bursts
-            if (hasPower && st.IgnitionProgress > 0.35f && agitation.SparkRatePerSec > 0f)
+            if (hasPower && st.IgnitionProgress > 0.35f && agitation.SparkRatePerSec > 0f &&
+                ShieldMath.ShouldSpawnIdleBladeEmbers(isRightHand, isAiming, isSwinging))
             {
                 float rate = agitation.SparkRatePerSec * (isSwinging ? 1.55f : 1.0f);
                 st.EmberSpawnAccum += rate * dt;
@@ -1120,20 +1128,25 @@ namespace AegisEnergyShields.Client
                 if (isBladeWeapon || isArcEmitter)
                 {
                     bool shouldBeOn = false;
+                    bool isRightHand = true;
                     ProstheticWeaponManager.FuelRodProfile profile = default;
                     float condRatio = 0f;
                     Character? activeOwner = null;
 
                     if (!item.IsHidden &&
                         item.ParentInventory?.Owner is Character owner &&
-                        !owner.Removed && !owner.IsDead && owner.IsHuman && owner.Inventory != null &&
-                        (ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.LeftHand), item) ||
-                         ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.RightHand), item)))
+                        !owner.Removed && !owner.IsDead && owner.IsHuman && owner.Inventory != null)
                     {
-                        if (ProstheticWeaponManager.TryGetWeaponFuelState(item, out bool hasPower, out profile, out condRatio) && hasPower)
+                        bool inRight = ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.RightHand), item);
+                        bool inLeft = !inRight && ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.LeftHand), item);
+                        if (inRight || inLeft)
                         {
-                            shouldBeOn = true;
-                            activeOwner = owner;
+                            isRightHand = inRight;
+                            if (ProstheticWeaponManager.TryGetWeaponFuelState(item, out bool hasPower, out profile, out condRatio) && hasPower)
+                            {
+                                shouldBeOn = true;
+                                activeOwner = owner;
+                            }
                         }
                     }
 
@@ -1172,7 +1185,17 @@ namespace AegisEnergyShields.Client
                         flickerSpeed = agitation.LightFlickerSpeed;
                     }
 
-                    ApplyLightComponents(item, shouldBeOn, targetColor, pulseFreq, pulseAmt, flicker, flickerSpeed);
+                    float? lightSpriteAlphaOverride = ShieldMath.ResolveProstheticLightSpriteAlphaOverride(isRightHand);
+                    ApplyLightComponents(
+                        item,
+                        shouldBeOn,
+                        targetColor,
+                        pulseFreq,
+                        pulseAmt,
+                        flicker,
+                        flickerSpeed,
+                        setLightSpriteAlphaOverride: true,
+                        lightSpriteAlphaOverride: lightSpriteAlphaOverride);
                     continue;
                 }
 
@@ -1225,12 +1248,19 @@ namespace AegisEnergyShields.Client
             float pulseAmt,
             float flicker = 0f,
             float flickerSpeed = 1f,
-            float? rangeOverride = null)
+            float? rangeOverride = null,
+            bool setLightSpriteAlphaOverride = false,
+            float? lightSpriteAlphaOverride = null)
         {
             foreach (var light in item.GetComponents<LightComponent>())
             {
                 // Preserve non-shield lights such as diving suit headlamps (powerconsumption > 0 or castshadows = true)
                 if (light == null || !PersonalShieldManager.IsShieldStatusLight(light)) { continue; }
+
+                if (setLightSpriteAlphaOverride && light.Light != null)
+                {
+                    light.Light.OverrideLightSpriteAlpha = lightSpriteAlphaOverride;
+                }
 
                 // For wearable-nested lights (e.g. ambidextrous Left/Right prosthetic Wearables),
                 // only enable the LightComponent whose Wearable is currently attached to a limb body.
@@ -1318,7 +1348,7 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        // ---- Harmony Postfix: Item.Draw (Rotating Bastion Shield Turret Barrels) ----
+        // ---- Harmony Postfix: Item.Draw (Rotating Bastion Shield Turret Barrels + Behind-Arm Prosthetic Occlusion) ----
 
         private static void ItemDrawPostfix(
             Item __instance,
@@ -1326,10 +1356,32 @@ namespace AegisEnergyShields.Client
             bool editing,
             bool back,
             Color? overrideColor,
-            float? overrideDepth)
+            float? overrideDepth,
+            float? highlightBlurDistance)
         {
-            // Exterior shield turrets draw in the front (over-water) pass; skip back pass and non-world items
-            if (back || __instance == null || __instance.Removed || !__instance.Visible || __instance.ParentInventory != null || spriteBatch == null)
+            if (__instance == null || __instance.Removed || !__instance.Visible || spriteBatch == null)
+            {
+                return;
+            }
+
+            // Behind-arm (LeftHand) deployed energy blade & arc emitter draw inside the shared
+            // GameScreen.DrawMap SpriteSortMode.BackToFront pass so foreground torso/legs/right arm occlude them natively.
+            if (back)
+            {
+                if (!editing && !__instance.IsHidden && Screen.Selected == GameMain.GameScreen)
+                {
+                    Instance?.TryDrawBehindHandProstheticWeapon(
+                        spriteBatch,
+                        __instance,
+                        editing,
+                        overrideColor,
+                        highlightBlurDistance);
+                }
+                return;
+            }
+
+            // Exterior shield turrets draw in the front (over-water) pass; skip non-world items
+            if (__instance.ParentInventory != null)
             {
                 return;
             }
@@ -1389,6 +1441,604 @@ namespace AegisEnergyShields.Client
                 __instance.Scale,
                 SpriteEffects.None,
                 barrelDepth);
+        }
+
+        // ---- Behind-Arm (LeftHand) Depth-Sorted Prosthetic Weapon Rendering (Inside Item.Draw BackToFront Pass) ----
+
+        private static void DrawDepthLine(
+            SpriteBatch sb,
+            Vector2 start,
+            Vector2 end,
+            Color color,
+            float thickness,
+            float depth)
+        {
+            Texture2D? whiteTex = GUI.WhiteTexture;
+            if (whiteTex == null || thickness <= 0f || color.A == 0) { return; }
+
+            Vector2 delta = end - start;
+            float len = delta.Length();
+            if (!float.IsFinite(len) || len <= 1e-4f) { return; }
+
+            float angle = MathF.Atan2(delta.Y, delta.X);
+            float invW = 1f / Math.Max(1, whiteTex.Width);
+            float invH = 1f / Math.Max(1, whiteTex.Height);
+            sb.Draw(
+                whiteTex,
+                start,
+                null,
+                color,
+                angle,
+                new Vector2(0f, whiteTex.Height * 0.5f),
+                new Vector2(len * invW, thickness * invH),
+                SpriteEffects.None,
+                depth);
+        }
+
+        private void TryDrawBehindHandProstheticWeapon(
+            SpriteBatch sb,
+            Item item,
+            bool editing,
+            Color? overrideColor,
+            float? highlightBlurDistance)
+        {
+            bool isBlade = ProstheticWeaponManager.IsBladeWeapon(item);
+            bool isArc = !isBlade && ProstheticWeaponManager.IsArcEmitter(item);
+            if (!isBlade && !isArc) { return; }
+
+            if (item.ParentInventory is not CharacterInventory charInv ||
+                charInv.Owner is not Character owner ||
+                owner.Removed || owner.IsDead || !owner.Enabled || !owner.IsHuman ||
+                owner.InvisibleTimer > 0f)
+            {
+                return;
+            }
+
+            bool isRightHand = ReferenceEquals(charInv.GetItemInLimbSlot(InvSlotType.RightHand), item);
+            bool isLeftHand = !isRightHand && ReferenceEquals(charInv.GetItemInLimbSlot(InvSlotType.LeftHand), item);
+            if (!isLeftHand) { return; }
+
+            bool hasCustomEffect = sb.GetCurrentEffect() != null;
+            if (!ShieldMath.ShouldDrawBehindHandInItemDrawPostfix(
+                    back: true,
+                    editing: editing,
+                    hasOverrideColor: overrideColor.HasValue,
+                    hasHighlightBlur: highlightBlurDistance.HasValue,
+                    hasCustomEffect: hasCustomEffect,
+                    isRightHand: false))
+            {
+                return;
+            }
+
+            EnsureTexturesLoaded();
+
+            float leftArmDepth = ShieldMath.DefaultHumanLeftArmDepth;
+            float minForegroundDepth = ShieldMath.DefaultHumanLeftFootDepth;
+            int leftArmWearableCount = 0;
+            float depthOffset = 0f;
+
+            if (owner.AnimController is { SimplePhysicsEnabled: false } anim)
+            {
+                depthOffset = anim.GetDepthOffset();
+                var leftArm = anim.GetLimb(LimbType.LeftArm, excludeSevered: true);
+                if (leftArm?.ActiveSprite != null)
+                {
+                    leftArmDepth = leftArm.ActiveSprite.Depth;
+                    foreach (var w in leftArm.ActiveWearingItems)
+                    {
+                        if (w?.Sprite != null)
+                        {
+                            leftArmWearableCount++;
+                        }
+                    }
+                }
+
+                float deepestFront = 0f;
+                var leftFoot = anim.GetLimb(LimbType.LeftFoot, excludeSevered: true);
+                if (leftFoot?.ActiveSprite != null) { deepestFront = Math.Max(deepestFront, leftFoot.ActiveSprite.Depth); }
+                var leftLeg = anim.GetLimb(LimbType.LeftLeg, excludeSevered: true);
+                if (leftLeg?.ActiveSprite != null) { deepestFront = Math.Max(deepestFront, leftLeg.ActiveSprite.Depth); }
+                var rightFoot = anim.GetLimb(LimbType.RightFoot, excludeSevered: true);
+                if (rightFoot?.ActiveSprite != null) { deepestFront = Math.Max(deepestFront, rightFoot.ActiveSprite.Depth); }
+                if (deepestFront > 0f && deepestFront < leftArmDepth)
+                {
+                    minForegroundDepth = deepestFront;
+                }
+            }
+
+            float heldDepth = ShieldMath.ComputeBehindHandHeldDepth(leftArmDepth, leftArmWearableCount, depthOffset, minForegroundDepth);
+            float minDepthExclusive = Math.Clamp(minForegroundDepth + depthOffset, 0f, heldDepth);
+            double now = Timing.TotalTime;
+
+            if (isBlade)
+            {
+                bool hasPower = ProstheticWeaponManager.TryGetWeaponFuelState(item, out bool powered, out var profile, out float condRatio) && powered;
+                if (hasPower)
+                {
+                    DrawBehindHandEnergyBlade(sb, owner, item, in profile, condRatio, isCollapsing: false, heldDepth, minDepthExclusive, now);
+                }
+                else if (_bladeAnimStates.TryGetValue(item.ID, out var collapseState) &&
+                         collapseState.IgnitionProgress > 0.01f &&
+                         collapseState.LastProfile.IsPowered)
+                {
+                    DrawBehindHandEnergyBlade(sb, owner, item, in collapseState.LastProfile, 0f, isCollapsing: true, heldDepth, minDepthExclusive, now);
+                }
+                return;
+            }
+
+            if (ProstheticWeaponManager.TryGetWeaponFuelState(item, out bool arcPower, out var arcProfile, out float arcCondRatio) && arcPower)
+            {
+                DrawBehindHandArcEmitter(sb, owner, item, in arcProfile, arcCondRatio, heldDepth, minDepthExclusive, now);
+            }
+        }
+
+        private void DrawBehindHandEnergyBlade(
+            SpriteBatch sb,
+            Character character,
+            Item item,
+            in ProstheticWeaponManager.FuelRodProfile profile,
+            float conditionRatio,
+            bool isCollapsing,
+            float heldDepth,
+            float minDepthExclusive,
+            double now)
+        {
+            ComputeEnergyBladeGeometry(
+                character, item, isRightHand: false,
+                out Vector2 fwdDraw, out Vector2 perpDraw,
+                out Vector2 emitterPos, out Vector2 bladeStart,
+                out _, out _, out Vector2 bladeTip, out float halfThick);
+
+            float bladeLen = Math.Max(18f, Vector2.Distance(bladeStart, bladeTip));
+            ResolveBladeAnimAndAgitation(
+                character, item, in profile, conditionRatio, isCollapsing,
+                out BladeAnimState animState, out bool hasAnimState,
+                out var agitation, out float ignitionProgress);
+
+            if (ignitionProgress <= 0.01f) { return; }
+
+            float smoothedEff = hasAnimState ? animState.AgitationSmoothed : agitation.EffectiveInstability;
+            float eff = Math.Max(agitation.EffectiveInstability, smoothedEff);
+            float powerScale = ComputeBladeSputterScale(in agitation, ignitionProgress, isCollapsing, item.ID, now);
+
+            Span<Vector2> spinePts = stackalloc Vector2[BladePolylineVertCount];
+            Span<float> widthMod = stackalloc float[BladePolylineVertCount];
+            Span<float> waveBright = stackalloc float[BladePolylineVertCount];
+            ComputeAnimatedBladePolyline(
+                bladeStart, fwdDraw, perpDraw, bladeLen, ignitionProgress,
+                in agitation, smoothedEff, item.ID, now,
+                spinePts, widthMod, waveBright);
+
+            Vector2 liveTip = spinePts[BladePolylineSegments];
+            bool isVolatile = profile.Kind == ProstheticWeaponManager.FuelRodKind.VolatileFulgurium;
+
+            // Strictly monotonic BackToFront sub-layer depths inside (LeftFoot + depthOffset, heldDepth)
+            const int layerCount = 6;
+            float dHalo = ShieldMath.ComputeBehindHandSubLayerDepth(heldDepth, 0, layerCount, minDepthExclusive);
+            float dBody = ShieldMath.ComputeBehindHandSubLayerDepth(heldDepth, 1, layerCount, minDepthExclusive);
+            float dEdge = ShieldMath.ComputeBehindHandSubLayerDepth(heldDepth, 2, layerCount, minDepthExclusive);
+            float dCore = ShieldMath.ComputeBehindHandSubLayerDepth(heldDepth, 3, layerCount, minDepthExclusive);
+            float dCoreInner = ShieldMath.ComputeBehindHandSubLayerDepth(heldDepth, 4, layerCount, minDepthExclusive);
+            float dFlare = ShieldMath.ComputeBehindHandSubLayerDepth(heldDepth, 5, layerCount, minDepthExclusive);
+
+            // 1. Live swing motion ribbon trail (CW-wound for CullCounterClockwise BackToFront batch)
+            if (hasAnimState && animState.TrailCount >= 1)
+            {
+                DrawBehindHandBladeMotionTrail(sb, in animState, bladeStart, liveTip, in profile, powerScale, dHalo, dCore);
+            }
+
+            if (profile.IsDarkCore)
+            {
+                Color smokyHaloCol = Color.Lerp(profile.EdgeColor, new Color(148, 164, 182, 255), 0.35f);
+                Color rimCol = profile.EdgeColor;
+                Color glintCol = Color.Lerp(profile.EdgeColor, Color.White, 0.58f);
+                Color charcoalBase = profile.PrimaryColor;
+                Color obsidianBase = profile.CoreColor;
+
+                for (int k = 0; k < BladePolylineSegments; k++)
+                {
+                    float taperMid = (GetBladeProfileTaper(k) + GetBladeProfileTaper(k + 1)) * 0.5f;
+                    float wScale = (widthMod[k] + widthMod[k + 1]) * 0.5f;
+                    float bWave = (waveBright[k] + waveBright[k + 1]) * 0.5f;
+                    float segHalf = Math.Max(0.8f, halfThick * taperMid * wScale);
+
+                    // Smoky silver-gray outer aura
+                    Color haloCol = WithAdditiveAlpha(smokyHaloCol, (0.38f + 0.14f * bWave) * powerScale);
+                    DrawDepthLine(sb, spinePts[k], spinePts[k + 1], haloCol, segHalf * 2.45f, dHalo);
+
+                    // Crisp animated silver-white beveled cutting edges
+                    float off0 = halfThick * GetBladeProfileTaper(k) * widthMod[k] * 1.02f;
+                    float off1 = halfThick * GetBladeProfileTaper(k + 1) * widthMod[k + 1] * 1.02f;
+                    Vector2 up0 = spinePts[k] + perpDraw * off0;
+                    Vector2 up1 = spinePts[k + 1] + perpDraw * off1;
+                    Vector2 lo0 = spinePts[k] - perpDraw * off0;
+                    Vector2 lo1 = spinePts[k + 1] - perpDraw * off1;
+
+                    float edgeThick = MathHelper.Lerp(1.95f, 1.20f, (float)k / BladePolylineSegments);
+                    Color edgeOuter = WithAdditiveAlpha(rimCol, (0.90f + 0.08f * bWave) * powerScale);
+                    Color edgeInner = WithAdditiveAlpha(glintCol, (0.72f + 0.22f * bWave) * powerScale);
+                    DrawDepthLine(sb, up0, up1, edgeOuter, edgeThick, dBody);
+                    DrawDepthLine(sb, lo0, lo1, edgeOuter, edgeThick, dBody);
+                    DrawDepthLine(sb, up0, up1, edgeInner, edgeThick * 0.50f, dEdge);
+                    DrawDepthLine(sb, lo0, lo1, edgeInner, edgeThick * 0.50f, dEdge);
+
+                    // Opaque obsidian-black dark core synced vertex-for-vertex with silver edges
+                    Vector2 p0 = k == 0 ? Vector2.Lerp(spinePts[0], spinePts[1], 0.14f) : spinePts[k];
+                    Vector2 p1 = k == BladePolylineSegments - 1 ? Vector2.Lerp(spinePts[k], spinePts[k + 1], 0.86f) : spinePts[k + 1];
+                    DrawDepthLine(sb, p0, p1, WithAdditiveAlpha(charcoalBase, 0.92f * powerScale), segHalf * 1.24f, dCore);
+                    DrawDepthLine(sb, p0, p1, WithAdditiveAlpha(obsidianBase, 0.98f * powerScale), segHalf * 0.82f, dCoreInner);
+                }
+
+                if (agitation.TendrilChance > 0.05f && ignitionProgress > 0.45f)
+                {
+                    DrawBehindHandBladeEdgeTendrils(sb, spinePts, widthMod, fwdDraw, perpDraw, halfThick, rimCol, glintCol, in agitation, eff, powerScale, item.ID, now, dBody, dEdge);
+                }
+                if (agitation.CollarVentIntensity > 0.05f)
+                {
+                    DrawBehindHandBladeCollarVents(sb, emitterPos, fwdDraw, perpDraw, rimCol, glintCol, agitation.CollarVentIntensity, powerScale, item.ID, now, dBody, dEdge);
+                }
+                DrawBehindHandBladeEndFlares(sb, emitterPos, liveTip, rimCol, glintCol, ignitionProgress, isCollapsing, isVolatile, eff, powerScale, waveBright[BladePolylineSegments], item.ID, now, dFlare);
+                return;
+            }
+
+            Color outerCol = profile.PrimaryColor;
+            Color edgeTint = profile.EdgeColor;
+            Color coreCol = profile.CoreColor;
+
+            // 2. NonPremultiplied-calibrated multi-segment plasma body, beveled edges, and incandescent central spine
+            for (int k = 0; k < BladePolylineSegments; k++)
+            {
+                float taperMid = (GetBladeProfileTaper(k) + GetBladeProfileTaper(k + 1)) * 0.5f;
+                float wScale = (widthMod[k] + widthMod[k + 1]) * 0.5f;
+                float bWave = (waveBright[k] + waveBright[k + 1]) * 0.5f;
+                float segHalf = Math.Max(0.8f, halfThick * taperMid * wScale);
+
+                // Soft translucent neon outer halo
+                Color haloCol = WithAdditiveAlpha(outerCol, ((isVolatile ? 0.36f : 0.30f) + 0.12f * bWave) * powerScale);
+                DrawDepthLine(sb, spinePts[k], spinePts[k + 1], haloCol, segHalf * 2.25f, dHalo);
+
+                // Rich saturated turbulent plasma body (calibrated for NonPremultiplied alpha blending)
+                Color bodyTint = Color.Lerp(outerCol, edgeTint, 0.40f + 0.35f * bWave);
+                Color bodyCol = WithAdditiveAlpha(bodyTint, (0.78f + 0.14f * bWave) * powerScale);
+                DrawDepthLine(sb, spinePts[k], spinePts[k + 1], bodyCol, segHalf * 1.16f, dBody);
+
+                // Crisp beveled cutting-edge contours
+                float off0 = halfThick * GetBladeProfileTaper(k) * widthMod[k] * 0.90f;
+                float off1 = halfThick * GetBladeProfileTaper(k + 1) * widthMod[k + 1] * 0.90f;
+                Vector2 up0 = spinePts[k] + perpDraw * off0;
+                Vector2 up1 = spinePts[k + 1] + perpDraw * off1;
+                Vector2 lo0 = spinePts[k] - perpDraw * off0;
+                Vector2 lo1 = spinePts[k + 1] - perpDraw * off1;
+                Color edgeCol = WithAdditiveAlpha(edgeTint, (0.76f + 0.18f * bWave) * powerScale);
+                float bevelThick = MathHelper.Lerp(1.35f, 0.90f, (float)k / BladePolylineSegments);
+                DrawDepthLine(sb, up0, up1, edgeCol, bevelThick, dEdge);
+                DrawDepthLine(sb, lo0, lo1, edgeCol, bevelThick, dEdge);
+
+                // Rolling incandescent central spine
+                Color spineCol = WithAdditiveAlpha(coreCol, (0.90f + 0.08f * bWave) * powerScale);
+                float spineThick = Math.Max(0.90f, segHalf * (0.48f + 0.18f * bWave));
+                DrawDepthLine(sb, spinePts[k], spinePts[k + 1], spineCol, spineThick, dCore);
+
+                // White-hot inner filament accent
+                Color hotCol = WithAdditiveAlpha(Color.White, (0.70f + 0.22f * bWave) * powerScale);
+                DrawDepthLine(sb, spinePts[k], spinePts[k + 1], hotCol, Math.Max(0.65f, spineThick * 0.45f), dCoreInner);
+            }
+
+            if (agitation.TendrilChance > 0.05f && ignitionProgress > 0.45f)
+            {
+                DrawBehindHandBladeEdgeTendrils(sb, spinePts, widthMod, fwdDraw, perpDraw, halfThick, outerCol, coreCol, in agitation, eff, powerScale, item.ID, now, dEdge, dCore);
+            }
+            if (agitation.CollarVentIntensity > 0.05f)
+            {
+                DrawBehindHandBladeCollarVents(sb, emitterPos, fwdDraw, perpDraw, outerCol, coreCol, agitation.CollarVentIntensity, powerScale, item.ID, now, dEdge, dCore);
+            }
+            DrawBehindHandBladeEndFlares(sb, emitterPos, liveTip, outerCol, coreCol, ignitionProgress, isCollapsing, isVolatile, eff, powerScale, waveBright[BladePolylineSegments], item.ID, now, dFlare);
+
+            // Subtle emitter collar heat-distortion shimmer on overcharged Volatile Fulgurium swings/aim only
+            Camera? cam = GameMain.GameScreen?.Cam;
+            if (cam != null && isVolatile && eff >= 1.10f && ignitionProgress > 0.65f &&
+                ShieldControlDispatcher.IsCharacterAiming(character))
+            {
+                Vector2 emitterWorld = new Vector2(emitterPos.X, -emitterPos.Y);
+                float shimmerPulse = 0.6f + 0.4f * MathF.Sin((float)(now * 26.0 + item.ID));
+                SubmitPositionalDistortion(cam, emitterWorld, 0.014f * shimmerPulse * Math.Min(1.4f, eff), 44f);
+            }
+        }
+
+        private void DrawBehindHandBladeMotionTrail(
+            SpriteBatch sb,
+            in BladeAnimState animState,
+            Vector2 liveHiltDraw,
+            Vector2 liveTipDraw,
+            in ProstheticWeaponManager.FuelRodProfile profile,
+            float powerScale,
+            float outerDepth,
+            float darkCoreDepth)
+        {
+            if (GUI.WhiteTexture == null) { return; }
+
+            Span<Vector2> hilts = stackalloc Vector2[BladeTrailSampleCount + 1];
+            Span<Vector2> tips = stackalloc Vector2[BladeTrailSampleCount + 1];
+            Span<float> ages = stackalloc float[BladeTrailSampleCount + 1];
+            hilts[0] = liveHiltDraw;
+            tips[0] = liveTipDraw;
+            ages[0] = 0f;
+            int count = 1;
+
+            for (int k = 0; k < animState.TrailCount; k++)
+            {
+                BladeTrailSample s = animState.Trail[k];
+                Vector2 hDraw = WorldToDraw(s.HiltWorld);
+                Vector2 tDraw = WorldToDraw(s.TipWorld);
+                if (Vector2.DistanceSquared(tDraw, tips[count - 1]) < 2.25f) { continue; }
+                hilts[count] = hDraw;
+                tips[count] = tDraw;
+                ages[count] = s.Age;
+                count++;
+            }
+
+            if (count < 2) { return; }
+
+            Color ribbonCol = profile.IsDarkCore ? profile.EdgeColor : profile.PrimaryColor;
+            Color tipEdgeCol = profile.IsDarkCore ? Color.Lerp(profile.EdgeColor, Color.White, 0.55f) : profile.EdgeColor;
+
+            int quadCount = Math.Min(count - 1, MaxMeshQuads);
+            for (int k = 0; k < quadCount; k++)
+            {
+                float t0 = Math.Clamp(ages[k] / BladeTrailMaxAgeSec, 0f, 1f);
+                float t1 = Math.Clamp(ages[k + 1] / BladeTrailMaxAgeSec, 0f, 1f);
+                float fade0 = (1f - t0) * (1f - t0) * powerScale;
+                float fade1 = (1f - t1) * (1f - t1) * powerScale;
+
+                Vector2 v0 = tips[k];
+                Vector2 v1 = tips[k + 1];
+                Vector2 v2 = hilts[k];
+                Vector2 v3 = hilts[k + 1];
+
+                Color c0 = WithAdditiveAlpha(ribbonCol, (profile.IsDarkCore ? 0.52f : 0.46f) * fade0);
+                Color c1 = WithAdditiveAlpha(ribbonCol, (profile.IsDarkCore ? 0.52f : 0.46f) * fade1);
+                Color c2 = WithAdditiveAlpha(ribbonCol, 0.12f * fade0);
+                Color c3 = WithAdditiveAlpha(ribbonCol, 0.12f * fade1);
+
+                // Enforce CW 2D winding so CullCounterClockwise in BackToFront batch never backface-culls
+                float cross = (v1.X - v0.X) * (v2.Y - v0.Y) - (v1.Y - v0.Y) * (v2.X - v0.X);
+                if (cross < 0f)
+                {
+                    (v0, v1) = (v1, v0);
+                    (v2, v3) = (v3, v2);
+                    (c0, c1) = (c1, c0);
+                    (c2, c3) = (c3, c2);
+                }
+
+                int q = k * 4;
+                _meshVerts[q + 0] = MakeVert(v0, c0, 0.5f, 0.5f);
+                _meshVerts[q + 1] = MakeVert(v1, c1, 0.5f, 0.5f);
+                _meshVerts[q + 2] = MakeVert(v2, c2, 0.5f, 0.5f);
+                _meshVerts[q + 3] = MakeVert(v3, c3, 0.5f, 0.5f);
+
+                DrawDepthLine(sb, tips[k], tips[k + 1], WithAdditiveAlpha(tipEdgeCol, 0.80f * fade0), MathHelper.Lerp(2.3f, 0.7f, t0), outerDepth);
+            }
+
+            sb.Draw(GUI.WhiteTexture, _meshVerts, outerDepth, quadCount);
+
+            if (profile.IsDarkCore)
+            {
+                for (int k = 0; k < quadCount; k++)
+                {
+                    float t0 = Math.Clamp(ages[k] / BladeTrailMaxAgeSec, 0f, 1f);
+                    float t1 = Math.Clamp(ages[k + 1] / BladeTrailMaxAgeSec, 0f, 1f);
+                    float fade0 = (1f - t0) * (1f - t0) * powerScale;
+                    float fade1 = (1f - t1) * (1f - t1) * powerScale;
+
+                    Vector2 v0 = Vector2.Lerp(hilts[k], tips[k], 0.94f);
+                    Vector2 v1 = Vector2.Lerp(hilts[k + 1], tips[k + 1], 0.94f);
+                    Vector2 v2 = Vector2.Lerp(hilts[k], tips[k], 0.12f);
+                    Vector2 v3 = Vector2.Lerp(hilts[k + 1], tips[k + 1], 0.12f);
+
+                    Color c0 = WithAdditiveAlpha(profile.CoreColor, 0.84f * fade0);
+                    Color c1 = WithAdditiveAlpha(profile.CoreColor, 0.84f * fade1);
+                    Color c2 = WithAdditiveAlpha(profile.PrimaryColor, 0.34f * fade0);
+                    Color c3 = WithAdditiveAlpha(profile.PrimaryColor, 0.34f * fade1);
+
+                    float cross = (v1.X - v0.X) * (v2.Y - v0.Y) - (v1.Y - v0.Y) * (v2.X - v0.X);
+                    if (cross < 0f)
+                    {
+                        (v0, v1) = (v1, v0);
+                        (v2, v3) = (v3, v2);
+                        (c0, c1) = (c1, c0);
+                        (c2, c3) = (c3, c2);
+                    }
+
+                    int q = k * 4;
+                    _meshVerts[q + 0] = MakeVert(v0, c0, 0.5f, 0.5f);
+                    _meshVerts[q + 1] = MakeVert(v1, c1, 0.5f, 0.5f);
+                    _meshVerts[q + 2] = MakeVert(v2, c2, 0.5f, 0.5f);
+                    _meshVerts[q + 3] = MakeVert(v3, c3, 0.5f, 0.5f);
+                }
+
+                sb.Draw(GUI.WhiteTexture, _meshVerts, darkCoreDepth, quadCount);
+            }
+        }
+
+        private static void DrawBehindHandBladeEdgeTendrils(
+            SpriteBatch sb,
+            ReadOnlySpan<Vector2> spinePts,
+            ReadOnlySpan<float> widthMod,
+            Vector2 fwdDraw,
+            Vector2 perpDraw,
+            float halfThick,
+            Color outerCol,
+            Color coreCol,
+            in ProstheticWeaponManager.BladeAgitationState agitation,
+            float eff,
+            float powerScale,
+            ushort itemId,
+            double now,
+            float outerDepth,
+            float coreDepth)
+        {
+            int maxTendrils = eff >= 0.90f ? 3 : (eff >= 0.52f ? 2 : 1);
+            uint tendrilStep = (uint)(now * (18.0 + eff * 14.0));
+            Span<Vector2> pts = stackalloc Vector2[4];
+
+            for (int tIdx = 0; tIdx < maxTendrils; tIdx++)
+            {
+                uint seed = unchecked(((uint)itemId * 747796405u) ^ (tendrilStep * 2654435761u) ^ ((uint)(tIdx + 1) * 2246822519u));
+                float gate = 0.5f + 0.5f * HashSignedUnit(seed);
+                if (gate > agitation.TendrilChance) { continue; }
+
+                int segA = 1 + (int)((seed >> 8) % (BladePolylineSegments - 2));
+                int segB = Math.Min(BladePolylineSegments, segA + 1 + (int)((seed >> 12) & 1u));
+                float side = ((seed & 1u) == 0u) ? 1f : -1f;
+                float reach = (4.5f + eff * 7.5f) * (0.65f + 0.35f * (0.5f + 0.5f * HashSignedUnit(unchecked(seed ^ 0x517CC1B7u))));
+
+                float offA = halfThick * GetBladeProfileTaper(segA) * widthMod[segA] * 0.92f;
+                float offB = halfThick * GetBladeProfileTaper(segB) * widthMod[segB] * 0.92f;
+                Vector2 p0 = spinePts[segA] + perpDraw * (side * offA);
+                Vector2 p3 = ((seed & 2u) == 0u)
+                    ? (spinePts[segB] + perpDraw * (side * offB))
+                    : (Vector2.Lerp(spinePts[segA], spinePts[segB], 0.85f) + perpDraw * (side * (offA + reach * 1.15f)) + fwdDraw * 4f);
+
+                float j1 = HashSignedUnit(unchecked(seed ^ 0xA511E9B3u));
+                float j2 = HashSignedUnit(unchecked(seed ^ 0x63D83595u));
+                pts[0] = p0;
+                pts[1] = Vector2.Lerp(p0, p3, 0.35f) + perpDraw * (side * (reach * (0.65f + 0.35f * MathF.Abs(j1)))) + fwdDraw * (j2 * 3.5f);
+                pts[2] = Vector2.Lerp(p0, p3, 0.70f) + perpDraw * (side * (reach * (0.50f + 0.45f * MathF.Abs(j2)))) - fwdDraw * (j1 * 3.0f);
+                pts[3] = p3;
+
+                Color oCol = WithAdditiveAlpha(outerCol, 0.78f * powerScale);
+                Color cCol = WithAdditiveAlpha(coreCol, 0.94f * powerScale);
+                for (int k = 0; k < 3; k++)
+                {
+                    DrawDepthLine(sb, pts[k], pts[k + 1], oCol, 1.75f, outerDepth);
+                    DrawDepthLine(sb, pts[k], pts[k + 1], cCol, 0.80f, coreDepth);
+                }
+            }
+        }
+
+        private static void DrawBehindHandBladeCollarVents(
+            SpriteBatch sb,
+            Vector2 emitterPos,
+            Vector2 fwdDraw,
+            Vector2 perpDraw,
+            Color outerCol,
+            Color coreCol,
+            float ventIntensity,
+            float powerScale,
+            ushort itemId,
+            double now,
+            float outerDepth,
+            float coreDepth)
+        {
+            const float cos38 = 0.78801f;
+            const float sin38 = 0.61566f;
+            uint ventStep = (uint)(now * 28.0);
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                uint seed = unchecked(((uint)itemId * 2246822519u) ^ (ventStep * 2654435761u) ^ (side > 0 ? 0x13579BDFu : 0x2468ACE0u));
+                float flicker = 0.68f + 0.32f * (0.5f + 0.5f * HashSignedUnit(seed));
+                float jetLen = (6.5f + 13.5f * ventIntensity) * flicker;
+
+                Vector2 ventDir = -fwdDraw * cos38 + perpDraw * (side * sin38);
+                Vector2 root = emitterPos + perpDraw * (side * 2.2f);
+                Vector2 mid = root + ventDir * (jetLen * 0.55f);
+                Vector2 tip = root + ventDir * jetLen;
+
+                Color halo = WithAdditiveAlpha(outerCol, 0.54f * ventIntensity * powerScale);
+                Color core = WithAdditiveAlpha(coreCol, 0.90f * ventIntensity * powerScale);
+                DrawDepthLine(sb, root, mid, halo, 3.8f * (0.7f + 0.3f * ventIntensity), outerDepth);
+                DrawDepthLine(sb, mid, tip, halo, 1.8f, outerDepth);
+                DrawDepthLine(sb, root, mid, core, 1.55f, coreDepth);
+                DrawDepthLine(sb, mid, tip, core, 0.75f, coreDepth);
+            }
+        }
+
+        private void DrawBehindHandBladeEndFlares(
+            SpriteBatch sb,
+            Vector2 emitterPos,
+            Vector2 liveTip,
+            Color outerCol,
+            Color coreCol,
+            float ignitionProgress,
+            bool isCollapsing,
+            bool isVolatile,
+            float eff,
+            float powerScale,
+            float tipWaveBright,
+            ushort itemId,
+            double now,
+            float flareDepth)
+        {
+            if (_uiAtlasTexture is not { IsDisposed: false } atlasTex) { return; }
+
+            float pulse = 0.5f + 0.5f * MathF.Sin((float)(now * (7.5 + eff * 6.0) + itemId * 0.37));
+            float emitterScale = (0.16f + 0.03f * pulse + eff * 0.035f) * (isVolatile ? 1.15f : 1.0f);
+            Color emitterGlow = WithAdditiveAlpha(Color.Lerp(outerCol, Color.White, 0.45f), Math.Clamp(0.82f * powerScale, 0f, 1f));
+            sb.Draw(atlasTex, emitterPos, RectGlowFlare, emitterGlow, (float)(now * 1.4), AtlasFxOrigin, emitterScale, SpriteEffects.None, flareDepth);
+
+            float tipScale = (0.095f + 0.025f * tipWaveBright + eff * 0.025f) * (isVolatile ? 1.18f : 1.0f);
+            Color tipGlow = WithAdditiveAlpha(coreCol, Math.Clamp((0.70f + 0.22f * tipWaveBright) * powerScale, 0f, 1f));
+            sb.Draw(atlasTex, liveTip, RectGlowFlare, tipGlow, -(float)(now * 1.8), AtlasFxOrigin, tipScale, SpriteEffects.None, flareDepth);
+
+            if (!isCollapsing && ignitionProgress > 0.02f && ignitionProgress < 0.94f)
+            {
+                float flashAlpha = (1f - ignitionProgress) * 0.88f;
+                float flashScale = 0.26f + (1f - ignitionProgress) * 0.22f;
+                sb.Draw(atlasTex, liveTip, RectGlowFlare, WithAdditiveAlpha(coreCol, flashAlpha), ignitionProgress * 2.4f, AtlasFxOrigin, flashScale, SpriteEffects.None, flareDepth);
+
+                float ringRadius = MathHelper.Lerp(8f, 34f, ignitionProgress);
+                sb.Draw(atlasTex, emitterPos, RectHitRipple, WithAdditiveAlpha(outerCol, flashAlpha * 0.70f), ignitionProgress * 1.8f, AtlasFxOrigin, (ringRadius * 2f) / 128f, SpriteEffects.None, flareDepth);
+            }
+        }
+
+        private void DrawBehindHandArcEmitter(
+            SpriteBatch sb,
+            Character character,
+            Item item,
+            in ProstheticWeaponManager.FuelRodProfile profile,
+            float conditionRatio,
+            float heldDepth,
+            float minDepthExclusive,
+            double now)
+        {
+            ComputeArcEmitterGeometry(character, item, isRightHand: false, now, out Vector2 muzzlePos, out Vector2 prongTop, out Vector2 sparkMid, out Vector2 prongBot);
+
+            float pulse = 0.5f + 0.5f * MathF.Sin((float)(now * 9.0 + item.ID * 0.53));
+            float powerScale = conditionRatio < 0.15f
+                ? (0.45f + 0.55f * (0.5f + 0.5f * MathF.Sin((float)(now * 26.0))))
+                : (0.80f + 0.20f * pulse);
+
+            const int layerCount = 3;
+            float dOuter = ShieldMath.ComputeBehindHandSubLayerDepth(heldDepth, 0, layerCount, minDepthExclusive);
+            float dInner = ShieldMath.ComputeBehindHandSubLayerDepth(heldDepth, 1, layerCount, minDepthExclusive);
+            float dFlare = ShieldMath.ComputeBehindHandSubLayerDepth(heldDepth, 2, layerCount, minDepthExclusive);
+
+            Color outerCol = profile.IsDarkCore ? profile.EdgeColor : profile.PrimaryColor;
+            Color coreCol = profile.IsDarkCore ? Color.Lerp(profile.EdgeColor, Color.White, 0.65f) : profile.CoreColor;
+
+            float outerAlpha = profile.IsDarkCore ? 0.90f : 0.78f;
+            DrawDepthLine(sb, prongTop, sparkMid, WithAdditiveAlpha(outerCol, outerAlpha * powerScale), profile.IsDarkCore ? 2.2f : 1.8f, dOuter);
+            DrawDepthLine(sb, sparkMid, prongBot, WithAdditiveAlpha(outerCol, outerAlpha * powerScale), profile.IsDarkCore ? 2.2f : 1.8f, dOuter);
+
+            if (profile.IsDarkCore)
+            {
+                Color obsidianCol = WithAdditiveAlpha(profile.CoreColor, 0.96f * powerScale);
+                DrawDepthLine(sb, prongTop, sparkMid, obsidianCol, 1.25f, dInner);
+                DrawDepthLine(sb, sparkMid, prongBot, obsidianCol, 1.25f, dInner);
+                DrawDepthLine(sb, muzzlePos - new Vector2(1.5f, 0f), muzzlePos + new Vector2(1.5f, 0f), WithAdditiveAlpha(profile.PrimaryColor, 0.90f * powerScale), 3.0f, dInner);
+            }
+            else
+            {
+                DrawDepthLine(sb, prongTop, sparkMid, WithAdditiveAlpha(coreCol, 0.92f * powerScale), 0.90f, dInner);
+                DrawDepthLine(sb, sparkMid, prongBot, WithAdditiveAlpha(coreCol, 0.92f * powerScale), 0.90f, dInner);
+            }
+
+            if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
+            {
+                float glowScale = (0.14f + 0.03f * pulse) * (profile.IsFulgurium ? 1.14f : 1.0f);
+                sb.Draw(atlasTex, muzzlePos, RectGlowFlare, WithAdditiveAlpha(outerCol, (profile.IsDarkCore ? 0.78f : 0.72f) * powerScale), 0f, AtlasFxOrigin, glowScale, SpriteEffects.None, dFlare);
+            }
         }
 
         // ---- Harmony Postfix: LightManager.DebugDrawVertices (Post-Lighting, Pre-LOS World Shield Pass) ----
@@ -3298,6 +3948,7 @@ namespace AegisEnergyShields.Client
 
                 Item? right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
                 if (right != null && !right.Removed &&
+                    !ShieldMath.ShouldRouteHeldProstheticToBackPass(isRightHand: true) &&
                     (ProstheticWeaponManager.IsBladeWeapon(right) || ProstheticWeaponManager.IsArcEmitter(right)))
                 {
                     return true;
@@ -3305,6 +3956,7 @@ namespace AegisEnergyShields.Client
 
                 Item? left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
                 if (left != null && !left.Removed && !ReferenceEquals(left, right) &&
+                    !ShieldMath.ShouldRouteHeldProstheticToBackPass(isRightHand: false) &&
                     (ProstheticWeaponManager.IsBladeWeapon(left) || ProstheticWeaponManager.IsArcEmitter(left)))
                 {
                     return true;
@@ -3331,13 +3983,15 @@ namespace AegisEnergyShields.Client
                 if (!IsBoundsNearWorldView(c.DrawPosition, 200f, 200f, worldView)) { continue; }
 
                 Item? right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
-                if (right != null && !right.Removed && !right.IsHidden)
+                if (right != null && !right.Removed && !right.IsHidden &&
+                    !ShieldMath.ShouldRouteHeldProstheticToBackPass(isRightHand: true))
                 {
                     hasDarkCore |= DrawDeployedProstheticWeaponInHand(sb, cam, c, right, isRightHand: true, now);
                 }
 
                 Item? left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
-                if (left != null && !left.Removed && !left.IsHidden && !ReferenceEquals(left, right))
+                if (left != null && !left.Removed && !left.IsHidden && !ReferenceEquals(left, right) &&
+                    !ShieldMath.ShouldRouteHeldProstheticToBackPass(isRightHand: false))
                 {
                     hasDarkCore |= DrawDeployedProstheticWeaponInHand(sb, cam, c, left, isRightHand: false, now);
                 }
@@ -4189,13 +4843,15 @@ namespace AegisEnergyShields.Client
                     if (!IsBoundsNearWorldView(c.DrawPosition, 200f, 200f, worldView)) { continue; }
 
                     Item? right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
-                    if (right != null && !right.Removed && !right.IsHidden)
+                    if (right != null && !right.Removed && !right.IsHidden &&
+                        !ShieldMath.ShouldRouteHeldProstheticToBackPass(isRightHand: true))
                     {
                         DrawDeployedDarkCoreWeaponInHand(sb, c, right, isRightHand: true, now);
                     }
 
                     Item? left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
-                    if (left != null && !left.Removed && !left.IsHidden && !ReferenceEquals(left, right))
+                    if (left != null && !left.Removed && !left.IsHidden && !ReferenceEquals(left, right) &&
+                        !ShieldMath.ShouldRouteHeldProstheticToBackPass(isRightHand: false))
                     {
                         DrawDeployedDarkCoreWeaponInHand(sb, c, left, isRightHand: false, now);
                     }

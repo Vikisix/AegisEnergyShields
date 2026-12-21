@@ -656,6 +656,12 @@
       112,
       112
     ],
+    "abyss_suit_icon" : [
+      512,
+      384,
+      128,
+      128
+    ],
     "abyss_suit_locker_h" : [
       0,
       440,
@@ -709,6 +715,12 @@
       0,
       112,
       112
+    ],
+    "combat_suit_icon" : [
+      512,
+      128,
+      128,
+      128
     ],
     "combat_suit_locker_h" : [
       0,

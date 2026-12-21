@@ -2654,5 +2654,120 @@ namespace AegisEnergyShields
                 bezelRingAlpha: 0.36f,
                 bezelRingPulse: false);
         }
+
+        // ---- Behind-Arm (LeftArm / LeftForearm / LeftHand) Prosthetic Occlusion & BackToFront Depth Math ----
+
+        /// <summary>Matches Barotrauma <c>Item.&lt;Draw&gt;g__GetHeldItemDepth</c> / <c>Limb.Draw</c> depth step (<c>1e-6f</c>).</summary>
+        public const float BehindArmDepthStep = 1e-6f;
+
+        /// <summary>Vanilla <c>HumanDefaultRagdoll.xml</c> <c>LeftArm</c> base depth (always behind torso/legs/right arm regardless of facing Dir).</summary>
+        public const float DefaultHumanLeftArmDepth = 0.14f;
+
+        /// <summary>Vanilla <c>HumanDefaultRagdoll.xml</c> <c>LeftFoot</c> base depth (deepest foreground body/leg limb in front of <c>LeftArm</c>).</summary>
+        public const float DefaultHumanLeftFootDepth = 0.132f;
+
+        /// <summary>
+        /// In Barotrauma, <c>LeftArm</c>/<c>LeftForearm</c>/<c>LeftHand</c> (<c>0.14..0.16</c>) is ALWAYS the behind arm
+        /// regardless of <c>AnimController.Dir</c>. Route behind-arm (<c>LeftHand</c>) prosthetic weapon glow into
+        /// <c>Item.Draw</c>'s <c>SpriteSortMode.BackToFront</c> pass so foreground torso/legs/right arm occlude it natively.
+        /// </summary>
+        public static bool ShouldRouteHeldProstheticToBackPass(bool isRightHand) => !isRightHand;
+
+        /// <summary>
+        /// Suppresses idle post-lighting spark/ember shedding on a behind-arm (<c>LeftHand</c>) energy blade while
+        /// hanging tucked behind the body; allows embers whenever on the foreground arm or actively aiming/swinging.
+        /// </summary>
+        public static bool ShouldSpawnIdleBladeEmbers(bool isRightHand, bool isAiming, bool isSwinging) =>
+            isRightHand || isAiming || isSwinging;
+
+        /// <summary>
+        /// Returns <c>0f</c> on <c>LeftHand</c> to suppress <c>LightSource.DrawSprite</c> bleeding through the character's
+        /// legs/diving suit in <c>LightMap</c> outdoors or when zoomed out (<c>cam.Zoom &lt;= 0.5</c>), while preserving
+        /// radial <c>DrawLightVolume</c> illumination; returns <c>null</c> on <c>RightHand</c> to keep default XML sprite alpha.
+        /// </summary>
+        public static float? ResolveProstheticLightSpriteAlphaOverride(bool isRightHand) =>
+            isRightHand ? null : 0f;
+
+        /// <summary>
+        /// Strict guard for drawing behind-arm prosthetic glow inside <c>Item.Draw</c>'s <c>Submarine.DrawBack</c>
+        /// <c>SpriteSortMode.BackToFront</c> pass. Rejects front/over-water calls, Sub Editor rendering,
+        /// <c>LightManager.&lt;RenderLightMap&gt;g__DrawCharacters</c> black silhouette passes (<c>overrideColor</c>),
+        /// <c>LightManager.UpdateHighlights</c> (<c>highlightBlurDistance</c> / <c>SolidColorEffect</c>), and foreground <c>RightHand</c>.
+        /// </summary>
+        public static bool ShouldDrawBehindHandInItemDrawPostfix(
+            bool back,
+            bool editing,
+            bool hasOverrideColor,
+            bool hasHighlightBlur,
+            bool hasCustomEffect,
+            bool isRightHand) =>
+            back && !editing && !hasOverrideColor && !hasHighlightBlur && !hasCustomEffect && !isRightHand;
+
+        /// <summary>
+        /// Computes the <c>SpriteSortMode.BackToFront</c> held-item depth for a behind-arm (<c>LeftHand</c>) prosthetic weapon,
+        /// matching Barotrauma's <c>Item.&lt;Draw&gt;g__GetHeldItemDepth(LimbType.LeftHand, ...)</c> while staying strictly
+        /// behind <paramref name="leftFootDepth"/> + <paramref name="depthOffset"/> and strictly ahead of
+        /// <paramref name="leftArmDepth"/> + <paramref name="depthOffset"/>.
+        /// </summary>
+        public static float ComputeBehindHandHeldDepth(
+            float leftArmDepth,
+            int leftArmWearableCount,
+            float depthOffset,
+            float leftFootDepth = DefaultHumanLeftFootDepth)
+        {
+            float safeLeftArm = float.IsFinite(leftArmDepth) ? leftArmDepth : DefaultHumanLeftArmDepth;
+            float safeLeftFoot = float.IsFinite(leftFootDepth) ? leftFootDepth : DefaultHumanLeftFootDepth;
+            float safeOffset = float.IsFinite(depthOffset) ? depthOffset : 0f;
+            int safeWearables = Math.Max(0, leftArmWearableCount);
+
+            float armTarget = Math.Clamp(safeLeftArm + safeOffset, 0.002f, 0.999f);
+            float footTarget = Math.Clamp(safeLeftFoot + safeOffset, 0.0005f, Math.Max(0.0005f, armTarget - BehindArmDepthStep));
+
+            float span = armTarget - footTarget;
+            float maxDepth = armTarget - BehindArmDepthStep;
+            float minDepth = span > 0.002f
+                ? (footTarget + 0.001f)
+                : (footTarget + span * 0.5f);
+            if (minDepth > maxDepth)
+            {
+                minDepth = maxDepth;
+            }
+
+            float rawHeld = armTarget - (2 + safeWearables) * BehindArmDepthStep;
+            return Math.Clamp(rawHeld, minDepth, maxDepth);
+        }
+
+        /// <summary>
+        /// Computes a strictly monotonic <c>SpriteSortMode.BackToFront</c> sub-layer depth inside
+        /// <c>(minDepthExclusive, heldDepth)</c> for procedural behind-arm weapon layers:
+        /// <paramref name="layerIndex"/> = <c>0</c> is deepest (drawn first: outer halo / trail),
+        /// <paramref name="layerIndex"/> = <paramref name="layerCount"/> - 1 is closest (drawn last: core / flare),
+        /// while every layer stays strictly behind <paramref name="minDepthExclusive"/> (<c>LeftFoot + depthOffset</c>).
+        /// </summary>
+        public static float ComputeBehindHandSubLayerDepth(
+            float heldDepth,
+            int layerIndex,
+            int layerCount,
+            float minDepthExclusive)
+        {
+            float safeHeld = float.IsFinite(heldDepth)
+                ? Math.Clamp(heldDepth, 0.001f, 0.999f)
+                : (DefaultHumanLeftArmDepth - 2f * BehindArmDepthStep);
+            float safeMin = float.IsFinite(minDepthExclusive)
+                ? Math.Clamp(minDepthExclusive, 0f, safeHeld)
+                : DefaultHumanLeftFootDepth;
+            int safeCount = Math.Max(1, layerCount);
+            int clampedIdx = Math.Clamp(layerIndex, 0, safeCount - 1);
+
+            float availSpan = safeHeld - safeMin;
+            if (availSpan <= 1e-6f)
+            {
+                return safeHeld;
+            }
+
+            float step = Math.Min(0.0001f, availSpan / (safeCount + 2f));
+            float depth = safeHeld - (clampedIdx + 1) * step;
+            return Math.Clamp(depth, safeMin + step * 0.5f, safeHeld - step * 0.5f);
+        }
     }
 }

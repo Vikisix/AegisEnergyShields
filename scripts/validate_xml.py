@@ -294,13 +294,112 @@ def validate_prosthetic_kinematics(
         seen_sides: set[str] = set()
 
         for wear in wearables:
+            w_attrs = {k.lower(): v for k, v in wear.attrib.items()}
+            w_slots = w_attrs.get("slots", "")
+            w_limbtype = w_attrs.get("limbtype", "").strip()
+            w_plimbs = [p.strip() for p in w_attrs.get("prostheticslimbtypes", "").split(",") if p.strip()]
+            is_left_wear = "LeftHandProsthetic" in w_slots
+            is_right_wear = "RightHandProsthetic" in w_slots
+            if is_left_wear:
+                if w_limbtype != "LeftForearm" or w_plimbs != ["LeftForearm", "LeftHand"]:
+                    err(
+                        f"LeftArm/LeftForearm/LeftHand occlusion regression in {fname} ({arm_id}): "
+                        f"LeftHandProsthetic <Wearable> must set limbtype='LeftForearm' "
+                        f"prostheticslimbtypes='LeftForearm,LeftHand' (got limbtype='{w_limbtype}', "
+                        f"prostheticslimbtypes='{w_attrs.get('prostheticslimbtypes', '')}')"
+                    )
+            elif is_right_wear:
+                if w_limbtype != "RightForearm" or w_plimbs != ["RightForearm", "RightHand"]:
+                    err(
+                        f"RightForearm/RightHand prosthetic regression in {fname} ({arm_id}): "
+                        f"RightHandProsthetic <Wearable> must set limbtype='RightForearm' "
+                        f"prostheticslimbtypes='RightForearm,RightHand' (got limbtype='{w_limbtype}', "
+                        f"prostheticslimbtypes='{w_attrs.get('prostheticslimbtypes', '')}')"
+                    )
+
+            side_forearm = "LeftForearm" if is_left_wear else ("RightForearm" if is_right_wear else "")
+            side_hand = "LeftHand" if is_left_wear else ("RightHand" if is_right_wear else "")
+            saw_hand_extended = False
+            saw_hand_retracted = False
+
             for spr in list(wear.findall("Sprite")) + list(wear.findall("sprite")):
                 attrs = {k.lower(): v for k, v in spr.attrib.items()}
-                limb = attrs.get("limb", "").strip().lower()
+                limb_raw = attrs.get("limb", "").strip()
+                limb = limb_raw.lower()
+                sname = attrs.get("name", "<unnamed>")
+
+                # Guard against stray LeftArm/RightArm hiding layers inside forearm prosthetics
+                if limb in ("leftarm", "rightarm"):
+                    err(
+                        f"LeftArm/RightArm occlusion regression in {fname} ({arm_id}): prosthetic <Wearable> "
+                        f"must NOT declare stray upper-arm sprite '{sname}' on limb='{limb_raw}'"
+                    )
+                    continue
+
+                # Hand sprite depth & mode parity checks (LeftHand / RightHand)
+                if limb in ("lefthand", "righthand"):
+                    if side_hand and limb != side_hand.lower():
+                        err(
+                            f"LeftHand/RightHand parity regression in {fname} ({arm_id}): '{sname}' uses "
+                            f"limb='{limb_raw}' inside {w_slots} <Wearable>"
+                        )
+                    if attrs.get("hidelimb", "").lower() != "true":
+                        err(
+                            f"LeftHand/RightHand occlusion regression in {fname} ({arm_id}): '{sname}' ({limb_raw}) "
+                            "must set hidelimb='true'"
+                        )
+                    cond = spr.find("Conditional")
+                    cond_mode = cond.attrib.get("mode", "") if cond is not None else ""
+                    if cond_mode == "1" or "retracted" in sname.lower():
+                        saw_hand_retracted = True
+                        if attrs.get("sourcerect", "").replace(" ", "") != "0,0,1,1":
+                            err(
+                                f"LeftHand/RightHand retracted regression in {fname} ({arm_id}): '{sname}' ({limb_raw}) "
+                                f"must set sourcerect='0,0,1,1' (got '{attrs.get('sourcerect', '')}')"
+                            )
+                    else:
+                        saw_hand_extended = True
+                        if side_forearm and attrs.get("depthlimb", "").strip() != side_forearm:
+                            err(
+                                f"LeftHand/RightHand depth regression in {fname} ({arm_id}): '{sname}' ({limb_raw}) "
+                                f"must set depthlimb='{side_forearm}' so behind-arm Mode-0 hand stays locked behind body "
+                                f"(got '{attrs.get('depthlimb', '')}')"
+                            )
+                    continue
+
                 if limb not in ("leftforearm", "rightforearm"):
                     continue
+                if side_forearm and limb != side_forearm.lower():
+                    err(
+                        f"LeftForearm/RightForearm parity regression in {fname} ({arm_id}): '{sname}' uses "
+                        f"limb='{limb_raw}' inside {w_slots} <Wearable>"
+                    )
                 seen_sides.add(limb)
-                sname = attrs.get("name", "<unnamed>")
+                if attrs.get("inheritlimbdepth", "").lower() != "true":
+                    err(
+                        f"LeftForearm/RightForearm depth regression in {fname} ({arm_id}): '{sname}' ({limb_raw}) "
+                        "must set inheritlimbdepth='true' so behind-arm layers stay occluded behind torso/legs"
+                    )
+                if "relativedepth" in attrs:
+                    try:
+                        rdepth = float(attrs["relativedepth"])
+                    except ValueError:
+                        err(
+                            f"LeftForearm/RightForearm depth regression in {fname} ({arm_id}): '{sname}' "
+                            f"invalid relativedepth='{attrs['relativedepth']}'"
+                        )
+                    else:
+                        if not (-0.001 <= rdepth <= 0.001):
+                            err(
+                                f"LeftForearm/RightForearm depth regression in {fname} ({arm_id}): '{sname}' ({limb_raw}) "
+                                f"relativedepth={rdepth} out of safe range [-0.001, 0.001] (risks bleeding in front of legs/torso)"
+                            )
+                for lc in spr.findall("LightComponent"):
+                    if lc.find("sprite") is not None or lc.find("Sprite") is not None:
+                        err(
+                            f"LeftForearm/RightForearm light bleed regression in {fname} ({arm_id}): '{sname}' ({limb_raw}) "
+                            "<LightComponent> must NOT declare a <sprite> (use <LightTexture> only to prevent post-limb bleed)"
+                        )
                 if attrs.get("inheritscale", "").lower() != "true" or attrs.get("ignorelimbscale", "").lower() != "true":
                     err(
                         f"Prosthetic alignment regression in {fname} ({arm_id}): '{sname}' ({limb}) "
@@ -317,6 +416,17 @@ def validate_prosthetic_kinematics(
                     err(f"Prosthetic alignment regression in {fname} ({arm_id}): '{sname}' missing/invalid origin or sourcerect")
                     continue
                 forearm_sprites.append((sname, limb, sc, orig[0], orig[1], rect[3]))
+
+            if not saw_hand_extended:
+                err(
+                    f"LeftHand/RightHand occlusion regression in {fname} ({arm_id}): {w_slots} <Wearable> "
+                    f"missing extended {side_hand} sprite"
+                )
+            if arm_id in ("aegis_blade_arm", "aegis_arc_arm") and not saw_hand_retracted:
+                err(
+                    f"LeftHand/RightHand retracted regression in {fname} ({arm_id}): {w_slots} <Wearable> "
+                    f"missing Mode-1 retracted {side_hand} sprite"
+                )
 
         if seen_sides != {"leftforearm", "rightforearm"} or not forearm_sprites:
             err(
@@ -368,6 +478,21 @@ def validate_prosthetic_kinematics(
         if sp is not None and mw is not None:
             sp_attrs = {k.lower(): v for k, v in sp.attrib.items()}
             mw_attrs = {k.lower(): v for k, v in mw.attrib.items()}
+            mw_slots = {s.strip() for s in mw_attrs.get("slots", "").split(",") if s.strip()}
+            if not {"RightHand", "LeftHand"}.issubset(mw_slots):
+                err(
+                    f"LeftHand/RightHand slot regression in {fname} (aegis_energy_blade): <MeleeWeapon slots='{mw_attrs.get('slots', '')}'> "
+                    "must support both RightHand and LeftHand"
+                )
+            try:
+                sp_depth = float(sp_attrs.get("depth", "-1"))
+            except ValueError:
+                sp_depth = -1.0
+            if not (0.5 <= sp_depth <= 0.6):
+                err(
+                    f"LeftHand occlusion regression in {fname} (aegis_energy_blade): <Sprite depth='{sp_attrs.get('depth', '')}'> "
+                    "must lie in [0.5, 0.6] so Item.Draw uses GetHeldItemDepth (~0.139998 on LeftHand)"
+                )
             sp_rect = _parse_rect4(sp_attrs.get("sourcerect"))
             sp_orig = _parse_vec2(sp_attrs.get("origin"))
             h1 = _parse_vec2(mw_attrs.get("handle1"))
@@ -445,6 +570,17 @@ def validate_prosthetic_kinematics(
                 f"Prosthetic arc origin regression in {fname} (aegis_arc_emitter): <Sprite> must set origin='0.5,0.5' "
                 f"for symmetric flip & 1:1 barrel alignment (got '{sp.attrib.get('origin') if sp is not None else None}')"
             )
+        if sp is not None:
+            sp_depth_raw = sp.attrib.get("depth", sp.attrib.get("Depth", ""))
+            try:
+                sp_depth = float(sp_depth_raw)
+            except ValueError:
+                sp_depth = -1.0
+            if not (0.5 <= sp_depth <= 0.6):
+                err(
+                    f"LeftHand occlusion regression in {fname} (aegis_arc_emitter): <Sprite depth='{sp_depth_raw}'> "
+                    "must lie in [0.5, 0.6] so Item.Draw uses GetHeldItemDepth (~0.139998 on LeftHand)"
+                )
         if lc_orig is None or abs(lc_orig[0] - 0.5) > 1e-4 or abs(lc_orig[1] - 0.5) > 1e-4:
             err(
                 f"Prosthetic arc origin regression in {fname} (aegis_arc_emitter): <LightComponent><sprite> must set origin='0.5,0.5' "
@@ -455,6 +591,12 @@ def validate_prosthetic_kinematics(
             err(f"Prosthetic arc alignment regression in {fname} (aegis_arc_emitter): missing <Holdable>")
         else:
             h_attrs = {k.lower(): v for k, v in hold.attrib.items()}
+            h_slots = {s.strip() for s in h_attrs.get("slots", "").split(",") if s.strip()}
+            if not {"RightHand", "LeftHand"}.issubset(h_slots):
+                err(
+                    f"LeftHand/RightHand slot regression in {fname} (aegis_arc_emitter): <Holdable slots='{h_attrs.get('slots', '')}'> "
+                    "must support both RightHand and LeftHand"
+                )
             h1 = _parse_vec2(h_attrs.get("handle1"))
             h2 = _parse_vec2(h_attrs.get("handle2"))
             aimpos = _parse_vec2(h_attrs.get("aimpos"))
@@ -1075,6 +1217,35 @@ def main() -> int:
                             err(f"Prosthetic child regression in {ipath.name} ({iid}): <RangedWeapon> must require reactorfuel with excludebroken='true'")
             elif iid in ("aegis_combat_divingsuit", "aegis_abyss_divingsuit"):
                 is_abyss = (iid == "aegis_abyss_divingsuit")
+                inv_icon = item.find("InventoryIcon")
+                if inv_icon is None:
+                    inv_icon = item.find("inventoryicon")
+                expected_icon_tex = "%ModDir%/Content/Textures/ShieldDivingSuits.png"
+                expected_icon_rect = "512,384,128,128" if is_abyss else "512,128,128,128"
+                if inv_icon is None:
+                    err(f"Diving suit InventoryIcon regression in {ipath.name} ({iid}): missing <InventoryIcon>")
+                else:
+                    ii_attrs = {k.lower(): v for k, v in inv_icon.attrib.items()}
+                    if ii_attrs.get("texture", "") != expected_icon_tex:
+                        err(
+                            f"Diving suit InventoryIcon regression in {ipath.name} ({iid}): <InventoryIcon texture='{ii_attrs.get('texture', '')}'> "
+                            f"must use '{expected_icon_tex}' (vanilla-parity 128x128 bust icon)"
+                        )
+                    if ii_attrs.get("sourcerect", "").replace(" ", "") != expected_icon_rect:
+                        err(
+                            f"Diving suit InventoryIcon regression in {ipath.name} ({iid}): <InventoryIcon sourcerect='{ii_attrs.get('sourcerect', '')}'> "
+                            f"must be '{expected_icon_rect}' (128x128 bust cell)"
+                        )
+                    if ii_attrs.get("origin", "").replace(" ", "") != "0.5,0.5":
+                        err(
+                            f"Diving suit InventoryIcon regression in {ipath.name} ({iid}): <InventoryIcon origin='{ii_attrs.get('origin', '')}'> "
+                            "must be '0.5,0.5'"
+                        )
+                    if "sheetelementsize" in ii_attrs or "sheetindex" in ii_attrs:
+                        err(
+                            f"Diving suit InventoryIcon regression in {ipath.name} ({iid}): <InventoryIcon> must use explicit 128x128 sourcerect "
+                            "rather than 64x64 sheetelementsize/sheetindex"
+                        )
                 suit_tags = {t.strip().lower() for t in item.attrib.get("tags", "").split(",") if t.strip()}
                 for req_tag in ("diving", "deepdiving", "human", "aegis_personal_shield", "aegis_full360"):
                     if req_tag not in suit_tags:

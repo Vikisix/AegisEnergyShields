@@ -162,6 +162,135 @@ DIVING_SUIT_LOCKER_FALLBACK_RECTS = {
     "abyss_suit_locker_h": (0, 440, 224, 64),
 }
 
+DIVING_SUIT_ICON_SPECS = [
+    ("ShieldDivingSuits.png", "combat_suit_icon", (512, 128, 128, 128)),
+    ("ShieldDivingSuits.png", "abyss_suit_icon", (512, 384, 128, 128)),
+    ("AegisIconsAtlas.png", "aegis_combat_divingsuit", (128, 192, 64, 64)),
+    ("AegisIconsAtlas.png", "aegis_abyss_divingsuit", (192, 192, 64, 64)),
+]
+
+
+def validate_diving_suit_inventory_icons(
+    loaded_pngs: dict[str, tuple[dict, bytearray]],
+    manifest: dict[str, dict[str, list[int]]],
+    errors: list[str],
+) -> None:
+    """
+    Regression checks for diving suit <InventoryIcon> bust cells (128x128 primary in
+    ShieldDivingSuits.png + 64x64 synced bust in AegisIconsAtlas.png):
+    - Matches vanilla Barotrauma InventoryIconAtlas2.png head+shoulders+upper-chest bust framing:
+      broad shoulders filling slot (>=88% width), full height (>=85% height), opaque fill >=50%,
+      clean flat bottom cut (>=82% bottom span, catches 28-31% miniature boots regression),
+      prominent helmet in upper third (34-58% width), transparent top corners, zero chroma leaks.
+    """
+    for atlas_name, cell_key, expected_rect in DIVING_SUIT_ICON_SPECS:
+        if atlas_name not in loaded_pngs:
+            errors.append(f"Diving suit icon regression ({atlas_name}:{cell_key}): atlas not loaded")
+            continue
+        meta, pixels = loaded_pngs[atlas_name]
+        if pixels is None:
+            continue
+        img_w, img_h = meta["width"], meta["height"]
+        exp_x, exp_y, exp_w, exp_h = expected_rect
+
+        atlas_manifest = manifest.get(atlas_name) or {}
+        raw_rect = atlas_manifest.get(cell_key)
+        if raw_rect is None:
+            errors.append(
+                f"Diving suit icon regression ({atlas_name}:{cell_key}): missing manifest entry "
+                f"(expected {expected_rect})"
+            )
+            rect = expected_rect
+        else:
+            rect = tuple(raw_rect)
+            if rect != expected_rect:
+                errors.append(
+                    f"Diving suit icon regression ({atlas_name}:{cell_key}): manifest rect {rect} "
+                    f"!= expected {expected_rect}"
+                )
+
+        rx, ry, rw, rh = rect
+        if rx < 0 or ry < 0 or rw <= 0 or rh <= 0 or rx + rw > img_w or ry + rh > img_h:
+            errors.append(f"Diving suit icon regression ({atlas_name}:{cell_key}): rect {rect} out of bounds ({img_w}x{img_h})")
+            continue
+
+        def px(x: int, y: int) -> tuple[int, int, int, int]:
+            i = ((ry + y) * img_w + (rx + x)) * 4
+            return pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]
+
+        # 1. Transparent top corners (catches locker-window background leaking into InventoryIcon)
+        tl_a = px(0, 0)[3]
+        tr_a = px(rw - 1, 0)[3]
+        if tl_a != 0 or tr_a != 0:
+            errors.append(
+                f"Diving suit icon regression ({atlas_name}:{cell_key}): top corners must be transparent "
+                f"(alpha==0), got TL={tl_a}, TR={tr_a}"
+            )
+
+        # 2. Chroma leak check
+        opaque_cnt, total_px, mag, grn = rect_stats(pixels, img_w, (rx, ry, rw, rh))
+        if mag > 0 or grn > 0:
+            errors.append(
+                f"Diving suit icon regression ({atlas_name}:{cell_key}): detected chroma leak (M={mag}, G={grn})"
+            )
+        if opaque_cnt == 0:
+            errors.append(f"Diving suit icon regression ({atlas_name}:{cell_key}): icon cell is blank")
+            continue
+
+        # 3. Row-by-row silhouette geometry
+        min_x, max_x, min_y, max_y = rw, -1, rh, -1
+        row_spans: list[int] = [0] * rh
+        for y in range(rh):
+            xs = [x for x in range(rw) if px(x, y)[3] > 20]
+            if xs:
+                span = xs[-1] - xs[0] + 1
+                row_spans[y] = span
+                if xs[0] < min_x:
+                    min_x = xs[0]
+                if xs[-1] > max_x:
+                    max_x = xs[-1]
+                if y < min_y:
+                    min_y = y
+                if y > max_y:
+                    max_y = y
+
+        bbox_w_pct = 100.0 * (max_x - min_x + 1) / rw
+        bbox_h_pct = 100.0 * (max_y - min_y + 1) / rh
+        fill_pct = 100.0 * opaque_cnt / total_px
+        bot_span_pct = 100.0 * row_spans[max_y] / rw
+
+        # Upper-third helmet width (y in [6%..30%] of cell height: visor/dome above collar & pauldrons)
+        hy0 = max(0, int(round(rh * 0.06)))
+        hy1 = max(hy0 + 1, int(round(rh * 0.30)))
+        helm_max_w = max(row_spans[hy0:hy1], default=0)
+        helm_w_pct = 100.0 * helm_max_w / rw
+
+        if bbox_w_pct < 88.0:
+            errors.append(
+                f"Diving suit icon regression ({atlas_name}:{cell_key}): bbox width {bbox_w_pct:.1f}% < 88.0% "
+                "(catches narrow miniature full-body silhouette)"
+            )
+        if bbox_h_pct < 85.0:
+            errors.append(
+                f"Diving suit icon regression ({atlas_name}:{cell_key}): bbox height {bbox_h_pct:.1f}% < 85.0% "
+                "(bust must fill vertical slot cleanly like vanilla)"
+            )
+        if fill_pct < 50.0:
+            errors.append(
+                f"Diving suit icon regression ({atlas_name}:{cell_key}): opaque fill {fill_pct:.1f}% < 50.0% "
+                "(catches 26-30% full-body miniature regression)"
+            )
+        if bot_span_pct < 82.0:
+            errors.append(
+                f"Diving suit icon regression ({atlas_name}:{cell_key}): bottom row (y={max_y}) span "
+                f"{bot_span_pct:.1f}% < 82.0% (catches 28-31% miniature boots regression; must be wide upper-chest cut)"
+            )
+        if not (34.0 <= helm_w_pct <= 58.0):
+            errors.append(
+                f"Diving suit icon regression ({atlas_name}:{cell_key}): upper-third helmet width "
+                f"{helm_w_pct:.1f}% outside [34.0%, 58.0%] (expected vanilla head+shoulders bust proportions)"
+            )
+
 
 def validate_diving_suit_lockers(
     pixels: bytearray,
@@ -608,6 +737,13 @@ def main() -> int:
             locker_errs = len(errors) - prev_err_count
             status_tag = "OK" if locker_errs == 0 else f"FAIL ({locker_errs} error(s))"
             print(f"  [{status_tag}] Diving suit locker sprite regression checks (6 storage cells).")
+
+    # 2b2. Diving suit <InventoryIcon> bust regression guards (128x128 in ShieldDivingSuits.png + 64x64 synced in AegisIconsAtlas.png)
+    prev_icon_err_count = len(errors)
+    validate_diving_suit_inventory_icons(loaded_pngs, manifest, errors)
+    icon_errs = len(errors) - prev_icon_err_count
+    status_tag = "OK" if icon_errs == 0 else f"FAIL ({icon_errs} error(s))"
+    print(f"  [{status_tag}] Diving suit InventoryIcon bust regression checks (4 icon cells: 2x 128x128 + 2x 64x64).")
 
     # 2c. Breach-Seal Projector ON/OFF sprite regression guards (dark smoked intact lens + neutral-white emissive mask)
     if "SubShieldDevices.png" in loaded_pngs:

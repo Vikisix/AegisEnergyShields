@@ -544,7 +544,7 @@
       <RequiredItem identifier="fulgurium" amount="1" />
       <RequiredItem identifier="fpgacircuit" amount="1" />
     </Fabricate>
-    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="2,3" origin="0.5,0.5" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="512,128,128,128" origin="0.5,0.5" />
     <Sprite name="Aegis Combat Diving Suit Item" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="512,0,160,120" depth="0.55" origin="0.5,0.5" />
     <ContainedSprite name="Aegis Combat Diving Suit In Vertical Locker" allowedcontainertags="divingsuitcontainervertical" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="680,0,76,192" depth="0.55" origin="0.5,0.5" />
     <ContainedSprite name="Aegis Combat Diving Suit Behind Window" allowedcontainertags="divingsuitcontainerwindow" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="764,0,80,208" depth="0.55" origin="-0.12,-0.14" />
@@ -700,7 +700,7 @@
       <RequiredItem identifier="fulgurium" amount="2" />
       <RequiredItem identifier="fpgacircuit" amount="2" />
     </Fabricate>
-    <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="3,3" origin="0.5,0.5" />
+    <InventoryIcon texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="512,384,128,128" origin="0.5,0.5" />
     <Sprite name="Abyssal Aegis Diving Suit Item" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="512,256,160,120" depth="0.55" origin="0.5,0.5" />
     <ContainedSprite name="Abyssal Aegis Diving Suit In Vertical Locker" allowedcontainertags="divingsuitcontainervertical" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="680,256,76,192" depth="0.55" origin="0.5,0.5" />
     <ContainedSprite name="Abyssal Aegis Diving Suit Behind Window" allowedcontainertags="divingsuitcontainerwindow" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="764,256,80,208" depth="0.55" origin="-0.12,-0.14" />

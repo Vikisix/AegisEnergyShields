@@ -167,6 +167,7 @@ namespace AegisEnergyShields
             RunCase("ProstheticWeapon_BladeSweep_PointToSegmentDistSq_And_SegmentMath", TestProstheticWeaponBladeSweepPointToSegmentAndSegmentMath);
             RunCase("ProstheticWeapon_FindProjectileGuard_ResolvesAndSuppressesArcEmitter", TestProstheticWeaponFindProjectileGuardResolvesAndSuppressesArcEmitter);
             RunCase("ProstheticWeapon_BladeInstability_And_AgitationMath", TestBladeInstabilityAndAgitationMath);
+            RunCase("LeftArm_LeftForearm_LeftHand_BehindArmOcclusion_And_DepthGuards", TestLeftArmLeftForearmLeftHandBehindArmOcclusionAndDepthGuards);
 
             // 2-tier Combat Shielded Diving Suits: UnderwaterSealed, PressureProtection instant clamp, headlamp preservation, battery filter & stacking
             RunCase("Personal_DivingSuit_UnderwaterSealed_BypassDrainAndEmp_KeepCooling", TestPersonalDivingSuitUnderwaterSealedBypassDrainAndEmpKeepCooling);
@@ -5259,6 +5260,139 @@ namespace AegisEnergyShields
                 "Diving suit wearer can equip Bulwark Shield Arm in LeftHandProsthetic alongside a Blade/Arc weapon arm in RightHandProsthetic");
             Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.RightHandProsthetic, isItemProstheticShield: false, oppositeSlotHasDifferentProstheticShield: true),
                 "Diving suit wearer can equip Blade/Arc weapon arm in RightHandProsthetic alongside Bulwark Shield Arm in LeftHandProsthetic");
+        }
+
+        private static void TestLeftArmLeftForearmLeftHandBehindArmOcclusionAndDepthGuards()
+        {
+            // 1. Hand-slot routing: LeftHand (always behind arm regardless of Dir) routes to BackToFront Item.Draw pass;
+            //    RightHand (always foreground arm) remains in the post-lighting additive pass.
+            Assert(ShieldMath.ShouldRouteHeldProstheticToBackPass(isRightHand: false),
+                "LeftHand prosthetic weapon must route to BackToFront Item.Draw pass");
+            Assert(!ShieldMath.ShouldRouteHeldProstheticToBackPass(isRightHand: true),
+                "RightHand prosthetic weapon must stay in post-lighting additive pass");
+
+            // 2. LightSource.OverrideLightSpriteAlpha policy: suppress LightSprite bleed outdoors/zoomed-out on LeftHand,
+            //    preserve default XML alpha (null) on RightHand.
+            float? leftAlpha = ShieldMath.ResolveProstheticLightSpriteAlphaOverride(isRightHand: false);
+            float? rightAlpha = ShieldMath.ResolveProstheticLightSpriteAlphaOverride(isRightHand: true);
+            Assert(leftAlpha.HasValue && MathF.Abs(leftAlpha.Value) < 1e-6f,
+                $"LeftHand OverrideLightSpriteAlpha must be 0f (got {leftAlpha})");
+            Assert(!rightAlpha.HasValue,
+                $"RightHand OverrideLightSpriteAlpha must be null (got {rightAlpha})");
+
+            // 3. Idle ember gating: LeftHand suppresses post-lighting idle sparks unless aiming or swinging; RightHand always allows.
+            Assert(!ShieldMath.ShouldSpawnIdleBladeEmbers(isRightHand: false, isAiming: false, isSwinging: false),
+                "LeftHand idle blade must NOT spawn post-lighting embers over foreground leg");
+            Assert(ShieldMath.ShouldSpawnIdleBladeEmbers(isRightHand: false, isAiming: true, isSwinging: false),
+                "LeftHand aiming blade must spawn embers");
+            Assert(ShieldMath.ShouldSpawnIdleBladeEmbers(isRightHand: false, isAiming: false, isSwinging: true),
+                "LeftHand swinging blade must spawn embers");
+            Assert(ShieldMath.ShouldSpawnIdleBladeEmbers(isRightHand: false, isAiming: true, isSwinging: true),
+                "LeftHand aiming+swinging blade must spawn embers");
+            Assert(ShieldMath.ShouldSpawnIdleBladeEmbers(isRightHand: true, isAiming: false, isSwinging: false),
+                "RightHand idle blade must still spawn embers");
+            Assert(ShieldMath.ShouldSpawnIdleBladeEmbers(isRightHand: true, isAiming: true, isSwinging: true),
+                "RightHand aiming+swinging blade must spawn embers");
+
+            // 4. Full truth table for ItemDrawPostfix guard: ONLY valid LeftHand Submarine.DrawBack call passes.
+            Assert(ShieldMath.ShouldDrawBehindHandInItemDrawPostfix(
+                back: true, editing: false, hasOverrideColor: false, hasHighlightBlur: false, hasCustomEffect: false, isRightHand: false),
+                "Valid LeftHand back pass with no override/blur/effect must be accepted");
+            Assert(!ShieldMath.ShouldDrawBehindHandInItemDrawPostfix(
+                back: false, editing: false, hasOverrideColor: false, hasHighlightBlur: false, hasCustomEffect: false, isRightHand: false),
+                "Front/over-water pass (back=false) must be rejected");
+            Assert(!ShieldMath.ShouldDrawBehindHandInItemDrawPostfix(
+                back: true, editing: true, hasOverrideColor: false, hasHighlightBlur: false, hasCustomEffect: false, isRightHand: false),
+                "SubEditor pass (editing=true) must be rejected");
+            Assert(!ShieldMath.ShouldDrawBehindHandInItemDrawPostfix(
+                back: true, editing: false, hasOverrideColor: true, hasHighlightBlur: false, hasCustomEffect: false, isRightHand: false),
+                "LightManager.<RenderLightMap>g__DrawCharacters silhouette pass (overrideColor=Black) must be rejected");
+            Assert(!ShieldMath.ShouldDrawBehindHandInItemDrawPostfix(
+                back: true, editing: false, hasOverrideColor: false, hasHighlightBlur: true, hasCustomEffect: false, isRightHand: false),
+                "LightManager.UpdateHighlights blur pass (highlightBlurDistance != null) must be rejected");
+            Assert(!ShieldMath.ShouldDrawBehindHandInItemDrawPostfix(
+                back: true, editing: false, hasOverrideColor: false, hasHighlightBlur: false, hasCustomEffect: true, isRightHand: false),
+                "Custom effect pass (SolidColorEffect != null) must be rejected");
+            Assert(!ShieldMath.ShouldDrawBehindHandInItemDrawPostfix(
+                back: true, editing: false, hasOverrideColor: false, hasHighlightBlur: false, hasCustomEffect: false, isRightHand: true),
+                "Foreground RightHand must be rejected in behind-arm ItemDrawPostfix");
+
+            // 5. Exact HumanDefaultRagdoll.xml depth inequality chain across Ragdoll.GetDepthOffset() and wearable counts:
+            //    RightForearm(0.01) < RightHand(0.015) < RightArm(0.02) < Head(0.05) < Torso(0.06)
+            //    < RightThigh(0.12) < Waist/RightLeg(0.121) < RightFoot(0.122)
+            //    < LeftThigh(0.13) < LeftLeg(0.131) < LeftFoot(0.132)
+            //    < [all behind-hand sub-layers in strict descending BackToFront painter order]
+            //    < heldDepth < LeftArm(0.14) < LeftForearm(0.15) < LeftHand(0.16)
+            const float rightArmBase = 0.02f;
+            const float headBase = 0.05f;
+            const float torsoBase = 0.06f;
+            const float rightThighBase = 0.12f;
+            const float waistAndRightLegBase = 0.121f;
+            const float leftThighBase = 0.13f;
+            const float leftLegBase = 0.131f;
+            const float leftFootBase = 0.132f;
+            const float leftArmBase = 0.14f;
+            const float leftForearmBase = 0.15f;
+            const float leftHandBase = 0.16f;
+
+            Assert(rightArmBase < headBase && headBase < torsoBase && torsoBase < rightThighBase &&
+                   rightThighBase < waistAndRightLegBase && waistAndRightLegBase < leftThighBase &&
+                   leftThighBase < leftLegBase && leftLegBase < leftFootBase &&
+                   leftFootBase < leftArmBase && leftArmBase < leftForearmBase && leftForearmBase < leftHandBase,
+                "HumanDefaultRagdoll.xml baseline limb depth hierarchy invariant");
+
+            float[] depthOffsets = { -0.0005f, 0f, 0.0005f, 0.005f };
+            int[] wearableCounts = { 0, 1, 3, 6 };
+            int[] stackSizes = { 6, 3 }; // 6-layer Energy Blade stack & 3-layer Arc Emitter stack
+
+            for (int o = 0; o < depthOffsets.Length; o++)
+            {
+                float off = depthOffsets[o];
+                float effLeftFoot = leftFootBase + off;
+                float effLeftArm = leftArmBase + off;
+                float effLeftForearm = leftForearmBase + off;
+                float effLeftHand = leftHandBase + off;
+
+                for (int w = 0; w < wearableCounts.Length; w++)
+                {
+                    int wearables = wearableCounts[w];
+                    float held = ShieldMath.ComputeBehindHandHeldDepth(leftArmBase, wearables, off, leftFootBase);
+                    Assert(float.IsFinite(held), $"heldDepth must be finite (off={off}, w={wearables})");
+                    Assert(held > effLeftFoot, $"heldDepth ({held}) must be strictly behind LeftFoot ({effLeftFoot})");
+                    Assert(held < effLeftArm, $"heldDepth ({held}) must be strictly ahead of LeftArm ({effLeftArm})");
+                    Assert(held < effLeftForearm && held < effLeftHand,
+                        $"heldDepth ({held}) must be strictly ahead of LeftForearm ({effLeftForearm}) and LeftHand ({effLeftHand})");
+
+                    for (int s = 0; s < stackSizes.Length; s++)
+                    {
+                        int layerCount = stackSizes[s];
+                        float prevDepth = held;
+                        for (int idx = 0; idx < layerCount; idx++)
+                        {
+                            float sub = ShieldMath.ComputeBehindHandSubLayerDepth(held, idx, layerCount, effLeftFoot);
+                            Assert(float.IsFinite(sub), $"subLayer[{idx}/{layerCount}] must be finite");
+                            Assert(sub > effLeftFoot,
+                                $"subLayer[{idx}/{layerCount}] ({sub}) must be strictly behind LeftFoot ({effLeftFoot}) [off={off}, w={wearables}]");
+                            Assert(sub < prevDepth,
+                                $"subLayer[{idx}/{layerCount}] ({sub}) must be strictly smaller (closer) than previous depth ({prevDepth}) for BackToFront painter order");
+                            Assert(sub < effLeftArm,
+                                $"subLayer[{idx}/{layerCount}] ({sub}) must stay strictly ahead of LeftArm ({effLeftArm})");
+                            prevDepth = sub;
+                        }
+                    }
+                }
+            }
+
+            // 6. Extreme/non-finite hardening: huge wearable count & NaN/Infinity never jump ahead of LeftFoot or behind LeftArm
+            float hugeWearableHeld = ShieldMath.ComputeBehindHandHeldDepth(leftArmBase, 10000, 0f, leftFootBase);
+            Assert(hugeWearableHeld > leftFootBase && hugeWearableHeld < leftArmBase,
+                $"Huge wearable count heldDepth ({hugeWearableHeld}) must stay strictly inside (LeftFoot, LeftArm)");
+            float nanHeld = ShieldMath.ComputeBehindHandHeldDepth(float.NaN, -5, float.PositiveInfinity, float.NaN);
+            Assert(float.IsFinite(nanHeld) && nanHeld > leftFootBase && nanHeld < leftArmBase,
+                $"Non-finite inputs must fall back safely inside (LeftFoot, LeftArm), got {nanHeld}");
+            float nanSub = ShieldMath.ComputeBehindHandSubLayerDepth(float.NaN, 0, 6, float.NaN);
+            Assert(float.IsFinite(nanSub) && nanSub > leftFootBase && nanSub < leftArmBase,
+                $"Non-finite sub-layer must stay finite inside (LeftFoot, LeftArm), got {nanSub}");
         }
 
         private static void DummyBadParamNamePatch(Character __instance, float nonExistentParamName) { }

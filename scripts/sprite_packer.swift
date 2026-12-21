@@ -1399,6 +1399,79 @@ func makeInventoryIcon(_ src: RGBAImage, accentHex: UInt32, blueprintCard: Bool 
     return out
 }
 
+func makeDivingSuitBustIcon(
+    _ src: RGBAImage,
+    size: Int,
+    bustEndFrac: Double,
+    padTop: Int,
+    padBottom: Int,
+    padSide: Int
+) -> RGBAImage {
+    // Vanilla-authentic diving suit <InventoryIcon> bust (matches InventoryIconAtlas2.png 128x128 suits):
+    // head + broad shoulders + upper chest filling the slot cleanly, transparent backdrop,
+    // flat opaque horizontal bottom cut above waist/belt (zero hands/legs/boots).
+    let w = src.width, h = src.height
+    var minX = w, minY = h, maxX = -1, maxY = -1
+    for y in 0..<h {
+        for x in 0..<w {
+            if src.data[src.idx(x, y) + 3] > 20 {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
+        }
+    }
+    if maxX < minX || maxY < minY {
+        return RGBAImage(width: size, height: size)
+    }
+
+    let fullH = maxY - minY + 1
+    let cropH = max(1, Int((Double(fullH) * bustEndFrac).rounded()))
+    let yEnd = min(maxY, minY + cropH - 1)
+    let actualH = yEnd - minY + 1
+
+    // Find tight horizontal bounds of the bust region so helmet & shoulders center cleanly
+    var bMinX = w, bMaxX = -1
+    for y in minY...yEnd {
+        for x in minX...maxX {
+            if src.data[src.idx(x, y) + 3] > 20 {
+                if x < bMinX { bMinX = x }
+                if x > bMaxX { bMaxX = x }
+            }
+        }
+    }
+    if bMaxX < bMinX {
+        return RGBAImage(width: size, height: size)
+    }
+
+    let cropW = bMaxX - bMinX + 1
+    var cropped = RGBAImage(width: cropW, height: actualH)
+    for y in 0..<actualH {
+        let sOff = ((minY + y) * w + bMinX) * 4
+        let dOff = (y * cropW) * 4
+        cropped.data[dOff..<(dOff + cropW * 4)] = src.data[sOff..<(sOff + cropW * 4)]
+    }
+    guard let cg = cropped.toCGImage() else { return RGBAImage(width: size, height: size) }
+
+    let availW = CGFloat(max(1, size - padSide * 2))
+    let availH = CGFloat(max(1, size - padTop - padBottom))
+    let scale = availH / CGFloat(actualH)
+    let drawW = CGFloat(cropW) * scale
+    let drawH = availH
+    let drawX = (CGFloat(size) - drawW) * 0.5
+    let drawY = CGFloat(padTop)
+
+    return renderTopLeft(width: size, height: size) { ctx in
+        ctx.saveGState()
+        ctx.clip(to: CGRect(x: CGFloat(padSide), y: CGFloat(padTop), width: availW, height: availH))
+        ctx.translateBy(x: 0, y: drawY * 2 + drawH)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(cg, in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
+        ctx.restoreGState()
+    }
+}
+
 // MARK: - Holographic Schematic Card Renderer (Matches DLC DescendantsWeaponUI.png: 256x389)
 
 func makeSchematicCard(from src: RGBAImage, label: String) -> RGBAImage {
@@ -2584,11 +2657,9 @@ let iconSpecs: [(Int, Int, String, RGBAImage, UInt32, Bool)] = [
     (5, 2, "blueprint_subshield_console",     sConsole,    Palette.cyan,    true),
     (6, 2, "blueprint_sanctuary_dome",        sSanctuary,  Palette.emerald, true),
     (7, 2, "aegis_data_blueprint",            sDataDrive,  Palette.cyan,    false),
-    // Row 3 (Deployed Prosthetic Weapon Hotbar Icons + Diving Suit Icons — (4,3)..(7,3) reserved for future prosthetics)
+    // Row 3 (Deployed Prosthetic Weapon Hotbar Icons + Diving Suit Bust Icons — (4,3)..(7,3) reserved for future prosthetics)
     (0, 3, "aegis_energy_blade",              sEnergyBlade, Palette.cyan,   false),
     (1, 3, "aegis_arc_emitter",               sArcEmitter,  Palette.violet, false),
-    (2, 3, "aegis_combat_divingsuit",         sCombatStand, Palette.cyan,   false),
-    (3, 3, "aegis_abyss_divingsuit",          sAbyssStand,  Palette.violet, false),
 ]
 
 for (col, row, key, img, accent, isBP) in iconSpecs {
@@ -2596,6 +2667,16 @@ for (col, row, key, img, accent, isBP) in iconSpecs {
     blit(icon, into: &iconsAtlas, x: col * 64, y: row * 64)
     record("AegisIconsAtlas.png", key, col * 64, row * 64, 64, 64)
 }
+
+// Synced 64x64 diving suit bust icons in AegisIconsAtlas.png (primary 128x128 icons live in ShieldDivingSuits.png)
+let combatBustEndFrac = 0.39
+let abyssBustEndFrac  = 0.41
+let combatIcon64 = makeDivingSuitBustIcon(sCombatStand, size: 64, bustEndFrac: combatBustEndFrac, padTop: 3, padBottom: 2, padSide: 1)
+let abyssIcon64  = makeDivingSuitBustIcon(sAbyssStand,  size: 64, bustEndFrac: abyssBustEndFrac,  padTop: 3, padBottom: 2, padSide: 1)
+blit(combatIcon64, into: &iconsAtlas, x: 2 * 64, y: 3 * 64)
+record("AegisIconsAtlas.png", "aegis_combat_divingsuit", 2 * 64, 3 * 64, 64, 64)
+blit(abyssIcon64,  into: &iconsAtlas, x: 3 * 64, y: 3 * 64)
+record("AegisIconsAtlas.png", "aegis_abyss_divingsuit",  3 * 64, 3 * 64, 64, 64)
 iconsAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("AegisIconsAtlas.png"))
 
 // -----------------------------------------------------------------------------
@@ -2754,6 +2835,7 @@ func packDivingSuitRow(
     standing: RGBAImage,
     packedTorsoCell: RGBAImage,
     accentHex: UInt32,
+    bustEndFrac: Double,
     bustDrawW: CGFloat,
     helmetTopY: CGFloat,
     armorGamma: Double,
@@ -2792,6 +2874,7 @@ func packDivingSuitRow(
         seed: seed
     )
     let lockerH   = composeHorizontalLockerSuit(helmet: helmet, torsoSide: torsoSide, waistSide: waistSide, armSide: armSide, legSide: legSide)
+    let bustIcon  = makeDivingSuitBustIcon(standing, size: 128, bustEndFrac: bustEndFrac, padTop: 5, padBottom: 4, padSide: 2)
 
     blit(helmFit,       into: &suitAtlas, x: 0,   y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_helmet",              0,   yBase,       112, 112)
     blit(helmGlow,      into: &suitAtlas, x: 120, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_helmet_emissive",     120, yBase,       112, 112)
@@ -2799,6 +2882,7 @@ func packDivingSuitRow(
     blit(torsoCell,     into: &suitAtlas, x: 240, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_torso_side",          240, yBase,       128, 180)
     blit(torsoGlow,     into: &suitAtlas, x: 376, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_torso_emissive",      376, yBase,       128, 180)
     blit(worldFold,     into: &suitAtlas, x: 512, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_world",               512, yBase,       160, 120)
+    blit(bustIcon,      into: &suitAtlas, x: 512, y: yBase + 128); record("ShieldDivingSuits.png", "\(prefix)_icon",                512, yBase + 128, 128, 128)
     blit(lockerV,       into: &suitAtlas, x: 680, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_locker_v",            680, yBase,       76,  192)
     blit(lockerWin,     into: &suitAtlas, x: 764, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_locker_win",          764, yBase,       80,  208)
     blit(torsoGlow1to1, into: &suitAtlas, x: 856, y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_torso_emissive_1to1", 856, yBase,       112, 192)
@@ -2815,6 +2899,7 @@ packDivingSuitRow(
     standing: sCombatStand,
     packedTorsoCell: combatPackedTorsoCell,
     accentHex: Palette.cyan,
+    bustEndFrac: combatBustEndFrac,
     bustDrawW: 140.0,
     helmetTopY: 9.0,
     armorGamma: 1.42,
@@ -2837,6 +2922,7 @@ packDivingSuitRow(
     standing: sAbyssStand,
     packedTorsoCell: abyssPackedTorsoCell,
     accentHex: Palette.violet,
+    bustEndFrac: abyssBustEndFrac,
     bustDrawW: 178.0,
     helmetTopY: 9.0,
     armorGamma: 1.12,
