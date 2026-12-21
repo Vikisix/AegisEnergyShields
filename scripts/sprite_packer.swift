@@ -490,6 +490,294 @@ func composeFoldedSuit(torsoSide: RGBAImage, helmet: RGBAImage) -> RGBAImage {
     return out
 }
 
+func composeLockerWindowSprite(
+    standing: RGBAImage,
+    glassTopHex: UInt32,
+    glassBotHex: UInt32,
+    rimHex: UInt32
+) -> RGBAImage {
+    // Full-bleed 80x208 backlit tinted locker window panel matching vanilla containers.png / pucs.png:
+    // full standing suit zoomed so shoulders fill the glass frame & helmet sits prominently at the top port,
+    // dissolving smoothly downward into translucent backlit glass mist with ZERO hard cutoff edge
+    let W = 80, H = 208
+
+    // Trim standing tightly and zoom to fill width ~88px (shoulders touch inner frame like vanilla), top-aligned at y=5
+    var suitLayer = RGBAImage(width: W, height: H)
+    let sw = standing.width, sh = standing.height
+    var minX = sw, minY = sh, maxX = -1, maxY = -1
+    for y in 0..<sh {
+        for x in 0..<sw {
+            if standing.data[standing.idx(x, y) + 3] > 20 {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
+        }
+    }
+    if maxX >= minX && maxY >= minY {
+        let cw = maxX - minX + 1, ch = maxY - minY + 1
+        var cropped = RGBAImage(width: cw, height: ch)
+        for y in 0..<ch {
+            let sOff = ((minY + y) * sw + minX) * 4
+            let dOff = (y * cw) * 4
+            cropped.data[dOff..<(dOff + cw * 4)] = standing.data[sOff..<(sOff + cw * 4)]
+        }
+        if let cg = cropped.toCGImage() {
+            // Zoom by width (~88px) so helmet & shoulders fill the top locker port like vanilla containers.png/pucs.png
+            let drawW: CGFloat = 88.0
+            let scale = drawW / CGFloat(cw)
+            let drawH = CGFloat(ch) * scale
+            let drawX = (CGFloat(W) - drawW) * 0.5
+            let drawY: CGFloat = 5.0 // top-aligned so helmet sits right inside upper circular viewing window
+            suitLayer = renderTopLeft(width: W, height: H) { ctx in
+                // Flip back to draw CGImage right-side-up in top-left context
+                ctx.saveGState()
+                ctx.translateBy(x: 0, y: drawY * 2 + drawH)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.draw(cg, in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
+                ctx.restoreGState()
+            }
+        }
+    }
+
+    // Backlit tinted glass background + subtle top halo
+    var panel = renderTopLeft(width: W, height: H) { ctx in
+        let outerRect = CGRect(x: 1, y: 1, width: CGFloat(W - 2), height: CGFloat(H - 2))
+        let clipPath = CGPath(roundedRect: outerRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(clipPath)
+        ctx.clip()
+
+        let bgGrad = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: [hexColor(glassTopHex, 1.0), hexColor(glassBotHex, 1.0)] as CFArray,
+            locations: [0.0, 1.0]
+        )!
+        ctx.drawLinearGradient(bgGrad, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: CGFloat(H)), options: [])
+
+        // Soft top-center backlight bloom behind helmet visor
+        let bloomGrad = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: [hexColor(rimHex, 0.50), hexColor(glassTopHex, 0.14), hexColor(glassBotHex, 0.0)] as CFArray,
+            locations: [0.0, 0.55, 1.0]
+        )!
+        ctx.drawRadialGradient(
+            bloomGrad,
+            startCenter: CGPoint(x: CGFloat(W) * 0.5, y: 38),
+            startRadius: 2,
+            endCenter: CGPoint(x: CGFloat(W) * 0.5, y: 38),
+            endRadius: 58,
+            options: []
+        )
+        ctx.restoreGState()
+    }
+
+    // Bake suit behind glass: crisp helmet & upper chest, smoothly dissolving downward into backlit glass mist
+    let grTop = Double((glassTopHex >> 16) & 0xFF)
+    let ggTop = Double((glassTopHex >> 8) & 0xFF)
+    let gbTop = Double(glassTopHex & 0xFF)
+    let grBot = Double((glassBotHex >> 16) & 0xFF)
+    let ggBot = Double((glassBotHex >> 8) & 0xFF)
+    let gbBot = Double(glassBotHex & 0xFF)
+
+    for y in 2..<(H - 2) {
+        let fy = Double(y) / Double(H - 1)
+        let gr = grTop * (1.0 - fy) + grBot * fy
+        let gg = ggTop * (1.0 - fy) + ggBot * fy
+        let gb = gbTop * (1.0 - fy) + gbBot * fy
+        // Seamless smoothstep mist fade from y=82 down to y=178 (no flat cutoff anywhere!)
+        let mistFade: Double
+        if y <= 82 {
+            mistFade = 0.94
+        } else if y >= 178 {
+            mistFade = 0.0
+        } else {
+            let t = Double(y - 82) / Double(178 - 82)
+            mistFade = 0.94 * (1.0 - t * t * (3.0 - 2.0 * t))
+        }
+        if mistFade <= 0.001 { continue }
+
+        for x in 2..<(W - 2) {
+            let pi = panel.idx(x, y)
+            if panel.data[pi + 3] < 20 { continue }
+            let si = suitLayer.idx(x, y)
+            let sa = Double(suitLayer.data[si + 3]) / 255.0
+            if sa <= 0.01 { continue }
+
+            // Tint suit slightly through the glass + gradual depth fog toward lower panel
+            let glassMix = 0.22 + 0.22 * fy
+            let sr = Double(suitLayer.data[si])     * (1.0 - glassMix) + gr * glassMix
+            let sg = Double(suitLayer.data[si + 1]) * (1.0 - glassMix) + gg * glassMix
+            let sb = Double(suitLayer.data[si + 2]) * (1.0 - glassMix) + gb * glassMix
+
+            let a = sa * mistFade
+            let dr = Double(panel.data[pi])
+            let dg = Double(panel.data[pi + 1])
+            let db = Double(panel.data[pi + 2])
+            panel.data[pi]     = UInt8(max(0, min(255, Int((sr * a + dr * (1.0 - a)).rounded()))))
+            panel.data[pi + 1] = UInt8(max(0, min(255, Int((sg * a + dg * (1.0 - a)).rounded()))))
+            panel.data[pi + 2] = UInt8(max(0, min(255, Int((sb * a + db * (1.0 - a)).rounded()))))
+        }
+    }
+
+    // Overlay frosted glass specular streaks, bottom mist vignette, and dark recessed bezel border
+    let overlay = renderTopLeft(width: W, height: H) { ctx in
+        let outerRect = CGRect(x: 1, y: 1, width: CGFloat(W - 2), height: CGFloat(H - 2))
+        let clipPath = CGPath(roundedRect: outerRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(clipPath)
+        ctx.clip()
+
+        // Diagonal glass reflection streaks
+        ctx.setFillColor(cgColor(1.0, 1.0, 1.0, 0.13))
+        ctx.beginPath()
+        ctx.move(to: CGPoint(x: -10, y: 54))
+        ctx.addLine(to: CGPoint(x: 90, y: 14))
+        ctx.addLine(to: CGPoint(x: 90, y: 28))
+        ctx.addLine(to: CGPoint(x: -10, y: 68))
+        ctx.closePath()
+        ctx.fillPath()
+
+        ctx.setFillColor(cgColor(1.0, 1.0, 1.0, 0.08))
+        ctx.beginPath()
+        ctx.move(to: CGPoint(x: -10, y: 80))
+        ctx.addLine(to: CGPoint(x: 90, y: 40))
+        ctx.addLine(to: CGPoint(x: 90, y: 48))
+        ctx.addLine(to: CGPoint(x: -10, y: 88))
+        ctx.closePath()
+        ctx.fillPath()
+
+        // Subtle inner edge shadow & recessed glass frame matching vanilla lockers
+        let vigGrad = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: [hexColor(glassBotHex, 0.0), hexColor(Palette.outline, 0.42)] as CFArray,
+            locations: [0.68, 1.0]
+        )!
+        ctx.drawLinearGradient(vigGrad, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: CGFloat(H)), options: [])
+
+        // Inner colored rim highlight
+        let innerRim = CGRect(x: 2.5, y: 2.5, width: CGFloat(W - 5), height: CGFloat(H - 5))
+        ctx.setStrokeColor(hexColor(rimHex, 0.45))
+        ctx.setLineWidth(1.5)
+        ctx.addPath(CGPath(roundedRect: innerRim, cornerWidth: 5, cornerHeight: 5, transform: nil))
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        // Crisp dark outer glass gasket
+        ctx.setStrokeColor(hexColor(Palette.outline, 0.92))
+        ctx.setLineWidth(2.0)
+        ctx.addPath(clipPath)
+        ctx.strokePath()
+    }
+    blit(overlay, into: &panel, x: 0, y: 0)
+    return panel
+}
+
+func makeNeutralWhiteEmissive(_ src: RGBAImage, accentHex: UInt32) -> RGBAImage {
+    let glow = makeEmissiveGlow(src, accentHex: accentHex)
+    var out = glow
+    for p in 0..<(out.width * out.height) {
+        let i = p * 4
+        let a = Double(out.data[i + 3])
+        if a <= 0 { continue }
+        let luma = (0.299 * Double(out.data[i]) + 0.587 * Double(out.data[i + 1]) + 0.114 * Double(out.data[i + 2])) / 255.0
+        let newA = UInt8(max(0, min(255, Int((a * (0.45 + 0.55 * luma)).rounded()))))
+        out.data[i] = 255; out.data[i + 1] = 255; out.data[i + 2] = 255; out.data[i + 3] = newA
+    }
+    return out
+}
+
+func splitBladeHiltAndWhitePlasma(_ bladeFitted: RGBAImage) -> (hiltOnly: RGBAImage, whitePlasma: RGBAImage) {
+    let w = bladeFitted.width, h = bladeFitted.height
+    var minX = w, maxX = -1
+    for y in 0..<h {
+        for x in 0..<w {
+            if bladeFitted.data[bladeFitted.idx(x, y) + 3] > 20 {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+            }
+        }
+    }
+    let splitX = maxX >= minX ? minX + Int(Double(maxX - minX + 1) * 0.375) : (w * 38 / 100)
+    var hilt = bladeFitted
+    var mask = RGBAImage(width: w, height: h)
+    for y in 0..<h {
+        for x in 0..<w {
+            let i = bladeFitted.idx(x, y)
+            let a = Int(bladeFitted.data[i + 3])
+            if a == 0 { continue }
+            let r = Double(bladeFitted.data[i])
+            let g = Double(bladeFitted.data[i + 1])
+            let b = Double(bladeFitted.data[i + 2])
+            let maxC = max(r, max(g, b))
+            let minC = min(r, min(g, b))
+            let sat = maxC > 1 ? (maxC - minC) / maxC : 0
+            let luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+
+            if x >= splitX {
+                // Strip baked cyan plasma completely from base sprite; preserve crisp neutral white silhouette in emissive mask
+                hilt.data[i] = 0; hilt.data[i + 1] = 0; hilt.data[i + 2] = 0; hilt.data[i + 3] = 0
+                let maskA = UInt8(max(0, min(255, Int((Double(a) * (0.55 + 0.45 * luma)).rounded()))))
+                mask.data[i] = 255; mask.data[i + 1] = 255; mask.data[i + 2] = 255; mask.data[i + 3] = maskA
+            } else if sat > 0.16 && maxC > 90 && (b > r + 10 || g > r + 10) {
+                // Emitter collar cyan ring -> neutral dark recessed steel when unpowered, white mask when powered
+                let darkGray = UInt8(max(18, min(86, Int((luma * 255.0 * 0.42).rounded()))))
+                hilt.data[i] = darkGray; hilt.data[i + 1] = darkGray; hilt.data[i + 2] = UInt8(min(94, Int(darkGray) + 4))
+                let maskA = UInt8(max(0, min(255, Int((Double(a) * min(1.0, sat * 1.9)).rounded()))))
+                mask.data[i] = 255; mask.data[i + 1] = 255; mask.data[i + 2] = 255; mask.data[i + 3] = maskA
+            }
+        }
+    }
+    return (hilt, mask)
+}
+
+func splitArcHousingAndWhiteGlow(_ arcFitted: RGBAImage) -> (housingOnly: RGBAImage, whiteGlow: RGBAImage) {
+    let w = arcFitted.width, h = arcFitted.height
+    var minX = w, maxX = -1
+    for y in 0..<h {
+        for x in 0..<w {
+            if arcFitted.data[arcFitted.idx(x, y) + 3] > 20 {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+            }
+        }
+    }
+    let prongStartX = maxX >= minX ? minX + Int(Double(maxX - minX + 1) * 0.71) : (w * 71 / 100)
+    var housing = arcFitted
+    var mask = RGBAImage(width: w, height: h)
+    for y in 0..<h {
+        for x in 0..<w {
+            let i = arcFitted.idx(x, y)
+            let a = Int(arcFitted.data[i + 3])
+            if a == 0 { continue }
+            let r = Double(arcFitted.data[i])
+            let g = Double(arcFitted.data[i + 1])
+            let b = Double(arcFitted.data[i + 2])
+            let maxC = max(r, max(g, b))
+            let minC = min(r, min(g, b))
+            let sat = maxC > 1 ? (maxC - minC) / maxC : 0
+            let luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+
+            let isBlueVioletOrCyanGlow = (maxC > 110 && (b > r + 18 || b > g + 22 || (r > g + 20 && b > g + 20)))
+            let isBrightProngArc = (x >= prongStartX && (isBlueVioletOrCyanGlow || (luma > 0.72 && b >= r - 6)))
+            if isBrightProngArc {
+                // Remove baked lightning arcs from open gap between emitter prongs; move to neutral white emissive mask
+                housing.data[i] = 0; housing.data[i + 1] = 0; housing.data[i + 2] = 0; housing.data[i + 3] = 0
+                let maskA = UInt8(max(0, min(255, Int((Double(a) * (0.50 + 0.50 * luma)).rounded()))))
+                mask.data[i] = 255; mask.data[i + 1] = 255; mask.data[i + 2] = 255; mask.data[i + 3] = maskA
+            } else if isBlueVioletOrCyanGlow && sat > 0.22 {
+                // Desaturate left fuel-chamber window glow into dark unpowered glass; add white emissive mask
+                let darkGlass = UInt8(max(20, min(88, Int((luma * 255.0 * 0.40).rounded()))))
+                housing.data[i] = darkGlass; housing.data[i + 1] = darkGlass; housing.data[i + 2] = UInt8(min(96, Int(darkGlass) + 4))
+                let maskA = UInt8(max(0, min(255, Int((Double(a) * min(1.0, sat * 1.8)).rounded()))))
+                mask.data[i] = 255; mask.data[i + 1] = 255; mask.data[i + 2] = 255; mask.data[i + 3] = maskA
+            }
+        }
+    }
+    return (housing, mask)
+}
+
 func cropFraction(_ src: RGBAImage, yStart: Double, yEnd: Double) -> RGBAImage {
     let w = src.width, h = src.height
     var minY = h, maxY = -1, minX = w, maxX = -1
@@ -1835,18 +2123,19 @@ blit(pHeliosSideGlow, into: &personalAtlas, x: 640, y: 64); record("PersonalShie
 
 // Far right block (x=768..1016): SwappableProsthetic Arm Weapons (Hardlight Energy Blade Arm & Anti-Alien Arc Disruptor Arm)
 // Row A (y=0..124): Hardlight Energy Blade Arm (aegis_blade_arm + aegis_energy_blade)
+// Pure neutral-white emissive masks allow dynamic per-fuel-rod tinting (green/orange/silver/crimson) with zero cyan bleed.
 let pBladeWorld   = trimAndFit(sBladeArm, targetW: 32, targetH: 88, pad: 1)
 let pBladeForearm = trimAndFit(cropFraction(sBladeArm, yStart: 0.0, yEnd: 0.72), targetW: 24, targetH: 56, pad: 1)
 let pBladeHand    = trimAndFit(cropFraction(sBladeArm, yStart: 0.70, yEnd: 1.0), targetW: 24, targetH: 24, pad: 1)
-let pBladeGlow    = makeEmissiveGlow(pBladeForearm, accentHex: Palette.cyan)
+let pBladeGlow    = makeNeutralWhiteEmissive(pBladeForearm, accentHex: Palette.cyan)
 let pBladeRetract = renderTopLeft(width: 24, height: 56) { ctx in
-    // Compact stowed forearm blade-projector rail (drawn along forearm in Mode 0)
+    // Compact stowed forearm blade-projector rail (neutral recessed dark emitter channel for dynamic rod colors)
     drawMetalRect(ctx, CGRect(x: 13, y: 6, width: 9, height: 44), topHex: Palette.titanium, botHex: Palette.darkSteel, radius: 3, lw: 1.5)
     ctx.setFillColor(hexColor(Palette.deepRecess)); ctx.fill(CGRect(x: 15, y: 12, width: 5, height: 32))
-    ctx.setFillColor(hexColor(Palette.cyan, 0.85)); ctx.fill(CGRect(x: 16, y: 14, width: 3, height: 28))
+    ctx.setFillColor(hexColor(Palette.slate, 0.90)); ctx.fill(CGRect(x: 16, y: 14, width: 3, height: 28))
 }
-let pBladeWeapon  = trimAndFit(sEnergyBlade, targetW: 112, targetH: 28, pad: 1)
-let pBladeWepGlow = makeEmissiveGlow(pBladeWeapon, accentHex: Palette.cyan)
+let pBladeFitted  = trimAndFit(sEnergyBlade, targetW: 112, targetH: 28, pad: 1)
+let (pBladeWeapon, pBladeWepGlow) = splitBladeHiltAndWhitePlasma(pBladeFitted)
 blit(pBladeWorld,   into: &personalAtlas, x: 768, y: 0);  record("PersonalShields.png", "blade_arm_world",       768, 0,  32,  88)
 blit(pBladeForearm, into: &personalAtlas, x: 804, y: 0);  record("PersonalShields.png", "blade_arm_forearm",     804, 0,  24,  56)
 blit(pBladeHand,    into: &personalAtlas, x: 832, y: 0);  record("PersonalShields.png", "blade_arm_hand",        832, 0,  24,  24)
@@ -1859,16 +2148,16 @@ blit(pBladeWepGlow, into: &personalAtlas, x: 888, y: 96); record("PersonalShield
 let pArcWorld   = trimAndFit(sArcArm, targetW: 36, targetH: 88, pad: 1)
 let pArcForearm = trimAndFit(cropFraction(sArcArm, yStart: 0.0, yEnd: 0.72), targetW: 28, targetH: 56, pad: 1)
 let pArcHand    = trimAndFit(cropFraction(sArcArm, yStart: 0.70, yEnd: 1.0), targetW: 24, targetH: 24, pad: 1)
-let pArcGlow    = makeEmissiveGlow(pArcForearm, accentHex: Palette.violet)
+let pArcGlow    = makeNeutralWhiteEmissive(pArcForearm, accentHex: Palette.violet)
 let pArcRetract = renderTopLeft(width: 28, height: 56) { ctx in
-    // Compact stowed twin-prong arc coil shroud (drawn along forearm in Mode 0)
+    // Compact stowed twin-prong arc coil shroud (neutral dark recessed emitter core for dynamic rod colors)
     drawMetalRect(ctx, CGRect(x: 14, y: 6, width: 12, height: 44), topHex: Palette.darkSteel, botHex: Palette.deepRecess, radius: 3, lw: 1.5)
     drawMetalRect(ctx, CGRect(x: 15, y: 14, width: 10, height: 6), topHex: Palette.brass, botHex: 0x6E4422, radius: 2, lw: 1.2)
     drawMetalRect(ctx, CGRect(x: 15, y: 34, width: 10, height: 6), topHex: Palette.brass, botHex: 0x6E4422, radius: 2, lw: 1.2)
-    ctx.setFillColor(hexColor(Palette.violet, 0.90)); ctx.fill(CGRect(x: 18, y: 22, width: 4, height: 10))
+    ctx.setFillColor(hexColor(Palette.slate, 0.90)); ctx.fill(CGRect(x: 18, y: 22, width: 4, height: 10))
 }
-let pArcWeapon  = trimAndFit(sArcEmitter, targetW: 120, targetH: 36, pad: 1)
-let pArcWepGlow = makeEmissiveGlow(pArcWeapon, accentHex: Palette.violet)
+let pArcFitted  = trimAndFit(sArcEmitter, targetW: 120, targetH: 36, pad: 1)
+let (pArcWeapon, pArcWepGlow) = splitArcHousingAndWhiteGlow(pArcFitted)
 blit(pArcWorld,   into: &personalAtlas, x: 768, y: 192); record("PersonalShields.png", "arc_arm_world",       768, 192, 36,  88)
 blit(pArcForearm, into: &personalAtlas, x: 808, y: 192); record("PersonalShields.png", "arc_arm_forearm",     808, 192, 28,  56)
 blit(pArcHand,    into: &personalAtlas, x: 840, y: 192); record("PersonalShields.png", "arc_arm_hand",        840, 192, 24,  24)
@@ -2169,7 +2458,10 @@ func packDivingSuitRow(
     torsoSide: RGBAImage,
     standing: RGBAImage,
     packedTorsoCell: RGBAImage,
-    accentHex: UInt32
+    accentHex: UInt32,
+    glassTopHex: UInt32,
+    glassBotHex: UInt32,
+    rimHex: UInt32
 ) {
     let helmFit  = trimAndFit(helmet, targetW: 112, targetH: 112, pad: 2)
     let helmGlow = makeEmissiveGlow(helmFit, accentHex: accentHex)
@@ -2184,7 +2476,7 @@ func packDivingSuitRow(
 
     let worldFold = composeFoldedSuit(torsoSide: torsoSide, helmet: helmet)
     let lockerV   = trimAndFit(standing, targetW: 76, targetH: 192, pad: 2)
-    let lockerWin = trimAndFit(standing, targetW: 80, targetH: 208, pad: 2)
+    let lockerWin = composeLockerWindowSprite(standing: standing, glassTopHex: glassTopHex, glassBotHex: glassBotHex, rimHex: rimHex)
     let lockerH   = trimAndFit(rotate90CCW(standing), targetW: 224, targetH: 64, pad: 2)
 
     blit(helmFit,       into: &suitAtlas, x: 0,   y: yBase);       record("ShieldDivingSuits.png", "\(prefix)_helmet",              0,   yBase,       112, 112)
@@ -2205,7 +2497,10 @@ packDivingSuitRow(
     torsoSide: sCombatTorso,
     standing: sCombatStand,
     packedTorsoCell: combatPackedTorsoCell,
-    accentHex: Palette.cyan
+    accentHex: Palette.cyan,
+    glassTopHex: 0x4CF2D8,
+    glassBotHex: 0x125C68,
+    rimHex: 0x9AFBFF
 )
 packDivingSuitRow(
     prefix: "abyss_suit",
@@ -2214,7 +2509,10 @@ packDivingSuitRow(
     torsoSide: sAbyssTorso,
     standing: sAbyssStand,
     packedTorsoCell: abyssPackedTorsoCell,
-    accentHex: Palette.violet
+    accentHex: Palette.violet,
+    glassTopHex: 0x9E68FF,
+    glassBotHex: 0x24144A,
+    rimHex: 0xE6C2FF
 )
 suitAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("ShieldDivingSuits.png"))
 

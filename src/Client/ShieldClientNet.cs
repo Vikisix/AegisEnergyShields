@@ -718,6 +718,7 @@ namespace AegisEnergyShields.Client
             bool isBladeSlash = (args.Flags & AegisCyberArcPacket.FlagBladeSlash) != 0;
             bool isOverloadOrDisrupt = (args.Flags & AegisCyberArcPacket.FlagOverloadOrDisrupt) != 0;
             bool isFulgurium = (args.Flags & AegisCyberArcPacket.FlagFulgurium) != 0;
+            bool isDarkCore = (args.Flags & AegisCyberArcPacket.FlagDarkCore) != 0;
 
             var renderer = ShieldWorldRenderer.Instance;
             if (isBladeSlash)
@@ -727,7 +728,8 @@ namespace AegisEnergyShields.Client
                     args.EndWorld,
                     args.ArcColor,
                     isOverloadOrDisrupt,
-                    isFulgurium);
+                    isFulgurium,
+                    isDarkCore);
 
                 Vector2 soundPos = args.EndWorld != Vector2.Zero ? args.EndWorld : args.StartWorld;
                 PlayShieldSound("EnergyBladeSlash", soundPos, isOverloadOrDisrupt ? 1.05f : 0.92f);
@@ -742,7 +744,8 @@ namespace AegisEnergyShields.Client
                     args.Chain2World,
                     args.ArcColor,
                     isOverloadOrDisrupt,
-                    isFulgurium);
+                    isFulgurium,
+                    isDarkCore);
 
                 PlayShieldSound("ArcDisruptorFire", args.StartWorld, isOverloadOrDisrupt ? 1.08f : 0.95f);
             }

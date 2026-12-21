@@ -321,7 +321,7 @@
       <RequiredItem identifier="physicorium" amount="2" />
       <RequiredItem identifier="fulgurium" amount="1" />
       <RequiredItem identifier="fpgacircuit" amount="1" />
-      <RequiredItem identifier="batterycell" amount="1" />
+      <RequiredItem identifier="fuelrod" amount="1" />
     </Fabricate>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="6,0" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="768,0,32,88" origin="0.5,0.5" depth="0.6" />
@@ -332,7 +332,7 @@
         <Conditional mode="0" targetitemcomponent="SwappableProsthetic" />
       </Sprite>
       <Sprite name="Aegis Blade Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="860,0,24,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
-        <LightComponent range="110" lightcolor="126,242,255,120" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+        <LightComponent range="110" lightcolor="255,255,255,120" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
       </Sprite>
@@ -350,7 +350,7 @@
         <Conditional mode="0" targetitemcomponent="SwappableProsthetic" />
       </Sprite>
       <Sprite name="Aegis Blade Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="860,0,24,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
-        <LightComponent range="110" lightcolor="126,242,255,120" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+        <LightComponent range="110" lightcolor="255,255,255,120" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
       </Sprite>
@@ -370,15 +370,15 @@
 
   <!-- Child Weapon of aegis_blade_arm (Deployed Mode 1 Hardlight Energy Blade) -->
   <Item name="" description="" identifier="aegis_energy_blade" category="Weapon"
-        tags="weapon,meleeweapon,energyweapon,sharptool,aegis_blade_weapon"
-        hideinmenus="true" scale="0.5" impactsoundtag="impact_metal_light">
+        tags="smallitem,weapon,meleeweapon,energyweapon,sharptool,aegis_blade_weapon"
+        hideinmenus="true" scale="0.5" impactsoundtag="impact_metal_light" RequireAimToUse="True">
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="0,3" origin="0.5,0.5" />
-    <Sprite name="Aegis Hardlight Blade Extended" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="768,96,112,28" origin="0.15,0.5" depth="0.55" />
-    <Body width="100" height="22" density="15" />
-    <MeleeWeapon slots="RightHand,LeftHand" aimpos="45,15" handle1="-18,0"
+    <Sprite name="Aegis Hardlight Blade Extended" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="768,96,112,28" origin="0.5,0.5" depth="0.55" />
+    <Body width="124" height="32" density="15" />
+    <MeleeWeapon slots="RightHand,LeftHand" aimpos="48,5" handle1="-26,0" handle2="-26,0"
                  EquipRotationDegrees="-90" EquipRotationDuration="0.05"
-                 reload="0.75" aimangle="20" holdangle="0" range="105" combatPriority="45"
-                 preferredcontaineditems="mobilebattery" usablewhenempty="true" msg="ItemMsgPickUpSelect">
+                 reload="0.75" aimangle="15" holdangle="15" range="115" combatPriority="45"
+                 preferredcontaineditems="reactorfuel" usablewhenempty="true" msg="ItemMsgPickUpSelect">
       <Attack targetimpulse="6" severlimbsprobability="0.35" structuredamage="2" itemdamage="3" penetration="0" structuresoundtype="StructureSlash">
         <Affliction identifier="lacerations" strength="10" />
         <Affliction identifier="stun" strength="0.2" />
@@ -389,13 +389,14 @@
         </StatusEffect>
       </Attack>
     </MeleeWeapon>
-    <ItemContainer capacity="1" maxstacksize="1" hideitems="true" showcontainedstateindicator="true" containedstateindicatorstyle="battery">
-      <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
-      <Containable items="mobilebattery" />
+    <ItemContainer capacity="1" maxstacksize="1" hideitems="true" showcontainedstateindicator="true" containedstateindicatorstyle="default">
+      <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="192,448,64,64" origin="0.5,0.5" />
+      <Containable items="reactorfuel" />
     </ItemContainer>
-    <LightComponent range="145" lightcolor="126,242,255,150" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
-      <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="888,96,112,28" origin="0.15,0.5" alpha="1.0" />
+    <LightComponent range="145" lightcolor="255,255,255,160" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+      <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="888,96,112,28" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
+    <aitarget sightrange="500" soundrange="250" fadeouttime="1" />
     <ItemComponent>
       <StatusEffect type="OnNotContained" targettype="This" delay="1">
         <Remove />
@@ -430,7 +431,7 @@
       <RequiredItem identifier="physicorium" amount="2" />
       <RequiredItem identifier="fulgurium" amount="2" />
       <RequiredItem identifier="fpgacircuit" amount="2" />
-      <RequiredItem identifier="fulguriumbatterycell" amount="1" />
+      <RequiredItem identifier="fulguriumfuelrod" amount="1" />
     </Fabricate>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="7,0" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="768,192,36,88" origin="0.5,0.5" depth="0.6" />
@@ -441,7 +442,7 @@
         <Conditional mode="0" targetitemcomponent="SwappableProsthetic" />
       </Sprite>
       <Sprite name="Aegis Arc Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="868,192,28,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
-        <LightComponent range="120" lightcolor="210,150,255,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+        <LightComponent range="120" lightcolor="255,255,255,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
       </Sprite>
@@ -459,7 +460,7 @@
         <Conditional mode="0" targetitemcomponent="SwappableProsthetic" />
       </Sprite>
       <Sprite name="Aegis Arc Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="868,192,28,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
-        <LightComponent range="120" lightcolor="210,150,255,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+        <LightComponent range="120" lightcolor="255,255,255,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
       </Sprite>
@@ -485,22 +486,22 @@
     <Sprite name="Aegis Arc Disruptor Extended" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="768,288,120,36" origin="0.25,0.5" depth="0.55" />
     <Body width="110" height="32" density="15" />
     <Holdable slots="RightHand,LeftHand" controlpose="true" holdpos="42,-28" aimpos="64,-6" handle1="-28,2" handle2="-28,2" holdangle="-25" msg="ItemMsgPickUpSelect" />
-    <RangedWeapon barrelpos="54,2" reload="0.85" maxchargetime="0.25" spread="1.5" unskilledspread="5" combatPriority="70" drawhudwhenequipped="true" crosshairscale="0.2" holdtrigger="true">
+    <RangedWeapon barrelpos="54,2" reload="0.85" maxchargetime="0.25" spread="1.5" unskilledspread="5" combatPriority="70" drawhudwhenequipped="true" crosshairscale="0.2" holdtrigger="true" suitableprojectiles="aegis_no_projectile">
       <Crosshair texture="Content/Items/Weapons/Crosshairs.png" sourcerect="0,256,256,256" />
       <CrosshairPointer texture="Content/Items/Weapons/Crosshairs.png" sourcerect="256,256,256,256" />
       <ChargeSound file="Content/Items/Weapons/WEAPONS_chargeUp.ogg" range="500" />
-      <ParticleEmitterCharge particle="chargepulselaser" particlespersecond="40" scalemin="0.45" scalemax="0.65" anglemax="360" colormultiplier="165,120,255,255" />
+      <ParticleEmitterCharge particle="chargepulselaser" particlespersecond="40" scalemin="0.45" scalemax="0.65" anglemax="360" colormultiplier="255,255,255,255" />
       <ParticleEmitter particle="ElectricShock" anglemin="-25" anglemax="25" particleamount="4" velocitymin="40" velocitymax="120" scalemin="0.06" scalemax="0.12" />
       <Sound file="Content/Items/Weapons/WEAPONS_electricalDischarge1.ogg" type="OnUse" range="1400" selectionmode="Random" />
       <Sound file="Content/Items/Weapons/WEAPONS_electricalDischarge2.ogg" type="OnUse" range="1400" />
-      <RequiredItems items="mobilebattery" type="Contained" excludebroken="true" msg="ItemMsgBatteryCellRequired" />
+      <RequiredItems items="reactorfuel" type="Contained" excludebroken="true" msg="ItemMsgAmmoRequired" />
       <RequiredSkill identifier="weapons" level="40" />
     </RangedWeapon>
-    <ItemContainer capacity="1" maxstacksize="1" hideitems="true" showcontainedstateindicator="true" containedstateindicatorstyle="battery">
-      <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
-      <Containable items="mobilebattery" />
+    <ItemContainer capacity="1" maxstacksize="1" hideitems="true" showcontainedstateindicator="true" containedstateindicatorstyle="default">
+      <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="192,448,64,64" origin="0.5,0.5" />
+      <Containable items="reactorfuel" />
     </ItemContainer>
-    <LightComponent range="155" lightcolor="195,145,255,150" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+    <LightComponent range="155" lightcolor="255,255,255,160" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="896,288,120,36" origin="0.25,0.5" alpha="1.0" />
     </LightComponent>
     <aitarget sightrange="2000" soundrange="3500" fadeouttime="4" />
@@ -542,7 +543,6 @@
       <RequiredItem identifier="physicorium" amount="1" />
       <RequiredItem identifier="fulgurium" amount="1" />
       <RequiredItem identifier="fpgacircuit" amount="1" />
-      <RequiredItem identifier="batterycell" amount="1" />
     </Fabricate>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="2,3" origin="0.5,0.5" />
     <Sprite name="Aegis Combat Diving Suit Item" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="512,0,160,120" depth="0.55" origin="0.5,0.5" />
@@ -699,7 +699,6 @@
       <RequiredItem identifier="physicorium" amount="2" />
       <RequiredItem identifier="fulgurium" amount="2" />
       <RequiredItem identifier="fpgacircuit" amount="2" />
-      <RequiredItem identifier="fulguriumbatterycell" amount="1" />
     </Fabricate>
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="3,3" origin="0.5,0.5" />
     <Sprite name="Abyssal Aegis Diving Suit Item" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" sourcerect="512,256,160,120" depth="0.55" origin="0.5,0.5" />

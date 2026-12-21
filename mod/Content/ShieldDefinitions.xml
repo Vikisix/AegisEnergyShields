@@ -419,6 +419,8 @@
     <Sound event="RechargeFull" vanilla="Content/Items/Alien/AlienButton.ogg;Content/Items/Reactor/ReactorTemperatureBoostUp.ogg" dlc="%ModDir:homeandharbor%/Content/Items/Prosthetics/OTHER_prostheticToolSwitch.ogg" gain="0.6" range="450" loop="false" />
     <Sound event="LowShieldAlarm" vanilla="Content/Items/AlarmBuzzerLoop.ogg;Content/Items/Reactor/ReactorOverheatAlarm.ogg" dlc="" gain="0.4" range="1200" loop="true" />
     <Sound event="EnergyBladeSlash" vanilla="Content/Items/Weapons/StunBaton1.ogg;Content/Items/Weapons/StunBaton2.ogg;Content/Items/Weapons/StunBaton3.ogg;Content/Items/Weapons/StunBaton4.ogg;Content/Items/Weapons/WEAPONS_electricalDischarge1.ogg" dlc="" gain="0.85" range="750" loop="false" />
+    <Sound event="EnergyBladeIgnite" vanilla="Content/Items/Weapons/WEAPONS_chargeUp.ogg;Content/Items/Tools/FlareIgnite.ogg" dlc="" gain="0.42" range="450" loop="false" />
+    <Sound event="EnergyBladeCrackle" vanilla="Content/Items/Electricity/Zap1.ogg;Content/Items/Electricity/Zap2.ogg;Content/Items/Electricity/Zap3.ogg;Content/Items/Electricity/Zap4.ogg;Content/Items/Electricity/Zap5.ogg" dlc="" gain="0.26" range="350" loop="false" />
     <Sound event="ArcDisruptorFire" vanilla="Content/Items/Weapons/WEAPONS_electricalDischarge1.ogg;Content/Items/Weapons/WEAPONS_electricalDischarge2.ogg;Content/Items/Weapons/Emp.ogg" dlc="%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire1.ogg;%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire2.ogg;%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire3.ogg" gain="0.95" range="1400" loop="false" />
   </Sounds>
 </ShieldDefinitions>

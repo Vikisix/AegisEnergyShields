@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using AegisEnergyShields.Patches;
 using Barotrauma.Items.Components;
 using Barotrauma.Lights;
@@ -45,8 +46,16 @@ namespace AegisEnergyShields.Client
         private const int MaxDischargeRings = 24;
         private const int MaxCyberArcBolts = 32;
         private const int MaxBladeSlashes = 32;
+        private const int MaxBladeEmbers = 96;
+        private const int BladeTrailSampleCount = 6;
+        private const int BladePolylineSegments = 7;
+        private const int BladePolylineVertCount = BladePolylineSegments + 1;
         private const float CyberArcBoltDurationSec = 0.22f;
         private const float BladeSlashDurationSec = 0.18f;
+        private const float BladeIgniteDurationSec = 0.22f;
+        private const float BladeCollapseDurationSec = 0.14f;
+        private const float BladeTrailSampleIntervalSec = 0.016f;
+        private const float BladeTrailMaxAgeSec = 0.13f;
         private const int RoundedBoxEdgeSegments = 6;
         private const int RoundedBoxCornerSegments = 8;
         private const int RoundedBoxTotalSegments = (RoundedBoxEdgeSegments + RoundedBoxCornerSegments) * 4;
@@ -107,6 +116,7 @@ namespace AegisEnergyShields.Client
             public Color Color;
             public bool IsOverload;
             public bool IsFulgurium;
+            public bool IsDarkCore;
             public uint Seed;
             public float Age;
             public float Duration;
@@ -119,8 +129,53 @@ namespace AegisEnergyShields.Client
             public Color Color;
             public bool IsDisrupt;
             public bool IsFulgurium;
+            public bool IsDarkCore;
             public float Age;
             public float Duration;
+        }
+
+        private struct BladeTrailSample
+        {
+            public Vector2 HiltWorld;
+            public Vector2 TipWorld;
+            public float Age;
+        }
+
+        [InlineArray(BladeTrailSampleCount)]
+        private struct BladeTrailRing
+        {
+            private BladeTrailSample _element0;
+        }
+
+        private struct BladeAnimState
+        {
+            public float IgnitionProgress;
+            public float AgitationSmoothed;
+            public float TipSpeedPxPerSec;
+            public Vector2 PrevTipWorld;
+            public bool HasPrevTip;
+            public bool WasPowered;
+            public ProstheticWeaponManager.FuelRodKind LastRodKind;
+            public ProstheticWeaponManager.FuelRodProfile LastProfile;
+            public float EmberSpawnAccum;
+            public float CrackleSfxCooldown;
+            public float TrailSampleAccum;
+            public int TrailCount;
+            public BladeTrailRing Trail;
+            public double LastSeenTime;
+        }
+
+        private struct ActiveBladeEmber
+        {
+            public Vector2 WorldPos;
+            public Vector2 VelocityWorld;
+            public Color Color;
+            public Color CoreColor;
+            public float Size;
+            public float Age;
+            public float Duration;
+            public bool IsDarkCore;
+            public bool IsStreak;
         }
 
         private struct SmoothedPersonalAura
@@ -136,10 +191,12 @@ namespace AegisEnergyShields.Client
         private readonly List<ActiveDischargeRing> _dischargeRings = new List<ActiveDischargeRing>(MaxDischargeRings);
         private readonly List<ActiveCyberArcBolt> _cyberArcBolts = new List<ActiveCyberArcBolt>(MaxCyberArcBolts);
         private readonly List<ActiveBladeSlash> _bladeSlashes = new List<ActiveBladeSlash>(MaxBladeSlashes);
+        private readonly List<ActiveBladeEmber> _bladeEmbers = new List<ActiveBladeEmber>(MaxBladeEmbers);
         private readonly VertexPositionColorTexture[] _meshVerts = new VertexPositionColorTexture[MaxMeshQuads * 4];
         private readonly HashSet<ushort> _projectingSealIds = new HashSet<ushort>();
         private readonly Dictionary<ushort, float> _visualBarrelAngles = new Dictionary<ushort, float>();
         private readonly Dictionary<ushort, SmoothedPersonalAura> _personalAuraCache = new Dictionary<ushort, SmoothedPersonalAura>();
+        private readonly Dictionary<ushort, BladeAnimState> _bladeAnimStates = new Dictionary<ushort, BladeAnimState>();
         private readonly List<ushort> _stalePersonalAuraIds = new List<ushort>(16);
         private uint _cyberVfxSeedCounter = 1u;
 
@@ -198,9 +255,11 @@ namespace AegisEnergyShields.Client
             _dischargeRings.Clear();
             _cyberArcBolts.Clear();
             _bladeSlashes.Clear();
+            _bladeEmbers.Clear();
             _projectingSealIds.Clear();
             _visualBarrelAngles.Clear();
             _personalAuraCache.Clear();
+            _bladeAnimStates.Clear();
             _stalePersonalAuraIds.Clear();
             _screenBreakFlashTimer = 0f;
             _screenBreakFlashStrength = 0f;
@@ -297,7 +356,8 @@ namespace AegisEnergyShields.Client
             Vector2 chain2World,
             Color arcColor,
             bool isOverload,
-            bool isFulgurium)
+            bool isFulgurium,
+            bool isDarkCore = false)
         {
             if (!float.IsFinite(startWorld.X) || !float.IsFinite(startWorld.Y) ||
                 !float.IsFinite(endWorld.X) || !float.IsFinite(endWorld.Y))
@@ -321,7 +381,9 @@ namespace AegisEnergyShields.Client
             }
 
             Color resolvedColor = arcColor.A == 0
-                ? (isFulgurium ? new Color(255, 218, 112, 255) : new Color(152, 198, 255, 255))
+                ? (isDarkCore
+                    ? new Color(20, 24, 30, 255)
+                    : (isFulgurium ? new Color(255, 122, 26, 255) : new Color(82, 255, 122, 255)))
                 : arcColor;
 
             _cyberArcBolts.Add(new ActiveCyberArcBolt
@@ -334,6 +396,7 @@ namespace AegisEnergyShields.Client
                 Color = resolvedColor,
                 IsOverload = isOverload,
                 IsFulgurium = isFulgurium,
+                IsDarkCore = isDarkCore,
                 Seed = unchecked(++_cyberVfxSeedCounter * 747796405u + 2891336453u),
                 Age = 0f,
                 Duration = CyberArcBoltDurationSec
@@ -345,7 +408,8 @@ namespace AegisEnergyShields.Client
             Vector2 endWorld,
             Color slashColor,
             bool isDisrupt,
-            bool isFulgurium)
+            bool isFulgurium,
+            bool isDarkCore = false)
         {
             if (!float.IsFinite(startWorld.X) || !float.IsFinite(startWorld.Y) ||
                 !float.IsFinite(endWorld.X) || !float.IsFinite(endWorld.Y))
@@ -359,7 +423,9 @@ namespace AegisEnergyShields.Client
             }
 
             Color resolvedColor = slashColor.A == 0
-                ? (isFulgurium ? new Color(255, 216, 110, 255) : new Color(118, 245, 255, 255))
+                ? (isDarkCore
+                    ? new Color(20, 24, 30, 255)
+                    : (isFulgurium ? new Color(255, 122, 26, 255) : new Color(82, 255, 122, 255)))
                 : slashColor;
 
             _bladeSlashes.Add(new ActiveBladeSlash
@@ -369,6 +435,7 @@ namespace AegisEnergyShields.Client
                 Color = resolvedColor,
                 IsDisrupt = isDisrupt,
                 IsFulgurium = isFulgurium,
+                IsDarkCore = isDarkCore,
                 Age = 0f,
                 Duration = BladeSlashDurationSec
             });
@@ -444,6 +511,25 @@ namespace AegisEnergyShields.Client
                 }
             }
 
+            if (_bladeEmbers.Count > 0)
+            {
+                float drag = MathF.Exp(-dt * 3.8f);
+                for (int i = _bladeEmbers.Count - 1; i >= 0; i--)
+                {
+                    var e = _bladeEmbers[i];
+                    e.Age += dt;
+                    if (e.Age >= e.Duration)
+                    {
+                        _bladeEmbers.RemoveAt(i);
+                        continue;
+                    }
+                    e.WorldPos += e.VelocityWorld * dt;
+                    e.VelocityWorld *= drag;
+                    e.VelocityWorld.Y += (e.IsStreak ? 14f : 28f) * dt;
+                    _bladeEmbers[i] = e;
+                }
+            }
+
             if (_screenBreakFlashTimer > 0f)
             {
                 _screenBreakFlashTimer = Math.Max(0f, _screenBreakFlashTimer - dt);
@@ -454,6 +540,7 @@ namespace AegisEnergyShields.Client
             }
 
             TickTurretBarrelSlew(dt);
+            TickBladeAnimations(dt);
 
             _personalAuraPruneAccum += dt;
             if (_personalAuraPruneAccum >= 5.0f)
@@ -472,21 +559,325 @@ namespace AegisEnergyShields.Client
 
         private void PruneStalePersonalAuras(double now)
         {
-            if (_personalAuraCache.Count == 0) { return; }
-
-            _stalePersonalAuraIds.Clear();
-            foreach (var kv in _personalAuraCache)
+            if (_personalAuraCache.Count > 0)
             {
-                if (now - kv.Value.LastUpdateTime > 5.0)
+                _stalePersonalAuraIds.Clear();
+                foreach (var kv in _personalAuraCache)
                 {
-                    _stalePersonalAuraIds.Add(kv.Key);
+                    if (now - kv.Value.LastUpdateTime > 5.0)
+                    {
+                        _stalePersonalAuraIds.Add(kv.Key);
+                    }
+                }
+                for (int i = 0; i < _stalePersonalAuraIds.Count; i++)
+                {
+                    _personalAuraCache.Remove(_stalePersonalAuraIds[i]);
+                }
+                _stalePersonalAuraIds.Clear();
+            }
+
+            if (_bladeAnimStates.Count > 0)
+            {
+                _stalePersonalAuraIds.Clear();
+                foreach (var kv in _bladeAnimStates)
+                {
+                    if (now - kv.Value.LastSeenTime > 5.0)
+                    {
+                        _stalePersonalAuraIds.Add(kv.Key);
+                    }
+                }
+                for (int i = 0; i < _stalePersonalAuraIds.Count; i++)
+                {
+                    _bladeAnimStates.Remove(_stalePersonalAuraIds[i]);
+                }
+                _stalePersonalAuraIds.Clear();
+            }
+        }
+
+        private void TickBladeAnimations(float dt)
+        {
+            var chars = Character.CharacterList;
+            if (chars == null || chars.Count == 0) { return; }
+
+            double now = Timing.TotalTime;
+            for (int i = 0; i < chars.Count; i++)
+            {
+                Character? c = chars[i];
+                if (c == null || c.Removed || c.IsDead || !c.Enabled || !c.IsHuman || c.InvisibleTimer > 0f) { continue; }
+                var inv = c.Inventory;
+                if (inv == null) { continue; }
+
+                Item? right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
+                if (right != null && !right.Removed && !right.IsHidden && ProstheticWeaponManager.IsBladeWeapon(right))
+                {
+                    TickSingleBladeAnimation(c, right, isRightHand: true, dt, now);
+                }
+
+                Item? left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
+                if (left != null && !left.Removed && !left.IsHidden && !ReferenceEquals(left, right) &&
+                    ProstheticWeaponManager.IsBladeWeapon(left))
+                {
+                    TickSingleBladeAnimation(c, left, isRightHand: false, dt, now);
                 }
             }
-            for (int i = 0; i < _stalePersonalAuraIds.Count; i++)
+        }
+
+        private void TickSingleBladeAnimation(Character character, Item item, bool isRightHand, float dt, double now)
+        {
+            ushort id = item.ID;
+            bool hadState = _bladeAnimStates.TryGetValue(id, out BladeAnimState st);
+            bool isFreshDeploy = !hadState || (now - st.LastSeenTime) > 0.35;
+
+            bool hasPower = ProstheticWeaponManager.TryGetWeaponFuelState(item, out bool powered, out var profile, out float condRatio) && powered;
+
+            ComputeEnergyBladeGeometry(
+                character, item, isRightHand,
+                out Vector2 fwdDraw, out Vector2 perpDraw,
+                out Vector2 emitterPosDraw, out Vector2 bladeStartDraw,
+                out _, out _, out Vector2 bladeTipDraw, out _);
+
+            Vector2 hiltWorld = new Vector2(bladeStartDraw.X, -bladeStartDraw.Y);
+            Vector2 tipWorld = new Vector2(bladeTipDraw.X, -bladeTipDraw.Y);
+            Vector2 emitterWorld = new Vector2(emitterPosDraw.X, -emitterPosDraw.Y);
+            Vector2 fwdWorld = new Vector2(fwdDraw.X, -fwdDraw.Y);
+            Vector2 perpWorld = new Vector2(perpDraw.X, -perpDraw.Y);
+
+            // Track world-space tip speed (enables live swing trails & bursts on both SP and remote MP clients)
+            if (!isFreshDeploy && st.HasPrevTip && dt > 1e-4f)
             {
-                _personalAuraCache.Remove(_stalePersonalAuraIds[i]);
+                float rawSpeed = Vector2.Distance(tipWorld, st.PrevTipWorld) / dt;
+                if (!float.IsFinite(rawSpeed) || rawSpeed > 4000f)
+                {
+                    rawSpeed = 0f;
+                    st.TrailCount = 0;
+                }
+                st.TipSpeedPxPerSec = MathHelper.Lerp(st.TipSpeedPxPerSec, rawSpeed, Math.Clamp(dt * 18f, 0f, 1f));
             }
-            _stalePersonalAuraIds.Clear();
+            else
+            {
+                st.TipSpeedPxPerSec = 0f;
+                st.TrailCount = 0;
+            }
+            st.PrevTipWorld = tipWorld;
+            st.HasPrevTip = true;
+
+            // Age existing swing trail samples and prune expired tail samples
+            if (st.TrailCount > 0)
+            {
+                for (int k = 0; k < st.TrailCount; k++)
+                {
+                    BladeTrailSample sample = st.Trail[k];
+                    sample.Age += dt;
+                    st.Trail[k] = sample;
+                }
+                while (st.TrailCount > 0 && st.Trail[st.TrailCount - 1].Age >= BladeTrailMaxAgeSec)
+                {
+                    st.TrailCount--;
+                }
+            }
+
+            // Detect deploy / power-on / rod hot-swap ignition vs fuel-exhaustion sputter-collapse
+            if (hasPower)
+            {
+                bool rodSwapped = st.WasPowered &&
+                                  st.LastRodKind != ProstheticWeaponManager.FuelRodKind.None &&
+                                  st.LastRodKind != profile.Kind;
+                bool justIgnited = isFreshDeploy || !st.WasPowered || rodSwapped;
+
+                if (justIgnited)
+                {
+                    st.IgnitionProgress = rodSwapped ? 0.12f : 0.02f;
+                    st.CrackleSfxCooldown = 0.65f + (1f - Math.Clamp(profile.Instability, 0f, 1f)) * 1.4f;
+                    st.EmberSpawnAccum = 0f;
+
+                    float ignitePitch = Math.Clamp(0.95f + profile.Instability * 0.22f, 0.85f, 1.35f);
+                    ShieldClientNet.Instance?.PlayShieldSound("EnergyBladeIgnite", emitterWorld, volumeScale: 1.0f, freqOverride: ignitePitch);
+
+                    int burstCount = 3 + (int)MathF.Round(profile.Instability * 4f);
+                    for (int b = 0; b < burstCount; b++)
+                    {
+                        SpawnBladeEmber(emitterWorld, fwdWorld, perpWorld, in profile, isCollarVent: false, isSwingBurst: true);
+                    }
+                }
+
+                st.IgnitionProgress = Math.Min(1f, st.IgnitionProgress + dt / BladeIgniteDurationSec);
+                st.WasPowered = true;
+                st.LastRodKind = profile.Kind;
+                st.LastProfile = profile;
+            }
+            else
+            {
+                if (st.IgnitionProgress > 0f)
+                {
+                    st.IgnitionProgress = Math.Max(0f, st.IgnitionProgress - dt / BladeCollapseDurationSec);
+                }
+                st.WasPowered = false;
+                st.LastRodKind = ProstheticWeaponManager.FuelRodKind.None;
+            }
+
+            ProstheticWeaponManager.FuelRodProfile activeProfile = hasPower ? profile : st.LastProfile;
+            var melee = item.GetComponent<MeleeWeapon>();
+            bool isSwinging = (melee != null && (melee.Hitting || melee.hitPos > 0.05f)) || st.TipSpeedPxPerSec > 220f;
+            bool isAiming = ShieldControlDispatcher.IsCharacterAiming(character);
+            var agitation = ProstheticWeaponManager.ComputeBladeAgitation(
+                in activeProfile,
+                hasPower ? condRatio : 0f,
+                isAiming,
+                isSwinging);
+
+            float targetAgit = agitation.EffectiveInstability;
+            float smoothRate = targetAgit >= st.AgitationSmoothed ? 16.0f : 4.5f;
+            st.AgitationSmoothed = MathHelper.Lerp(st.AgitationSmoothed, targetAgit, Math.Clamp(dt * smoothRate, 0f, 1f));
+
+            // Record live world-space swing ribbon samples while moving/swinging
+            if (st.IgnitionProgress > 0.20f && (isSwinging || st.TipSpeedPxPerSec > 180f))
+            {
+                st.TrailSampleAccum += dt;
+                if (st.TrailCount == 0 || st.TrailSampleAccum >= BladeTrailSampleIntervalSec)
+                {
+                    st.TrailSampleAccum = 0f;
+                    float extFrac = EaseOutCubic(st.IgnitionProgress);
+                    Vector2 extTipWorld = Vector2.Lerp(hiltWorld, tipWorld, extFrac);
+                    int maxIdx = Math.Min(st.TrailCount, BladeTrailSampleCount - 1);
+                    for (int k = maxIdx; k > 0; k--)
+                    {
+                        st.Trail[k] = st.Trail[k - 1];
+                    }
+                    st.Trail[0] = new BladeTrailSample
+                    {
+                        HiltWorld = hiltWorld,
+                        TipWorld = extTipWorld,
+                        Age = 0f
+                    };
+                    if (st.TrailCount < BladeTrailSampleCount)
+                    {
+                        st.TrailCount++;
+                    }
+                }
+            }
+
+            // Instability-driven world-space spark/ember shedding + swing tip fling bursts
+            if (hasPower && st.IgnitionProgress > 0.35f && agitation.SparkRatePerSec > 0f)
+            {
+                float rate = agitation.SparkRatePerSec * (isSwinging ? 1.55f : 1.0f);
+                st.EmberSpawnAccum += rate * dt;
+                int spawned = 0;
+                float extFrac = EaseOutCubic(st.IgnitionProgress);
+                Vector2 extTipWorld = Vector2.Lerp(hiltWorld, tipWorld, extFrac);
+
+                while (st.EmberSpawnAccum >= 1f && spawned < 4)
+                {
+                    st.EmberSpawnAccum -= 1f;
+                    spawned++;
+
+                    uint rSeed = unchecked(++_cyberVfxSeedCounter * 747796405u + id * 2246822519u);
+                    float u01 = 0.5f + 0.5f * HashSignedUnit(rSeed);
+                    bool collarVent = agitation.CollarVentIntensity > 0.30f && u01 < 0.28f;
+                    Vector2 spawnPos = collarVent
+                        ? emitterWorld
+                        : (isSwinging && u01 > 0.55f
+                            ? extTipWorld
+                            : Vector2.Lerp(hiltWorld, extTipWorld, 0.12f + 0.84f * u01));
+                    SpawnBladeEmber(spawnPos, fwdWorld, perpWorld, in profile, collarVent, isSwinging);
+                }
+
+                if (st.EmberSpawnAccum > 4f)
+                {
+                    st.EmberSpawnAccum = 4f;
+                }
+            }
+
+            // Subtle periodic one-shot electric crackle SFX (only for unstable rods / dying fuel: eff >= 0.45)
+            if (hasPower && st.IgnitionProgress > 0.70f && agitation.EffectiveInstability >= 0.45f)
+            {
+                st.CrackleSfxCooldown -= dt;
+                if (st.CrackleSfxCooldown <= 0f)
+                {
+                    float normUnstable = Math.Clamp((agitation.EffectiveInstability - 0.45f) / 1.05f, 0f, 1f);
+                    float baseInterval = MathHelper.Lerp(3.5f, 0.9f, normUnstable);
+                    float jitterMult = 0.75f + 0.50f * (0.5f + 0.5f * HashSignedUnit(unchecked(++_cyberVfxSeedCounter * 2654435761u)));
+                    st.CrackleSfxCooldown = Math.Max(0.55f, baseInterval * jitterMult);
+
+                    float volScale = Math.Clamp(0.65f + normUnstable * 0.45f, 0.55f, 1.15f);
+                    float pitch = Math.Clamp(0.92f + agitation.EffectiveInstability * 0.16f, 0.88f, 1.28f);
+                    ShieldClientNet.Instance?.PlayShieldSound("EnergyBladeCrackle", Vector2.Lerp(hiltWorld, tipWorld, 0.5f), volScale, freqOverride: pitch);
+                }
+            }
+
+            st.LastSeenTime = now;
+            _bladeAnimStates[id] = st;
+        }
+
+        private void SpawnBladeEmber(
+            Vector2 spawnWorld,
+            Vector2 fwdWorld,
+            Vector2 perpWorld,
+            in ProstheticWeaponManager.FuelRodProfile profile,
+            bool isCollarVent,
+            bool isSwingBurst)
+        {
+            if (!float.IsFinite(spawnWorld.X) || !float.IsFinite(spawnWorld.Y)) { return; }
+
+            if (_bladeEmbers.Count >= MaxBladeEmbers)
+            {
+                _bladeEmbers.RemoveAt(0);
+            }
+
+            uint s0 = unchecked(++_cyberVfxSeedCounter * 747796405u + 2891336453u);
+            float n1 = HashSignedUnit(s0);
+            float n2 = HashSignedUnit(unchecked(s0 ^ 0xA511E9B3u));
+            float n3 = 0.5f + 0.5f * HashSignedUnit(unchecked(s0 ^ 0x63D83595u));
+
+            Vector2 vel;
+            bool isStreak;
+            float duration;
+            float size;
+            if (isCollarVent)
+            {
+                float side = n1 >= 0f ? 1f : -1f;
+                Vector2 ventDir = Vector2.Normalize(-fwdWorld * 0.79f + perpWorld * (side * 0.62f));
+                vel = ventDir * (75f + n3 * 70f) + perpWorld * (n2 * 18f);
+                isStreak = true;
+                duration = 0.18f + n3 * 0.14f;
+                size = 2.4f + n3 * 1.4f;
+            }
+            else if (isSwingBurst)
+            {
+                vel = fwdWorld * (40f + n3 * 95f) + perpWorld * (n1 * (65f + profile.Instability * 55f));
+                isStreak = profile.Instability >= 0.45f || n3 > 0.40f;
+                duration = 0.20f + n3 * 0.18f;
+                size = 2.4f + n3 * 1.8f;
+            }
+            else
+            {
+                float speedScale = 24f + profile.Instability * 68f;
+                vel = fwdWorld * (n2 * speedScale * 0.45f) + perpWorld * (n1 * speedScale) + new Vector2(0f, 12f + n3 * 18f);
+                isStreak = profile.Instability >= 0.68f && n3 > 0.35f;
+                duration = 0.24f + n3 * (profile.Instability >= 0.70f ? 0.22f : 0.30f);
+                size = 2.0f + n3 * (1.2f + profile.Instability * 1.4f);
+            }
+
+            Color emberCol = profile.IsDarkCore ? profile.EdgeColor : profile.PrimaryColor;
+            Color emberCore = profile.IsDarkCore ? Color.Lerp(profile.EdgeColor, Color.White, 0.65f) : profile.CoreColor;
+
+            _bladeEmbers.Add(new ActiveBladeEmber
+            {
+                WorldPos = spawnWorld + perpWorld * (n1 * 2.5f),
+                VelocityWorld = vel,
+                Color = emberCol,
+                CoreColor = emberCore,
+                Size = size,
+                Age = 0f,
+                Duration = duration,
+                IsDarkCore = profile.IsDarkCore,
+                IsStreak = isStreak
+            });
+        }
+
+        private static float EaseOutCubic(float t)
+        {
+            float inv = 1f - Math.Clamp(t, 0f, 1f);
+            return 1f - inv * inv * inv;
         }
 
         private static bool TryGetTurretBarrelSprite(Item? item, out Rectangle srcRect, out Vector2 origin, out bool isLarge)
@@ -693,6 +1084,7 @@ namespace AegisEnergyShields.Client
             var items = Item.ItemList;
             if (items == null || items.Count == 0) { return; }
 
+            var renderer = Instance;
             for (int i = 0; i < items.Count; i++)
             {
                 Item? item = items[i];
@@ -703,8 +1095,9 @@ namespace AegisEnergyShields.Client
                 if (isBladeWeapon || isArcEmitter)
                 {
                     bool shouldBeOn = false;
-                    bool isFulgurium = false;
+                    ProstheticWeaponManager.FuelRodProfile profile = default;
                     float condRatio = 0f;
+                    Character? activeOwner = null;
 
                     if (!item.IsHidden &&
                         item.ParentInventory?.Owner is Character owner &&
@@ -712,19 +1105,49 @@ namespace AegisEnergyShields.Client
                         (ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.LeftHand), item) ||
                          ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.RightHand), item)))
                     {
-                        if (ProstheticWeaponManager.TryGetWeaponBatteryState(item, out bool hasPower, out isFulgurium, out condRatio) && hasPower)
+                        if (ProstheticWeaponManager.TryGetWeaponFuelState(item, out bool hasPower, out profile, out condRatio) && hasPower)
                         {
                             shouldBeOn = true;
+                            activeOwner = owner;
                         }
                     }
 
-                    Color targetColor = isBladeWeapon
-                        ? (isFulgurium ? new Color(255, 215, 112, 165) : new Color(96, 244, 255, 155))
-                        : (isFulgurium ? new Color(255, 208, 108, 170) : new Color(185, 142, 255, 160));
-                    float pulseFreq = condRatio < 0.15f ? 6.0f : (isBladeWeapon ? 2.6f : 2.0f);
+                    Color targetColor = profile.LightColor;
+                    float pulseFreq = condRatio < 0.15f
+                        ? 6.0f
+                        : (profile.Kind == ProstheticWeaponManager.FuelRodKind.VolatileFulgurium
+                            ? 3.6f
+                            : (isBladeWeapon ? 2.6f : 2.0f));
                     float pulseAmt = condRatio < 0.15f ? 0.65f : 0.22f;
+                    float flicker = 0f;
+                    float flickerSpeed = 1f;
 
-                    ApplyLightComponents(item, shouldBeOn, targetColor, pulseFreq, pulseAmt);
+                    if (isBladeWeapon && shouldBeOn)
+                    {
+                        float igniteAlpha = 1f;
+                        bool isSwinging = false;
+                        if (renderer != null && renderer._bladeAnimStates.TryGetValue(item.ID, out var bladeAnim))
+                        {
+                            igniteAlpha = EaseOutCubic(bladeAnim.IgnitionProgress);
+                            isSwinging = bladeAnim.TipSpeedPxPerSec > 220f;
+                        }
+                        var melee = item.GetComponent<MeleeWeapon>();
+                        if (melee != null && (melee.Hitting || melee.hitPos > 0.05f))
+                        {
+                            isSwinging = true;
+                        }
+                        bool isAiming = activeOwner != null && ShieldControlDispatcher.IsCharacterAiming(activeOwner);
+                        var agitation = ProstheticWeaponManager.ComputeBladeAgitation(in profile, condRatio, isAiming, isSwinging);
+
+                        int scaledAlpha = Math.Clamp((int)MathF.Round(profile.LightColor.A * igniteAlpha), 0, 255);
+                        targetColor = new Color(profile.LightColor.R, profile.LightColor.G, profile.LightColor.B, scaledAlpha);
+                        pulseFreq = Math.Clamp(agitation.WaveSpeedHz * 0.42f, 1.2f, 8.5f);
+                        pulseAmt = Math.Clamp(0.14f + agitation.EffectiveInstability * 0.28f + agitation.SputterFactor * 0.35f, 0.12f, 0.80f);
+                        flicker = agitation.LightFlicker;
+                        flickerSpeed = agitation.LightFlickerSpeed;
+                    }
+
+                    ApplyLightComponents(item, shouldBeOn, targetColor, pulseFreq, pulseAmt, flicker, flickerSpeed);
                     continue;
                 }
 
@@ -734,32 +1157,49 @@ namespace AegisEnergyShields.Client
                 {
                     bool shouldBeOn = false;
                     bool isDeployed = false;
-                    bool isFulgurium = false;
+                    ProstheticWeaponManager.FuelRodProfile profile = default;
 
                     if (item.ParentInventory?.Owner is Character owner &&
                         !owner.Removed && !owner.IsDead && owner.IsHuman && owner.Inventory != null &&
                         (ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic), item) ||
                          ReferenceEquals(owner.Inventory.GetItemInLimbSlot(InvSlotType.RightHandProsthetic), item)))
                     {
-                        if (ProstheticWeaponManager.TryGetParentArmBatteryState(item, out isDeployed, out bool hasPower, out isFulgurium) && hasPower)
+                        if (ProstheticWeaponManager.TryGetParentArmFuelState(item, out isDeployed, out bool hasPower, out profile) && hasPower)
                         {
                             shouldBeOn = true;
                         }
                     }
 
-                    int alpha = isDeployed ? (isFulgurium ? 165 : 150) : (isFulgurium ? 82 : 70);
-                    Color targetColor = isBladeArm
-                        ? (isFulgurium ? new Color(255, 212, 110, alpha) : new Color(96, 242, 255, alpha))
-                        : (isFulgurium ? new Color(255, 205, 105, alpha) : new Color(195, 145, 255, alpha));
+                    int baseAlpha = profile.LightColor.A;
+                    int alpha = isDeployed
+                        ? Math.Clamp(baseAlpha, 120, 185)
+                        : Math.Clamp((int)MathF.Round(baseAlpha * 0.48f), 55, 95);
+                    Color targetColor = new Color(profile.LightColor.R, profile.LightColor.G, profile.LightColor.B, alpha);
                     float pulseFreq = isDeployed ? 2.2f : 0.75f;
                     float pulseAmt = isDeployed ? 0.22f : 0.14f;
+                    float flicker = 0f;
+                    float flickerSpeed = 1f;
 
-                    ApplyLightComponents(item, shouldBeOn, targetColor, pulseFreq, pulseAmt);
+                    if (isBladeArm && shouldBeOn)
+                    {
+                        var armAgit = ProstheticWeaponManager.ComputeBladeAgitation(in profile, 1f, isAiming: false, isSwinging: false);
+                        flicker = armAgit.LightFlicker * (isDeployed ? 0.65f : 0.30f);
+                        flickerSpeed = armAgit.LightFlickerSpeed * (isDeployed ? 0.85f : 0.55f);
+                    }
+
+                    ApplyLightComponents(item, shouldBeOn, targetColor, pulseFreq, pulseAmt, flicker, flickerSpeed);
                 }
             }
         }
 
-        private static void ApplyLightComponents(Item item, bool shouldBeOn, Color targetColor, float pulseFreq, float pulseAmt)
+        private static void ApplyLightComponents(
+            Item item,
+            bool shouldBeOn,
+            Color targetColor,
+            float pulseFreq,
+            float pulseAmt,
+            float flicker = 0f,
+            float flickerSpeed = 1f)
         {
             foreach (var light in item.GetComponents<LightComponent>())
             {
@@ -775,6 +1215,8 @@ namespace AegisEnergyShields.Client
                 light.LightColor = targetColor;
                 light.PulseFrequency = pulseFreq;
                 light.PulseAmount = pulseAmt;
+                light.Flicker = flicker;
+                light.FlickerSpeed = flickerSpeed;
             }
         }
 
@@ -935,6 +1377,7 @@ namespace AegisEnergyShields.Client
                 inst._dischargeRings.Count == 0 &&
                 inst._cyberArcBolts.Count == 0 &&
                 inst._bladeSlashes.Count == 0 &&
+                inst._bladeEmbers.Count == 0 &&
                 Character.Controlled?.ViewTarget is not Item &&
                 !HasAnyDeployedProstheticWeapon())
             {
@@ -945,7 +1388,10 @@ namespace AegisEnergyShields.Client
 
             // Inside GameScreen.DrawMap:167 the active batch is guaranteed to be:
             // Deferred, NonPremultiplied, LinearWrap, DepthStencilState.None, null, null, cam.Transform
+            double now = Timing.TotalTime;
             bool endedOuter = false;
+            bool restoredOuter = false;
+            bool hasDarkCore = false;
             try
             {
                 spriteBatch.End();
@@ -960,15 +1406,15 @@ namespace AegisEnergyShields.Client
                     null,
                     cam.Transform);
 
-                double now = Timing.TotalTime;
                 inst.DrawSubmarineShields(spriteBatch, cam, now);
                 inst.DrawPeriscopeTurretStops(spriteBatch, cam);
                 inst.DrawBreachSeals(spriteBatch, cam, now);
                 inst.DrawSanctuaryDomes(spriteBatch, cam, now);
                 inst.DrawPersonalShields(spriteBatch, cam, now);
-                inst.DrawDeployedProstheticWeapons(spriteBatch, cam, now);
+                hasDarkCore |= inst.DrawDeployedProstheticWeapons(spriteBatch, cam, now);
                 inst.DrawRipplesAndDischarges(spriteBatch, cam, now);
-                inst.DrawCyberWeaponVfx(spriteBatch, cam);
+                hasDarkCore |= inst.DrawCyberWeaponVfx(spriteBatch, cam);
+                hasDarkCore |= inst.DrawBladeEmbers(spriteBatch, cam);
 
                 spriteBatch.End();
             }
@@ -994,11 +1440,27 @@ namespace AegisEnergyShields.Client
                             null,
                             null,
                             cam.Transform);
+                        restoredOuter = true;
                     }
                     catch (Exception ex)
                     {
                         AegisShieldsMod.LogError($"ShieldWorldRenderer failed to restore SpriteBatch: {ex.Message}");
                     }
+                }
+            }
+
+            // Render alpha-blended opaque obsidian-black inner cores for Thorium dark-core blades,
+            // emitters, slashes, and lightning bolts straight inside the restored NonPremultiplied batch
+            // so the black core is never washed out by the additive silver outer halo (zero extra flush).
+            if (restoredOuter && hasDarkCore)
+            {
+                try
+                {
+                    inst.DrawDarkCoreOverlays(spriteBatch, cam, now);
+                }
+                catch (Exception ex)
+                {
+                    AegisShieldsMod.LogError($"ShieldWorldRenderer.DarkCorePass error: {ex.Message}");
                 }
             }
         }
@@ -2806,11 +3268,12 @@ namespace AegisEnergyShields.Client
             return false;
         }
 
-        private void DrawDeployedProstheticWeapons(SpriteBatch sb, Camera cam, double now)
+        private bool DrawDeployedProstheticWeapons(SpriteBatch sb, Camera cam, double now)
         {
             var chars = Character.CharacterList;
-            if (chars == null || chars.Count == 0) { return; }
+            if (chars == null || chars.Count == 0) { return false; }
 
+            bool hasDarkCore = false;
             Rectangle worldView = cam.WorldView;
             for (int i = 0; i < chars.Count; i++)
             {
@@ -2824,19 +3287,22 @@ namespace AegisEnergyShields.Client
                 Item? right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
                 if (right != null && !right.Removed && !right.IsHidden)
                 {
-                    DrawDeployedProstheticWeaponInHand(sb, c, right, isRightHand: true, now);
+                    hasDarkCore |= DrawDeployedProstheticWeaponInHand(sb, cam, c, right, isRightHand: true, now);
                 }
 
                 Item? left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
                 if (left != null && !left.Removed && !left.IsHidden && !ReferenceEquals(left, right))
                 {
-                    DrawDeployedProstheticWeaponInHand(sb, c, left, isRightHand: false, now);
+                    hasDarkCore |= DrawDeployedProstheticWeaponInHand(sb, cam, c, left, isRightHand: false, now);
                 }
             }
+
+            return hasDarkCore;
         }
 
-        private void DrawDeployedProstheticWeaponInHand(
+        private bool DrawDeployedProstheticWeaponInHand(
             SpriteBatch sb,
+            Camera cam,
             Character character,
             Item item,
             bool isRightHand,
@@ -2844,20 +3310,34 @@ namespace AegisEnergyShields.Client
         {
             if (ProstheticWeaponManager.IsBladeWeapon(item))
             {
-                if (ProstheticWeaponManager.TryGetWeaponBatteryState(item, out bool hasPower, out bool isFulgurium, out float condRatio) && hasPower)
+                bool hasPower = ProstheticWeaponManager.TryGetWeaponFuelState(item, out bool powered, out var profile, out float condRatio) && powered;
+                if (hasPower)
                 {
-                    DrawDeployedEnergyBladeGlow(sb, character, item, isRightHand, isFulgurium, condRatio, now);
+                    DrawDeployedEnergyBladeGlow(sb, cam, character, item, isRightHand, in profile, condRatio, isCollapsing: false, now);
+                    return profile.IsDarkCore;
                 }
-                return;
+
+                // Render brief 0.14s sputter-collapse tail if fuel just ran dry
+                if (_bladeAnimStates.TryGetValue(item.ID, out var collapseState) &&
+                    collapseState.IgnitionProgress > 0.01f &&
+                    collapseState.LastProfile.IsPowered)
+                {
+                    DrawDeployedEnergyBladeGlow(sb, cam, character, item, isRightHand, in collapseState.LastProfile, 0f, isCollapsing: true, now);
+                    return collapseState.LastProfile.IsDarkCore;
+                }
+                return false;
             }
 
             if (ProstheticWeaponManager.IsArcEmitter(item))
             {
-                if (ProstheticWeaponManager.TryGetWeaponBatteryState(item, out bool hasPower, out bool isFulgurium, out float condRatio) && hasPower)
+                if (ProstheticWeaponManager.TryGetWeaponFuelState(item, out bool hasPower, out var profile, out float condRatio) && hasPower)
                 {
-                    DrawDeployedArcEmitterGlow(sb, character, item, isRightHand, isFulgurium, condRatio, now);
+                    DrawDeployedArcEmitterGlow(sb, character, item, isRightHand, in profile, condRatio, now);
+                    return profile.IsDarkCore;
                 }
             }
+
+            return false;
         }
 
         private static void ResolveHeldWeaponDrawBasis(
@@ -2903,96 +3383,54 @@ namespace AegisEnergyShields.Client
             perpDraw = new Vector2(-fwdDraw.Y, fwdDraw.X);
         }
 
-        private void DrawDeployedEnergyBladeGlow(
-            SpriteBatch sb,
+        private static void ComputeEnergyBladeGeometry(
             Character character,
             Item item,
             bool isRightHand,
-            bool isFulgurium,
-            float conditionRatio,
-            double now)
+            out Vector2 fwdDraw,
+            out Vector2 perpDraw,
+            out Vector2 emitterPos,
+            out Vector2 bladeStart,
+            out Vector2 bladeShoulder,
+            out Vector2 bladeUpperMid,
+            out Vector2 bladeTip,
+            out float halfThick)
         {
-            ResolveHeldWeaponDrawBasis(character, item, isRightHand, out Vector2 anchorDraw, out Vector2 fwdDraw, out Vector2 perpDraw);
+            ResolveHeldWeaponDrawBasis(character, item, isRightHand, out Vector2 anchorDraw, out fwdDraw, out perpDraw);
 
             float scale = float.IsFinite(item.Scale) ? Math.Max(0.1f, item.Scale) : 0.5f;
             float spriteW = item.Sprite != null && item.Sprite.size.X > 1f ? item.Sprite.size.X : 112f;
             float spriteH = item.Sprite != null && item.Sprite.size.Y > 1f ? item.Sprite.size.Y : 28f;
-            float originX = (item.Sprite != null && float.IsFinite(item.Sprite.Origin.X)) ? Math.Clamp(item.Sprite.Origin.X, 0f, spriteW) : spriteW * 0.15f;
+            float originX = (item.Sprite != null && float.IsFinite(item.Sprite.Origin.X)) ? Math.Clamp(item.Sprite.Origin.X, 0f, spriteW) : spriteW * 0.5f;
             float originY = (item.Sprite != null && float.IsFinite(item.Sprite.Origin.Y)) ? Math.Clamp(item.Sprite.Origin.Y, 0f, spriteH) : spriteH * 0.5f;
 
             float centerOffY = (originY - spriteH * 0.5f) * scale;
             Vector2 spineBase = anchorDraw + perpDraw * centerOffY;
 
-            float emitterX = (spriteW * 0.22f - originX) * scale;
-            float bladeStartX = (spriteW * 0.20f - originX) * scale;
-            float bladeTipX = (spriteW * 1.03f - originX) * scale;
+            // Bare mechanical wrist hilt occupies x = 0..~37% of blade_weapon_extended;
+            // plasma blade projects cleanly from collar (34%) to the 1:1 physics tip (+31..32 px).
+            float emitterX = (spriteW * 0.34f - originX) * scale;
+            float bladeStartX = (spriteW * 0.32f - originX) * scale;
+            float bladeTipX = (spriteW * 1.07f - originX) * scale;
             float bladeLen = Math.Max(18f, bladeTipX - bladeStartX);
-            float halfThick = Math.Clamp(spriteH * scale * 0.28f, 2.6f, 6.4f);
+            halfThick = Math.Clamp(spriteH * scale * 0.30f, 3.0f, 6.8f);
 
-            Vector2 emitterPos = spineBase + fwdDraw * emitterX;
-            Vector2 bladeStart = spineBase + fwdDraw * bladeStartX;
-            Vector2 bladeShoulder = bladeStart + fwdDraw * (bladeLen * 0.22f);
-            Vector2 bladeUpperMid = bladeStart + fwdDraw * (bladeLen * 0.66f);
-            Vector2 bladeTip = bladeStart + fwdDraw * bladeLen;
-
-            float pulse = 0.5f + 0.5f * MathF.Sin((float)(now * 7.5 + item.ID * 0.37));
-            float powerScale = conditionRatio < 0.15f
-                ? (0.50f + 0.50f * (0.5f + 0.5f * MathF.Sin((float)(now * 24.0))))
-                : (0.88f + 0.12f * pulse);
-
-            Color outerCol = isFulgurium ? new Color(255, 200, 82, 255) : new Color(72, 232, 255, 255);
-            Color midCol = isFulgurium ? new Color(180, 246, 255, 255) : new Color(148, 246, 255, 255);
-            Color coreCol = isFulgurium ? new Color(255, 252, 224, 255) : new Color(235, 254, 255, 255);
-
-            // 1. Soft tapered outer plasma halo
-            Color haloCol = WithAdditiveAlpha(outerCol, 0.28f * powerScale);
-            ShapeExtensions.DrawLine(sb, bladeStart, bladeUpperMid, haloCol, halfThick * 2.15f);
-            ShapeExtensions.DrawLine(sb, bladeUpperMid, bladeTip, haloCol, halfThick * 1.15f);
-
-            // 2. Vibrant tapered hardlight blade body
-            Color bodyCol = WithAdditiveAlpha(midCol, 0.58f * powerScale);
-            ShapeExtensions.DrawLine(sb, bladeStart, bladeUpperMid, bodyCol, halfThick * 1.05f);
-            ShapeExtensions.DrawLine(sb, bladeUpperMid, bladeTip, bodyCol, halfThick * 0.52f);
-
-            // 3. Crisp angular beveled cutting-edge contours
-            Color edgeCol = WithAdditiveAlpha(outerCol, 0.48f * powerScale);
-            Vector2 upShoulder = bladeShoulder + perpDraw * (halfThick * 0.85f);
-            Vector2 upMid = bladeUpperMid + perpDraw * (halfThick * 0.58f);
-            Vector2 loShoulder = bladeShoulder - perpDraw * (halfThick * 0.85f);
-            Vector2 loMid = bladeUpperMid - perpDraw * (halfThick * 0.58f);
-            ShapeExtensions.DrawLine(sb, bladeStart, upShoulder, edgeCol, 1.15f);
-            ShapeExtensions.DrawLine(sb, upShoulder, upMid, edgeCol, 1.10f);
-            ShapeExtensions.DrawLine(sb, upMid, bladeTip, edgeCol, 0.95f);
-            ShapeExtensions.DrawLine(sb, bladeStart, loShoulder, edgeCol, 1.15f);
-            ShapeExtensions.DrawLine(sb, loShoulder, loMid, edgeCol, 1.10f);
-            ShapeExtensions.DrawLine(sb, loMid, bladeTip, edgeCol, 0.95f);
-
-            // 4. White-hot tapered central plasma spine
-            Color spineCol = WithAdditiveAlpha(coreCol, 0.94f * powerScale);
-            ShapeExtensions.DrawLine(sb, bladeStart, bladeUpperMid, spineCol, 1.65f);
-            ShapeExtensions.DrawLine(sb, bladeUpperMid, bladeTip, spineCol, 0.90f);
-
-            // 5. Wrist emitter core flare + razor tip glint
-            if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
-            {
-                float emitterScale = (0.16f + 0.025f * pulse) * (isFulgurium ? 1.12f : 1.0f);
-                Color emitterGlow = WithAdditiveAlpha(Color.Lerp(outerCol, Color.White, 0.35f), 0.80f * powerScale);
-                sb.Draw(atlasTex, emitterPos, RectGlowFlare, emitterGlow, 0f, AtlasFxOrigin, emitterScale, SpriteEffects.None, 0.041f);
-
-                float tipScale = 0.095f + 0.015f * pulse;
-                Color tipGlow = WithAdditiveAlpha(coreCol, 0.65f * powerScale);
-                sb.Draw(atlasTex, bladeTip, RectGlowFlare, tipGlow, 0f, AtlasFxOrigin, tipScale, SpriteEffects.None, 0.040f);
-            }
+            emitterPos = spineBase + fwdDraw * emitterX;
+            bladeStart = spineBase + fwdDraw * bladeStartX;
+            bladeShoulder = bladeStart + fwdDraw * (bladeLen * 0.22f);
+            bladeUpperMid = bladeStart + fwdDraw * (bladeLen * 0.66f);
+            bladeTip = bladeStart + fwdDraw * bladeLen;
         }
 
-        private void DrawDeployedArcEmitterGlow(
-            SpriteBatch sb,
+        private static void ComputeArcEmitterGeometry(
             Character character,
             Item item,
             bool isRightHand,
-            bool isFulgurium,
-            float conditionRatio,
-            double now)
+            double now,
+            out Vector2 muzzlePos,
+            out Vector2 prongTop,
+            out Vector2 sparkMid,
+            out Vector2 prongBot)
         {
             ResolveHeldWeaponDrawBasis(character, item, isRightHand, out Vector2 anchorDraw, out Vector2 fwdDraw, out Vector2 perpDraw);
 
@@ -3007,49 +3445,838 @@ namespace AegisEnergyShields.Client
 
             float muzzleX = (spriteW * 0.94f - originX) * scale;
             float prongHalfSep = Math.Clamp(spriteH * scale * 0.28f, 3.2f, 7.5f);
-            Vector2 muzzlePos = spineBase + fwdDraw * muzzleX;
-            Vector2 prongTop = muzzlePos + perpDraw * prongHalfSep;
-            Vector2 prongBot = muzzlePos - perpDraw * prongHalfSep;
+            muzzlePos = spineBase + fwdDraw * muzzleX;
+            prongTop = muzzlePos + perpDraw * prongHalfSep;
+            prongBot = muzzlePos - perpDraw * prongHalfSep;
+
+            uint crackleStep = (uint)(now * 22.0);
+            float jitter = HashSignedUnit((uint)item.ID ^ (crackleStep * 2654435761u)) * 3.0f;
+            sparkMid = muzzlePos + fwdDraw * (2.5f + MathF.Abs(jitter) * 0.6f) + perpDraw * (jitter * 0.5f);
+        }
+
+        private static float GetBladeProfileTaper(int vertIndex)
+        {
+            return vertIndex switch
+            {
+                0 => 0.56f,
+                1 => 1.00f,
+                2 => 0.96f,
+                3 => 0.86f,
+                4 => 0.72f,
+                5 => 0.54f,
+                6 => 0.32f,
+                _ => 0.00f
+            };
+        }
+
+        private void ResolveBladeAnimAndAgitation(
+            Character character,
+            Item item,
+            in ProstheticWeaponManager.FuelRodProfile profile,
+            float conditionRatio,
+            bool isCollapsing,
+            out BladeAnimState animState,
+            out bool hasAnimState,
+            out ProstheticWeaponManager.BladeAgitationState agitation,
+            out float ignitionProgress)
+        {
+            hasAnimState = _bladeAnimStates.TryGetValue(item.ID, out animState);
+            ignitionProgress = hasAnimState ? Math.Clamp(animState.IgnitionProgress, 0f, 1f) : 1f;
+
+            var melee = item.GetComponent<MeleeWeapon>();
+            bool isSwinging = (melee != null && (melee.Hitting || melee.hitPos > 0.05f)) ||
+                              (hasAnimState && animState.TipSpeedPxPerSec > 220f);
+            bool isAiming = ShieldControlDispatcher.IsCharacterAiming(character);
+            agitation = ProstheticWeaponManager.ComputeBladeAgitation(
+                in profile,
+                isCollapsing ? 0f : conditionRatio,
+                isAiming,
+                isSwinging);
+        }
+
+        private static float ComputeBladeSputterScale(
+            in ProstheticWeaponManager.BladeAgitationState agitation,
+            float ignitionProgress,
+            bool isCollapsing,
+            ushort itemId,
+            double now)
+        {
+            float baseScale = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * (agitation.WaveSpeedHz * 2.1f) + itemId * 0.37f)));
+            float sputter = isCollapsing ? Math.Max(0.85f, agitation.SputterFactor) : agitation.SputterFactor;
+            if (sputter > 0.02f)
+            {
+                uint dropStep = (uint)(now * (18.0 + agitation.EffectiveInstability * 14.0));
+                float r = 0.5f + 0.5f * HashSignedUnit(unchecked(((uint)itemId * 2246822519u) ^ (dropStep * 2654435761u)));
+                if (r < sputter * 0.32f)
+                {
+                    baseScale *= MathHelper.Lerp(1f, 0.32f, sputter);
+                }
+            }
+            return Math.Clamp(baseScale * Math.Clamp(ignitionProgress * 1.4f, 0.15f, 1f), 0.10f, 1.15f);
+        }
+
+        private static void ComputeAnimatedBladePolyline(
+            Vector2 bladeStart,
+            Vector2 fwdDraw,
+            Vector2 perpDraw,
+            float bladeLen,
+            float ignitionProgress,
+            in ProstheticWeaponManager.BladeAgitationState agitation,
+            float smoothedInstability,
+            ushort itemId,
+            double now,
+            Span<Vector2> spinePts,
+            Span<float> widthMod,
+            Span<float> waveBright)
+        {
+            float eff = Math.Max(agitation.EffectiveInstability, smoothedInstability);
+            float extFrac = EaseOutCubic(Math.Clamp(ignitionProgress, 0f, 1f));
+            float crackleHz = 14f + Math.Clamp(eff, 0f, 1.5f) * 12f;
+            uint animStep = (uint)(now * crackleHz);
+            uint stepSalt = unchecked(((uint)itemId * 747796405u) ^ (animStep * 2654435761u));
+
+            // High-instability plasma blades visibly surge in tip length
+            float tipSurge = eff > 0.35f
+                ? HashSignedUnit(unchecked(stepSalt ^ 0x9E3779B9u)) * MathF.Min(4.8f, (eff - 0.35f) * 4.2f)
+                : 0f;
+            float curLen = Math.Max(4f, bladeLen * extFrac + tipSurge * extFrac);
+
+            float waveSpeed = agitation.WaveSpeedHz;
+            float jitterAmp = agitation.JitterAmpPx * extFrac;
+
+            for (int k = 0; k < BladePolylineVertCount; k++)
+            {
+                float frac = (float)k / BladePolylineSegments;
+                float env = MathF.Sin(frac * MathHelper.Pi);
+
+                // Dual-harmonic plasma pulse rolling from emitter collar -> tip
+                float wave1 = 0.5f + 0.5f * MathF.Sin(frac * 9.5f - (float)(now * waveSpeed * MathHelper.TwoPi * 0.55));
+                float wave2 = 0.5f + 0.5f * MathF.Sin(frac * 17.0f - (float)(now * waveSpeed * MathHelper.TwoPi * 0.92) + itemId * 0.7f);
+                float combinedWave = wave1 * 0.70f + wave2 * 0.30f;
+
+                Vector2 pt = bladeStart + fwdDraw * (curLen * frac);
+                if (k > 0 && k < BladePolylineSegments)
+                {
+                    float smoothSnake = MathF.Sin(frac * 8.5f - (float)(now * waveSpeed * 3.8)) * jitterAmp * 0.24f * env;
+                    float kinkLat = HashSignedUnit(unchecked(stepSalt ^ ((uint)k * 2246822519u))) * jitterAmp * 0.62f * env;
+                    float kinkLon = HashSignedUnit(unchecked(stepSalt ^ ((uint)k * 3266489917u) ^ 0x517CC1B7u)) * jitterAmp * 0.14f * env;
+                    pt += perpDraw * (smoothSnake + kinkLat) + fwdDraw * kinkLon;
+                }
+                else if (k == BladePolylineSegments)
+                {
+                    float tipWobble = HashSignedUnit(unchecked(stepSalt ^ 0x517CC1B7u)) * jitterAmp * 0.26f;
+                    pt += perpDraw * tipWobble;
+                }
+
+                spinePts[k] = pt;
+                widthMod[k] = Math.Clamp(1.0f + (combinedWave - 0.35f) * (0.20f + MathF.Min(0.45f, eff * 0.32f)), 0.72f, 1.55f);
+                waveBright[k] = combinedWave;
+            }
+        }
+
+        private void DrawDeployedEnergyBladeGlow(
+            SpriteBatch sb,
+            Camera cam,
+            Character character,
+            Item item,
+            bool isRightHand,
+            in ProstheticWeaponManager.FuelRodProfile profile,
+            float conditionRatio,
+            bool isCollapsing,
+            double now)
+        {
+            ComputeEnergyBladeGeometry(
+                character, item, isRightHand,
+                out Vector2 fwdDraw, out Vector2 perpDraw,
+                out Vector2 emitterPos, out Vector2 bladeStart,
+                out _, out _, out Vector2 bladeTip, out float halfThick);
+
+            float bladeLen = Math.Max(18f, Vector2.Distance(bladeStart, bladeTip));
+            ResolveBladeAnimAndAgitation(
+                character, item, in profile, conditionRatio, isCollapsing,
+                out BladeAnimState animState, out bool hasAnimState,
+                out var agitation, out float ignitionProgress);
+
+            if (ignitionProgress <= 0.01f) { return; }
+
+            float smoothedEff = hasAnimState ? animState.AgitationSmoothed : agitation.EffectiveInstability;
+            float eff = Math.Max(agitation.EffectiveInstability, smoothedEff);
+            float powerScale = ComputeBladeSputterScale(in agitation, ignitionProgress, isCollapsing, item.ID, now);
+
+            Span<Vector2> spinePts = stackalloc Vector2[BladePolylineVertCount];
+            Span<float> widthMod = stackalloc float[BladePolylineVertCount];
+            Span<float> waveBright = stackalloc float[BladePolylineVertCount];
+            ComputeAnimatedBladePolyline(
+                bladeStart, fwdDraw, perpDraw, bladeLen, ignitionProgress,
+                in agitation, smoothedEff, item.ID, now,
+                spinePts, widthMod, waveBright);
+
+            Vector2 liveTip = spinePts[BladePolylineSegments];
+            bool isVolatile = profile.Kind == ProstheticWeaponManager.FuelRodKind.VolatileFulgurium;
+
+            // 1. Live swing motion ribbon trail (additive plasma fan + tip arc)
+            if (hasAnimState && animState.TrailCount >= 1)
+            {
+                DrawBladeMotionTrail(sb, in animState, bladeStart, liveTip, in profile, powerScale);
+            }
+
+            if (profile.IsDarkCore)
+            {
+                // Thorium dark-core additive pass: smoky charcoal-silver animated outer halo,
+                // jagged silver-white beveled cutting edges, forked edge tendrils, and pale silver glints.
+                // (Opaque obsidian-black 7-segment core + dark swing ribbon draw immediately afterward in DrawDarkCoreOverlays.)
+                Color smokyHaloCol = Color.Lerp(profile.EdgeColor, new Color(148, 164, 182, 255), 0.35f);
+                Color rimCol = profile.EdgeColor;
+                Color glintCol = Color.Lerp(profile.EdgeColor, Color.White, 0.58f);
+
+                for (int k = 0; k < BladePolylineSegments; k++)
+                {
+                    float taperMid = (GetBladeProfileTaper(k) + GetBladeProfileTaper(k + 1)) * 0.5f;
+                    float wScale = (widthMod[k] + widthMod[k + 1]) * 0.5f;
+                    float bWave = (waveBright[k] + waveBright[k + 1]) * 0.5f;
+                    float segHalf = Math.Max(0.8f, halfThick * taperMid * wScale);
+
+                    // Smoky silver-gray outer aura
+                    Color haloCol = WithAdditiveAlpha(smokyHaloCol, (0.34f + 0.14f * bWave) * powerScale);
+                    ShapeExtensions.DrawLine(sb, spinePts[k], spinePts[k + 1], haloCol, segHalf * 2.45f);
+
+                    // Crisp animated silver-white beveled cutting edges framing the dark core
+                    float off0 = halfThick * GetBladeProfileTaper(k) * widthMod[k] * 1.02f;
+                    float off1 = halfThick * GetBladeProfileTaper(k + 1) * widthMod[k + 1] * 1.02f;
+                    Vector2 up0 = spinePts[k] + perpDraw * off0;
+                    Vector2 up1 = spinePts[k + 1] + perpDraw * off1;
+                    Vector2 lo0 = spinePts[k] - perpDraw * off0;
+                    Vector2 lo1 = spinePts[k + 1] - perpDraw * off1;
+
+                    float edgeThick = MathHelper.Lerp(1.90f, 1.15f, (float)k / BladePolylineSegments);
+                    Color edgeOuter = WithAdditiveAlpha(rimCol, (0.86f + 0.12f * bWave) * powerScale);
+                    Color edgeInner = WithAdditiveAlpha(glintCol, (0.60f + 0.24f * bWave) * powerScale);
+                    ShapeExtensions.DrawLine(sb, up0, up1, edgeOuter, edgeThick);
+                    ShapeExtensions.DrawLine(sb, lo0, lo1, edgeOuter, edgeThick);
+                    ShapeExtensions.DrawLine(sb, up0, up1, edgeInner, edgeThick * 0.50f);
+                    ShapeExtensions.DrawLine(sb, lo0, lo1, edgeInner, edgeThick * 0.50f);
+                }
+
+                // Forked silver edge lightning tendrils
+                if (agitation.TendrilChance > 0.05f && ignitionProgress > 0.45f)
+                {
+                    DrawBladeEdgeTendrils(sb, spinePts, widthMod, fwdDraw, perpDraw, halfThick, rimCol, glintCol, in agitation, eff, powerScale, item.ID, now);
+                }
+
+                // Wrist collar vents (if swinging/agitated enough to exceed threshold)
+                if (agitation.CollarVentIntensity > 0.05f)
+                {
+                    DrawBladeCollarVents(sb, emitterPos, fwdDraw, perpDraw, rimCol, glintCol, agitation.CollarVentIntensity, powerScale, item.ID, now);
+                }
+
+                // Emitter core, tip glint & ignition flash bloom
+                DrawBladeEndFlares(sb, emitterPos, liveTip, rimCol, glintCol, ignitionProgress, isCollapsing, isVolatile, eff, powerScale, waveBright[BladePolylineSegments], item.ID, now);
+                return;
+            }
+
+            Color outerCol = profile.PrimaryColor;
+            Color edgeTint = profile.EdgeColor;
+            Color coreCol = profile.CoreColor;
+
+            // 2. Multi-segment animated plasma body, beveled edges, and rolling hot spine
+            for (int k = 0; k < BladePolylineSegments; k++)
+            {
+                float taperMid = (GetBladeProfileTaper(k) + GetBladeProfileTaper(k + 1)) * 0.5f;
+                float wScale = (widthMod[k] + widthMod[k + 1]) * 0.5f;
+                float bWave = (waveBright[k] + waveBright[k + 1]) * 0.5f;
+                float segHalf = Math.Max(0.8f, halfThick * taperMid * wScale);
+
+                // Soft outer plasma halo
+                Color haloCol = WithAdditiveAlpha(outerCol, ((isVolatile ? 0.34f : 0.28f) + 0.12f * bWave) * powerScale);
+                ShapeExtensions.DrawLine(sb, spinePts[k], spinePts[k + 1], haloCol, segHalf * 2.25f);
+
+                // Vibrant turbulent plasma body
+                Color bodyTint = Color.Lerp(outerCol, edgeTint, 0.38f + 0.35f * bWave);
+                Color bodyCol = WithAdditiveAlpha(bodyTint, (0.56f + 0.20f * bWave) * powerScale);
+                ShapeExtensions.DrawLine(sb, spinePts[k], spinePts[k + 1], bodyCol, segHalf * 1.12f);
+
+                // Jagged beveled cutting-edge contours
+                float off0 = halfThick * GetBladeProfileTaper(k) * widthMod[k] * 0.90f;
+                float off1 = halfThick * GetBladeProfileTaper(k + 1) * widthMod[k + 1] * 0.90f;
+                Vector2 up0 = spinePts[k] + perpDraw * off0;
+                Vector2 up1 = spinePts[k + 1] + perpDraw * off1;
+                Vector2 lo0 = spinePts[k] - perpDraw * off0;
+                Vector2 lo1 = spinePts[k + 1] - perpDraw * off1;
+                Color edgeCol = WithAdditiveAlpha(edgeTint, (0.50f + 0.26f * bWave) * powerScale);
+                float bevelThick = MathHelper.Lerp(1.30f, 0.85f, (float)k / BladePolylineSegments);
+                ShapeExtensions.DrawLine(sb, up0, up1, edgeCol, bevelThick);
+                ShapeExtensions.DrawLine(sb, lo0, lo1, edgeCol, bevelThick);
+
+                // Rolling incandescent central spine
+                Color spineCol = WithAdditiveAlpha(coreCol, (0.82f + 0.16f * bWave) * powerScale);
+                float spineThick = Math.Max(0.85f, segHalf * (0.42f + 0.18f * bWave));
+                ShapeExtensions.DrawLine(sb, spinePts[k], spinePts[k + 1], spineCol, spineThick);
+            }
+
+            // 3. Branching edge lightning tendrils (Fulgurium / Volatile / swinging / dying fuel)
+            if (agitation.TendrilChance > 0.05f && ignitionProgress > 0.45f)
+            {
+                DrawBladeEdgeTendrils(sb, spinePts, widthMod, fwdDraw, perpDraw, halfThick, outerCol, coreCol, in agitation, eff, powerScale, item.ID, now);
+            }
+
+            // 4. Twin rearward wrist-collar thermal vent plumes (Fulgurium / Volatile / high agitation)
+            if (agitation.CollarVentIntensity > 0.05f)
+            {
+                DrawBladeCollarVents(sb, emitterPos, fwdDraw, perpDraw, outerCol, coreCol, agitation.CollarVentIntensity, powerScale, item.ID, now);
+            }
+
+            // 5. Emitter core flare, razor tip glint & ignition flash bloom
+            DrawBladeEndFlares(sb, emitterPos, liveTip, outerCol, coreCol, ignitionProgress, isCollapsing, isVolatile, eff, powerScale, waveBright[BladePolylineSegments], item.ID, now);
+
+            // 6. Subtle emitter collar heat-distortion shimmer on overcharged Volatile Fulgurium swings/aim
+            if (isVolatile && eff >= 1.10f && ignitionProgress > 0.65f)
+            {
+                Vector2 emitterWorld = new Vector2(emitterPos.X, -emitterPos.Y);
+                float shimmerPulse = 0.6f + 0.4f * MathF.Sin((float)(now * 26.0 + item.ID));
+                SubmitPositionalDistortion(cam, emitterWorld, 0.014f * shimmerPulse * Math.Min(1.4f, eff), 44f);
+            }
+        }
+
+        private void DrawBladeEndFlares(
+            SpriteBatch sb,
+            Vector2 emitterPos,
+            Vector2 liveTip,
+            Color outerCol,
+            Color coreCol,
+            float ignitionProgress,
+            bool isCollapsing,
+            bool isVolatile,
+            float eff,
+            float powerScale,
+            float tipWaveBright,
+            ushort itemId,
+            double now)
+        {
+            if (_uiAtlasTexture is not { IsDisposed: false } atlasTex) { return; }
+
+            float pulse = 0.5f + 0.5f * MathF.Sin((float)(now * (7.5 + eff * 6.0) + itemId * 0.37));
+            float emitterScale = (0.16f + 0.03f * pulse + eff * 0.035f) * (isVolatile ? 1.15f : 1.0f);
+            Color emitterGlow = WithAdditiveAlpha(Color.Lerp(outerCol, Color.White, 0.40f), Math.Clamp(0.84f * powerScale, 0f, 1f));
+            sb.Draw(atlasTex, emitterPos, RectGlowFlare, emitterGlow, (float)(now * 1.4), AtlasFxOrigin, emitterScale, SpriteEffects.None, 0.041f);
+
+            float tipScale = (0.095f + 0.025f * tipWaveBright + eff * 0.025f) * (isVolatile ? 1.18f : 1.0f);
+            Color tipGlow = WithAdditiveAlpha(coreCol, Math.Clamp((0.68f + 0.24f * tipWaveBright) * powerScale, 0f, 1f));
+            sb.Draw(atlasTex, liveTip, RectGlowFlare, tipGlow, -(float)(now * 1.8), AtlasFxOrigin, tipScale, SpriteEffects.None, 0.040f);
+
+            // Ignition flash bloom & small expanding ring while extending (0.02..0.94)
+            if (!isCollapsing && ignitionProgress > 0.02f && ignitionProgress < 0.94f)
+            {
+                float flashAlpha = (1f - ignitionProgress) * 0.92f;
+                float flashScale = 0.26f + (1f - ignitionProgress) * 0.22f;
+                sb.Draw(atlasTex, liveTip, RectGlowFlare, WithAdditiveAlpha(coreCol, flashAlpha), ignitionProgress * 2.4f, AtlasFxOrigin, flashScale, SpriteEffects.None, 0.038f);
+
+                float ringRadius = MathHelper.Lerp(8f, 34f, ignitionProgress);
+                sb.Draw(atlasTex, emitterPos, RectHitRipple, WithAdditiveAlpha(outerCol, flashAlpha * 0.72f), ignitionProgress * 1.8f, AtlasFxOrigin, (ringRadius * 2f) / 128f, SpriteEffects.None, 0.039f);
+            }
+        }
+
+        private static void DrawBladeEdgeTendrils(
+            SpriteBatch sb,
+            ReadOnlySpan<Vector2> spinePts,
+            ReadOnlySpan<float> widthMod,
+            Vector2 fwdDraw,
+            Vector2 perpDraw,
+            float halfThick,
+            Color outerCol,
+            Color coreCol,
+            in ProstheticWeaponManager.BladeAgitationState agitation,
+            float eff,
+            float powerScale,
+            ushort itemId,
+            double now)
+        {
+            int maxTendrils = eff >= 0.90f ? 3 : (eff >= 0.52f ? 2 : 1);
+            uint tendrilStep = (uint)(now * (18.0 + eff * 14.0));
+            Span<Vector2> pts = stackalloc Vector2[4];
+
+            for (int tIdx = 0; tIdx < maxTendrils; tIdx++)
+            {
+                uint seed = unchecked(((uint)itemId * 747796405u) ^ (tendrilStep * 2654435761u) ^ ((uint)(tIdx + 1) * 2246822519u));
+                float gate = 0.5f + 0.5f * HashSignedUnit(seed);
+                if (gate > agitation.TendrilChance) { continue; }
+
+                int segA = 1 + (int)((seed >> 8) % (BladePolylineSegments - 2));
+                int segB = Math.Min(BladePolylineSegments, segA + 1 + (int)((seed >> 12) & 1u));
+                float side = ((seed & 1u) == 0u) ? 1f : -1f;
+                float reach = (4.5f + eff * 7.5f) * (0.65f + 0.35f * (0.5f + 0.5f * HashSignedUnit(unchecked(seed ^ 0x517CC1B7u))));
+
+                float offA = halfThick * GetBladeProfileTaper(segA) * widthMod[segA] * 0.92f;
+                float offB = halfThick * GetBladeProfileTaper(segB) * widthMod[segB] * 0.92f;
+                Vector2 p0 = spinePts[segA] + perpDraw * (side * offA);
+                Vector2 p3 = ((seed & 2u) == 0u)
+                    ? (spinePts[segB] + perpDraw * (side * offB))
+                    : (Vector2.Lerp(spinePts[segA], spinePts[segB], 0.85f) + perpDraw * (side * (offA + reach * 1.15f)) + fwdDraw * 4f);
+
+                float j1 = HashSignedUnit(unchecked(seed ^ 0xA511E9B3u));
+                float j2 = HashSignedUnit(unchecked(seed ^ 0x63D83595u));
+                pts[0] = p0;
+                pts[1] = Vector2.Lerp(p0, p3, 0.35f) + perpDraw * (side * (reach * (0.65f + 0.35f * MathF.Abs(j1)))) + fwdDraw * (j2 * 3.5f);
+                pts[2] = Vector2.Lerp(p0, p3, 0.70f) + perpDraw * (side * (reach * (0.50f + 0.45f * MathF.Abs(j2)))) - fwdDraw * (j1 * 3.0f);
+                pts[3] = p3;
+
+                Color oCol = WithAdditiveAlpha(outerCol, 0.72f * powerScale);
+                Color cCol = WithAdditiveAlpha(coreCol, 0.92f * powerScale);
+                for (int k = 0; k < 3; k++)
+                {
+                    ShapeExtensions.DrawLine(sb, pts[k], pts[k + 1], oCol, 1.75f);
+                    ShapeExtensions.DrawLine(sb, pts[k], pts[k + 1], cCol, 0.78f);
+                }
+            }
+        }
+
+        private static void DrawBladeCollarVents(
+            SpriteBatch sb,
+            Vector2 emitterPos,
+            Vector2 fwdDraw,
+            Vector2 perpDraw,
+            Color outerCol,
+            Color coreCol,
+            float ventIntensity,
+            float powerScale,
+            ushort itemId,
+            double now)
+        {
+            // Twin angled rearward plasma exhaust plumes (±38° from -fwdDraw) at the emitter collar
+            const float cos38 = 0.78801f;
+            const float sin38 = 0.61566f;
+            uint ventStep = (uint)(now * 28.0);
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                uint seed = unchecked(((uint)itemId * 2246822519u) ^ (ventStep * 2654435761u) ^ (side > 0 ? 0x13579BDFu : 0x2468ACE0u));
+                float flicker = 0.68f + 0.32f * (0.5f + 0.5f * HashSignedUnit(seed));
+                float jetLen = (6.5f + 13.5f * ventIntensity) * flicker;
+
+                Vector2 ventDir = -fwdDraw * cos38 + perpDraw * (side * sin38);
+                Vector2 root = emitterPos + perpDraw * (side * 2.2f);
+                Vector2 mid = root + ventDir * (jetLen * 0.55f);
+                Vector2 tip = root + ventDir * jetLen;
+
+                Color halo = WithAdditiveAlpha(outerCol, 0.48f * ventIntensity * powerScale);
+                Color core = WithAdditiveAlpha(coreCol, 0.86f * ventIntensity * powerScale);
+                ShapeExtensions.DrawLine(sb, root, mid, halo, 3.8f * (0.7f + 0.3f * ventIntensity));
+                ShapeExtensions.DrawLine(sb, mid, tip, halo, 1.8f);
+                ShapeExtensions.DrawLine(sb, root, mid, core, 1.55f);
+                ShapeExtensions.DrawLine(sb, mid, tip, core, 0.75f);
+            }
+        }
+
+        private void DrawBladeMotionTrail(
+            SpriteBatch sb,
+            in BladeAnimState animState,
+            Vector2 liveHiltDraw,
+            Vector2 liveTipDraw,
+            in ProstheticWeaponManager.FuelRodProfile profile,
+            float powerScale)
+        {
+            if (GUI.WhiteTexture == null) { return; }
+
+            Span<Vector2> hilts = stackalloc Vector2[BladeTrailSampleCount + 1];
+            Span<Vector2> tips = stackalloc Vector2[BladeTrailSampleCount + 1];
+            Span<float> ages = stackalloc float[BladeTrailSampleCount + 1];
+            int count = 0;
+
+            hilts[0] = liveHiltDraw;
+            tips[0] = liveTipDraw;
+            ages[0] = 0f;
+            count = 1;
+
+            for (int k = 0; k < animState.TrailCount; k++)
+            {
+                BladeTrailSample s = animState.Trail[k];
+                Vector2 hDraw = WorldToDraw(s.HiltWorld);
+                Vector2 tDraw = WorldToDraw(s.TipWorld);
+                if (Vector2.DistanceSquared(tDraw, tips[count - 1]) < 2.25f) { continue; }
+                hilts[count] = hDraw;
+                tips[count] = tDraw;
+                ages[count] = s.Age;
+                count++;
+            }
+
+            if (count < 2) { return; }
+
+            Color ribbonCol = profile.IsDarkCore ? profile.EdgeColor : profile.PrimaryColor;
+            Color tipEdgeCol = profile.IsDarkCore ? Color.Lerp(profile.EdgeColor, Color.White, 0.55f) : profile.EdgeColor;
+
+            int quadCount = Math.Min(count - 1, MaxMeshQuads);
+            for (int k = 0; k < quadCount; k++)
+            {
+                float t0 = Math.Clamp(ages[k] / BladeTrailMaxAgeSec, 0f, 1f);
+                float t1 = Math.Clamp(ages[k + 1] / BladeTrailMaxAgeSec, 0f, 1f);
+                float fade0 = (1f - t0) * (1f - t0) * powerScale;
+                float fade1 = (1f - t1) * (1f - t1) * powerScale;
+
+                Color cTip0 = WithAdditiveAlpha(ribbonCol, (profile.IsDarkCore ? 0.52f : 0.44f) * fade0);
+                Color cTip1 = WithAdditiveAlpha(ribbonCol, (profile.IsDarkCore ? 0.52f : 0.44f) * fade1);
+                Color cHilt0 = WithAdditiveAlpha(ribbonCol, 0.10f * fade0);
+                Color cHilt1 = WithAdditiveAlpha(ribbonCol, 0.10f * fade1);
+
+                int q = k * 4;
+                _meshVerts[q + 0] = MakeVert(tips[k], cTip0, 0.5f, 0.5f);
+                _meshVerts[q + 1] = MakeVert(tips[k + 1], cTip1, 0.5f, 0.5f);
+                _meshVerts[q + 2] = MakeVert(hilts[k], cHilt0, 0.5f, 0.5f);
+                _meshVerts[q + 3] = MakeVert(hilts[k + 1], cHilt1, 0.5f, 0.5f);
+
+                // Crisp luminous leading edge sweep along the blade tip trajectory
+                ShapeExtensions.DrawLine(sb, tips[k], tips[k + 1], WithAdditiveAlpha(tipEdgeCol, 0.78f * fade0), MathHelper.Lerp(2.3f, 0.7f, t0));
+            }
+
+            sb.Draw(GUI.WhiteTexture, _meshVerts, 0.044f, quadCount);
+        }
+
+        private void DrawBladeDarkCoreTrail(
+            SpriteBatch sb,
+            in BladeAnimState animState,
+            Vector2 liveHiltDraw,
+            Vector2 liveTipDraw,
+            in ProstheticWeaponManager.FuelRodProfile profile,
+            float powerScale)
+        {
+            if (GUI.WhiteTexture == null) { return; }
+
+            Span<Vector2> hilts = stackalloc Vector2[BladeTrailSampleCount + 1];
+            Span<Vector2> tips = stackalloc Vector2[BladeTrailSampleCount + 1];
+            Span<float> ages = stackalloc float[BladeTrailSampleCount + 1];
+            int count = 0;
+
+            hilts[0] = Vector2.Lerp(liveHiltDraw, liveTipDraw, 0.12f);
+            tips[0] = Vector2.Lerp(liveHiltDraw, liveTipDraw, 0.94f);
+            ages[0] = 0f;
+            count = 1;
+
+            for (int k = 0; k < animState.TrailCount; k++)
+            {
+                BladeTrailSample s = animState.Trail[k];
+                Vector2 hDraw = WorldToDraw(s.HiltWorld);
+                Vector2 tDraw = WorldToDraw(s.TipWorld);
+                Vector2 insetH = Vector2.Lerp(hDraw, tDraw, 0.12f);
+                Vector2 insetT = Vector2.Lerp(hDraw, tDraw, 0.94f);
+                if (Vector2.DistanceSquared(insetT, tips[count - 1]) < 2.25f) { continue; }
+                hilts[count] = insetH;
+                tips[count] = insetT;
+                ages[count] = s.Age;
+                count++;
+            }
+
+            if (count < 2) { return; }
+
+            int quadCount = Math.Min(count - 1, MaxMeshQuads);
+            for (int k = 0; k < quadCount; k++)
+            {
+                float t0 = Math.Clamp(ages[k] / BladeTrailMaxAgeSec, 0f, 1f);
+                float t1 = Math.Clamp(ages[k + 1] / BladeTrailMaxAgeSec, 0f, 1f);
+                float fade0 = (1f - t0) * (1f - t0) * powerScale;
+                float fade1 = (1f - t1) * (1f - t1) * powerScale;
+
+                Vector2 v0 = tips[k];
+                Vector2 v1 = tips[k + 1];
+                Vector2 v2 = hilts[k];
+                Vector2 v3 = hilts[k + 1];
+
+                Color c0 = WithAdditiveAlpha(profile.CoreColor, 0.84f * fade0);
+                Color c1 = WithAdditiveAlpha(profile.CoreColor, 0.84f * fade1);
+                Color c2 = WithAdditiveAlpha(profile.PrimaryColor, 0.34f * fade0);
+                Color c3 = WithAdditiveAlpha(profile.PrimaryColor, 0.34f * fade1);
+
+                // Enforce CW 2D winding so restored NonPremultiplied batch (CullCounterClockwise)
+                // never backface-culls either clockwise or counter-clockwise dark-core swings.
+                float cross = (v1.X - v0.X) * (v2.Y - v0.Y) - (v1.Y - v0.Y) * (v2.X - v0.X);
+                if (cross < 0f)
+                {
+                    (v0, v1) = (v1, v0);
+                    (v2, v3) = (v3, v2);
+                    (c0, c1) = (c1, c0);
+                    (c2, c3) = (c3, c2);
+                }
+
+                int q = k * 4;
+                _meshVerts[q + 0] = MakeVert(v0, c0, 0.5f, 0.5f);
+                _meshVerts[q + 1] = MakeVert(v1, c1, 0.5f, 0.5f);
+                _meshVerts[q + 2] = MakeVert(v2, c2, 0.5f, 0.5f);
+                _meshVerts[q + 3] = MakeVert(v3, c3, 0.5f, 0.5f);
+            }
+
+            sb.Draw(GUI.WhiteTexture, _meshVerts, 0.043f, quadCount);
+        }
+
+        private bool DrawBladeEmbers(SpriteBatch sb, Camera cam)
+        {
+            if (_bladeEmbers.Count == 0) { return false; }
+
+            bool hasDarkCore = false;
+            Rectangle worldView = cam.WorldView;
+            Texture2D? atlasTex = _uiAtlasTexture is { IsDisposed: false } t ? t : null;
+
+            for (int i = 0; i < _bladeEmbers.Count; i++)
+            {
+                var e = _bladeEmbers[i];
+                if (e.IsDarkCore) { hasDarkCore = true; }
+                if (!IsBoundsNearWorldView(e.WorldPos, 32f, 32f, worldView)) { continue; }
+
+                float norm = Math.Clamp(e.Age / Math.Max(0.01f, e.Duration), 0f, 1f);
+                float alpha = (1f - norm) * (1f - norm * 0.45f);
+                if (alpha <= 0.01f) { continue; }
+
+                Vector2 posDraw = WorldToDraw(e.WorldPos);
+                if (e.IsStreak)
+                {
+                    Vector2 velDraw = new Vector2(e.VelocityWorld.X, -e.VelocityWorld.Y);
+                    float speed = velDraw.Length();
+                    Vector2 dir = speed > 1e-3f ? (velDraw / speed) : Vector2.UnitY;
+                    float streakLen = Math.Clamp(speed * 0.045f, 3.5f, 14f) * (1f - norm * 0.4f);
+                    Vector2 tail = posDraw - dir * streakLen;
+                    ShapeExtensions.DrawLine(sb, tail, posDraw, WithAdditiveAlpha(e.Color, alpha * 0.85f), e.Size * 0.72f);
+                    ShapeExtensions.DrawLine(sb, Vector2.Lerp(tail, posDraw, 0.45f), posDraw, WithAdditiveAlpha(e.CoreColor, alpha * 0.96f), Math.Max(0.75f, e.Size * 0.36f));
+                }
+                else if (atlasTex != null)
+                {
+                    float flareScale = (e.Size * (1f - norm * 0.35f)) / 42f;
+                    sb.Draw(atlasTex, posDraw, RectGlowFlare, WithAdditiveAlpha(e.Color, alpha * 0.90f), norm * 1.5f, AtlasFxOrigin, flareScale, SpriteEffects.None, 0.036f);
+                    sb.Draw(atlasTex, posDraw, RectGlowFlare, WithAdditiveAlpha(e.CoreColor, alpha * 0.85f), 0f, AtlasFxOrigin, flareScale * 0.52f, SpriteEffects.None, 0.035f);
+                }
+                else
+                {
+                    float r = e.Size * (1f - norm * 0.35f);
+                    ShapeExtensions.DrawLine(sb, posDraw - new Vector2(r, 0f), posDraw + new Vector2(r, 0f), WithAdditiveAlpha(e.CoreColor, alpha), r);
+                }
+            }
+
+            return hasDarkCore;
+        }
+
+        private void DrawBladeDarkCoreEmbers(SpriteBatch sb, Rectangle worldView)
+        {
+            if (_bladeEmbers.Count == 0) { return; }
+
+            Color obsidianCol = new Color(11, 14, 18, 255);
+            for (int i = 0; i < _bladeEmbers.Count; i++)
+            {
+                var e = _bladeEmbers[i];
+                if (!e.IsDarkCore) { continue; }
+                if (!IsBoundsNearWorldView(e.WorldPos, 32f, 32f, worldView)) { continue; }
+
+                float norm = Math.Clamp(e.Age / Math.Max(0.01f, e.Duration), 0f, 1f);
+                float alpha = (1f - norm) * 0.92f;
+                if (alpha <= 0.02f) { continue; }
+
+                Vector2 posDraw = WorldToDraw(e.WorldPos);
+                float r = Math.Max(0.9f, e.Size * 0.42f * (1f - norm * 0.35f));
+                ShapeExtensions.DrawLine(sb, posDraw - new Vector2(r, 0f), posDraw + new Vector2(r, 0f), WithAdditiveAlpha(obsidianCol, alpha), r * 2.0f);
+            }
+        }
+
+        private void DrawDeployedArcEmitterGlow(
+            SpriteBatch sb,
+            Character character,
+            Item item,
+            bool isRightHand,
+            in ProstheticWeaponManager.FuelRodProfile profile,
+            float conditionRatio,
+            double now)
+        {
+            ComputeArcEmitterGeometry(character, item, isRightHand, now, out Vector2 muzzlePos, out Vector2 prongTop, out Vector2 sparkMid, out Vector2 prongBot);
 
             float pulse = 0.5f + 0.5f * MathF.Sin((float)(now * 9.0 + item.ID * 0.53));
             float powerScale = conditionRatio < 0.15f
                 ? (0.45f + 0.55f * (0.5f + 0.5f * MathF.Sin((float)(now * 26.0))))
                 : (0.80f + 0.20f * pulse);
 
-            Color outerCol = isFulgurium ? new Color(255, 208, 102, 255) : new Color(172, 134, 255, 255);
-            Color coreCol = isFulgurium ? new Color(255, 250, 224, 255) : new Color(224, 245, 255, 255);
+            Color outerCol = profile.IsDarkCore ? profile.EdgeColor : profile.PrimaryColor;
+            Color coreCol = profile.IsDarkCore ? Color.Lerp(profile.EdgeColor, Color.White, 0.65f) : profile.CoreColor;
 
-            // Subtle crackling spark bridging the twin emitter prongs
-            uint crackleStep = (uint)(now * 22.0);
-            float jitter = HashSignedUnit((uint)item.ID ^ (crackleStep * 2654435761u)) * 3.0f;
-            Vector2 sparkMid = muzzlePos + fwdDraw * (2.5f + MathF.Abs(jitter) * 0.6f) + perpDraw * (jitter * 0.5f);
-            ShapeExtensions.DrawLine(sb, prongTop, sparkMid, WithAdditiveAlpha(outerCol, 0.55f * powerScale), 1.6f);
-            ShapeExtensions.DrawLine(sb, sparkMid, prongBot, WithAdditiveAlpha(outerCol, 0.55f * powerScale), 1.6f);
-            ShapeExtensions.DrawLine(sb, prongTop, sparkMid, WithAdditiveAlpha(coreCol, 0.80f * powerScale), 0.75f);
-            ShapeExtensions.DrawLine(sb, sparkMid, prongBot, WithAdditiveAlpha(coreCol, 0.80f * powerScale), 0.75f);
+            // Crackling spark bridging the twin emitter prongs
+            float outerAlpha = profile.IsDarkCore ? 0.88f : 0.62f;
+            ShapeExtensions.DrawLine(sb, prongTop, sparkMid, WithAdditiveAlpha(outerCol, outerAlpha * powerScale), profile.IsDarkCore ? 2.2f : 1.7f);
+            ShapeExtensions.DrawLine(sb, sparkMid, prongBot, WithAdditiveAlpha(outerCol, outerAlpha * powerScale), profile.IsDarkCore ? 2.2f : 1.7f);
+            ShapeExtensions.DrawLine(sb, prongTop, sparkMid, WithAdditiveAlpha(coreCol, 0.86f * powerScale), 0.85f);
+            ShapeExtensions.DrawLine(sb, sparkMid, prongBot, WithAdditiveAlpha(coreCol, 0.86f * powerScale), 0.85f);
 
             if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
             {
-                float glowScale = (0.14f + 0.03f * pulse) * (isFulgurium ? 1.12f : 1.0f);
-                sb.Draw(atlasTex, muzzlePos, RectGlowFlare, WithAdditiveAlpha(outerCol, 0.68f * powerScale), 0f, AtlasFxOrigin, glowScale, SpriteEffects.None, 0.041f);
+                float glowScale = (0.14f + 0.03f * pulse) * (profile.IsFulgurium ? 1.14f : 1.0f);
+                sb.Draw(atlasTex, muzzlePos, RectGlowFlare, WithAdditiveAlpha(outerCol, (profile.IsDarkCore ? 0.78f : 0.70f) * powerScale), 0f, AtlasFxOrigin, glowScale, SpriteEffects.None, 0.041f);
             }
         }
 
-        private void DrawCyberWeaponVfx(SpriteBatch sb, Camera cam)
+        private bool DrawCyberWeaponVfx(SpriteBatch sb, Camera cam)
         {
-            if (_bladeSlashes.Count == 0 && _cyberArcBolts.Count == 0) { return; }
+            if (_bladeSlashes.Count == 0 && _cyberArcBolts.Count == 0) { return false; }
 
+            bool hasDarkCore = false;
             Rectangle worldView = cam.WorldView;
             for (int i = 0; i < _bladeSlashes.Count; i++)
             {
                 var slash = _bladeSlashes[i];
+                if (slash.IsDarkCore) { hasDarkCore = true; }
                 DrawBladeSlashCrescent(sb, cam, in slash, worldView);
             }
 
             for (int i = 0; i < _cyberArcBolts.Count; i++)
             {
                 var bolt = _cyberArcBolts[i];
+                if (bolt.IsDarkCore) { hasDarkCore = true; }
                 DrawCyberArcBolt(sb, cam, in bolt, worldView);
+            }
+
+            return hasDarkCore;
+        }
+
+        private void DrawDarkCoreOverlays(SpriteBatch sb, Camera cam, double now)
+        {
+            Rectangle worldView = cam.WorldView;
+
+            // 1. Deployed Thorium dark-core blades & arc emitters
+            var chars = Character.CharacterList;
+            if (chars != null)
+            {
+                for (int i = 0; i < chars.Count; i++)
+                {
+                    Character? c = chars[i];
+                    if (c == null || c.Removed || c.IsDead || !c.Enabled || !c.IsHuman || c.InvisibleTimer > 0f) { continue; }
+                    var inv = c.Inventory;
+                    if (inv == null) { continue; }
+                    if (!IsBoundsNearWorldView(c.DrawPosition, 200f, 200f, worldView)) { continue; }
+
+                    Item? right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
+                    if (right != null && !right.Removed && !right.IsHidden)
+                    {
+                        DrawDeployedDarkCoreWeaponInHand(sb, c, right, isRightHand: true, now);
+                    }
+
+                    Item? left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
+                    if (left != null && !left.Removed && !left.IsHidden && !ReferenceEquals(left, right))
+                    {
+                        DrawDeployedDarkCoreWeaponInHand(sb, c, left, isRightHand: false, now);
+                    }
+                }
+            }
+
+            // 2. Thorium obsidian-black slash crescents
+            for (int i = 0; i < _bladeSlashes.Count; i++)
+            {
+                var slash = _bladeSlashes[i];
+                if (slash.IsDarkCore)
+                {
+                    DrawBladeSlashDarkCore(sb, in slash, worldView);
+                }
+            }
+
+            // 3. Thorium obsidian-black arc disruptor lightning bolt cores
+            for (int i = 0; i < _cyberArcBolts.Count; i++)
+            {
+                var bolt = _cyberArcBolts[i];
+                if (bolt.IsDarkCore)
+                {
+                    DrawCyberArcBoltDarkCore(sb, in bolt, worldView);
+                }
+            }
+
+            // 4. Thorium obsidian-black ember flecks inside additive silver sparks
+            DrawBladeDarkCoreEmbers(sb, worldView);
+        }
+
+        private void DrawDeployedDarkCoreWeaponInHand(
+            SpriteBatch sb,
+            Character character,
+            Item item,
+            bool isRightHand,
+            double now)
+        {
+            if (ProstheticWeaponManager.IsBladeWeapon(item))
+            {
+                bool hasPower = ProstheticWeaponManager.TryGetWeaponFuelState(item, out bool powered, out var profile, out float condRatio) && powered;
+                bool isCollapsing = false;
+                if (!hasPower)
+                {
+                    if (_bladeAnimStates.TryGetValue(item.ID, out var collapseState) &&
+                        collapseState.IgnitionProgress > 0.01f &&
+                        collapseState.LastProfile.IsPowered &&
+                        collapseState.LastProfile.IsDarkCore)
+                    {
+                        profile = collapseState.LastProfile;
+                        condRatio = 0f;
+                        isCollapsing = true;
+                    }
+                    else
+                    {
+                        return;
+                    }
+                }
+                else if (!profile.IsDarkCore)
+                {
+                    return;
+                }
+
+                ComputeEnergyBladeGeometry(
+                    character, item, isRightHand,
+                    out Vector2 fwdDraw, out Vector2 perpDraw,
+                    out _, out Vector2 bladeStart,
+                    out _, out _, out Vector2 bladeTip, out float halfThick);
+
+                float bladeLen = Math.Max(18f, Vector2.Distance(bladeStart, bladeTip));
+                ResolveBladeAnimAndAgitation(
+                    character, item, in profile, condRatio, isCollapsing,
+                    out BladeAnimState animState, out bool hasAnimState,
+                    out var agitation, out float ignitionProgress);
+
+                if (ignitionProgress <= 0.01f) { return; }
+
+                float smoothedEff = hasAnimState ? animState.AgitationSmoothed : agitation.EffectiveInstability;
+                float powerScale = ComputeBladeSputterScale(in agitation, ignitionProgress, isCollapsing, item.ID, now);
+
+                Span<Vector2> spinePts = stackalloc Vector2[BladePolylineVertCount];
+                Span<float> widthMod = stackalloc float[BladePolylineVertCount];
+                Span<float> waveBright = stackalloc float[BladePolylineVertCount];
+                ComputeAnimatedBladePolyline(
+                    bladeStart, fwdDraw, perpDraw, bladeLen, ignitionProgress,
+                    in agitation, smoothedEff, item.ID, now,
+                    spinePts, widthMod, waveBright);
+
+                // 1. Winding-safe NonPremultiplied obsidian-black swing motion ribbon
+                if (hasAnimState && animState.TrailCount >= 1)
+                {
+                    DrawBladeDarkCoreTrail(sb, in animState, bladeStart, spinePts[BladePolylineSegments], in profile, powerScale);
+                }
+
+                // 2. Animated 7-segment obsidian-black core synced vertex-for-vertex with additive silver edges
+                Color charcoalBase = profile.PrimaryColor;
+                Color obsidianBase = profile.CoreColor;
+                for (int k = 0; k < BladePolylineSegments; k++)
+                {
+                    float taperMid = (GetBladeProfileTaper(k) + GetBladeProfileTaper(k + 1)) * 0.5f;
+                    float wScale = (widthMod[k] + widthMod[k + 1]) * 0.5f;
+                    float segHalf = Math.Max(0.6f, halfThick * taperMid * wScale);
+
+                    Vector2 p0 = k == 0 ? Vector2.Lerp(spinePts[0], spinePts[1], 0.14f) : spinePts[k];
+                    Vector2 p1 = k == BladePolylineSegments - 1 ? Vector2.Lerp(spinePts[k], spinePts[k + 1], 0.86f) : spinePts[k + 1];
+
+                    ShapeExtensions.DrawLine(sb, p0, p1, WithAdditiveAlpha(charcoalBase, 0.90f * powerScale), segHalf * 1.24f);
+                    ShapeExtensions.DrawLine(sb, p0, p1, WithAdditiveAlpha(obsidianBase, 0.97f * powerScale), segHalf * 0.82f);
+                }
+                return;
+            }
+
+            if (ProstheticWeaponManager.IsArcEmitter(item))
+            {
+                if (ProstheticWeaponManager.TryGetWeaponFuelState(item, out bool hasPower, out var profile, out float condRatio) &&
+                    hasPower && profile.IsDarkCore)
+                {
+                    ComputeArcEmitterGeometry(character, item, isRightHand, now, out Vector2 muzzlePos, out Vector2 prongTop, out Vector2 sparkMid, out Vector2 prongBot);
+
+                    float powerScale = condRatio < 0.15f
+                        ? (0.45f + 0.55f * (0.5f + 0.5f * MathF.Sin((float)(now * 26.0))))
+                        : 1.0f;
+
+                    Color obsidianCol = WithAdditiveAlpha(profile.CoreColor, 0.94f * powerScale);
+                    ShapeExtensions.DrawLine(sb, prongTop, sparkMid, obsidianCol, 1.25f);
+                    ShapeExtensions.DrawLine(sb, sparkMid, prongBot, obsidianCol, 1.25f);
+                    ShapeExtensions.DrawLine(sb, muzzlePos - new Vector2(1.5f, 0f), muzzlePos + new Vector2(1.5f, 0f), WithAdditiveAlpha(profile.PrimaryColor, 0.88f * powerScale), 3.0f);
+                }
             }
         }
 
@@ -3075,17 +4302,19 @@ namespace AegisEnergyShields.Client
             float expand = t * 14f;
             float outerR = arcRadius + expand;
             float innerR = Math.Max(14f, arcRadius - 6f + expand * 0.7f);
-            float coreR = outerR + 1.5f;
+            float coreR = outerR + (slash.IsDarkCore ? 2.4f : 1.5f);
 
             const int segs = 14;
             float startDeg = impactDeg - sweepDeg * 0.5f;
             float stepDeg = sweepDeg / segs;
 
-            Color trailCol = slash.Color;
-            Color coreCol = Color.Lerp(trailCol, Color.White, slash.IsFulgurium ? 0.65f : 0.78f);
-            float outerThick = MathHelper.Lerp(slash.IsDisrupt ? 5.6f : 4.2f, 1.1f, t);
-            float innerThick = MathHelper.Lerp(2.4f, 0.7f, t);
-            float coreThick = MathHelper.Lerp(slash.IsDisrupt ? 2.4f : 1.9f, 0.6f, t);
+            Color trailCol = slash.IsDarkCore ? new Color(204, 216, 230, 255) : slash.Color;
+            Color coreCol = slash.IsDarkCore
+                ? new Color(242, 248, 255, 255)
+                : Color.Lerp(trailCol, Color.White, slash.IsFulgurium ? 0.65f : 0.78f);
+            float outerThick = MathHelper.Lerp(slash.IsDisrupt ? 5.6f : 4.2f, 1.1f, t) * (slash.IsDarkCore ? 1.45f : 1.0f);
+            float innerThick = MathHelper.Lerp(2.4f, 0.7f, t) * (slash.IsDarkCore ? 1.15f : 1.0f);
+            float coreThick = MathHelper.Lerp(slash.IsDisrupt ? 2.4f : 1.9f, 0.6f, t) * (slash.IsDarkCore ? 1.15f : 1.0f);
 
             float startDrawRad = -startDeg * ShieldMath.DegToRad;
             Vector2 prevDir = new Vector2(MathF.Cos(startDrawRad), MathF.Sin(startDrawRad));
@@ -3099,8 +4328,8 @@ namespace AegisEnergyShields.Client
                 float taper = ComputeArcEndpointFade(uMid, 0.32f);
                 if (taper > 0.01f)
                 {
-                    ShapeExtensions.DrawLine(sb, arcCenterDraw + prevDir * innerR, arcCenterDraw + curDir * innerR, WithAdditiveAlpha(trailCol, alpha * 0.36f * taper), innerThick);
-                    ShapeExtensions.DrawLine(sb, arcCenterDraw + prevDir * outerR, arcCenterDraw + curDir * outerR, WithAdditiveAlpha(trailCol, alpha * 0.76f * taper), outerThick);
+                    ShapeExtensions.DrawLine(sb, arcCenterDraw + prevDir * innerR, arcCenterDraw + curDir * innerR, WithAdditiveAlpha(trailCol, alpha * (slash.IsDarkCore ? 0.55f : 0.36f) * taper), innerThick);
+                    ShapeExtensions.DrawLine(sb, arcCenterDraw + prevDir * outerR, arcCenterDraw + curDir * outerR, WithAdditiveAlpha(trailCol, alpha * (slash.IsDarkCore ? 0.80f : 0.76f) * taper), outerThick);
                     ShapeExtensions.DrawLine(sb, arcCenterDraw + prevDir * coreR, arcCenterDraw + curDir * coreR, WithAdditiveAlpha(coreCol, alpha * 0.96f * taper), coreThick);
                 }
 
@@ -3120,7 +4349,7 @@ namespace AegisEnergyShields.Client
                 Vector2 dir = Vector2.Normalize(tangentDraw * (sign * (0.75f + 0.15f * s)) + fwdDraw * (0.28f * s));
                 Vector2 p0 = impactDraw + dir * (sparkReach * 0.30f);
                 Vector2 p1 = impactDraw + dir * sparkReach;
-                ShapeExtensions.DrawLine(sb, p0, p1, WithAdditiveAlpha(coreCol, alpha * 0.85f), slash.IsDisrupt ? 1.8f : 1.4f);
+                ShapeExtensions.DrawLine(sb, p0, p1, WithAdditiveAlpha(coreCol, alpha * 0.88f), slash.IsDisrupt ? 1.8f : 1.4f);
             }
 
             if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
@@ -3141,41 +4370,71 @@ namespace AegisEnergyShields.Client
             }
         }
 
+        private static void DrawBladeSlashDarkCore(SpriteBatch sb, in ActiveBladeSlash slash, Rectangle worldView)
+        {
+            Vector2 boundsCenter = (slash.StartWorld + slash.EndWorld) * 0.5f;
+            float boundsHalf = Vector2.Distance(slash.StartWorld, slash.EndWorld) * 0.5f + 128f;
+            if (!IsBoundsNearWorldView(boundsCenter, boundsHalf, boundsHalf, worldView)) { return; }
+
+            float t = Math.Clamp(slash.Age / Math.Max(0.01f, slash.Duration), 0f, 1f);
+            float alpha = (1f - t) * (1f - t * 0.40f);
+            if (alpha <= 0.01f) { return; }
+
+            Vector2 delta = slash.EndWorld - slash.StartWorld;
+            float rawDist = delta.Length();
+            Vector2 unitDir = rawDist >= 4f ? (delta / rawDist) : Vector2.UnitX;
+            float arcRadius = Math.Clamp(rawDist, 36f, 88f);
+            Vector2 arcCenterWorld = slash.EndWorld - unitDir * arcRadius;
+            Vector2 arcCenterDraw = WorldToDraw(arcCenterWorld);
+
+            float impactDeg = ShieldMath.VectorToAngleDeg(unitDir);
+            float sweepDeg = slash.IsDisrupt ? 116f : 92f;
+            float outerR = arcRadius + t * 14f;
+
+            const int segs = 14;
+            float startDeg = impactDeg - sweepDeg * 0.5f;
+            float stepDeg = sweepDeg / segs;
+
+            Color charcoalCol = new Color(20, 24, 30, 255);
+            Color obsidianCol = new Color(11, 14, 18, 255);
+            float sheathThick = MathHelper.Lerp(slash.IsDisrupt ? 4.8f : 3.6f, 1.0f, t);
+            float coreThick = MathHelper.Lerp(slash.IsDisrupt ? 3.0f : 2.2f, 0.65f, t);
+
+            float startDrawRad = -startDeg * ShieldMath.DegToRad;
+            Vector2 prevDir = new Vector2(MathF.Cos(startDrawRad), MathF.Sin(startDrawRad));
+            for (int k = 1; k <= segs; k++)
+            {
+                float curDeg = startDeg + k * stepDeg;
+                float curDrawRad = -curDeg * ShieldMath.DegToRad;
+                Vector2 curDir = new Vector2(MathF.Cos(curDrawRad), MathF.Sin(curDrawRad));
+
+                float uMid = (k - 0.5f) / segs;
+                float taper = ComputeArcEndpointFade(uMid, 0.32f);
+                if (taper > 0.01f)
+                {
+                    Vector2 p0 = arcCenterDraw + prevDir * outerR;
+                    Vector2 p1 = arcCenterDraw + curDir * outerR;
+                    ShapeExtensions.DrawLine(sb, p0, p1, WithAdditiveAlpha(charcoalCol, alpha * 0.88f * taper), sheathThick);
+                    ShapeExtensions.DrawLine(sb, p0, p1, WithAdditiveAlpha(obsidianCol, alpha * 0.96f * taper), coreThick);
+                }
+
+                prevDir = curDir;
+            }
+        }
+
         private void DrawCyberArcBolt(SpriteBatch sb, Camera cam, in ActiveCyberArcBolt bolt, Rectangle worldView)
         {
-            float minX = MathF.Min(bolt.StartWorld.X, bolt.EndWorld.X);
-            float maxX = MathF.Max(bolt.StartWorld.X, bolt.EndWorld.X);
-            float minY = MathF.Min(bolt.StartWorld.Y, bolt.EndWorld.Y);
-            float maxY = MathF.Max(bolt.StartWorld.Y, bolt.EndWorld.Y);
-            if (bolt.ChainCount >= 1)
-            {
-                minX = MathF.Min(minX, bolt.Chain1World.X);
-                maxX = MathF.Max(maxX, bolt.Chain1World.X);
-                minY = MathF.Min(minY, bolt.Chain1World.Y);
-                maxY = MathF.Max(maxY, bolt.Chain1World.Y);
-            }
-            if (bolt.ChainCount >= 2)
-            {
-                minX = MathF.Min(minX, bolt.Chain2World.X);
-                maxX = MathF.Max(maxX, bolt.Chain2World.X);
-                minY = MathF.Min(minY, bolt.Chain2World.Y);
-                maxY = MathF.Max(maxY, bolt.Chain2World.Y);
-            }
-
-            Vector2 boundsCenter = new Vector2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
-            float halfW = (maxX - minX) * 0.5f + 64f;
-            float halfH = (maxY - minY) * 0.5f + 64f;
-            if (!IsBoundsNearWorldView(boundsCenter, halfW, halfH, worldView)) { return; }
+            if (!IsArcBoltNearWorldView(in bolt, worldView)) { return; }
 
             float t = Math.Clamp(bolt.Age / Math.Max(0.01f, bolt.Duration), 0f, 1f);
             float alpha = (1f - t) * (1f - t * 0.35f);
             if (alpha <= 0.01f) { return; }
 
             uint animStep = (uint)(bolt.Age / 0.036f);
-            Color outerCol = bolt.Color;
-            Color coreCol = Color.Lerp(outerCol, Color.White, 0.82f);
+            Color outerCol = bolt.IsDarkCore ? new Color(196, 212, 228, 255) : bolt.Color;
+            Color coreCol = bolt.IsDarkCore ? new Color(242, 248, 255, 255) : Color.Lerp(outerCol, Color.White, 0.82f);
 
-            float primaryOuterThick = MathHelper.Lerp(bolt.IsOverload ? 3.8f : 3.0f, 1.3f, t);
+            float primaryOuterThick = MathHelper.Lerp(bolt.IsOverload ? 3.8f : 3.0f, 1.3f, t) * (bolt.IsDarkCore ? 1.38f : 1.0f);
             float primaryCoreThick = MathHelper.Lerp(bolt.IsOverload ? 1.8f : 1.4f, 0.65f, t);
             float primaryJitter = bolt.IsOverload ? 20f : 15f;
 
@@ -3184,17 +4443,21 @@ namespace AegisEnergyShields.Client
                 sb, bolt.StartWorld, bolt.EndWorld,
                 outerCol, coreCol, alpha,
                 primaryOuterThick, primaryCoreThick, primaryJitter,
-                bolt.Seed, animStep, minSegs: 6, maxSegs: 10);
+                bolt.Seed, animStep, minSegs: 6, maxSegs: 10,
+                isDarkCoreOuterPass: bolt.IsDarkCore);
 
-            // Secondary braided overload filament on Anti-Alien / EMP overload hits
+            // Secondary braided overload filament on Anti-Alien / EMP overload hits (keeps rod's signature color!)
             if (bolt.IsOverload)
             {
-                Color overloadTint = bolt.IsFulgurium ? new Color(255, 224, 128, 255) : new Color(205, 130, 255, 255);
+                Color overloadTint = bolt.IsDarkCore
+                    ? new Color(224, 234, 245, 255)
+                    : Color.Lerp(outerCol, Color.White, 0.25f);
                 DrawJaggedLightningSegment(
                     sb, bolt.StartWorld, bolt.EndWorld,
-                    overloadTint, coreCol, alpha * 0.55f,
+                    overloadTint, coreCol, alpha * 0.58f,
                     primaryOuterThick * 0.58f, primaryCoreThick * 0.55f, primaryJitter * 1.25f,
-                    bolt.Seed ^ 0xA511E9B3u, animStep + 1u, minSegs: 6, maxSegs: 9);
+                    bolt.Seed ^ 0xA511E9B3u, animStep + 1u, minSegs: 6, maxSegs: 9,
+                    isDarkCoreOuterPass: bolt.IsDarkCore);
             }
 
             // Chain hop 1: End -> Chain1
@@ -3204,7 +4467,8 @@ namespace AegisEnergyShields.Client
                     sb, bolt.EndWorld, bolt.Chain1World,
                     outerCol, coreCol, alpha * 0.88f,
                     primaryOuterThick * 0.82f, primaryCoreThick * 0.82f, 14f,
-                    bolt.Seed ^ 0x63D83595u, animStep, minSegs: 6, maxSegs: 8);
+                    bolt.Seed ^ 0x63D83595u, animStep, minSegs: 6, maxSegs: 8,
+                    isDarkCoreOuterPass: bolt.IsDarkCore);
             }
 
             // Chain hop 2: Chain1 -> Chain2
@@ -3214,7 +4478,8 @@ namespace AegisEnergyShields.Client
                     sb, bolt.Chain1World, bolt.Chain2World,
                     outerCol, coreCol, alpha * 0.74f,
                     primaryOuterThick * 0.68f, primaryCoreThick * 0.68f, 12f,
-                    bolt.Seed ^ 0x9E3779B9u, animStep, minSegs: 6, maxSegs: 8);
+                    bolt.Seed ^ 0x9E3779B9u, animStep, minSegs: 6, maxSegs: 8,
+                    isDarkCoreOuterPass: bolt.IsDarkCore);
             }
 
             // Node flares at muzzle, primary impact, and chain jump nodes
@@ -3233,7 +4498,7 @@ namespace AegisEnergyShields.Client
                 {
                     float overloadT = t / 0.78f;
                     float ringRadius = MathHelper.Lerp(18f, 88f, overloadT);
-                    Color ringCol = bolt.IsFulgurium ? new Color(255, 215, 110, 255) : new Color(195, 120, 255, 255);
+                    Color ringCol = bolt.IsDarkCore ? new Color(210, 222, 236, 255) : outerCol;
                     sb.Draw(atlasTex, endDraw, RectHitRipple, WithAdditiveAlpha(ringCol, (1f - overloadT) * 0.90f), overloadT * 2.4f, AtlasFxOrigin, (ringRadius * 2f) / 128f, SpriteEffects.None, 0.028f);
                 }
 
@@ -3258,34 +4523,98 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        private static void DrawJaggedLightningSegment(
-            SpriteBatch sb,
+        private static void DrawCyberArcBoltDarkCore(SpriteBatch sb, in ActiveCyberArcBolt bolt, Rectangle worldView)
+        {
+            if (!IsArcBoltNearWorldView(in bolt, worldView)) { return; }
+
+            float t = Math.Clamp(bolt.Age / Math.Max(0.01f, bolt.Duration), 0f, 1f);
+            float alpha = (1f - t) * (1f - t * 0.35f);
+            if (alpha <= 0.01f) { return; }
+
+            uint animStep = (uint)(bolt.Age / 0.036f);
+            float primaryCoreThick = MathHelper.Lerp(bolt.IsOverload ? 1.8f : 1.4f, 0.65f, t);
+            float primaryJitter = bolt.IsOverload ? 20f : 15f;
+
+            // Primary obsidian-black void bolt core (exact same polyline vertices as additive silver outer glow)
+            DrawJaggedLightningDarkCoreSegment(
+                sb, bolt.StartWorld, bolt.EndWorld,
+                alpha, primaryCoreThick * 1.75f, primaryCoreThick * 1.15f, primaryJitter,
+                bolt.Seed, animStep, minSegs: 6, maxSegs: 10);
+
+            if (bolt.IsOverload)
+            {
+                DrawJaggedLightningDarkCoreSegment(
+                    sb, bolt.StartWorld, bolt.EndWorld,
+                    alpha * 0.75f, primaryCoreThick * 1.05f, primaryCoreThick * 0.65f, primaryJitter * 1.25f,
+                    bolt.Seed ^ 0xA511E9B3u, animStep + 1u, minSegs: 6, maxSegs: 9);
+            }
+
+            if (bolt.ChainCount >= 1)
+            {
+                DrawJaggedLightningDarkCoreSegment(
+                    sb, bolt.EndWorld, bolt.Chain1World,
+                    alpha * 0.90f, primaryCoreThick * 1.42f, primaryCoreThick * 0.92f, 14f,
+                    bolt.Seed ^ 0x63D83595u, animStep, minSegs: 6, maxSegs: 8);
+            }
+
+            if (bolt.ChainCount >= 2)
+            {
+                DrawJaggedLightningDarkCoreSegment(
+                    sb, bolt.Chain1World, bolt.Chain2World,
+                    alpha * 0.78f, primaryCoreThick * 1.18f, primaryCoreThick * 0.76f, 12f,
+                    bolt.Seed ^ 0x9E3779B9u, animStep, minSegs: 6, maxSegs: 8);
+            }
+        }
+
+        private static bool IsArcBoltNearWorldView(in ActiveCyberArcBolt bolt, Rectangle worldView)
+        {
+            float minX = MathF.Min(bolt.StartWorld.X, bolt.EndWorld.X);
+            float maxX = MathF.Max(bolt.StartWorld.X, bolt.EndWorld.X);
+            float minY = MathF.Min(bolt.StartWorld.Y, bolt.EndWorld.Y);
+            float maxY = MathF.Max(bolt.StartWorld.Y, bolt.EndWorld.Y);
+            if (bolt.ChainCount >= 1)
+            {
+                minX = MathF.Min(minX, bolt.Chain1World.X);
+                maxX = MathF.Max(maxX, bolt.Chain1World.X);
+                minY = MathF.Min(minY, bolt.Chain1World.Y);
+                maxY = MathF.Max(maxY, bolt.Chain1World.Y);
+            }
+            if (bolt.ChainCount >= 2)
+            {
+                minX = MathF.Min(minX, bolt.Chain2World.X);
+                maxX = MathF.Max(maxX, bolt.Chain2World.X);
+                minY = MathF.Min(minY, bolt.Chain2World.Y);
+                maxY = MathF.Max(maxY, bolt.Chain2World.Y);
+            }
+
+            Vector2 boundsCenter = new Vector2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
+            float halfW = (maxX - minX) * 0.5f + 64f;
+            float halfH = (maxY - minY) * 0.5f + 64f;
+            return IsBoundsNearWorldView(boundsCenter, halfW, halfH, worldView);
+        }
+
+        private static int ComputeJaggedLightningPoints(
             Vector2 startWorld,
             Vector2 endWorld,
-            Color outerColor,
-            Color coreColor,
-            float alpha,
-            float outerThickness,
-            float coreThickness,
             float maxJitterPx,
             uint seed,
             uint animStep,
             int minSegs,
-            int maxSegs)
+            int maxSegs,
+            Span<Vector2> pts)
         {
             Vector2 a = WorldToDraw(startWorld);
             Vector2 b = WorldToDraw(endWorld);
             Vector2 diff = b - a;
             float len = diff.Length();
-            if (len < 2f) { return; }
+            if (len < 2f) { return 0; }
 
-            int segs = Math.Clamp((int)MathF.Round(len / 52f), Math.Max(2, minSegs), Math.Min(10, maxSegs));
+            int segs = Math.Clamp((int)MathF.Round(len / 52f), Math.Max(2, minSegs), Math.Min(pts.Length - 1, maxSegs));
             Vector2 dir = diff / len;
             Vector2 perp = new Vector2(-dir.Y, dir.X);
             float jitterAmp = MathF.Min(maxJitterPx, len * 0.14f);
             float segLen = len / segs;
 
-            Span<Vector2> pts = stackalloc Vector2[11];
             pts[0] = a;
             pts[segs] = b;
 
@@ -3300,16 +4629,69 @@ namespace AegisEnergyShields.Client
                 pts[k] = basePt + perp * (latNoise * jitterAmp * env) + dir * (lonNoise * segLen * 0.16f);
             }
 
-            Color haloCol = WithAdditiveAlpha(outerColor, alpha * 0.34f);
-            Color bodyCol = WithAdditiveAlpha(outerColor, alpha * 0.86f);
+            return segs;
+        }
+
+        private static void DrawJaggedLightningSegment(
+            SpriteBatch sb,
+            Vector2 startWorld,
+            Vector2 endWorld,
+            Color outerColor,
+            Color coreColor,
+            float alpha,
+            float outerThickness,
+            float coreThickness,
+            float maxJitterPx,
+            uint seed,
+            uint animStep,
+            int minSegs,
+            int maxSegs,
+            bool isDarkCoreOuterPass = false)
+        {
+            Span<Vector2> pts = stackalloc Vector2[11];
+            int segs = ComputeJaggedLightningPoints(startWorld, endWorld, maxJitterPx, seed, animStep, minSegs, maxSegs, pts);
+            if (segs <= 0) { return; }
+
+            Color haloCol = WithAdditiveAlpha(outerColor, alpha * (isDarkCoreOuterPass ? 0.50f : 0.34f));
+            Color bodyCol = WithAdditiveAlpha(outerColor, alpha * (isDarkCoreOuterPass ? 0.94f : 0.86f));
             Color innerCol = WithAdditiveAlpha(coreColor, alpha * 0.98f);
-            float haloThick = outerThickness * 2.1f;
+            float haloThick = outerThickness * (isDarkCoreOuterPass ? 2.25f : 2.1f);
 
             for (int k = 0; k < segs; k++)
             {
                 ShapeExtensions.DrawLine(sb, pts[k], pts[k + 1], haloCol, haloThick);
                 ShapeExtensions.DrawLine(sb, pts[k], pts[k + 1], bodyCol, outerThickness);
-                ShapeExtensions.DrawLine(sb, pts[k], pts[k + 1], innerCol, coreThickness);
+                if (!isDarkCoreOuterPass)
+                {
+                    ShapeExtensions.DrawLine(sb, pts[k], pts[k + 1], innerCol, coreThickness);
+                }
+            }
+        }
+
+        private static void DrawJaggedLightningDarkCoreSegment(
+            SpriteBatch sb,
+            Vector2 startWorld,
+            Vector2 endWorld,
+            float alpha,
+            float sheathThickness,
+            float coreThickness,
+            float maxJitterPx,
+            uint seed,
+            uint animStep,
+            int minSegs,
+            int maxSegs)
+        {
+            Span<Vector2> pts = stackalloc Vector2[11];
+            int segs = ComputeJaggedLightningPoints(startWorld, endWorld, maxJitterPx, seed, animStep, minSegs, maxSegs, pts);
+            if (segs <= 0) { return; }
+
+            Color charcoalCol = WithAdditiveAlpha(new Color(20, 24, 30, 255), alpha * 0.92f);
+            Color obsidianCol = WithAdditiveAlpha(new Color(11, 14, 18, 255), alpha * 0.97f);
+
+            for (int k = 0; k < segs; k++)
+            {
+                ShapeExtensions.DrawLine(sb, pts[k], pts[k + 1], charcoalCol, sheathThickness);
+                ShapeExtensions.DrawLine(sb, pts[k], pts[k + 1], obsidianCol, coreThickness);
             }
         }
 

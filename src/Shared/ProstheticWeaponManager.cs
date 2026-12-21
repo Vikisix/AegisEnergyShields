@@ -11,8 +11,8 @@ namespace AegisEnergyShields
     /// <summary>
     /// Authoritative shared module managing the two Aegis cybernetic weapon prosthetics:
     /// <list type="bullet">
-    ///   <item><description>Hardlight Energy Blade Arm (<c>aegis_blade_arm</c> + child <c>aegis_energy_blade</c>): powered plasma edge with battery drain, Fulgurium bonus, shield-disruption EMP bonus, alien-device cutting, and unpowered weak fallback.</description></item>
-    ///   <item><description>Anti-Alien Arc/EMP Disruptor Arm (<c>aegis_arc_arm</c> + child <c>aegis_arc_emitter</c>): battery-powered 650 px multi-sub hitscan arc raycast with anti-alien/machine overload, ruin device neutralization, hostile shield interception, and team-safe 2-hop chain-arc.</description></item>
+    ///   <item><description>Hardlight Energy Blade Arm (<c>aegis_blade_arm</c> + child <c>aegis_energy_blade</c>): fuel-rod powered plasma edge with per-rod scaling/colors, anti-tunneling swept arc detection, shield-disruption EMP bonus, alien-device cutting, and unpowered weak fallback.</description></item>
+    ///   <item><description>Anti-Alien Arc/EMP Disruptor Arm (<c>aegis_arc_arm</c> + child <c>aegis_arc_emitter</c>): fuel-rod powered 650 px multi-sub hitscan arc raycast with anti-alien/machine overload, ruin device neutralization, hostile shield interception, and team-safe 2-hop chain-arc.</description></item>
     /// </list>
     /// Automatically discovered and managed by <see cref="AegisShieldsMod"/> via <see cref="IAegisSharedModule"/>.
     /// </summary>
@@ -26,8 +26,11 @@ namespace AegisEnergyShields
         private static readonly Identifier IdArcArm = new Identifier(ShieldDefinitions.IdAegisArcArm);
         private static readonly Identifier IdArcEmitter = new Identifier(ShieldDefinitions.IdAegisArcEmitter);
 
-        private static readonly Identifier TagMobileBattery = new Identifier("mobilebattery");
-        private static readonly Identifier IdFulguriumBattery = new Identifier("fulguriumbatterycell");
+        private static readonly Identifier TagReactorFuel = new Identifier("reactorfuel");
+        private static readonly Identifier IdUraniumRod = new Identifier("fuelrod");
+        private static readonly Identifier IdThoriumRod = new Identifier("thoriumfuelrod");
+        private static readonly Identifier IdFulguriumRod = new Identifier("fulguriumfuelrod");
+        private static readonly Identifier IdVolatileFulguriumRod = new Identifier("fulguriumfuelrodvolatile");
         private static readonly Identifier TagAlien = new Identifier("alien");
         private static readonly Identifier TagAlienArtifact = new Identifier("alienartifact");
         private static readonly Identifier TagSmallAlienArtifact = new Identifier("smallalienartifact");
@@ -38,9 +41,9 @@ namespace AegisEnergyShields
         private static readonly Identifier AffIdInternalDamage = new Identifier("internaldamage");
         private static readonly Identifier AffIdEmp = new Identifier("emp");
 
-        // Energy Blade balance constants
+        // Energy Blade balance & anti-tunneling sweep geometry constants
         public const float BladeBatteryCostStd = 2.5f;
-        public const float BladeBatteryCostFulgurium = 1.8f;
+        public const float BladeBatteryCostFulgurium = 1.95f; // BladeBatteryCostStd * 0.78f (Fulgurium fuel rod)
         public const float BladeBaseBurn = 24f;
         public const float BladeBaseLacerations = 12f;
         public const float BladeEmpStd = 16f;
@@ -51,9 +54,13 @@ namespace AegisEnergyShields
         public const float BladeItemBonusFulgurium = 35f;
         public const float BladeFulguriumDamageMult = 1.25f;
 
+        public const float BladeSweepHiltOffsetPx = -28f;
+        public const float BladeSweepTipOffsetPx = 36f;
+        public const float BladeSweepEdgeRadiusPx = 16f;
+
         // Arc Disruptor balance constants
         public const float ArcBatteryCostStd = 5.5f;
-        public const float ArcBatteryCostFulgurium = 4.0f;
+        public const float ArcBatteryCostFulgurium = 4.29f; // ArcBatteryCostStd * 0.78f (Fulgurium fuel rod)
         public const float ArcMaxRangePx = 650f;
         public const float ArcChainRangePx = 220f;
         public const int ArcMaxChainHops = 2;
@@ -78,7 +85,7 @@ namespace AegisEnergyShields
         public const float ArcShieldHitRawStd = 44f;
         public const float ArcShieldHitRawFulgurium = 56f;
 
-        // Canonical VFX palette
+        // Canonical VFX palette (legacy constants retained for compatibility; rod profiles drive live colors)
         public static readonly Color BladeColorStd = new Color(110, 245, 255, 255);
         public static readonly Color BladeColorFulgurium = new Color(255, 232, 140, 255);
         public static readonly Color ArcColorStd = new Color(138, 196, 255, 255);
@@ -87,6 +94,245 @@ namespace AegisEnergyShields
 
         private static readonly Category ArcRayCollisionCategories =
             Category.Cat1 | Category.Cat2 | Category.Cat6 | Category.Cat7 | Category.Cat8 | Category.Cat10;
+
+        private static readonly Category CollisionWallOrLevel =
+            Physics.CollisionWall | Physics.CollisionLevel;
+
+        /// <summary>Reactor fuel rod classification driving prosthetic weapon damage, endurance, and color palette.</summary>
+        public enum FuelRodKind : byte
+        {
+            None = 0,
+            Uranium = 1,
+            Thorium = 2,
+            Fulgurium = 3,
+            VolatileFulgurium = 4,
+            Generic = 5
+        }
+
+        /// <summary>
+        /// Locked immutable combat scaling and color profile for a reactor fuel rod inserted into
+        /// <c>aegis_energy_blade</c> or <c>aegis_arc_emitter</c>.
+        /// </summary>
+        public readonly struct FuelRodProfile
+        {
+            public FuelRodKind Kind { get; }
+            public bool IsPowered { get; }
+            public bool IsFulgurium { get; }
+            public bool IsDarkCore { get; }
+            public float DamageMult { get; }
+            public float DrainMult { get; }
+            public float BladeEmp { get; }
+            public float BladePenetration { get; }
+            public float BladeItemBonus { get; }
+            public float ArcOverloadMult { get; }
+            public float ArcOverloadInternal { get; }
+            public float ArcOverloadEmp { get; }
+            public float ArcShieldHitRaw { get; }
+            public Color PrimaryColor { get; }
+            public Color EdgeColor { get; }
+            public Color CoreColor { get; }
+            public Color LightColor { get; }
+            public float Instability { get; }
+
+            public FuelRodProfile(
+                FuelRodKind kind,
+                bool isPowered,
+                bool isFulgurium,
+                bool isDarkCore,
+                float damageMult,
+                float drainMult,
+                float bladeEmp,
+                float bladePenetration,
+                float bladeItemBonus,
+                float arcOverloadMult,
+                float arcOverloadInternal,
+                float arcOverloadEmp,
+                float arcShieldHitRaw,
+                Color primaryColor,
+                Color edgeColor,
+                Color coreColor,
+                Color lightColor,
+                float instability = 0f)
+            {
+                Kind = kind;
+                IsPowered = isPowered;
+                IsFulgurium = isFulgurium;
+                IsDarkCore = isDarkCore;
+                DamageMult = damageMult;
+                DrainMult = drainMult;
+                BladeEmp = bladeEmp;
+                BladePenetration = bladePenetration;
+                BladeItemBonus = bladeItemBonus;
+                ArcOverloadMult = arcOverloadMult;
+                ArcOverloadInternal = arcOverloadInternal;
+                ArcOverloadEmp = arcOverloadEmp;
+                ArcShieldHitRaw = arcShieldHitRaw;
+                PrimaryColor = primaryColor;
+                EdgeColor = edgeColor;
+                CoreColor = coreColor;
+                LightColor = lightColor;
+                Instability = instability;
+            }
+        }
+
+        /// <summary>
+        /// Pure deterministic animation &amp; instability parameters for the Hardlight Energy Blade,
+        /// driven by inserted reactor fuel rod instability, remaining rod condition, aiming, and swinging.
+        /// </summary>
+        public readonly struct BladeAgitationState
+        {
+            public float EffectiveInstability { get; }
+            public float WaveSpeedHz { get; }
+            public float JitterAmpPx { get; }
+            public float SparkRatePerSec { get; }
+            public float SputterFactor { get; }
+            public float CollarVentIntensity { get; }
+            public float TendrilChance { get; }
+            public float LightFlicker { get; }
+            public float LightFlickerSpeed { get; }
+
+            public BladeAgitationState(
+                float effectiveInstability,
+                float waveSpeedHz,
+                float jitterAmpPx,
+                float sparkRatePerSec,
+                float sputterFactor,
+                float collarVentIntensity,
+                float tendrilChance,
+                float lightFlicker,
+                float lightFlickerSpeed)
+            {
+                EffectiveInstability = effectiveInstability;
+                WaveSpeedHz = waveSpeedHz;
+                JitterAmpPx = jitterAmpPx;
+                SparkRatePerSec = sparkRatePerSec;
+                SputterFactor = sputterFactor;
+                CollarVentIntensity = collarVentIntensity;
+                TendrilChance = tendrilChance;
+                LightFlicker = lightFlicker;
+                LightFlickerSpeed = lightFlickerSpeed;
+            }
+        }
+
+        public static readonly FuelRodProfile ProfileNone = new FuelRodProfile(
+            kind: FuelRodKind.None,
+            isPowered: false,
+            isFulgurium: false,
+            isDarkCore: false,
+            damageMult: 0f,
+            drainMult: 0f,
+            bladeEmp: 0f,
+            bladePenetration: 0f,
+            bladeItemBonus: 0f,
+            arcOverloadMult: 1f,
+            arcOverloadInternal: 0f,
+            arcOverloadEmp: 0f,
+            arcShieldHitRaw: 0f,
+            primaryColor: Color.Transparent,
+            edgeColor: Color.Transparent,
+            coreColor: Color.Transparent,
+            lightColor: Color.Transparent,
+            instability: 0.00f);
+
+        public static readonly FuelRodProfile ProfileUranium = new FuelRodProfile(
+            kind: FuelRodKind.Uranium,
+            isPowered: true,
+            isFulgurium: false,
+            isDarkCore: false,
+            damageMult: 1.00f,
+            drainMult: 1.00f,
+            bladeEmp: 16f,
+            bladePenetration: 0.35f,
+            bladeItemBonus: 28f,
+            arcOverloadMult: 2.35f,
+            arcOverloadInternal: 22f,
+            arcOverloadEmp: 45f,
+            arcShieldHitRaw: 44f,
+            primaryColor: new Color(82, 255, 122, 255),
+            edgeColor: new Color(184, 255, 202, 255),
+            coreColor: new Color(232, 255, 240, 255),
+            lightColor: new Color(82, 255, 122, 160),
+            instability: 0.28f);
+
+        public static readonly FuelRodProfile ProfileThorium = new FuelRodProfile(
+            kind: FuelRodKind.Thorium,
+            isPowered: true,
+            isFulgurium: false,
+            isDarkCore: true,
+            damageMult: 1.12f,
+            drainMult: 0.85f,
+            bladeEmp: 18f,
+            bladePenetration: 0.40f,
+            bladeItemBonus: 30f,
+            arcOverloadMult: 2.42f,
+            arcOverloadInternal: 24f,
+            arcOverloadEmp: 48f,
+            arcShieldHitRaw: 48f,
+            primaryColor: new Color(20, 24, 30, 255),
+            edgeColor: new Color(200, 212, 224, 255),
+            coreColor: new Color(11, 14, 18, 255),
+            lightColor: new Color(196, 210, 226, 145),
+            instability: 0.48f);
+
+        public static readonly FuelRodProfile ProfileFulgurium = new FuelRodProfile(
+            kind: FuelRodKind.Fulgurium,
+            isPowered: true,
+            isFulgurium: true,
+            isDarkCore: false,
+            damageMult: 1.25f,
+            drainMult: 0.78f,
+            bladeEmp: 22f,
+            bladePenetration: 0.50f,
+            bladeItemBonus: 35f,
+            arcOverloadMult: 2.50f,
+            arcOverloadInternal: 28f,
+            arcOverloadEmp: 55f,
+            arcShieldHitRaw: 56f,
+            primaryColor: new Color(255, 122, 26, 255),
+            edgeColor: new Color(255, 210, 128, 255),
+            coreColor: new Color(255, 240, 204, 255),
+            lightColor: new Color(255, 122, 26, 170),
+            instability: 0.72f);
+
+        public static readonly FuelRodProfile ProfileVolatileFulgurium = new FuelRodProfile(
+            kind: FuelRodKind.VolatileFulgurium,
+            isPowered: true,
+            isFulgurium: true,
+            isDarkCore: false,
+            damageMult: 1.38f,
+            drainMult: 0.72f,
+            bladeEmp: 28f,
+            bladePenetration: 0.60f,
+            bladeItemBonus: 42f,
+            arcOverloadMult: 2.65f,
+            arcOverloadInternal: 34f,
+            arcOverloadEmp: 65f,
+            arcShieldHitRaw: 64f,
+            primaryColor: new Color(255, 53, 32, 255),
+            edgeColor: new Color(255, 158, 102, 255),
+            coreColor: new Color(255, 228, 196, 255),
+            lightColor: new Color(255, 58, 34, 175),
+            instability: 1.00f);
+
+        public static readonly FuelRodProfile ProfileGeneric = new FuelRodProfile(
+            kind: FuelRodKind.Generic,
+            isPowered: true,
+            isFulgurium: false,
+            isDarkCore: false,
+            damageMult: 1.00f,
+            drainMult: 1.00f,
+            bladeEmp: 16f,
+            bladePenetration: 0.35f,
+            bladeItemBonus: 28f,
+            arcOverloadMult: 2.35f,
+            arcOverloadInternal: 22f,
+            arcOverloadEmp: 45f,
+            arcShieldHitRaw: 44f,
+            primaryColor: new Color(110, 245, 255, 255),
+            edgeColor: new Color(184, 250, 255, 255),
+            coreColor: new Color(232, 253, 255, 255),
+            lightColor: new Color(110, 245, 255, 155),
+            instability: 0.15f);
 
         /// <summary>Pure computed stats for a single Energy Blade melee strike.</summary>
         public readonly struct BladeStrikeParams
@@ -190,6 +436,12 @@ namespace AegisEnergyShields
             public float Fraction;
         }
 
+        private struct BladeSwingPrevState
+        {
+            public Vector2 HiltWorld;
+            public Vector2 TipWorld;
+        }
+
         private readonly List<Affliction> _scratchAfflictions = new List<Affliction>(6);
         private readonly List<RayHitRecord> _scratchRayHits = new List<RayHitRecord>(32);
         private readonly HashSet<Body> _scratchIgnoredBodies = new HashSet<Body>();
@@ -197,6 +449,7 @@ namespace AegisEnergyShields
         private readonly List<ArcChainSelection> _scratchSelectedHops = new List<ArcChainSelection>(ArcMaxChainHops);
         private readonly Dictionary<uint, Character> _scratchCharLookup = new Dictionary<uint, Character>(32);
         private readonly Dictionary<uint, Item> _scratchItemLookup = new Dictionary<uint, Item>(32);
+        private readonly Dictionary<ushort, BladeSwingPrevState> _prevBladeSwingByItemId = new Dictionary<ushort, BladeSwingPrevState>(8);
 
         public void Initialize(Harmony harmony)
         {
@@ -229,6 +482,7 @@ namespace AegisEnergyShields
             _scratchSelectedHops.Clear();
             _scratchCharLookup.Clear();
             _scratchItemLookup.Clear();
+            _prevBladeSwingByItemId.Clear();
         }
 
         // ---- Locked Public Static Helpers (consumed by ShieldWorldRenderer & tests) ----
@@ -253,14 +507,42 @@ namespace AegisEnergyShields
             return item?.Prefab != null && item.Prefab.Identifier == IdArcArm;
         }
 
-        public static bool TryGetWeaponBatteryState(
+        public static bool IsFuelRod(Item? item)
+        {
+            if (item == null || item.Removed) { return false; }
+            if (item.HasTag(TagReactorFuel)) { return true; }
+            if (item.Prefab == null) { return false; }
+            Identifier id = item.Prefab.Identifier;
+            return id == IdUraniumRod ||
+                   id == IdThoriumRod ||
+                   id == IdFulguriumRod ||
+                   id == IdVolatileFulguriumRod;
+        }
+
+        public static FuelRodProfile ResolveFuelRodProfile(Identifier rodId)
+        {
+            if (rodId.IsEmpty) { return ProfileNone; }
+            if (rodId == IdUraniumRod) { return ProfileUranium; }
+            if (rodId == IdThoriumRod) { return ProfileThorium; }
+            if (rodId == IdFulguriumRod) { return ProfileFulgurium; }
+            if (rodId == IdVolatileFulguriumRod) { return ProfileVolatileFulgurium; }
+            return ProfileGeneric;
+        }
+
+        public static FuelRodProfile ResolveFuelRodProfile(string? rodId)
+        {
+            if (string.IsNullOrWhiteSpace(rodId)) { return ProfileNone; }
+            return ResolveFuelRodProfile(new Identifier(rodId.Trim()));
+        }
+
+        public static bool TryGetWeaponFuelState(
             Item? weaponItem,
             out bool hasPower,
-            out bool isFulgurium,
+            out FuelRodProfile profile,
             out float conditionRatio)
         {
             hasPower = false;
-            isFulgurium = false;
+            profile = ProfileNone;
             conditionRatio = 0f;
 
             if (weaponItem == null || weaponItem.Removed)
@@ -280,30 +562,35 @@ namespace AegisEnergyShields
             for (int i = 0; i < cap; i++)
             {
                 Item? contained = ownInv.GetItemAt(i);
-                if (!IsBatteryCell(contained) || contained!.Condition <= 0f) { continue; }
+                if (!IsFuelRod(contained) || contained!.Condition <= 0f) { continue; }
 
                 totalCond += contained.Condition;
                 totalMax += Math.Max(1f, contained.MaxCondition);
-                if (contained.Prefab != null && contained.Prefab.Identifier == IdFulguriumBattery)
+
+                FuelRodProfile candProfile = contained.Prefab != null
+                    ? ResolveFuelRodProfile(contained.Prefab.Identifier)
+                    : ProfileGeneric;
+
+                if (!hasPower || candProfile.DamageMult > profile.DamageMult)
                 {
-                    isFulgurium = true;
+                    profile = candProfile;
+                    hasPower = true;
                 }
             }
 
-            hasPower = totalCond > 0f;
             conditionRatio = totalMax > 0f ? Math.Clamp(totalCond / totalMax, 0f, 1f) : 0f;
             return true;
         }
 
-        public static bool TryGetParentArmBatteryState(
+        public static bool TryGetParentArmFuelState(
             Item? armItem,
             out bool isDeployed,
             out bool hasPower,
-            out bool isFulgurium)
+            out FuelRodProfile profile)
         {
             isDeployed = false;
             hasPower = false;
-            isFulgurium = false;
+            profile = ProfileNone;
 
             if (armItem == null || armItem.Removed)
             {
@@ -363,13 +650,182 @@ namespace AegisEnergyShields
 
             if (childWeapon != null)
             {
-                TryGetWeaponBatteryState(childWeapon, out hasPower, out isFulgurium, out _);
+                TryGetWeaponFuelState(childWeapon, out hasPower, out profile, out _);
             }
 
             return true;
         }
 
+        public static bool TryGetWeaponBatteryState(
+            Item? weaponItem,
+            out bool hasPower,
+            out bool isFulgurium,
+            out float conditionRatio)
+        {
+            bool ok = TryGetWeaponFuelState(weaponItem, out hasPower, out FuelRodProfile profile, out conditionRatio);
+            isFulgurium = hasPower && profile.IsFulgurium;
+            return ok;
+        }
+
+        public static bool TryGetParentArmBatteryState(
+            Item? armItem,
+            out bool isDeployed,
+            out bool hasPower,
+            out bool isFulgurium)
+        {
+            bool ok = TryGetParentArmFuelState(armItem, out isDeployed, out hasPower, out FuelRodProfile profile);
+            isFulgurium = hasPower && profile.IsFulgurium;
+            return ok;
+        }
+
         // ---- Pure Testable Math & Predicate Helpers ----
+
+        /// <summary>
+        /// Returns the squared Euclidean distance from <paramref name="point"/> to the closed segment
+        /// [<paramref name="segA"/>, <paramref name="segB"/>]. Safe for degenerate and non-finite inputs.
+        /// </summary>
+        public static float PointToSegmentDistSq(Vector2 point, Vector2 segA, Vector2 segB)
+        {
+            if (!float.IsFinite(point.X) || !float.IsFinite(point.Y) ||
+                !float.IsFinite(segA.X) || !float.IsFinite(segA.Y) ||
+                !float.IsFinite(segB.X) || !float.IsFinite(segB.Y))
+            {
+                return float.PositiveInfinity;
+            }
+
+            Vector2 ab = segB - segA;
+            float abLenSq = ab.LengthSquared();
+            if (!float.IsFinite(abLenSq) || abLenSq <= 1e-8f)
+            {
+                return Vector2.DistanceSquared(point, segA);
+            }
+
+            float t = Math.Clamp(Vector2.Dot(point - segA, ab) / abLenSq, 0f, 1f);
+            Vector2 closest = segA + ab * t;
+            return Vector2.DistanceSquared(point, closest);
+        }
+
+        /// <summary>
+        /// Computes the Energy Blade's centered world-space plasma segment [<paramref name="hiltWorld"/>, <paramref name="tipWorld"/>]
+        /// spanning <see cref="BladeSweepHiltOffsetPx"/> (-28 px) to <see cref="BladeSweepTipOffsetPx"/> (+36 px)
+        /// along the blade's world forward axis.
+        /// </summary>
+        public static void ComputeBladeWorldSegment(
+            Vector2 bodyWorldPos,
+            float bodyRotationRad,
+            float bodyDir,
+            out Vector2 hiltWorld,
+            out Vector2 tipWorld)
+        {
+            ShieldMath.ComputeStraightBarrierBasis(bodyRotationRad, bodyDir, out Vector2 worldFwd, out _);
+            hiltWorld = bodyWorldPos + worldFwd * BladeSweepHiltOffsetPx;
+            tipWorld = bodyWorldPos + worldFwd * BladeSweepTipOffsetPx;
+        }
+
+        /// <summary>
+        /// Computes the minimum squared distance from <paramref name="targetWorld"/> to the current blade segment
+        /// [<paramref name="hiltWorld"/>, <paramref name="tipWorld"/>] and (when <paramref name="hasPrev"/> is true)
+        /// the swept tip path [<paramref name="prevTipWorld"/>, <paramref name="tipWorld"/>] and swept mid-blade path
+        /// [<c>prevMid</c>, <c>mid</c>] to eliminate high-speed swing tunneling.
+        /// </summary>
+        public static float ComputeMinSweptBladeDistSq(
+            Vector2 targetWorld,
+            Vector2 hiltWorld,
+            Vector2 tipWorld,
+            bool hasPrev,
+            Vector2 prevHiltWorld,
+            Vector2 prevTipWorld)
+        {
+            float minDistSq = PointToSegmentDistSq(targetWorld, hiltWorld, tipWorld);
+            if (hasPrev)
+            {
+                float tipSweepSq = PointToSegmentDistSq(targetWorld, prevTipWorld, tipWorld);
+                if (tipSweepSq < minDistSq) { minDistSq = tipSweepSq; }
+
+                Vector2 midWorld = (hiltWorld + tipWorld) * 0.5f;
+                Vector2 prevMidWorld = (prevHiltWorld + prevTipWorld) * 0.5f;
+                float midSweepSq = PointToSegmentDistSq(targetWorld, prevMidWorld, midWorld);
+                if (midSweepSq < minDistSq) { minDistSq = midSweepSq; }
+            }
+            return minDistSq;
+        }
+
+        /// <summary>
+        /// Computes deterministic, strictly non-damaging visual/audio instability and agitation curves
+        /// for <c>aegis_energy_blade</c> from its inserted <paramref name="profile"/>, remaining
+        /// <paramref name="conditionRatio"/>, aiming stance, and active swing state.
+        /// Returns all zeros when unpowered; clamps NaN/Infinity inputs safely.
+        /// </summary>
+        public static BladeAgitationState ComputeBladeAgitation(
+            in FuelRodProfile profile,
+            float conditionRatio,
+            bool isAiming,
+            bool isSwinging)
+        {
+            if (!profile.IsPowered)
+            {
+                return default;
+            }
+
+            float safeCond = float.IsFinite(conditionRatio) ? Math.Clamp(conditionRatio, 0f, 1f) : 1f;
+            float baseInst = float.IsFinite(profile.Instability) ? Math.Clamp(profile.Instability, 0f, 1.5f) : 0f;
+            float lowFuelStress = safeCond < 0.25f ? ((0.25f - safeCond) / 0.25f) * 0.35f : 0f;
+
+            float eff = Math.Clamp(
+                baseInst + lowFuelStress + (isAiming ? 0.18f : 0f) + (isSwinging ? 0.38f : 0f),
+                0f,
+                1.5f);
+
+            float waveSpeedHz = 2.4f + eff * 6.8f;
+            float jitterAmpPx = 0.35f + MathF.Pow(eff, 1.35f) * 3.8f;
+            float sparkRatePerSec = 1.5f + MathF.Pow(eff, 1.5f) * 24f;
+            float sputterFactor = Math.Clamp(
+                (lowFuelStress / 0.35f) * 0.70f + MathF.Max(0f, eff - 0.55f) * 0.45f,
+                0f,
+                1f);
+            float collarVentIntensity = Math.Clamp(
+                MathF.Max(0f, eff - 0.40f) * 1.15f + (isSwinging ? 0.25f : 0f),
+                0f,
+                1f);
+            float tendrilChance = Math.Clamp(MathF.Max(0f, eff - 0.30f) * 0.95f, 0f, 1f);
+            float lightFlicker = Math.Clamp(0.03f + eff * 0.34f + sputterFactor * 0.14f, 0f, 0.58f);
+            float lightFlickerSpeed = Math.Clamp(1.5f + eff * 6.5f, 0.5f, 11.5f);
+
+            return new BladeAgitationState(
+                effectiveInstability: eff,
+                waveSpeedHz: waveSpeedHz,
+                jitterAmpPx: jitterAmpPx,
+                sparkRatePerSec: sparkRatePerSec,
+                sputterFactor: sputterFactor,
+                collarVentIntensity: collarVentIntensity,
+                tendrilChance: tendrilChance,
+                lightFlicker: lightFlicker,
+                lightFlickerSpeed: lightFlickerSpeed);
+        }
+
+        public static BladeStrikeParams ComputeBladeStrikeParams(
+            FuelRodProfile profile,
+            float meleeSkillMult = 1.0f,
+            float qualityMult = 1.0f)
+        {
+            if (!profile.IsPowered)
+            {
+                return new BladeStrikeParams(false, 0f, 0f, 0f, 0f, 0f, 0f);
+            }
+
+            float safeMelee = float.IsFinite(meleeSkillMult) ? Math.Clamp(meleeSkillMult, 0.25f, 4.0f) : 1.0f;
+            float safeQual = float.IsFinite(qualityMult) ? Math.Clamp(qualityMult, 0.5f, 3.0f) : 1.0f;
+            float totalScale = safeMelee * safeQual * profile.DamageMult;
+
+            return new BladeStrikeParams(
+                isPowered: true,
+                batteryCost: BladeBatteryCostStd * profile.DrainMult,
+                burnDamage: BladeBaseBurn * totalScale,
+                lacerationDamage: BladeBaseLacerations * totalScale,
+                empDamage: profile.BladeEmp,
+                penetration: profile.BladePenetration,
+                itemDamageBonus: profile.BladeItemBonus * safeQual);
+        }
 
         public static BladeStrikeParams ComputeBladeStrikeParams(
             bool hasPower,
@@ -377,24 +833,10 @@ namespace AegisEnergyShields
             float meleeSkillMult = 1.0f,
             float qualityMult = 1.0f)
         {
-            if (!hasPower)
-            {
-                return new BladeStrikeParams(false, 0f, 0f, 0f, 0f, 0f, 0f);
-            }
-
-            float safeMelee = float.IsFinite(meleeSkillMult) ? Math.Clamp(meleeSkillMult, 0.25f, 4.0f) : 1.0f;
-            float safeQual = float.IsFinite(qualityMult) ? Math.Clamp(qualityMult, 0.5f, 3.0f) : 1.0f;
-            float fulgMult = isFulgurium ? BladeFulguriumDamageMult : 1.0f;
-            float totalScale = safeMelee * safeQual * fulgMult;
-
-            return new BladeStrikeParams(
-                isPowered: true,
-                batteryCost: isFulgurium ? BladeBatteryCostFulgurium : BladeBatteryCostStd,
-                burnDamage: BladeBaseBurn * totalScale,
-                lacerationDamage: BladeBaseLacerations * totalScale,
-                empDamage: isFulgurium ? BladeEmpFulgurium : BladeEmpStd,
-                penetration: isFulgurium ? BladePenetrationFulgurium : BladePenetrationStd,
-                itemDamageBonus: (isFulgurium ? BladeItemBonusFulgurium : BladeItemBonusStd) * safeQual);
+            FuelRodProfile profile = hasPower
+                ? (isFulgurium ? ProfileFulgurium : ProfileUranium)
+                : ProfileNone;
+            return ComputeBladeStrikeParams(profile, meleeSkillMult, qualityMult);
         }
 
         public static bool IsAlienOrMachineTarget(bool isMachine, float empVulnerability, string? group)
@@ -416,42 +858,55 @@ namespace AegisEnergyShields
 
         public static ArcDamageParams ComputeArcDamageParams(
             bool isAlienOrMachine,
-            bool isFulgurium,
+            FuelRodProfile profile,
             float hopMultiplier = 1.0f,
             float rangedScaleMult = 1.0f,
             bool isPrimary = true)
         {
             float safeHop = float.IsFinite(hopMultiplier) ? Math.Clamp(hopMultiplier, 0f, 1.0f) : 1.0f;
             float safeRanged = float.IsFinite(rangedScaleMult) ? Math.Clamp(rangedScaleMult, 0.25f, 4.0f) : 1.0f;
-            float fulgMult = isFulgurium ? ArcFulguriumDamageMult : 1.0f;
-            float batteryCost = isFulgurium ? ArcBatteryCostFulgurium : ArcBatteryCostStd;
+            float dmgMult = profile.IsPowered ? profile.DamageMult : 1.0f;
+            float fuelCost = profile.IsPowered ? (ArcBatteryCostStd * profile.DrainMult) : 0f;
             float deviceBase = isPrimary ? ArcDeviceDamagePrimary : ArcDeviceDamageChain;
 
             if (isAlienOrMachine)
             {
-                float overloadMult = isFulgurium ? ArcOverloadMultFulgurium : ArcOverloadMultStd;
+                float overloadMult = profile.IsPowered ? profile.ArcOverloadMult : ArcOverloadMultStd;
+                float overloadInternal = profile.IsPowered ? profile.ArcOverloadInternal : ArcOverloadInternalStd;
+                float overloadEmp = profile.IsPowered ? profile.ArcOverloadEmp : ArcOverloadEmpStd;
                 float scale = safeRanged * safeHop;
                 return new ArcDamageParams(
-                    batteryCost: batteryCost,
+                    batteryCost: fuelCost,
                     overloadMultiplier: overloadMult,
                     electricShock: ArcBaseShock * overloadMult * scale,
                     burn: ArcBaseBurn * overloadMult * scale,
-                    internalDamage: (isFulgurium ? ArcOverloadInternalFulgurium : ArcOverloadInternalStd) * scale,
+                    internalDamage: overloadInternal * scale,
                     stun: ArcBaseStun * safeHop,
-                    emp: (isFulgurium ? ArcOverloadEmpFulgurium : ArcOverloadEmpStd) * safeHop,
-                    deviceDamage: deviceBase * fulgMult);
+                    emp: overloadEmp * safeHop,
+                    deviceDamage: deviceBase * dmgMult);
             }
 
-            float normScale = fulgMult * safeRanged * safeHop;
+            float normScale = dmgMult * safeRanged * safeHop;
             return new ArcDamageParams(
-                batteryCost: batteryCost,
+                batteryCost: fuelCost,
                 overloadMultiplier: 1.0f,
                 electricShock: ArcBaseShock * normScale,
                 burn: ArcBaseBurn * normScale,
                 internalDamage: 0f,
                 stun: ArcBaseStun * safeHop,
-                emp: ArcBaseEmp * fulgMult * safeHop,
-                deviceDamage: deviceBase * fulgMult);
+                emp: ArcBaseEmp * dmgMult * safeHop,
+                deviceDamage: deviceBase * dmgMult);
+        }
+
+        public static ArcDamageParams ComputeArcDamageParams(
+            bool isAlienOrMachine,
+            bool isFulgurium,
+            float hopMultiplier = 1.0f,
+            float rangedScaleMult = 1.0f,
+            bool isPrimary = true)
+        {
+            FuelRodProfile profile = isFulgurium ? ProfileFulgurium : ProfileUranium;
+            return ComputeArcDamageParams(isAlienOrMachine, profile, hopMultiplier, rangedScaleMult, isPrimary);
         }
 
         public static bool IsFriendlyTeamPair(CharacterTeamType userTeam, CharacterTeamType targetTeam)
@@ -592,6 +1047,224 @@ namespace AegisEnergyShields
 
         // ---- 1. Hardlight Energy Blade Authoritative Combat Pipeline ----
 
+        /// <summary>
+        /// Anti-tunneling swept segment detection invoked from <c>MeleeWeapon.Update</c> postfix for
+        /// <c>aegis_energy_blade</c>. Covers both the current blade plasma segment and the swept path from the
+        /// previous swing tick so fast <c>SetTransformIgnoreContacts</c> swings never tunnel past crew or monsters.
+        /// Routes hits through <c>melee.hitTargets.Add(hitChar); melee.HandleImpact(hitFixture);</c> so vanilla
+        /// XML attack damage, shield interception, fuel-rod drain, sound, and rod-colored slash VFX fire once.
+        /// </summary>
+        public void UpdateBladeSwingSweep(MeleeWeapon melee)
+        {
+            if (!AegisShieldsMod.IsAuthoritative || melee?.Item == null || melee.Item.Removed)
+            {
+                return;
+            }
+
+            Item bladeItem = melee.Item;
+            if (!IsBladeWeapon(bladeItem)) { return; }
+
+            ushort itemId = bladeItem.ID;
+            if (!melee.hitting)
+            {
+                _prevBladeSwingByItemId.Remove(itemId);
+                return;
+            }
+
+            Character? user = melee.User;
+            if (user == null || user.Removed || bladeItem.body == null || !bladeItem.body.Enabled)
+            {
+                _prevBladeSwingByItemId.Remove(itemId);
+                return;
+            }
+
+            if (HasHitCharacterTarget(melee))
+            {
+                return;
+            }
+
+            ComputeBladeWorldSegment(
+                bladeItem.WorldPosition,
+                bladeItem.body.Rotation,
+                bladeItem.body.Dir,
+                out Vector2 hiltWorld,
+                out Vector2 tipWorld);
+
+            if (!float.IsFinite(hiltWorld.X) || !float.IsFinite(hiltWorld.Y) ||
+                !float.IsFinite(tipWorld.X) || !float.IsFinite(tipWorld.Y))
+            {
+                return;
+            }
+
+            bool hasPrev = _prevBladeSwingByItemId.TryGetValue(itemId, out BladeSwingPrevState prevState);
+            if (hasPrev && Vector2.DistanceSquared(prevState.TipWorld, tipWorld) > 250f * 250f)
+            {
+                hasPrev = false;
+            }
+
+            _prevBladeSwingByItemId[itemId] = new BladeSwingPrevState
+            {
+                HiltWorld = hiltWorld,
+                TipWorld = tipWorld
+            };
+
+            var chars = Character.CharacterList;
+            if (chars == null || chars.Count == 0) { return; }
+
+            Vector2 bladeCenter = (hiltWorld + tipWorld) * 0.5f;
+            bool hasAimSource = user.AnimController?.Collider != null;
+            Vector2 aimSourceSim = hasAimSource ? user.AnimController!.AimSourceSimPos : Vector2.Zero;
+            Vector2 userSubSimPos = user.Submarine?.SimPosition ?? Vector2.Zero;
+
+            Character? bestChar = null;
+            Fixture? bestFixture = null;
+            float bestDistSq = float.MaxValue;
+
+            for (int i = 0; i < chars.Count; i++)
+            {
+                Character? c = chars[i];
+                if (c == null || c.Removed || c.IsDead ||
+                    ReferenceEquals(c, user) || ReferenceEquals(c, melee.picker) ||
+                    c.IgnoreMeleeWeapons ||
+                    ShouldSkipAiFriendlyMeleeTarget(user, c))
+                {
+                    continue;
+                }
+
+                var anim = c.AnimController;
+                if (anim == null) { continue; }
+
+                Vector2 charWorld = c.WorldPosition;
+                if (!float.IsFinite(charWorld.X) || !float.IsFinite(charWorld.Y) ||
+                    Vector2.DistanceSquared(charWorld, bladeCenter) > 800f * 800f)
+                {
+                    continue;
+                }
+
+                if (anim.SimplePhysicsEnabled)
+                {
+                    PhysicsBody? collider = anim.Collider ?? anim.MainLimb?.body;
+                    if (collider == null || !collider.Enabled || collider.FarseerBody == null) { continue; }
+
+                    float hitRadius = BladeSweepEdgeRadiusPx + GetBodyApproxRadiusPx(collider);
+                    float distSq = ComputeMinSweptBladeDistSq(
+                        charWorld, hiltWorld, tipWorld, hasPrev, prevState.HiltWorld, prevState.TipWorld);
+                    if (distSq > hitRadius * hitRadius || distSq >= bestDistSq) { continue; }
+
+                    Fixture? fixture = GetFirstSolidFixture(collider);
+                    if (fixture == null) { continue; }
+
+                    if (hasAimSource)
+                    {
+                        Vector2 targetSimInUserFrame = ConvertUnits.ToSimUnits(charWorld) - userSubSimPos;
+                        if (Submarine.PickBody(aimSourceSim, targetSimInUserFrame, null, CollisionWallOrLevel, ignoreSensors: true) != null)
+                        {
+                            continue;
+                        }
+                    }
+
+                    bestDistSq = distSq;
+                    bestChar = c;
+                    bestFixture = fixture;
+                    continue;
+                }
+
+                Limb[]? limbs = anim.Limbs;
+                if (limbs == null || limbs.Length == 0) { continue; }
+
+                for (int l = 0; l < limbs.Length; l++)
+                {
+                    Limb? limb = limbs[l];
+                    if (limb == null || limb.Removed || limb.IsSevered ||
+                        limb.body == null || !limb.body.Enabled || limb.body.FarseerBody == null)
+                    {
+                        continue;
+                    }
+
+                    Vector2 limbWorld = limb.WorldPosition;
+                    if (!float.IsFinite(limbWorld.X) || !float.IsFinite(limbWorld.Y)) { continue; }
+
+                    float hitRadius = BladeSweepEdgeRadiusPx + GetBodyApproxRadiusPx(limb.body);
+                    float distSq = ComputeMinSweptBladeDistSq(
+                        limbWorld, hiltWorld, tipWorld, hasPrev, prevState.HiltWorld, prevState.TipWorld);
+                    if (distSq > hitRadius * hitRadius || distSq >= bestDistSq) { continue; }
+
+                    Fixture? fixture = GetFirstSolidFixture(limb.body);
+                    if (fixture == null) { continue; }
+
+                    if (hasAimSource)
+                    {
+                        Vector2 targetSimInUserFrame = ConvertUnits.ToSimUnits(limbWorld) - userSubSimPos;
+                        if (Submarine.PickBody(aimSourceSim, targetSimInUserFrame, null, CollisionWallOrLevel, ignoreSensors: true) != null)
+                        {
+                            continue;
+                        }
+                    }
+
+                    bestDistSq = distSq;
+                    bestChar = c;
+                    bestFixture = fixture;
+                }
+            }
+
+            if (bestChar != null && bestFixture != null)
+            {
+                melee.hitTargets?.Add(bestChar);
+                melee.HandleImpact(bestFixture);
+            }
+        }
+
+        private static bool HasHitCharacterTarget(MeleeWeapon melee)
+        {
+            var targets = melee.hitTargets;
+            if (targets == null || targets.Count == 0) { return false; }
+            foreach (Entity e in targets)
+            {
+                if (e is Character) { return true; }
+            }
+            return false;
+        }
+
+        private static bool ShouldSkipAiFriendlyMeleeTarget(Character user, Character target)
+        {
+            // Mirrors vanilla MeleeWeapon.OnCollision's AI-only friendly-fire check:
+            // player swings always damage both crew members and monsters, while AI bots avoid slashing allies.
+            if (user.IsPlayer) { return false; }
+            if (user.AIController is HumanAIController humanAI &&
+                humanAI.Enabled &&
+                humanAI.ObjectiveManager?.CurrentObjective is AIObjectiveCombat combatObjective &&
+                !ReferenceEquals(combatObjective.Enemy, target) &&
+                humanAI.IsFriendly(target, onlySameTeam: true))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private static float GetBodyApproxRadiusPx(PhysicsBody pb)
+        {
+            float w = float.IsFinite(pb.Width) ? MathF.Max(0f, pb.Width) : 0f;
+            float h = float.IsFinite(pb.Height) ? MathF.Max(0f, pb.Height) : 0f;
+            float r = float.IsFinite(pb.Radius) ? MathF.Max(0f, pb.Radius) : 0f;
+            float approxRadiusSim = (w + h) * 0.25f + r;
+            return Math.Clamp(ConvertUnits.ToDisplayUnits(approxRadiusSim), 8f, 84f);
+        }
+
+        private static Fixture? GetFirstSolidFixture(PhysicsBody pb)
+        {
+            var fixtures = pb.FarseerBody?.FixtureList;
+            if (fixtures == null || fixtures.Count == 0) { return null; }
+            for (int i = 0; i < fixtures.Count; i++)
+            {
+                var f = fixtures[i];
+                if (f != null && !f.IsSensor && f.Body != null)
+                {
+                    return f;
+                }
+            }
+            return fixtures[0]?.Body != null ? fixtures[0] : null;
+        }
+
         public void HandleBladeImpact(MeleeWeapon melee, Fixture targetFixture)
         {
             if (!AegisShieldsMod.IsAuthoritative || melee?.Item == null || melee.Item.Removed || targetFixture?.Body == null)
@@ -605,7 +1278,7 @@ namespace AegisEnergyShields
             Character? user = melee.User;
 
             // Unpowered fallback: base XML <Attack> already ran inside MeleeWeapon.HandleImpact; skip plasma bonus & VFX
-            if (!TryGetWeaponBatteryState(bladeItem, out bool hasPower, out bool isFulgurium, out _) || !hasPower)
+            if (!TryGetWeaponFuelState(bladeItem, out bool hasPower, out FuelRodProfile profile, out _) || !hasPower || !profile.IsPowered)
             {
                 return;
             }
@@ -685,10 +1358,10 @@ namespace AegisEnergyShields
 
             float meleeSkillMult = 1f + (user?.GetStatValue(StatTypes.MeleeAttackMultiplier) ?? 0f);
             float qualityMult = 1f + bladeItem.GetQualityModifier(Quality.StatType.StrikingPowerMultiplier);
-            BladeStrikeParams strike = ComputeBladeStrikeParams(hasPower: true, isFulgurium, meleeSkillMult, qualityMult);
+            BladeStrikeParams strike = ComputeBladeStrikeParams(profile, meleeSkillMult, qualityMult);
 
-            // Spend battery charge cleanly (snapping residual <= 0.01 to 0 for native MP OnItemBroken sync)
-            ConsumeContainedBatteryCondition(bladeItem, strike.BatteryCost);
+            // Spend fuel rod condition cleanly (snapping residual <= 0.01 to 0 for native MP OnItemBroken sync)
+            ConsumeContainedFuelRodCondition(bladeItem, strike.BatteryCost);
 
             bool disruptedShield = false;
 
@@ -733,7 +1406,7 @@ namespace AegisEnergyShields
             else if (hitStructure != null && hitStructureSectionIdx >= 0)
             {
                 // Light hardlight scorch on destructible hulls/ruin walls
-                hitStructure.AddDamage(hitStructureSectionIdx, isFulgurium ? 8f : 6f, user);
+                hitStructure.AddDamage(hitStructureSectionIdx, 6f * profile.DamageMult, user);
             }
 
             // Compute blade orientation & emit CyberWeaponVfxEventArgs (FlagBladeSlash)
@@ -745,9 +1418,10 @@ namespace AegisEnergyShields
 
             byte flags = AegisCyberArcPacket.FlagBladeSlash;
             if (disruptedShield) { flags |= AegisCyberArcPacket.FlagOverloadOrDisrupt; }
-            if (isFulgurium) { flags |= AegisCyberArcPacket.FlagFulgurium; }
+            if (profile.IsFulgurium) { flags |= AegisCyberArcPacket.FlagFulgurium; }
+            if (profile.IsDarkCore) { flags |= AegisCyberArcPacket.FlagDarkCore; }
 
-            Color vfxColor = isFulgurium ? BladeColorFulgurium : BladeColorStd;
+            Color vfxColor = profile.PrimaryColor;
 
             ShieldEventHub.RaiseCyberWeaponVfx(new CyberWeaponVfxEventArgs(
                 itemId: bladeItem.ID,
@@ -772,13 +1446,13 @@ namespace AegisEnergyShields
             Item emitterItem = weapon.Item;
             if (!IsArcEmitter(emitterItem)) { return; }
 
-            if (!TryGetWeaponBatteryState(emitterItem, out bool hasPower, out bool isFulgurium, out _) || !hasPower)
+            if (!TryGetWeaponFuelState(emitterItem, out bool hasPower, out FuelRodProfile profile, out _) || !hasPower || !profile.IsPowered)
             {
                 return;
             }
 
-            float batteryCost = isFulgurium ? ArcBatteryCostFulgurium : ArcBatteryCostStd;
-            ConsumeContainedBatteryCondition(emitterItem, batteryCost);
+            float fuelCost = ArcBatteryCostStd * profile.DrainMult;
+            ConsumeContainedFuelRodCondition(emitterItem, fuelCost);
 
             // Resolve barrel start & firing vector in world coordinates
             Vector2 barrelOffsetDisplay = ConvertUnits.ToDisplayUnits(weapon.TransformedBarrelPos);
@@ -849,7 +1523,7 @@ namespace AegisEnergyShields
                 physicalDistPx,
                 user,
                 emitterItem.Submarine,
-                isFulgurium,
+                profile,
                 out Vector2 shieldHitPos,
                 out bool shieldAbsorbedFully);
 
@@ -864,7 +1538,7 @@ namespace AegisEnergyShields
                 if (shieldAbsorbedFully)
                 {
                     endWorld = shieldHitPos;
-                    EmitArcVfx(emitterItem, startWorld, endWorld, 0, Vector2.Zero, Vector2.Zero, anyOverload, isFulgurium);
+                    EmitArcVfx(emitterItem, startWorld, endWorld, 0, Vector2.Zero, Vector2.Zero, anyOverload, profile);
                     return;
                 }
             }
@@ -902,7 +1576,7 @@ namespace AegisEnergyShields
 
                     ArcDamageParams dmg = ComputeArcDamageParams(
                         isAlienOrMachine: isAlienOrMachine,
-                        isFulgurium: isFulgurium,
+                        profile: profile,
                         hopMultiplier: 1.0f,
                         rangedScaleMult: rangedScaleMult,
                         isPrimary: true);
@@ -917,7 +1591,7 @@ namespace AegisEnergyShields
                     anyOverload = true;
                     ArcDamageParams dmg = ComputeArcDamageParams(
                         isAlienOrMachine: true,
-                        isFulgurium: isFulgurium,
+                        profile: profile,
                         hopMultiplier: 1.0f,
                         rangedScaleMult: rangedScaleMult,
                         isPrimary: true);
@@ -936,7 +1610,7 @@ namespace AegisEnergyShields
                     primaryAnchorWorld: endWorld,
                     primaryEntityKey: primaryEntityKey,
                     user: user,
-                    isFulgurium: isFulgurium,
+                    profile: profile,
                     rangedScaleMult: rangedScaleMult,
                     ref anyOverload,
                     out chainCount,
@@ -944,7 +1618,7 @@ namespace AegisEnergyShields
                     out chain2World);
             }
 
-            EmitArcVfx(emitterItem, startWorld, endWorld, chainCount, chain1World, chain2World, anyOverload, isFulgurium);
+            EmitArcVfx(emitterItem, startWorld, endWorld, chainCount, chain1World, chain2World, anyOverload, profile);
         }
 
         private void PerformMultiSubArcRaycast(
@@ -1109,7 +1783,7 @@ namespace AegisEnergyShields
             float maxDistPx,
             Character? attacker,
             Submarine? launchSub,
-            bool isFulgurium,
+            FuelRodProfile profile,
             out Vector2 bestHitPos,
             out bool absorbedFully)
         {
@@ -1307,7 +1981,7 @@ namespace AegisEnergyShields
                 return false;
             }
 
-            float shieldRawDmg = isFulgurium ? ArcShieldHitRawFulgurium : ArcShieldHitRawStd;
+            float shieldRawDmg = profile.IsPowered ? profile.ArcShieldHitRaw : ArcShieldHitRawStd;
             float overflow = 1.0f;
 
             if (bestCoreSub != null && SubmarineShieldManager.Instance != null)
@@ -1354,7 +2028,7 @@ namespace AegisEnergyShields
             Vector2 primaryAnchorWorld,
             uint primaryEntityKey,
             Character? user,
-            bool isFulgurium,
+            FuelRodProfile profile,
             float rangedScaleMult,
             ref bool anyOverload,
             out byte chainCount,
@@ -1441,7 +2115,7 @@ namespace AegisEnergyShields
 
                     ArcDamageParams dmg = ComputeArcDamageParams(
                         isAlienOrMachine: isAlienOrMachine,
-                        isFulgurium: isFulgurium,
+                        profile: profile,
                         hopMultiplier: hop.FalloffMultiplier,
                         rangedScaleMult: rangedScaleMult,
                         isPrimary: false);
@@ -1461,7 +2135,7 @@ namespace AegisEnergyShields
                     anyOverload = true;
                     ArcDamageParams dmg = ComputeArcDamageParams(
                         isAlienOrMachine: true,
-                        isFulgurium: isFulgurium,
+                        profile: profile,
                         hopMultiplier: hop.FalloffMultiplier,
                         rangedScaleMult: rangedScaleMult,
                         isPrimary: false);
@@ -1543,15 +2217,16 @@ namespace AegisEnergyShields
             Vector2 chain1World,
             Vector2 chain2World,
             bool isOverload,
-            bool isFulgurium)
+            FuelRodProfile profile)
         {
             byte flags = 0;
             if (isOverload) { flags |= AegisCyberArcPacket.FlagOverloadOrDisrupt; }
-            if (isFulgurium) { flags |= AegisCyberArcPacket.FlagFulgurium; }
+            if (profile.IsFulgurium) { flags |= AegisCyberArcPacket.FlagFulgurium; }
+            if (profile.IsDarkCore) { flags |= AegisCyberArcPacket.FlagDarkCore; }
 
-            Color color = isFulgurium
-                ? ArcColorFulgurium
-                : (isOverload ? ArcColorOverload : ArcColorStd);
+            Color color = isOverload
+                ? (profile.IsDarkCore ? profile.PrimaryColor : Color.Lerp(profile.PrimaryColor, profile.EdgeColor, 0.25f))
+                : profile.PrimaryColor;
 
             ShieldEventHub.RaiseCyberWeaponVfx(new CyberWeaponVfxEventArgs(
                 itemId: emitterItem.ID,
@@ -1569,14 +2244,7 @@ namespace AegisEnergyShields
         private static uint EncodeCharacterKey(ushort charId) => 0x10000000u | charId;
         private static uint EncodeItemKey(ushort itemId) => 0x20000000u | itemId;
 
-        private static bool IsBatteryCell(Item? item)
-        {
-            if (item == null || item.Removed) { return false; }
-            return item.HasTag(TagMobileBattery) ||
-                   (item.Prefab?.Identifier.Value.IndexOf("battery", StringComparison.OrdinalIgnoreCase) >= 0);
-        }
-
-        private static float ConsumeContainedBatteryCondition(Item weaponItem, float amount)
+        private static float ConsumeContainedFuelRodCondition(Item weaponItem, float amount)
         {
             var ownInv = weaponItem?.OwnInventory;
             if (ownInv == null) { return 0f; }
@@ -1587,7 +2255,7 @@ namespace AegisEnergyShields
             for (int i = 0; i < cap; i++)
             {
                 Item? contained = ownInv.GetItemAt(i);
-                if (!IsBatteryCell(contained) || contained!.Condition <= 0f) { continue; }
+                if (!IsFuelRod(contained) || contained!.Condition <= 0f) { continue; }
 
                 if (remaining > 0f)
                 {

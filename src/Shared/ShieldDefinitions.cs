@@ -1404,6 +1404,8 @@ namespace AegisEnergyShields
             AddSound("RechargeFull", "Content/Items/Alien/AlienButton.ogg;Content/Items/Reactor/ReactorTemperatureBoostUp.ogg", "%ModDir:homeandharbor%/Content/Items/Prosthetics/OTHER_prostheticToolSwitch.ogg", 0.6f, 450f, false);
             AddSound("LowShieldAlarm", "Content/Items/AlarmBuzzerLoop.ogg;Content/Items/Reactor/ReactorOverheatAlarm.ogg", "", 0.4f, 1200f, true);
             AddSound("EnergyBladeSlash", "Content/Items/Weapons/StunBaton1.ogg;Content/Items/Weapons/StunBaton2.ogg;Content/Items/Weapons/StunBaton3.ogg;Content/Items/Weapons/StunBaton4.ogg", "", 0.85f, 700f, false);
+            AddSound("EnergyBladeIgnite", "Content/Items/Weapons/WEAPONS_chargeUp.ogg;Content/Items/Tools/FlareIgnite.ogg", "", 0.42f, 450f, false);
+            AddSound("EnergyBladeCrackle", "Content/Items/Electricity/Zap1.ogg;Content/Items/Electricity/Zap2.ogg;Content/Items/Electricity/Zap3.ogg;Content/Items/Electricity/Zap4.ogg;Content/Items/Electricity/Zap5.ogg", "", 0.26f, 350f, false);
             AddSound("ArcDisruptorFire", "Content/Items/Weapons/WEAPONS_electricalDischarge1.ogg;Content/Items/Weapons/WEAPONS_electricalDischarge2.ogg;Content/Items/Weapons/TaserShot1.ogg;Content/Items/Weapons/TaserShot2.ogg", "%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire1.ogg;%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire2.ogg", 0.95f, 1400f, false);
         }
 

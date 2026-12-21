@@ -1215,15 +1215,19 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         tags="oxygengenerator,light",
         pins=[("in", "power_in"), ("out", "condition_out")],
     )
-    for vx, vy in [
-        (-1070, UPPER_BOT + 112),
-        (-560, UPPER_BOT + 112),
-        (120, UPPER_BOT + 112),
-        (980, UPPER_BOT + 112),
-        (-1020, LOWER_BOT + 112),
-        (240, LOWER_BOT + 112),
+    # Convert 2 room vents (Upper Armory & Lower Reactor) to loosevent (tags="vent,hidden") so Barotrauma has hidden traitor containers
+    for vx, vy, is_loose in [
+        (-1070, UPPER_BOT + 112, False),
+        (-560, UPPER_BOT + 112, False),
+        (120, UPPER_BOT + 112, True),
+        (980, UPPER_BOT + 112, False),
+        (-1020, LOWER_BOT + 112, False),
+        (240, LOWER_BOT + 112, True),
     ]:
-        vid = sb.add_item("vent", vx, vy, 72, 72, scale="0.5", depth="0.9")
+        if is_loose:
+            vid = sb.add_item("loosevent", vx, vy, 72, 72, scale="0.5", depth="0.9", tags="vent,hidden")
+        else:
+            vid = sb.add_item("vent", vx, vy, 72, 72, scale="0.5", depth="0.9")
         sb.link_items(oxy_gen, vid, bidirectional=True)
 
     # =========================================================================
@@ -1498,6 +1502,23 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     fuel_rod = sb.add_contained_item("fuelrod", 300, LOWER_BOT + 80, 10, 34)
     sb.set_contained(reactor, [fuel_rod], slots=4, auto_fill=False)
 
+    # Reactor Bay Wall Supplies Cabinet (well clear of Upper Deck crew spawns so Volatile Fulgurium rod doesn't irradiate idle players)
+    reactor_rod_cab = sb.add_item(
+        "suppliescabinet",
+        342,
+        LOWER_BOT + 236,
+        60,
+        66,
+        scale="0.5",
+        depth="0.84",
+        tags="container,suppliescontainer",
+    )
+    reactor_rod_items = [
+        sb.add_contained_item("fulguriumfuelrodvolatile", 360, LOWER_BOT + 200, 10, 36),
+        sb.add_contained_item("fuelrod", 360, LOWER_BOT + 200, 10, 34),
+    ]
+    sb.set_contained(reactor_rod_cab, reactor_rod_items, slots=6, auto_fill=False)
+
     # Power Distribution Column (x = +512..+567) — strict <= 5 wires per JB!
     jb_main = sb.add_item("junctionbox", 512, LOWER_BOT + 100, 55, 88, scale="0.5", depth="0.82", tags="junctionbox,light", pins=[("out", "power"), ("out", "condition_out")])
     jb_shields = sb.add_item("junctionbox", 512, LOWER_BOT + 206, 55, 88, scale="0.5", depth="0.82", tags="junctionbox,light", pins=[("out", "power"), ("out", "condition_out")])
@@ -1648,7 +1669,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         extra_attrs={"aegis_enabled": "false", "aegis_domeradius": "180.0"},
     )
 
-    # Toggleable SwappableProsthetic weapon arms (3-level nested containment: arm -> child weapon -> batterycell)
+    # Toggleable SwappableProsthetic weapon arms (3-level nested containment: arm -> child weapon -> reactor fuel rod)
     p_blade_arm = sb.add_contained_item("aegis_blade_arm", -350, UPPER_BOT + 100, 18, 48, scale="0.55")
     p_blade_wep = sb.add_contained_item(
         "aegis_energy_blade",
@@ -1658,8 +1679,8 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         14,
         scale="0.5",
     )
-    p_blade_cell = sb.add_contained_item("batterycell", -350, UPPER_BOT + 100, 14, 24)
-    sb.set_contained(p_blade_wep, [p_blade_cell], slots=1, auto_fill=False)
+    p_blade_rod = sb.add_contained_item("fuelrod", -350, UPPER_BOT + 100, 10, 34)
+    sb.set_contained(p_blade_wep, [p_blade_rod], slots=1, auto_fill=False)
     sb.set_contained(p_blade_arm, [p_blade_wep], slots=1, auto_fill=False)
     blade_arm_ic = sb._item_by_id[p_blade_arm].find("ItemContainer")
     if blade_arm_ic is not None:
@@ -1675,15 +1696,15 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         18,
         scale="0.5",
     )
-    p_arc_cell = sb.add_contained_item("batterycell", -350, UPPER_BOT + 100, 14, 24)
-    sb.set_contained(p_arc_wep, [p_arc_cell], slots=1, auto_fill=False)
+    p_arc_rod = sb.add_contained_item("fulguriumfuelrod", -350, UPPER_BOT + 100, 10, 34)
+    sb.set_contained(p_arc_wep, [p_arc_rod], slots=1, auto_fill=False)
     sb.set_contained(p_arc_arm, [p_arc_wep], slots=1, auto_fill=False)
     arc_arm_ic = sb._item_by_id[p_arc_arm].find("ItemContainer")
     if arc_arm_ic is not None:
         arc_arm_ic.attrib["AlwaysContainedItemsSpawned"] = "True"
         arc_arm_ic.attrib["Locked"] = "True"
 
-    # Also place 2 spare batterycells + 2 spare fulguriumbatterycells in Locker A's extra slots (15/20 used)
+    # Also place spare batteries + 3 spare fuel rod varieties (Uranium/Thorium/Fulgurium) in Locker A (18/20 slots used)
     locker_a_contents = [
         p_aegis_loaded, p_aegis_empty, p_helios_1, p_helios_2,
         p_vanguard_1, p_vanguard_2, p_prosth_1, p_prosth_2,
@@ -1692,6 +1713,9 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         sb.add_contained_item("batterycell", -350, UPPER_BOT + 100, 14, 24),
         sb.add_contained_item("fulguriumbatterycell", -350, UPPER_BOT + 100, 14, 24),
         sb.add_contained_item("fulguriumbatterycell", -350, UPPER_BOT + 100, 14, 24),
+        sb.add_contained_item("fuelrod", -350, UPPER_BOT + 100, 10, 34),
+        sb.add_contained_item("thoriumfuelrod", -350, UPPER_BOT + 100, 10, 34),
+        sb.add_contained_item("fulguriumfuelrod", -350, UPPER_BOT + 100, 10, 34),
     ]
     sb.set_contained(locker_shields, locker_a_contents, slots=20, auto_fill=False)
 

@@ -94,6 +94,13 @@ namespace AegisEnergyShields.Patches
                 new[] { typeof(float), typeof(Character) },
                 preferredExactLength: 2);
 
+        internal static MethodInfo? FindRangedWeaponFindProjectileMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(RangedWeapon),
+                nameof(RangedWeapon.FindProjectile),
+                new[] { typeof(bool) },
+                preferredExactLength: 1);
+
         public static void Register(Harmony harmony)
         {
             // 1. Character.ApplyAttack (version-resilient prefix match across 8+ params)
@@ -142,7 +149,7 @@ namespace AegisEnergyShields.Patches
                 AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate MeleeWeapon.HandleImpact(Fixture).");
             }
 
-            // 4. MeleeWeapon.Update (Aegis-IV cursor-aimed vertical/horizontal Holdable pose on RMB, including dual-wield sidearm)
+            // 4. MeleeWeapon.Update (Aegis-IV cursor-aimed vertical/horizontal Holdable pose on RMB + Energy Blade swept arc anti-tunneling)
             var meleeUpdateMethod = AccessTools.Method(
                 typeof(MeleeWeapon),
                 nameof(MeleeWeapon.Update),
@@ -152,7 +159,8 @@ namespace AegisEnergyShields.Patches
             {
                 harmony.Patch(
                     meleeUpdateMethod,
-                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(MeleeWeaponUpdatePrefix)));
+                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(MeleeWeaponUpdatePrefix)),
+                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(MeleeWeaponUpdatePostfix)));
             }
             else
             {
@@ -222,6 +230,19 @@ namespace AegisEnergyShields.Patches
             else
             {
                 AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate RangedWeapon.Use(float, Character).");
+            }
+
+            // 10. RangedWeapon.FindProjectile (prevent reactor fuel rods inside aegis_arc_emitter from firing nucleargunbolt)
+            var rangedFindProjectileMethod = FindRangedWeaponFindProjectileMethod();
+            if (rangedFindProjectileMethod != null)
+            {
+                harmony.Patch(
+                    rangedFindProjectileMethod,
+                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(RangedWeaponFindProjectilePrefix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate RangedWeapon.FindProjectile(bool).");
             }
         }
 
@@ -502,6 +523,33 @@ namespace AegisEnergyShields.Patches
             return false;
         }
 
+        private static void MeleeWeaponUpdatePostfix(MeleeWeapon __instance)
+        {
+            var item = __instance?.Item;
+            if (!ProstheticWeaponManager.IsBladeWeapon(item))
+            {
+                return;
+            }
+
+            var picker = __instance!.picker;
+            if (picker != null && !picker.Removed && item!.body is { Enabled: true })
+            {
+                item.Submarine = picker.Submarine;
+            }
+
+            if (AegisShieldsMod.IsAuthoritative)
+            {
+                try
+                {
+                    ProstheticWeaponManager.Instance?.UpdateBladeSwingSweep(__instance);
+                }
+                catch (Exception ex)
+                {
+                    AegisShieldsMod.LogError($"MeleeWeapon.Update blade sweep patch error: {ex.Message}");
+                }
+            }
+        }
+
         private static void MeleeWeaponHandleImpactPostfix(MeleeWeapon __instance, Fixture targetFixture)
         {
             if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || targetFixture == null) { return; }
@@ -663,6 +711,16 @@ namespace AegisEnergyShields.Patches
             {
                 __result = false;
             }
+        }
+
+        private static bool RangedWeaponFindProjectilePrefix(RangedWeapon __instance, ref Projectile? __result)
+        {
+            if (ProstheticWeaponManager.IsArcEmitter(__instance?.Item))
+            {
+                __result = null;
+                return false;
+            }
+            return true;
         }
 
         private static void RangedWeaponUsePostfix(RangedWeapon __instance, Character character, bool __result)

@@ -507,6 +507,14 @@ def main() -> int:
                                 f"must have exactly {len(tickboxes)} boolean(s) matching <TickBox> count"
                             )
 
+            for fab in item_el.findall("Fabricate"):
+                req_items = fab.findall("RequiredItem")
+                if len(req_items) > 5:
+                    err(
+                        f"Fabricator slot regression in {rel_str} ({iid}): <Fabricate> has {len(req_items)} "
+                        "<RequiredItem> entries (vanilla Fabricator input inventory holds max 5 slots)"
+                    )
+
             for hold in item_el.findall("Holdable"):
                 attrs_ci = {k.lower(): v for k, v in hold.attrib.items()}
                 if attrs_ci.get("attachable", "").lower() == "true":
@@ -692,8 +700,12 @@ def main() -> int:
                     ic_ci = {k.lower(): v for k, v in ic.attrib.items()}
                     if ic_ci.get("locked", "").lower() != "true" or ic_ci.get("spawnwithidonce", "").lower() != "true" or ic_ci.get("spawnwithid", "") != expected_child:
                         err(f"Prosthetic regression in {ipath.name} ({iid}): parent <ItemContainer> must set locked='true' SpawnWithIdOnce='true' spawnwithid='{expected_child}'")
-                    if any("mobilebattery" in (c.attrib.get("items", "").lower()) for c in ic.findall("Containable")):
-                        err(f"Prosthetic regression in {ipath.name} ({iid}): parent <ItemContainer> must NOT contain mobilebattery (must live on child '{expected_child}')")
+                    if any(
+                        tok in (c.attrib.get("items", "").lower())
+                        for c in ic.findall("Containable")
+                        for tok in ("mobilebattery", "reactorfuel")
+                    ):
+                        err(f"Prosthetic regression in {ipath.name} ({iid}): parent <ItemContainer> must NOT contain mobilebattery/reactorfuel (must live on child '{expected_child}')")
                 raw_item_xml = ET.tostring(item, encoding="unicode")
                 if "%ModDir:homeandharbor%" in raw_item_xml:
                     err(f"DLC-free regression in {ipath.name} ({iid}): base item XML must not reference %ModDir:homeandharbor%")
@@ -701,26 +713,56 @@ def main() -> int:
                 if item.attrib.get("hideinmenus", "").lower() != "true":
                     err(f"Prosthetic child regression in {ipath.name} ({iid}): must set hideinmenus='true'")
                 ic = item.find("ItemContainer")
-                if ic is None or not any("mobilebattery" in c.attrib.get("items", "").lower() for c in ic.findall("Containable")):
-                    err(f"Prosthetic child regression in {ipath.name} ({iid}): must define removable <ItemContainer> containing mobilebattery")
+                if ic is None or not any("reactorfuel" in c.attrib.get("items", "").lower() for c in ic.findall("Containable")):
+                    err(f"Prosthetic child regression in {ipath.name} ({iid}): must define removable <ItemContainer> containing reactorfuel")
+                else:
+                    if ic.attrib.get("containedstateindicatorstyle", "").lower() != "default":
+                        err(f"Prosthetic child regression in {ipath.name} ({iid}): <ItemContainer> must set containedstateindicatorstyle='default' for reactorfuel")
+                    if not any(si.attrib.get("sourcerect", "") == "192,448,64,64" for si in ic.findall("SlotIcon")):
+                        err(f"Prosthetic child regression in {ipath.name} ({iid}): <ItemContainer> missing vanilla fuel-rod <SlotIcon sourcerect='192,448,64,64'>")
+                for se in item.iter("StatusEffect"):
+                    if "contained" in se.attrib.get("target", "").lower() and se.find("Use") is not None:
+                        err(f"Prosthetic child regression in {ipath.name} ({iid}): must NOT invoke <Use /> on contained reactorfuel (spawns nucleargunbolt)")
                 has_on_not_contained_remove = any(
                     se.attrib.get("type", "").lower() == "onnotcontained" and se.find("Remove") is not None
                     for se in item.iter("StatusEffect")
                 )
                 if not has_on_not_contained_remove:
                     err(f"Prosthetic child regression in {ipath.name} ({iid}): missing <StatusEffect type='OnNotContained'><Remove /></StatusEffect>")
+                if iid == "aegis_energy_blade":
+                    req_aim = item.attrib.get("RequireAimToUse", item.attrib.get("requireaimtouse", "")).lower()
+                    if req_aim != "true":
+                        err(f"Prosthetic child regression in {ipath.name} ({iid}): must set RequireAimToUse='True'")
+                    btags = {t.strip().lower() for t in item.attrib.get("tags", "").split(",") if t.strip()}
+                    if "smallitem" not in btags:
+                        err(f"Prosthetic child regression in {ipath.name} ({iid}): missing 'smallitem' tag")
+                    sp = item.find("Sprite")
+                    if sp is None or sp.attrib.get("origin", "") != "0.5,0.5":
+                        err(f"Prosthetic child regression in {ipath.name} ({iid}): <Sprite> must set origin='0.5,0.5' for 1:1 blade hitbox alignment")
+                    body = item.find("Body")
+                    if body is None or body.attrib.get("width") != "124" or body.attrib.get("height") != "32":
+                        err(f"Prosthetic child regression in {ipath.name} ({iid}): <Body> must set width='124' height='32'")
+                    mw = item.find("MeleeWeapon")
+                    if mw is None or "reactorfuel" not in mw.attrib.get("preferredcontaineditems", "").lower():
+                        err(f"Prosthetic child regression in {ipath.name} ({iid}): <MeleeWeapon> must set preferredcontaineditems='reactorfuel'")
+                    lc = item.find("LightComponent")
+                    lc_sp = lc.find("sprite") if lc is not None else None
+                    if lc_sp is None or lc_sp.attrib.get("origin", "") != "0.5,0.5":
+                        err(f"Prosthetic child regression in {ipath.name} ({iid}): <LightComponent><sprite> must set origin='0.5,0.5'")
                 if iid == "aegis_arc_emitter":
                     rw = item.find("RangedWeapon")
                     if rw is None:
                         err(f"Prosthetic child regression in {ipath.name} ({iid}): missing <RangedWeapon>")
                     else:
+                        if rw.attrib.get("suitableprojectiles", "") != "aegis_no_projectile":
+                            err(f"Prosthetic child regression in {ipath.name} ({iid}): <RangedWeapon> must set suitableprojectiles='aegis_no_projectile' to block nucleargunbolt launch")
                         reqs = rw.findall("RequiredItems") + rw.findall("RequiredItem")
                         if not any(
-                            "mobilebattery" in r.attrib.get("items", "").lower()
+                            "reactorfuel" in r.attrib.get("items", "").lower()
                             and r.attrib.get("excludebroken", "").lower() == "true"
                             for r in reqs
                         ):
-                            err(f"Prosthetic child regression in {ipath.name} ({iid}): <RangedWeapon> must require mobilebattery with excludebroken='true'")
+                            err(f"Prosthetic child regression in {ipath.name} ({iid}): <RangedWeapon> must require reactorfuel with excludebroken='true'")
             elif iid in ("aegis_combat_divingsuit", "aegis_abyss_divingsuit"):
                 is_abyss = (iid == "aegis_abyss_divingsuit")
                 suit_tags = {t.strip().lower() for t in item.attrib.get("tags", "").split(",") if t.strip()}

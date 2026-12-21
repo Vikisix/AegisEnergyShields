@@ -360,10 +360,16 @@ def main() -> int:
                     "(SwappableProsthetic never clears HiddenInGame on deploy)"
                 )
 
-    # 3. Verify ALL 19/19 Base Aegis Items are present
+    # 3. Verify ALL 19/19 Base Aegis Items are present & >= 1 hidden container (loosevent/loosepanel) for traitor events
     missing_aegis = sorted(ALL_19_BASE_AEGIS_ITEMS - used_item_idents)
     if missing_aegis:
         errors.append(f"Missing required Aegis items in tutorial sub ({len(missing_aegis)}): {missing_aegis}")
+    hidden_containers = [
+        iid for iid, it in items.items()
+        if it.attrib.get("identifier", "") in ("loosevent", "loosepanel", "loosepanel2")
+    ]
+    if not hidden_containers:
+        errors.append("Missing hidden container (loosevent / loosepanel / loosepanel2) — triggers Barotrauma traitor-event warning")
 
     # 4. Hull Non-Overlap, Exterior Shell Perimeter Seal & Exact Ballast Math
     hull_list = list(hulls.items())

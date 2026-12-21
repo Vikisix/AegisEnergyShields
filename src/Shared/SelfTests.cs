@@ -155,13 +155,17 @@ namespace AegisEnergyShields
             RunCase("Personal_ProstheticBulwark_AllyCover_And_OutwardFriendlyFire", TestPersonalProstheticBulwarkAllyCoverAndOutwardFriendlyFire);
             RunCase("Personal_Prosthetic_SingleArmLimit_And_ImmobilizeLock", TestPersonalProstheticSingleArmLimitAndImmobilizeLock);
 
-            // Cybernetic weapon prosthetics: Hardlight Energy Blade & Anti-Alien Arc Disruptor
+            // Cybernetic weapon prosthetics: Hardlight Energy Blade & Anti-Alien Arc Disruptor (fuel rods, dark-core & swept blade)
             RunCase("ProstheticWeapon_Blade_PoweredVsUnpowered_Fulgurium_And_BatteryDrain", TestProstheticWeaponBladePoweredVsUnpoweredAndBatteryDrain);
             RunCase("ProstheticWeapon_Arc_OverloadMultipliers_And_AlienMachinePredicates", TestProstheticWeaponArcOverloadAndAlienMachinePredicates);
             RunCase("ProstheticWeapon_Arc_TeamSafeFilter_And_FriendlySubProtection", TestProstheticWeaponArcTeamSafeFilterAndFriendlySubProtection);
             RunCase("ProstheticWeapon_Arc_ChainSelection_Falloff_And_MaxHops", TestProstheticWeaponArcChainSelectionFalloffAndMaxHops);
             RunCase("ProstheticWeapon_CyberArcPacket_RoundTrip_Flags_And_Bounds", TestProstheticWeaponCyberArcPacketRoundTripAndBounds);
             RunCase("ProstheticWeapon_DualProstheticPairing_AllowsBulwarkPlusWeaponArm", TestProstheticWeaponDualProstheticPairingAllowsBulwarkPlusWeaponArm);
+            RunCase("ProstheticWeapon_FuelRodProfiles_All5Kinds_PaletteAndScaling", TestProstheticWeaponFuelRodProfilesAll5KindsPaletteAndScaling);
+            RunCase("ProstheticWeapon_BladeSweep_PointToSegmentDistSq_And_SegmentMath", TestProstheticWeaponBladeSweepPointToSegmentAndSegmentMath);
+            RunCase("ProstheticWeapon_FindProjectileGuard_ResolvesAndSuppressesArcEmitter", TestProstheticWeaponFindProjectileGuardResolvesAndSuppressesArcEmitter);
+            RunCase("ProstheticWeapon_BladeInstability_And_AgitationMath", TestBladeInstabilityAndAgitationMath);
 
             // 2-tier Combat Shielded Diving Suits: UnderwaterSealed, PressureProtection instant clamp, headlamp preservation, battery filter & stacking
             RunCase("Personal_DivingSuit_UnderwaterSealed_BypassDrainAndEmp_KeepCooling", TestPersonalDivingSuitUnderwaterSealedBypassDrainAndEmpKeepCooling);
@@ -170,7 +174,7 @@ namespace AegisEnergyShields
             RunCase("Personal_DivingSuit_BatteryFilter_IgnoresOxygenTank", TestPersonalDivingSuitBatteryFilterIgnoresOxygenTank);
             RunCase("Personal_DivingSuit_StackingAndPairing_WithHeliosBulwarkAndWeaponArms", TestPersonalDivingSuitStackingAndPairingWithHeliosBulwarkAndWeaponArms);
 
-            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 80 tests
+            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 84 tests
             RunCase("Harmony_AllTargetsResolveAndBindParameters", TestAllHarmonyTargetsResolveAndBindParameters);
 
             return new TestSummary(passed, failed, logs);
@@ -4225,11 +4229,11 @@ namespace AegisEnergyShields
             AssertNear(std.Penetration, 0.35f, 1e-4f, "Standard blade penetration");
             AssertNear(std.ItemDamageBonus, 28f, 1e-4f, "Standard blade alien-device cut bonus");
 
-            // 3. Fulgurium powered strike (+25% damage, higher penetration/EMP, lower battery drain)
+            // 3. Fulgurium powered strike (+25% damage, higher penetration/EMP, lower fuel rod drain: 2.5 * 0.78 = 1.95)
             var fulg = ProstheticWeaponManager.ComputeBladeStrikeParams(hasPower: true, isFulgurium: true, meleeSkillMult: 1.0f, qualityMult: 1.0f);
             Assert(fulg.IsPowered, "Powered Fulgurium blade must report IsPowered == true");
-            AssertNear(fulg.BatteryCost, ProstheticWeaponManager.BladeBatteryCostFulgurium, 1e-4f, "Fulgurium blade battery drain (1.8%)");
-            Assert(fulg.BatteryCost < std.BatteryCost, "Fulgurium must draw less battery per strike");
+            AssertNear(fulg.BatteryCost, ProstheticWeaponManager.BladeBatteryCostFulgurium, 1e-4f, "Fulgurium blade fuel rod drain (1.95)");
+            Assert(fulg.BatteryCost < std.BatteryCost, "Fulgurium must draw less fuel rod condition per strike");
             AssertNear(fulg.BurnDamage, 30f, 1e-4f, "Fulgurium blade burn (+25%)");
             AssertNear(fulg.LacerationDamage, 15f, 1e-4f, "Fulgurium blade lacerations (+25%)");
             AssertNear(fulg.EmpDamage, 22f, 1e-4f, "Fulgurium blade shield-disruption EMP");
@@ -4277,7 +4281,7 @@ namespace AegisEnergyShields
             AssertNear(alienStd.Emp, 45f, 1e-4f, "Alien/machine std flat EMP spike");
 
             var alienFulg = ProstheticWeaponManager.ComputeArcDamageParams(isAlienOrMachine: true, isFulgurium: true, hopMultiplier: 1.0f, rangedScaleMult: 1.0f, isPrimary: false);
-            AssertNear(alienFulg.BatteryCost, 4.0f, 1e-4f, "Fulgurium Arc battery cost");
+            AssertNear(alienFulg.BatteryCost, ProstheticWeaponManager.ArcBatteryCostFulgurium, 1e-4f, "Fulgurium Arc fuel rod drain (5.5 * 0.78 = 4.29)");
             AssertNear(alienFulg.OverloadMultiplier, 2.50f, 1e-4f, "Alien/machine Fulgurium overload == 2.50x");
             AssertNear(alienFulg.InternalDamage, 28f, 1e-4f, "Alien/machine Fulgurium internaldamage");
             AssertNear(alienFulg.Emp, 55f, 1e-4f, "Alien/machine Fulgurium flat EMP spike");
@@ -4381,6 +4385,7 @@ namespace AegisEnergyShields
             Assert(AegisCyberArcPacket.FlagBladeSlash == 1, "FlagBladeSlash == 1 << 0");
             Assert(AegisCyberArcPacket.FlagOverloadOrDisrupt == 2, "FlagOverloadOrDisrupt == 1 << 1");
             Assert(AegisCyberArcPacket.FlagFulgurium == 4, "FlagFulgurium == 1 << 2");
+            Assert(AegisCyberArcPacket.FlagDarkCore == 8, "FlagDarkCore == 1 << 3");
 
             // Verify ShieldEventHub.OnCyberWeaponVfx dispatch & unsubscribe safety
             int received = 0;
@@ -4398,24 +4403,24 @@ namespace AegisEnergyShields
             {
                 ShieldEventHub.RaiseCyberWeaponVfx(new CyberWeaponVfxEventArgs(
                     itemId: 707,
-                    flags: AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagFulgurium,
+                    flags: AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagDarkCore,
                     startWorld: new Vector2(10f, 20f),
                     endWorld: new Vector2(90f, 35f),
                     chainCount: 0,
                     chain1World: new Vector2(0.5f, 76f),
                     chain2World: Vector2.Zero,
-                    arcColor: ProstheticWeaponManager.BladeColorFulgurium));
+                    arcColor: ProstheticWeaponManager.ProfileThorium.PrimaryColor));
 
                 Assert(received == 1 && lastId == 707 &&
-                       lastFlags == (AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagFulgurium),
-                    "ShieldEventHub.OnCyberWeaponVfx must deliver exact payload");
+                       lastFlags == (AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagDarkCore),
+                    "ShieldEventHub.OnCyberWeaponVfx must deliver exact payload including FlagDarkCore");
             }
             finally
             {
                 ShieldEventHub.OnCyberWeaponVfx -= handler;
             }
 
-            // Real Barotrauma INetSerializableStruct wire round-trip for both blade slash & arc bolt variants
+            // Real Barotrauma INetSerializableStruct wire round-trip for both blade slash & Thorium dark-core arc bolt variants
             try
             {
                 static T RoundTrip<T>(T value) where T : struct, INetSerializableStruct
@@ -4429,7 +4434,7 @@ namespace AegisEnergyShields
                 var slashOut = RoundTrip(new AegisCyberArcPacket
                 {
                     ItemId = 901,
-                    Flags = AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagOverloadOrDisrupt,
+                    Flags = AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagOverloadOrDisrupt | AegisCyberArcPacket.FlagDarkCore,
                     StartX = -50.5f,
                     StartY = 12.25f,
                     EndX = 24.75f,
@@ -4439,14 +4444,36 @@ namespace AegisEnergyShields
                     Chain1Y = 76f,
                     Chain2X = 0f,
                     Chain2Y = 0f,
-                    ArcColor = ProstheticWeaponManager.BladeColorStd
+                    ArcColor = ProstheticWeaponManager.ProfileThorium.PrimaryColor
                 });
                 Assert(slashOut.ItemId == 901 &&
-                       slashOut.Flags == (AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagOverloadOrDisrupt) &&
-                       slashOut.ChainCount == 0,
-                    "AegisCyberArcPacket blade slash round-trip");
+                       slashOut.Flags == (AegisCyberArcPacket.FlagBladeSlash | AegisCyberArcPacket.FlagOverloadOrDisrupt | AegisCyberArcPacket.FlagDarkCore) &&
+                       slashOut.ChainCount == 0 &&
+                       slashOut.ArcColor == ProstheticWeaponManager.ProfileThorium.PrimaryColor,
+                    "AegisCyberArcPacket dark-core blade slash round-trip");
                 AssertNear(slashOut.Chain1X, 0.785f, 0.001f, "Blade slash swingAngle preserved");
                 AssertNear(slashOut.Chain1Y, 76f, 0.01f, "Blade slash length preserved");
+
+                var arcOut = RoundTrip(new AegisCyberArcPacket
+                {
+                    ItemId = 902,
+                    Flags = AegisCyberArcPacket.FlagOverloadOrDisrupt | AegisCyberArcPacket.FlagFulgurium,
+                    StartX = 100f,
+                    StartY = -20f,
+                    EndX = 420f,
+                    EndY = 15f,
+                    ChainCount = 2,
+                    Chain1X = 510f,
+                    Chain1Y = 40f,
+                    Chain2X = 600f,
+                    Chain2Y = -10f,
+                    ArcColor = ProstheticWeaponManager.ProfileVolatileFulgurium.PrimaryColor
+                });
+                Assert(arcOut.ItemId == 902 &&
+                       arcOut.Flags == (AegisCyberArcPacket.FlagOverloadOrDisrupt | AegisCyberArcPacket.FlagFulgurium) &&
+                       arcOut.ChainCount == 2 &&
+                       arcOut.ArcColor == ProstheticWeaponManager.ProfileVolatileFulgurium.PrimaryColor,
+                    "AegisCyberArcPacket Volatile Fulgurium chain-arc round-trip");
             }
             finally
             {
@@ -4484,6 +4511,298 @@ namespace AegisEnergyShields
                 "Installing Bulwark Shield Arm in Left alongside Blade/Arc arm in Right must be ALLOWED");
             Assert(PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.RightHandProsthetic, isItemProstheticShield: true, oppositeSlotHasDifferentProstheticShield: true),
                 "Installing two Bulwark Shield Arms simultaneously must remain REJECTED");
+        }
+
+        private static void TestProstheticWeaponFuelRodProfilesAll5KindsPaletteAndScaling()
+        {
+            // 1. IsFuelRod item recognition (matches reactorfuel tag + 4 vanilla IDs; rejects batteries & tanks)
+            Assert(!ProstheticWeaponManager.IsFuelRod(null), "null item is not a fuel rod");
+            var uraniumItem = CreateTestTaggedItem(930, "fuelrod", "smallitem", "reactorfuel");
+            var thoriumItem = CreateTestTaggedItem(931, "thoriumfuelrod", "smallitem"); // ID match even without tag
+            var fulgItem = CreateTestTaggedItem(932, "fulguriumfuelrod", "smallitem", "reactorfuel");
+            var volatileItem = CreateTestTaggedItem(933, "fulguriumfuelrodvolatile", "smallitem", "reactorfuel");
+            var moddedRod = CreateTestTaggedItem(934, "mod_plutonium_rod", "smallitem", "reactorfuel");
+            var batteryItem = CreateTestTaggedItem(935, "batterycell", "smallitem", "mobilebattery");
+            var oxyTank = CreateTestTaggedItem(936, "oxygentank", "smallitem", "oxygensource");
+
+            Assert(ProstheticWeaponManager.IsFuelRod(uraniumItem), "fuelrod must match IsFuelRod");
+            Assert(ProstheticWeaponManager.IsFuelRod(thoriumItem), "thoriumfuelrod ID must match IsFuelRod");
+            Assert(ProstheticWeaponManager.IsFuelRod(fulgItem), "fulguriumfuelrod must match IsFuelRod");
+            Assert(ProstheticWeaponManager.IsFuelRod(volatileItem), "fulguriumfuelrodvolatile must match IsFuelRod");
+            Assert(ProstheticWeaponManager.IsFuelRod(moddedRod), "modded reactorfuel-tagged item must match IsFuelRod");
+            Assert(!ProstheticWeaponManager.IsFuelRod(batteryItem), "batterycell must NOT match IsFuelRod");
+            Assert(!ProstheticWeaponManager.IsFuelRod(oxyTank), "oxygentank must NOT match IsFuelRod");
+
+            // 2. ResolveFuelRodProfile exact stats & palette for None + all 5 FuelRodKind variants
+            var none = ProstheticWeaponManager.ResolveFuelRodProfile((string?)null);
+            Assert(none.Kind == ProstheticWeaponManager.FuelRodKind.None && !none.IsPowered && !none.IsFulgurium && !none.IsDarkCore,
+                "Null/empty rod resolves to unpowered None profile");
+            Assert(none.PrimaryColor == Color.Transparent && none.EdgeColor == Color.Transparent &&
+                   none.CoreColor == Color.Transparent && none.LightColor == Color.Transparent,
+                "None profile colors must be transparent");
+            Assert(ProstheticWeaponManager.ResolveFuelRodProfile(Identifier.Empty).Kind == ProstheticWeaponManager.FuelRodKind.None,
+                "Identifier.Empty resolves to None");
+
+            var ur = ProstheticWeaponManager.ResolveFuelRodProfile("fuelrod");
+            Assert(ur.Kind == ProstheticWeaponManager.FuelRodKind.Uranium && ur.IsPowered && !ur.IsFulgurium && !ur.IsDarkCore, "Uranium flags");
+            Assert(ProstheticWeaponManager.ResolveFuelRodProfile("FUELROD").Kind == ProstheticWeaponManager.FuelRodKind.Uranium, "Case-insensitive rod resolution");
+            AssertNear(ur.DamageMult, 1.00f, 1e-4f, "Uranium DamageMult");
+            AssertNear(ur.DrainMult, 1.00f, 1e-4f, "Uranium DrainMult");
+            AssertNear(ur.BladeEmp, 16f, 1e-4f, "Uranium BladeEmp");
+            AssertNear(ur.BladePenetration, 0.35f, 1e-4f, "Uranium BladePenetration");
+            AssertNear(ur.BladeItemBonus, 28f, 1e-4f, "Uranium BladeItemBonus");
+            AssertNear(ur.ArcOverloadMult, 2.35f, 1e-4f, "Uranium ArcOverloadMult");
+            AssertNear(ur.ArcOverloadInternal, 22f, 1e-4f, "Uranium ArcOverloadInternal");
+            AssertNear(ur.ArcOverloadEmp, 45f, 1e-4f, "Uranium ArcOverloadEmp");
+            AssertNear(ur.ArcShieldHitRaw, 44f, 1e-4f, "Uranium ArcShieldHitRaw");
+            Assert(ur.PrimaryColor == new Color(82, 255, 122, 255) &&
+                   ur.EdgeColor == new Color(184, 255, 202, 255) &&
+                   ur.CoreColor == new Color(232, 255, 240, 255) &&
+                   ur.LightColor == new Color(82, 255, 122, 160), "Uranium Reactor Green palette");
+
+            var th = ProstheticWeaponManager.ResolveFuelRodProfile("thoriumfuelrod");
+            Assert(th.Kind == ProstheticWeaponManager.FuelRodKind.Thorium && th.IsPowered && !th.IsFulgurium && th.IsDarkCore, "Thorium IsDarkCore=true");
+            AssertNear(th.DamageMult, 1.12f, 1e-4f, "Thorium DamageMult");
+            AssertNear(th.DrainMult, 0.85f, 1e-4f, "Thorium DrainMult");
+            AssertNear(th.BladeEmp, 18f, 1e-4f, "Thorium BladeEmp");
+            AssertNear(th.BladePenetration, 0.40f, 1e-4f, "Thorium BladePenetration");
+            AssertNear(th.BladeItemBonus, 30f, 1e-4f, "Thorium BladeItemBonus");
+            AssertNear(th.ArcOverloadMult, 2.42f, 1e-4f, "Thorium ArcOverloadMult");
+            AssertNear(th.ArcOverloadInternal, 24f, 1e-4f, "Thorium ArcOverloadInternal");
+            AssertNear(th.ArcOverloadEmp, 48f, 1e-4f, "Thorium ArcOverloadEmp");
+            AssertNear(th.ArcShieldHitRaw, 48f, 1e-4f, "Thorium ArcShieldHitRaw");
+            Assert(th.PrimaryColor == new Color(20, 24, 30, 255) &&
+                   th.EdgeColor == new Color(200, 212, 224, 255) &&
+                   th.CoreColor == new Color(11, 14, 18, 255) &&
+                   th.LightColor == new Color(196, 210, 226, 145), "Thorium Obsidian/Silver palette");
+
+            var fu = ProstheticWeaponManager.ResolveFuelRodProfile("fulguriumfuelrod");
+            Assert(fu.Kind == ProstheticWeaponManager.FuelRodKind.Fulgurium && fu.IsPowered && fu.IsFulgurium && !fu.IsDarkCore, "Fulgurium flags");
+            AssertNear(fu.DamageMult, 1.25f, 1e-4f, "Fulgurium DamageMult");
+            AssertNear(fu.DrainMult, 0.78f, 1e-4f, "Fulgurium DrainMult");
+            AssertNear(fu.BladeEmp, 22f, 1e-4f, "Fulgurium BladeEmp");
+            AssertNear(fu.BladePenetration, 0.50f, 1e-4f, "Fulgurium BladePenetration");
+            AssertNear(fu.BladeItemBonus, 35f, 1e-4f, "Fulgurium BladeItemBonus");
+            AssertNear(fu.ArcOverloadMult, 2.50f, 1e-4f, "Fulgurium ArcOverloadMult");
+            AssertNear(fu.ArcOverloadInternal, 28f, 1e-4f, "Fulgurium ArcOverloadInternal");
+            AssertNear(fu.ArcOverloadEmp, 55f, 1e-4f, "Fulgurium ArcOverloadEmp");
+            AssertNear(fu.ArcShieldHitRaw, 56f, 1e-4f, "Fulgurium ArcShieldHitRaw");
+            Assert(fu.PrimaryColor == new Color(255, 122, 26, 255) &&
+                   fu.EdgeColor == new Color(255, 210, 128, 255) &&
+                   fu.CoreColor == new Color(255, 240, 204, 255) &&
+                   fu.LightColor == new Color(255, 122, 26, 170), "Fulgurium Orange palette");
+
+            var vo = ProstheticWeaponManager.ResolveFuelRodProfile("fulguriumfuelrodvolatile");
+            Assert(vo.Kind == ProstheticWeaponManager.FuelRodKind.VolatileFulgurium && vo.IsPowered && vo.IsFulgurium && !vo.IsDarkCore, "Volatile Fulgurium flags");
+            AssertNear(vo.DamageMult, 1.38f, 1e-4f, "Volatile DamageMult");
+            AssertNear(vo.DrainMult, 0.72f, 1e-4f, "Volatile DrainMult");
+            AssertNear(vo.BladeEmp, 28f, 1e-4f, "Volatile BladeEmp");
+            AssertNear(vo.BladePenetration, 0.60f, 1e-4f, "Volatile BladePenetration");
+            AssertNear(vo.BladeItemBonus, 42f, 1e-4f, "Volatile BladeItemBonus");
+            AssertNear(vo.ArcOverloadMult, 2.65f, 1e-4f, "Volatile ArcOverloadMult");
+            AssertNear(vo.ArcOverloadInternal, 34f, 1e-4f, "Volatile ArcOverloadInternal");
+            AssertNear(vo.ArcOverloadEmp, 65f, 1e-4f, "Volatile ArcOverloadEmp");
+            AssertNear(vo.ArcShieldHitRaw, 64f, 1e-4f, "Volatile ArcShieldHitRaw");
+            Assert(vo.PrimaryColor == new Color(255, 53, 32, 255) &&
+                   vo.EdgeColor == new Color(255, 158, 102, 255) &&
+                   vo.CoreColor == new Color(255, 228, 196, 255) &&
+                   vo.LightColor == new Color(255, 58, 34, 175), "Volatile Crimson-Orange palette");
+
+            var ge = ProstheticWeaponManager.ResolveFuelRodProfile(new Identifier("mod_plutonium_rod"));
+            Assert(ge.Kind == ProstheticWeaponManager.FuelRodKind.Generic && ge.IsPowered && !ge.IsFulgurium && !ge.IsDarkCore, "Generic flags");
+            AssertNear(ge.DamageMult, ur.DamageMult, 1e-4f, "Generic DamageMult matches Uranium");
+            AssertNear(ge.DrainMult, ur.DrainMult, 1e-4f, "Generic DrainMult matches Uranium");
+            AssertNear(ge.ArcShieldHitRaw, ur.ArcShieldHitRaw, 1e-4f, "Generic ArcShieldHitRaw matches Uranium");
+            Assert(ge.PrimaryColor == new Color(110, 245, 255, 255) &&
+                   ge.EdgeColor == new Color(184, 250, 255, 255) &&
+                   ge.CoreColor == new Color(232, 253, 255, 255) &&
+                   ge.LightColor == new Color(110, 245, 255, 155), "Generic Aegis Cyan palette");
+
+            // 3. Profile-driven blade & arc combat scaling across Thorium and Volatile Fulgurium
+            var thBlade = ProstheticWeaponManager.ComputeBladeStrikeParams(th);
+            Assert(thBlade.IsPowered, "Thorium blade strike is powered");
+            AssertNear(thBlade.BatteryCost, 2.5f * 0.85f, 1e-4f, "Thorium blade drain == 2.125");
+            AssertNear(thBlade.BurnDamage, 24f * 1.12f, 1e-3f, "Thorium blade burn == 1.12x");
+            AssertNear(thBlade.EmpDamage, 18f, 1e-4f, "Thorium blade EMP");
+            AssertNear(thBlade.Penetration, 0.40f, 1e-4f, "Thorium blade penetration");
+
+            var voBlade = ProstheticWeaponManager.ComputeBladeStrikeParams(vo);
+            AssertNear(voBlade.BatteryCost, 2.5f * 0.72f, 1e-4f, "Volatile blade drain == 1.80");
+            AssertNear(voBlade.BurnDamage, 24f * 1.38f, 1e-3f, "Volatile blade burn == 1.38x");
+            AssertNear(voBlade.EmpDamage, 28f, 1e-4f, "Volatile blade EMP");
+            AssertNear(voBlade.Penetration, 0.60f, 1e-4f, "Volatile blade penetration");
+            AssertNear(voBlade.ItemDamageBonus, 42f, 1e-4f, "Volatile blade item bonus");
+
+            var voArc = ProstheticWeaponManager.ComputeArcDamageParams(isAlienOrMachine: true, vo, hopMultiplier: 1.0f, rangedScaleMult: 1.0f, isPrimary: true);
+            AssertNear(voArc.BatteryCost, 5.5f * 0.72f, 1e-4f, "Volatile arc drain == 3.96");
+            AssertNear(voArc.OverloadMultiplier, 2.65f, 1e-4f, "Volatile arc overload == 2.65x");
+            AssertNear(voArc.InternalDamage, 34f, 1e-4f, "Volatile arc internal damage");
+            AssertNear(voArc.Emp, 65f, 1e-4f, "Volatile arc EMP spike");
+            AssertNear(voArc.DeviceDamage, 65f * 1.38f, 1e-3f, "Volatile primary alien device damage");
+        }
+
+        private static void TestProstheticWeaponBladeSweepPointToSegmentAndSegmentMath()
+        {
+            // 1. PointToSegmentDistSq exact interior, endpoint, degenerate, and NaN cases
+            Vector2 a = new Vector2(0f, 0f);
+            Vector2 b = new Vector2(100f, 0f);
+            AssertNear(ProstheticWeaponManager.PointToSegmentDistSq(new Vector2(50f, 0f), a, b), 0f, 1e-4f, "Point on segment midpoint");
+            AssertNear(ProstheticWeaponManager.PointToSegmentDistSq(new Vector2(50f, 10f), a, b), 100f, 1e-4f, "Point 10px perpendicular from segment");
+            AssertNear(ProstheticWeaponManager.PointToSegmentDistSq(new Vector2(-6f, 8f), a, b), 100f, 1e-4f, "Point past start endpoint clamps to A");
+            AssertNear(ProstheticWeaponManager.PointToSegmentDistSq(new Vector2(103f, 4f), a, b), 25f, 1e-4f, "Point past end endpoint clamps to B");
+            AssertNear(ProstheticWeaponManager.PointToSegmentDistSq(new Vector2(3f, 4f), a, a), 25f, 1e-4f, "Degenerate zero-length segment");
+            Assert(float.IsPositiveInfinity(ProstheticWeaponManager.PointToSegmentDistSq(new Vector2(float.NaN, 0f), a, b)),
+                "NaN point returns +Infinity");
+
+            // 2. Centered origin="0.5,0.5" blade segment (-28 px .. +36 px, total 64 px) across left/right/rotated poses
+            ProstheticWeaponManager.ComputeBladeWorldSegment(new Vector2(100f, 50f), 0f, 1f, out Vector2 hiltR, out Vector2 tipR);
+            AssertNear(hiltR.X, 72f, 1e-3f, "Right-facing hilt X (-28)");
+            AssertNear(hiltR.Y, 50f, 1e-3f, "Right-facing hilt Y");
+            AssertNear(tipR.X, 136f, 1e-3f, "Right-facing tip X (+36)");
+            AssertNear(tipR.Y, 50f, 1e-3f, "Right-facing tip Y");
+            AssertNear(Vector2.Distance(hiltR, tipR), 64f, 1e-3f, "Blade segment length == 64 px");
+
+            ProstheticWeaponManager.ComputeBladeWorldSegment(new Vector2(100f, 50f), 0f, -1f, out Vector2 hiltL, out Vector2 tipL);
+            AssertNear(hiltL.X, 128f, 1e-3f, "Left-facing hilt X (+28)");
+            AssertNear(tipL.X, 64f, 1e-3f, "Left-facing tip X (-36)");
+
+            // 3. Anti-tunneling swept path catches a target standing squarely between prev (+45 deg) and cur (-45 deg) ticks
+            ProstheticWeaponManager.ComputeBladeWorldSegment(Vector2.Zero, MathF.PI * 0.25f, 1f, out Vector2 prevHilt, out Vector2 prevTip);
+            ProstheticWeaponManager.ComputeBladeWorldSegment(Vector2.Zero, -MathF.PI * 0.25f, 1f, out Vector2 curHilt, out Vector2 curTip);
+            Vector2 tunneledTarget = new Vector2(curTip.X, 0f); // Straight ahead along chord [prevTip, curTip]
+            float staticDistSq = ProstheticWeaponManager.PointToSegmentDistSq(tunneledTarget, curHilt, curTip);
+            float sweptDistSq = ProstheticWeaponManager.ComputeMinSweptBladeDistSq(
+                tunneledTarget, curHilt, curTip, hasPrev: true, prevHilt, prevTip);
+            Assert(staticDistSq > 16f * 16f, "Static single-tick segment alone would miss tunneled target outside 16px edge");
+            AssertNear(sweptDistSq, 0f, 1e-3f, "Swept tip segment intersects tunneled target with 0 error");
+        }
+
+        private static void TestProstheticWeaponFindProjectileGuardResolvesAndSuppressesArcEmitter()
+        {
+            MethodInfo? findProj = Patches.PersonalDamagePatches.FindRangedWeaponFindProjectileMethod();
+            Assert(findProj != null, "FindRangedWeaponFindProjectileMethod must resolve RangedWeapon.FindProjectile(bool)");
+            Assert(findProj!.ReturnType == typeof(Projectile), "RangedWeapon.FindProjectile return type must be Projectile");
+
+            MethodInfo? prefix = typeof(Patches.PersonalDamagePatches).GetMethod(
+                "RangedWeaponFindProjectilePrefix",
+                BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+            Assert(prefix != null, "RangedWeaponFindProjectilePrefix handler must exist");
+            Assert(Patches.HarmonyTargetResolver.ValidatePatchParameters(findProj, prefix!, out string bindErr),
+                $"RangedWeaponFindProjectilePrefix must bind cleanly: {bindErr}");
+
+            // Verify runtime prefix logic suppresses aegis_arc_emitter (returns false, __result = null) and passes normal guns through
+            const BindingFlags instFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var arcItem = CreateTestItem(940, ShieldDefinitions.IdAegisArcEmitter);
+            var arcRw = (RangedWeapon)RuntimeHelpers.GetUninitializedObject(typeof(RangedWeapon));
+            typeof(ItemComponent).GetField("item", instFlags)!.SetValue(arcRw, arcItem);
+
+            var dummyProj = (Projectile)RuntimeHelpers.GetUninitializedObject(typeof(Projectile));
+            object?[] arcArgs = { arcRw, dummyProj };
+            bool arcContinue = (bool)prefix!.Invoke(null, arcArgs)!;
+            Assert(!arcContinue && arcArgs[1] == null,
+                "RangedWeaponFindProjectilePrefix must return false and null __result for aegis_arc_emitter");
+
+            var smgItem = CreateTestItem(941, "smg");
+            var smgRw = (RangedWeapon)RuntimeHelpers.GetUninitializedObject(typeof(RangedWeapon));
+            typeof(ItemComponent).GetField("item", instFlags)!.SetValue(smgRw, smgItem);
+
+            object?[] smgArgs = { smgRw, dummyProj };
+            bool smgContinue = (bool)prefix.Invoke(null, smgArgs)!;
+            Assert(smgContinue && ReferenceEquals(smgArgs[1], dummyProj),
+                "RangedWeaponFindProjectilePrefix must pass non-arc weapons through untouched");
+        }
+
+        private static void TestBladeInstabilityAndAgitationMath()
+        {
+            ShieldDefinitions.EnsureLoaded();
+
+            // 1. Strict FuelRodProfile.Instability tier values & ordering
+            AssertNear(ProstheticWeaponManager.ProfileNone.Instability, 0.00f, 1e-4f, "None instability");
+            AssertNear(ProstheticWeaponManager.ProfileGeneric.Instability, 0.15f, 1e-4f, "Generic instability");
+            AssertNear(ProstheticWeaponManager.ProfileUranium.Instability, 0.28f, 1e-4f, "Uranium instability");
+            AssertNear(ProstheticWeaponManager.ProfileThorium.Instability, 0.48f, 1e-4f, "Thorium instability");
+            AssertNear(ProstheticWeaponManager.ProfileFulgurium.Instability, 0.72f, 1e-4f, "Fulgurium instability");
+            AssertNear(ProstheticWeaponManager.ProfileVolatileFulgurium.Instability, 1.00f, 1e-4f, "Volatile Fulgurium instability");
+
+            // 2. Unpowered profile returns all-zero BladeAgitationState even when aiming & swinging
+            var noneState = ProstheticWeaponManager.ComputeBladeAgitation(
+                in ProstheticWeaponManager.ProfileNone, conditionRatio: 0.1f, isAiming: true, isSwinging: true);
+            AssertNear(noneState.EffectiveInstability, 0f, 1e-4f, "Unpowered EffectiveInstability == 0");
+            AssertNear(noneState.WaveSpeedHz, 0f, 1e-4f, "Unpowered WaveSpeedHz == 0");
+            AssertNear(noneState.JitterAmpPx, 0f, 1e-4f, "Unpowered JitterAmpPx == 0");
+            AssertNear(noneState.SparkRatePerSec, 0f, 1e-4f, "Unpowered SparkRatePerSec == 0");
+            AssertNear(noneState.SputterFactor, 0f, 1e-4f, "Unpowered SputterFactor == 0");
+            AssertNear(noneState.CollarVentIntensity, 0f, 1e-4f, "Unpowered CollarVentIntensity == 0");
+            AssertNear(noneState.TendrilChance, 0f, 1e-4f, "Unpowered TendrilChance == 0");
+            AssertNear(noneState.LightFlicker, 0f, 1e-4f, "Unpowered LightFlicker == 0");
+            AssertNear(noneState.LightFlickerSpeed, 0f, 1e-4f, "Unpowered LightFlickerSpeed == 0");
+
+            // 3. Monotonic instability progression across all 5 powered rod tiers at full condition
+            var ge = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileGeneric, 1.0f, false, false);
+            var ur = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileUranium, 1.0f, false, false);
+            var th = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileThorium, 1.0f, false, false);
+            var fu = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileFulgurium, 1.0f, false, false);
+            var vo = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileVolatileFulgurium, 1.0f, false, false);
+
+            Assert(ge.EffectiveInstability < ur.EffectiveInstability &&
+                   ur.EffectiveInstability < th.EffectiveInstability &&
+                   th.EffectiveInstability < fu.EffectiveInstability &&
+                   fu.EffectiveInstability < vo.EffectiveInstability,
+                "EffectiveInstability must increase strictly Generic < Uranium < Thorium < Fulgurium < Volatile");
+            Assert(ge.WaveSpeedHz < ur.WaveSpeedHz && ur.WaveSpeedHz < th.WaveSpeedHz &&
+                   th.WaveSpeedHz < fu.WaveSpeedHz && fu.WaveSpeedHz < vo.WaveSpeedHz,
+                "WaveSpeedHz must increase strictly across fuel rod tiers");
+            Assert(ge.JitterAmpPx < ur.JitterAmpPx && ur.JitterAmpPx < th.JitterAmpPx &&
+                   th.JitterAmpPx < fu.JitterAmpPx && fu.JitterAmpPx < vo.JitterAmpPx,
+                "JitterAmpPx must increase strictly across fuel rod tiers");
+            Assert(ge.SparkRatePerSec < ur.SparkRatePerSec && ur.SparkRatePerSec < th.SparkRatePerSec &&
+                   th.SparkRatePerSec < fu.SparkRatePerSec && fu.SparkRatePerSec < vo.SparkRatePerSec,
+                "SparkRatePerSec must increase strictly across fuel rod tiers");
+            Assert(ge.LightFlicker < ur.LightFlicker && ur.LightFlicker < th.LightFlicker &&
+                   th.LightFlicker < fu.LightFlicker && fu.LightFlicker < vo.LightFlicker,
+                "LightFlicker must increase strictly across fuel rod tiers");
+            Assert(ge.LightFlickerSpeed < ur.LightFlickerSpeed && ur.LightFlickerSpeed < th.LightFlickerSpeed &&
+                   th.LightFlickerSpeed < fu.LightFlickerSpeed && fu.LightFlickerSpeed < vo.LightFlickerSpeed,
+                "LightFlickerSpeed must increase strictly across fuel rod tiers");
+
+            AssertNear(ge.CollarVentIntensity, 0f, 1e-4f, "Idle Generic has no collar vent plume");
+            AssertNear(ur.CollarVentIntensity, 0f, 1e-4f, "Idle Uranium has no collar vent plume");
+            Assert(fu.CollarVentIntensity > 0.30f && vo.CollarVentIntensity > fu.CollarVentIntensity,
+                "Fulgurium and Volatile Fulgurium drive strong collar vent plumes");
+            Assert(th.TendrilChance > 0f && fu.TendrilChance > th.TendrilChance && vo.TendrilChance > fu.TendrilChance,
+                "Branching edge tendrils ramp from Thorium through Fulgurium and Volatile");
+
+            // 4. Aiming (+0.18), swinging (+0.38), ceiling clamp (1.50), and low-fuel (<25%) sputter stress
+            var urAim = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileUranium, 1.0f, true, false);
+            var urSwing = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileUranium, 1.0f, true, true);
+            AssertNear(urAim.EffectiveInstability, 0.28f + 0.18f, 1e-4f, "Uranium aiming agitation boost");
+            AssertNear(urSwing.EffectiveInstability, 0.28f + 0.18f + 0.38f, 1e-4f, "Uranium aiming+swinging agitation boost");
+
+            var urLowFuel = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileUranium, 0.05f, false, false);
+            Assert(urLowFuel.EffectiveInstability > ur.EffectiveInstability + 0.20f, "Low fuel (<25%) adds instability stress");
+            Assert(urLowFuel.SputterFactor > 0.50f && urLowFuel.SputterFactor > ur.SputterFactor, "Low fuel (<25%) drives sputter");
+
+            var voPeak = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileVolatileFulgurium, 0.01f, true, true);
+            AssertNear(voPeak.EffectiveInstability, 1.50f, 1e-4f, "Peak Volatile low-fuel swing clamps cleanly at 1.50");
+            Assert(voPeak.LightFlicker <= 0.58f && voPeak.LightFlickerSpeed <= 11.5f, "Peak light flicker stays bounded");
+
+            // 5. NaN / Infinity / out-of-range condition clamping safety
+            var nanCond = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileFulgurium, float.NaN, false, false);
+            var infCond = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileFulgurium, float.PositiveInfinity, false, false);
+            var negCond = ProstheticWeaponManager.ComputeBladeAgitation(in ProstheticWeaponManager.ProfileFulgurium, -3.5f, false, false);
+            Assert(float.IsFinite(nanCond.EffectiveInstability) && float.IsFinite(nanCond.JitterAmpPx) &&
+                   float.IsFinite(infCond.EffectiveInstability) && float.IsFinite(negCond.SputterFactor),
+                "Non-finite and negative conditionRatio inputs clamp cleanly to finite outputs");
+            AssertNear(nanCond.EffectiveInstability, fu.EffectiveInstability, 1e-4f, "NaN conditionRatio defaults to full condition (1.0)");
+            AssertNear(negCond.EffectiveInstability, fu.EffectiveInstability + 0.35f, 1e-4f, "Negative conditionRatio clamps to 0.0 (max low-fuel stress)");
+
+            // 6. Optional one-shot vanilla sound definitions registered in ShieldDefinitions
+            Assert(ShieldDefinitions.TryGetSound("EnergyBladeIgnite", out var igniteSfx) &&
+                   igniteSfx.VanillaPaths.Length >= 2 && !igniteSfx.Loop,
+                "EnergyBladeIgnite sound definition must resolve with vanilla one-shot paths");
+            Assert(ShieldDefinitions.TryGetSound("EnergyBladeCrackle", out var crackleSfx) &&
+                   crackleSfx.VanillaPaths.Length >= 5 && !crackleSfx.Loop,
+                "EnergyBladeCrackle sound definition must resolve with vanilla one-shot paths");
         }
 
         private static void TestPersonalDivingSuitUnderwaterSealedBypassDrainAndEmpKeepCooling()
@@ -4842,7 +5161,7 @@ namespace AegisEnergyShields
                 typeof(ShieldStateStore),
                 "ItemLoadPostfix");
 
-            // 3. PersonalDamagePatches hooks (9 distinct targets, 10 handlers)
+            // 3. PersonalDamagePatches hooks (10 distinct targets, 12 handlers)
             MethodInfo? damageLimbTarget = Patches.PersonalDamagePatches.FindDamageLimbMethod();
             VerifyHook(
                 "Character.ApplyAttack(...)",
@@ -4863,7 +5182,7 @@ namespace AegisEnergyShields
                 "MeleeWeapon.Update(float, Camera)",
                 AccessTools.Method(typeof(MeleeWeapon), nameof(MeleeWeapon.Update), new[] { typeof(float), typeof(Camera) }),
                 typeof(Patches.PersonalDamagePatches),
-                "MeleeWeaponUpdatePrefix");
+                "MeleeWeaponUpdatePrefix", "MeleeWeaponUpdatePostfix");
             VerifyHook(
                 "AnimController.UpdateAnimationsAfterPhysicsStep()",
                 Patches.PersonalDamagePatches.FindAnimUpdateAfterPhysicsMethod(),
@@ -4889,6 +5208,11 @@ namespace AegisEnergyShields
                 Patches.PersonalDamagePatches.FindRangedWeaponUseMethod(),
                 typeof(Patches.PersonalDamagePatches),
                 "RangedWeaponUsePostfix");
+            VerifyHook(
+                "RangedWeapon.FindProjectile(bool)",
+                Patches.PersonalDamagePatches.FindRangedWeaponFindProjectileMethod(),
+                typeof(Patches.PersonalDamagePatches),
+                "RangedWeaponFindProjectilePrefix");
 
             // 4. SubmarineShieldManager hooks (8 distinct targets, 9 handlers)
             VerifyHook(
@@ -5061,11 +5385,11 @@ namespace AegisEnergyShields
                 typeof(Client.ShieldInterfaceHud),
                 "ControllerDrawHudPostfix");
 
-            Assert(distinctTargets.Count == 47, $"Expected 47 distinct Client Harmony target methods, validated {distinctTargets.Count}");
-            Assert(totalHandlersValidated == 55, $"Expected 55 Client Harmony patch handlers, validated {totalHandlersValidated}");
+            Assert(distinctTargets.Count == 48, $"Expected 48 distinct Client Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 57, $"Expected 57 Client Harmony patch handlers, validated {totalHandlersValidated}");
 #else
-            Assert(distinctTargets.Count == 40, $"Expected 40 distinct Server Harmony target methods, validated {distinctTargets.Count}");
-            Assert(totalHandlersValidated == 48, $"Expected 48 Server Harmony patch handlers, validated {totalHandlersValidated}");
+            Assert(distinctTargets.Count == 41, $"Expected 41 distinct Server Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 50, $"Expected 50 Server Harmony patch handlers, validated {totalHandlersValidated}");
 #endif
 
             // Negative validator checks: confirm misspelled parameter name and incompatible type are rejected

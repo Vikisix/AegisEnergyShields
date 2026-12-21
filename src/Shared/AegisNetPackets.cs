@@ -243,7 +243,8 @@ namespace AegisEnergyShields
     /// <summary>
     /// Server -&gt; Client compact cybernetic prosthetic weapon VFX packet covering both
     /// Hardlight Energy Blade powered slashes (<see cref="FlagBladeSlash"/>) and
-    /// Anti-Alien Arc Disruptor jagged primary + up to 2 chain-arc lightning bolts.
+    /// Anti-Alien Arc Disruptor jagged primary + up to 2 chain-arc lightning bolts,
+    /// including Thorium dark-core rendering (<see cref="FlagDarkCore"/>).
     /// Uses fixed-size primitive fields only (zero heap arrays, zero <c>sbyte</c>) for minimal
     /// wire overhead and guaranteed <see cref="INetSerializableStruct"/> compatibility.
     /// </summary>
@@ -252,6 +253,7 @@ namespace AegisEnergyShields
         public const byte FlagBladeSlash = 1 << 0;
         public const byte FlagOverloadOrDisrupt = 1 << 1;
         public const byte FlagFulgurium = 1 << 2;
+        public const byte FlagDarkCore = 1 << 3;
 
         [NetworkSerialize]
         public ushort ItemId;
