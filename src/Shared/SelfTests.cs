@@ -149,6 +149,7 @@ namespace AegisEnergyShields
             RunCase("ConsoleScope_CoresAndRetrofitsOnly_ExcludesTurretsAndBreachSeal", TestConsoleScopeCoresAndRetrofitsOnlyExcludesTurretsAndBreachSeal);
             RunCase("Periscope_HybridT3_TapToggle_HoldOvercharge_And_ButtonPulse", TestPeriscopeHybridT3TapToggleHoldOverchargeAndButtonPulse);
             RunCase("BreachSeal_LocalSwitch_MountedGating_And_ControllerSync", TestBreachSealLocalSwitchMountedGatingAndControllerSync);
+            RunCase("BreachSeal_Capping_RoomScoping_Spillover_And_TrafficLightVisuals", TestBreachSealCappingRoomScopingSpilloverAndTrafficLightVisuals);
 
             // Heavy Bulwark Aegis-Link prosthetic arm: geometry, ally cover, single-arm install limit & RMB anchor lock
             RunCase("Personal_ProstheticAmbidextrousAndCompactArc", TestPersonalProstheticAmbidextrousAndCompactArc);
@@ -174,7 +175,7 @@ namespace AegisEnergyShields
             RunCase("Personal_DivingSuit_BatteryFilter_IgnoresOxygenTank", TestPersonalDivingSuitBatteryFilterIgnoresOxygenTank);
             RunCase("Personal_DivingSuit_StackingAndPairing_WithHeliosBulwarkAndWeaponArms", TestPersonalDivingSuitStackingAndPairingWithHeliosBulwarkAndWeaponArms);
 
-            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 84 tests
+            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 85 tests
             RunCase("Harmony_AllTargetsResolveAndBindParameters", TestAllHarmonyTargetsResolveAndBindParameters);
 
             return new TestSummary(passed, failed, logs);
@@ -809,13 +810,15 @@ namespace AegisEnergyShields
             AssertNear(bastionKw, 450f, 0.5f, "Bastion Small sustain draw");
             AssertNear(bastionWear, 0f, 0.001f, "Bastion Small zero idle wear");
 
-            // Breach-Seal armed standby (60 kW) vs sealing 1 (1,200 kW) & 3 breaches (2,600 kW)
+            // Breach-Seal armed standby (60 kW) vs sealing 1/2 (1,200 kW) & 2/2 cap (2,600 kW, clamped above cap)
             float breachIdle = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, 1f, 0, 1f, 0);
             float breachOne = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, 1f, 1, 1f, 0);
-            float breachThree = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, 1f, 3, 1f, 0);
+            float breachTwo = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, 1f, 2, 1f, 0);
+            float breachOverCap = ShieldMath.ComputeSubmarinePowerDemandKw(breach, true, true, false, false, false, false, 1f, 3, 1f, 0);
             AssertNear(breachIdle, 60f, 0.5f, "Breach-Seal armed draw");
-            AssertNear(breachOne, 1200f, 0.5f, "Breach-Seal 1-breach draw");
-            AssertNear(breachThree, 2600f, 0.5f, "Breach-Seal 3-breach draw");
+            AssertNear(breachOne, 1200f, 0.5f, "Breach-Seal 1/2-breach draw");
+            AssertNear(breachTwo, 2600f, 0.5f, "Breach-Seal 2/2-cap draw");
+            AssertNear(breachOverCap, 2600f, 0.5f, "Breach-Seal over-cap clamped draw");
         }
 
         private static void TestFocusModeCoverageDrainAndKnockback()
@@ -3842,6 +3845,173 @@ namespace AegisEnergyShields
             SubmarineShieldManager.SyncBreachSealController(otherItem, mounted: false, enabled: false, syncNetworkEvent: false);
             Assert(otherCtrl.CanBePicked && otherCtrl.State,
                 "SyncBreachSealController must leave non-breach-seal items completely untouched");
+        }
+
+        private static void TestBreachSealCappingRoomScopingSpilloverAndTrafficLightVisuals()
+        {
+            ShieldDefinitions.EnsureLoaded();
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubBreachSeal, out var breachDef),
+                "Missing subshield_breachseal definition");
+
+            // 1. Approved balance defaults & GlobalRules
+            var rules = ShieldDefinitions.GlobalRules;
+            AssertNear(rules.BreachSealRadiusPx, 300f, 0.01f, "GlobalRules.BreachSealRadiusPx = 300");
+            AssertNear(rules.BreachSealFloodReduction, 0.75f, 0.001f, "GlobalRules.BreachSealFloodReduction = 0.75");
+            Assert(rules.BreachSealMaxSealedBreaches == 2, "GlobalRules.BreachSealMaxSealedBreaches = 2");
+            Assert(rules.BreachSealSameRoomOnly, "GlobalRules.BreachSealSameRoomOnly = true");
+
+            AssertNear(breachDef.RadiusPx, 300f, 0.01f, "subshield_breachseal RadiusPx = 300");
+            AssertNear(breachDef.FloodReduction, 0.75f, 0.001f, "subshield_breachseal FloodReduction = 0.75");
+            Assert(breachDef.MaxSealedBreaches == 2, "subshield_breachseal MaxSealedBreaches = 2");
+            Assert(breachDef.SameRoomOnly, "subshield_breachseal SameRoomOnly = true");
+
+            // 2. Severity-first priority (Size * Open^2), cap=2 enforcement, same-room scoping & radius cutoff
+            int[] allowedHullsRoomA = { 10, 11 }; // Hull 10 + linked/doorless Hull 11; Hull 20 is adjacent walled room
+            var singleSeal = new[]
+            {
+                new ShieldMath.BreachSealCandidate(
+                    sealIndex: 0,
+                    itemId: 500,
+                    submarineKey: 1,
+                    subLocalPos: new Vector2(0f, 0f),
+                    radiusPx: 300f,
+                    maxSealedBreaches: 2,
+                    sameRoomOnly: true,
+                    allowedHullsStart: 0,
+                    allowedHullsCount: 2)
+            };
+
+            var gapsSingle = new List<ShieldMath.BreachGapCandidate>
+            {
+                // Gap 0: pinhole leak in same room (Size=96, Open=0.35 -> sev=11.76) — nearest, should lose to worse leaks!
+                new ShieldMath.BreachGapCandidate(0, 1, 10, new Vector2(40f, 0f), new Rectangle(40, 0, 96, 16), 96f, 0.35f),
+                // Gap 1: major blowout in same room (Size=96, Open=1.0 -> sev=96.0) — MUST be sealed #1
+                new ShieldMath.BreachGapCandidate(1, 1, 10, new Vector2(180f, 0f), new Rectangle(180, 0, 96, 16), 96f, 1.0f),
+                // Gap 2: medium blowout in linked hull 11 (Size=96, Open=0.75 -> sev=54.0) — MUST be sealed #2
+                new ShieldMath.BreachGapCandidate(2, 1, 11, new Vector2(220f, 0f), new Rectangle(220, 0, 96, 16), 96f, 0.75f),
+                // Gap 3: huge blowout in adjacent closed room Hull 20 (only 80 px away!) — MUST be rejected by sameRoomOnly
+                new ShieldMath.BreachGapCandidate(3, 1, 20, new Vector2(80f, 0f), new Rectangle(80, 0, 96, 16), 120f, 1.0f),
+                // Gap 4: huge blowout in same room but outside 300 px radius (310 px) — MUST be rejected by radius
+                new ShieldMath.BreachGapCandidate(4, 1, 10, new Vector2(310f, 0f), new Rectangle(310, 0, 96, 16), 120f, 1.0f),
+            };
+
+            Span<int> countsSingle = stackalloc int[1];
+            var assignments = new List<(int GapIndex, int SealIndex)>(8);
+            ShieldMath.AssignBreachSealGaps(gapsSingle, singleSeal, allowedHullsRoomA, countsSingle, assignments);
+
+            Assert(countsSingle[0] == 2 && assignments.Count == 2,
+                $"Single seal must cap at 2 breaches, got count={countsSingle[0]}, assignments={assignments.Count}");
+            Assert(assignments[0].GapIndex == 1 && assignments[1].GapIndex == 2,
+                $"Severity-first must seal worst eligible breaches (1 then 2), got ({assignments[0].GapIndex}, {assignments[1].GapIndex})");
+
+            // 3. Deterministic sub-local Rect tie-breaking when severities are identical (scrambled input order -> identical result)
+            var tieOrderA = new List<ShieldMath.BreachGapCandidate>
+            {
+                new ShieldMath.BreachGapCandidate(0, 1, 10, new Vector2(200f, 0f), new Rectangle(200, 100, 96, 16), 96f, 0.75f),
+                new ShieldMath.BreachGapCandidate(1, 1, 10, new Vector2(50f, 0f),  new Rectangle(50, 100, 96, 16),  96f, 0.75f),
+                new ShieldMath.BreachGapCandidate(2, 1, 10, new Vector2(120f, 0f), new Rectangle(120, 100, 96, 16), 96f, 0.75f),
+            };
+            var tieOrderB = new List<ShieldMath.BreachGapCandidate>
+            {
+                new ShieldMath.BreachGapCandidate(9, 1, 10, new Vector2(120f, 0f), new Rectangle(120, 100, 96, 16), 96f, 0.75f),
+                new ShieldMath.BreachGapCandidate(8, 1, 10, new Vector2(200f, 0f), new Rectangle(200, 100, 96, 16), 96f, 0.75f),
+                new ShieldMath.BreachGapCandidate(7, 1, 10, new Vector2(50f, 0f),  new Rectangle(50, 100, 96, 16),  96f, 0.75f),
+            };
+            var tieAssignA = new List<(int GapIndex, int SealIndex)>(4);
+            var tieAssignB = new List<(int GapIndex, int SealIndex)>(4);
+            ShieldMath.AssignBreachSealGaps(tieOrderA, singleSeal, allowedHullsRoomA, countsSingle, tieAssignA);
+            ShieldMath.AssignBreachSealGaps(tieOrderB, singleSeal, allowedHullsRoomA, countsSingle, tieAssignB);
+            Assert(tieAssignA.Count == 2 && tieAssignB.Count == 2, "Tie-break must seal exactly 2");
+            Assert(tieAssignA[0].GapIndex == 1 && tieAssignA[1].GapIndex == 2, "OrderA picks Rect.X=50 then 120");
+            Assert(tieAssignB[0].GapIndex == 7 && tieAssignB[1].GapIndex == 9, "OrderB picks identical Rect.X=50 then 120 regardless of GapIndex/order");
+
+            // 4. Multi-projector spillover (2 overlapping seals in same room with 5 gaps -> 2 + 2 = 4 sealed, smallest left unsealed)
+            int[] allowedTwoSeals = { 10, 10 };
+            var twoSeals = new[]
+            {
+                new ShieldMath.BreachSealCandidate(0, itemId: 601, submarineKey: 1, new Vector2(0f, 0f),   300f, 2, true, 0, 1),
+                new ShieldMath.BreachSealCandidate(1, itemId: 602, submarineKey: 1, new Vector2(120f, 0f), 300f, 2, true, 1, 1),
+            };
+            var fiveGaps = new List<ShieldMath.BreachGapCandidate>
+            {
+                // All 5 closer to Seal 0 (x=0..40), so Seal 0 takes top 2 and gaps #3 & #4 MUST spill over to Seal 1!
+                new ShieldMath.BreachGapCandidate(0, 1, 10, new Vector2(10f, 0f), new Rectangle(10, 0, 96, 16), 96f, 1.00f),
+                new ShieldMath.BreachGapCandidate(1, 1, 10, new Vector2(20f, 0f), new Rectangle(20, 0, 96, 16), 96f, 0.90f),
+                new ShieldMath.BreachGapCandidate(2, 1, 10, new Vector2(30f, 0f), new Rectangle(30, 0, 96, 16), 96f, 0.80f),
+                new ShieldMath.BreachGapCandidate(3, 1, 10, new Vector2(40f, 0f), new Rectangle(40, 0, 96, 16), 96f, 0.70f),
+                new ShieldMath.BreachGapCandidate(4, 1, 10, new Vector2(50f, 0f), new Rectangle(50, 0, 96, 16), 96f, 0.30f),
+            };
+            Span<int> countsTwo = stackalloc int[2];
+            ShieldMath.AssignBreachSealGaps(fiveGaps, twoSeals, allowedTwoSeals, countsTwo, assignments);
+            Assert(countsTwo[0] == 2 && countsTwo[1] == 2 && assignments.Count == 4,
+                $"Two overlapping seals must split 2+2=4 via spillover, got ({countsTwo[0]}, {countsTwo[1]}), total={assignments.Count}");
+            Assert(assignments[0] == (0, 0) && assignments[1] == (1, 0) && assignments[2] == (2, 1) && assignments[3] == (3, 1),
+                "Seal 0 must take top 2 breaches (0,1), Seal 1 must absorb spillover (2,3), and smallest (4) stays unsealed");
+
+            // 5. Option A Traffic-Light visual state-color resolver (all 9 states)
+            var vDetached = ShieldMath.ResolveBreachSealLightVisual(false, false, false, false, false, 1f, 0, 2);
+            Assert(vDetached.Kind == ShieldMath.BreachSealVisualKind.DetachedOff && !vDetached.LightOn && !vDetached.DrawBezelRing,
+                "Detached Breach-Seal must be unlit smoked glass (LightOn=false, no ring)");
+
+            var vOff = ShieldMath.ResolveBreachSealLightVisual(true, false, true, false, false, 1f, 0, 2);
+            Assert(vOff.Kind == ShieldMath.BreachSealVisualKind.MountedOff && vOff.LightOn &&
+                   vOff.LightColor == new Color(215, 42, 54, 195) && vOff.RangePx == 55f && vOff.PulseFrequency == 0f && !vOff.DrawBezelRing,
+                "Mounted OFF Breach-Seal must show steady dim Crimson Red pilot light (#D72A36, range 55, no pulse/ring)");
+
+            var vStandby = ShieldMath.ResolveBreachSealLightVisual(true, true, true, false, false, 1f, 0, 2);
+            Assert(vStandby.Kind == ShieldMath.BreachSealVisualKind.ArmedStandby && vStandby.LightOn &&
+                   vStandby.LightColor == new Color(40, 255, 145, 250) && vStandby.RangePx == 175f &&
+                   vStandby.DrawBezelRing && !vStandby.BezelRingPulse,
+                "ON Armed Standby must show vivid Emerald Green (#28FF91, range 175) + steady bezel ring");
+
+            var vSealing = ShieldMath.ResolveBreachSealLightVisual(true, true, true, false, false, 0.85f, 1, 2);
+            Assert(vSealing.Kind == ShieldMath.BreachSealVisualKind.Sealing && vSealing.LightOn &&
+                   vSealing.LightColor == new Color(96, 255, 232, 255) && vSealing.RangePx == 220f &&
+                   vSealing.PulseFrequency >= 3.0f && vSealing.DrawBezelRing && vSealing.BezelRingPulse,
+                "ON Sealing (1/2) must show blazing Electric Cyan-Emerald (#60FFE8, range 220) + pulsing bezel ring");
+
+            var vSealingCap = ShieldMath.ResolveBreachSealLightVisual(true, true, true, false, false, 0.85f, 2, 2);
+            Assert(vSealingCap.Kind == ShieldMath.BreachSealVisualKind.SealingAtCap && vSealingCap.LightOn &&
+                   vSealingCap.RangePx > vSealing.RangePx && vSealingCap.PulseFrequency > vSealing.PulseFrequency &&
+                   vSealingCap.BezelRingAlpha > vSealing.BezelRingAlpha,
+                "ON Sealing at Cap (2/2) must be brighter/faster than 1/2 sealing");
+
+            var vLowV = ShieldMath.ResolveBreachSealLightVisual(true, true, false, false, false, 1f, 0, 2);
+            Assert(vLowV.Kind == ShieldMath.BreachSealVisualKind.LowVoltage && vLowV.LightOn &&
+                   vLowV.LightColor == new Color(255, 158, 44, 240) && vLowV.RangePx == 145f && vLowV.DrawBezelRing,
+                "ON Low Voltage must show pulsing Warning Amber (#FF9E2C, range 145)");
+
+            var vLowHp = ShieldMath.ResolveBreachSealLightVisual(true, true, true, false, false, 0.25f, 1, 2);
+            Assert(vLowHp.Kind == ShieldMath.BreachSealVisualKind.LowHp && vLowHp.LightOn &&
+                   vLowHp.LightColor == new Color(255, 158, 44, 240) && vLowHp.RangePx == 145f && vLowHp.DrawBezelRing,
+                "ON Low HP (<40%) must show pulsing Warning Amber (#FF9E2C, range 145)");
+
+            var vCollapsed = ShieldMath.ResolveBreachSealLightVisual(true, true, true, true, false, 0f, 0, 2);
+            Assert(vCollapsed.Kind == ShieldMath.BreachSealVisualKind.Collapsed && vCollapsed.LightOn &&
+                   vCollapsed.LightColor == new Color(255, 46, 67, 255) && vCollapsed.PulseFrequency >= 6.0f &&
+                   vCollapsed.RangePx > vOff.RangePx,
+                "ON Collapsed must fast-strobe Crimson Red (#FF2E43, >=6 Hz, wider range than dim OFF)");
+
+            var vEmp = ShieldMath.ResolveBreachSealLightVisual(true, true, true, false, true, 0.5f, 0, 2);
+            Assert(vEmp.Kind == ShieldMath.BreachSealVisualKind.EmpDisrupted && vEmp.LightOn &&
+                   vEmp.LightColor == new Color(200, 100, 255, 255) && vEmp.PulseFrequency >= 5.5f,
+                "ON EMP Disrupted must fast-strobe Electric Violet (#C864FF, >=5.5 Hz)");
+
+#if CLIENT
+            // 6. Client HUD status formatting shows Sealing (N/M)
+            var hudState = new ShieldRuntimeState(null!, breachDef)
+            {
+                IsEnabled = true,
+                HasPower = true,
+                CurrentHp = breachDef.MaxHp,
+                ActiveSealedBreachCount = 1
+            };
+            string statusOne = Client.ShieldInterfaceHud.FormatStatusLine(hudState, ShieldStatusKind.Sealing, out _);
+            Assert(statusOne.Contains("(1/2)", StringComparison.Ordinal), $"Expected Sealing (1/2), got '{statusOne}'");
+            hudState.ActiveSealedBreachCount = 2;
+            string statusTwo = Client.ShieldInterfaceHud.FormatStatusLine(hudState, ShieldStatusKind.Sealing, out _);
+            Assert(statusTwo.Contains("(2/2)", StringComparison.Ordinal), $"Expected Sealing (2/2), got '{statusTwo}'");
+#endif
         }
 
         private static void TestPersonalProstheticAmbidextrousAndCompactArc()

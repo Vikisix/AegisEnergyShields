@@ -5,6 +5,7 @@ Pure Python 3.13 stdlib (struct + zlib + xml.etree.ElementTree).
 """
 
 import json
+import math
 import os
 import struct
 import sys
@@ -152,6 +153,356 @@ def parse_rect(rect_str: str):
     return tuple(parts)
 
 
+DIVING_SUIT_LOCKER_FALLBACK_RECTS = {
+    "combat_suit_locker_win": (764, 0, 80, 208),
+    "abyss_suit_locker_win": (764, 256, 80, 208),
+    "combat_suit_locker_v": (680, 0, 76, 192),
+    "abyss_suit_locker_v": (680, 256, 76, 192),
+    "combat_suit_locker_h": (0, 184, 224, 64),
+    "abyss_suit_locker_h": (0, 440, 224, 64),
+}
+
+
+def validate_diving_suit_lockers(
+    pixels: bytearray,
+    img_w: int,
+    img_h: int,
+    suit_manifest: dict[str, list[int]] | None,
+    errors: list[str],
+) -> None:
+    """
+    Regression checks for ShieldDivingSuits.png stored-suit cells:
+    - Windowed lockers (*_locker_win): vanilla-style macro bust close-up, rounded transparent
+      corners, bright top lamp rim, U-shaped backlit luminance (top > mid, bottom mist > mid),
+      wide shoulders filling flanks, crisp upper-bust contrast, and smooth early mist dissolve.
+    - Horizontal lockers (*_locker_h): detached helmet on left + transparent gap + folded bundle.
+    - Vertical lockers (*_locker_v): full-height asymmetric side-profile hanging suit (not a
+      miniature mirror-symmetric standing mannequin).
+    """
+
+    def get_rect(key: str) -> tuple[int, int, int, int] | None:
+        raw = (suit_manifest or {}).get(key)
+        rect = tuple(raw) if raw is not None else DIVING_SUIT_LOCKER_FALLBACK_RECTS.get(key)
+        if rect is None:
+            errors.append(f"ShieldDivingSuits.png missing required locker sprite cell '{key}'")
+            return None
+        rx, ry, rw, rh = rect
+        if rx < 0 or ry < 0 or rw <= 0 or rh <= 0 or rx + rw > img_w or ry + rh > img_h:
+            errors.append(f"ShieldDivingSuits.png:{key} rect {rect} out of bounds ({img_w}x{img_h})")
+            return None
+        return rx, ry, rw, rh
+
+    def px(rx: int, ry: int, x: int, y: int) -> tuple[int, int, int, int]:
+        i = ((ry + y) * img_w + (rx + x)) * 4
+        return pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]
+
+    def lum(r: int, g: int, b: int) -> float:
+        return 0.299 * r + 0.587 * g + 0.114 * b
+
+    for prefix in ("combat_suit", "abyss_suit"):
+        # 1. Windowed diving suit locker panel (80x208)
+        win_key = f"{prefix}_locker_win"
+        wrect = get_rect(win_key)
+        if wrect is not None:
+            rx, ry, rw, rh = wrect
+            if (rw, rh) != (80, 208):
+                errors.append(
+                    f"Diving suit locker regression ({win_key}): expected 80x208 window cell, got {rw}x{rh}"
+                )
+            else:
+                # 1a. Rounded transparent outer corners (matches vanilla pucs.png / slipsuit.png)
+                corners = {
+                    "(0,0)": px(rx, ry, 0, 0)[3],
+                    f"({rw - 1},0)": px(rx, ry, rw - 1, 0)[3],
+                    f"(0,{rh - 1})": px(rx, ry, 0, rh - 1)[3],
+                    f"({rw - 1},{rh - 1})": px(rx, ry, rw - 1, rh - 1)[3],
+                }
+                bad_corners = {k: a for k, a in corners.items() if a != 0}
+                if bad_corners:
+                    errors.append(
+                        f"Diving suit locker regression ({win_key}): outer corners must be transparent "
+                        f"(alpha==0), got {bad_corners}"
+                    )
+
+                # 1b. Bright top interior fluorescent lamp bar at y=1 (catches heavy 2px black border regression)
+                top_bar_lum = sum(lum(*px(rx, ry, x, 1)[:3]) for x in range(12, rw - 12)) / (rw - 24)
+                if top_bar_lum < 180.0:
+                    errors.append(
+                        f"Diving suit locker regression ({win_key}): missing bright top lamp rim at y=1 "
+                        f"(mean lum={top_bar_lum:.1f} < 180.0; likely dark 2px border regression)"
+                    )
+
+                # 1c. Vanilla U-shaped backlit luminance curve (bright top > dark mid-chest < bright bottom mist)
+                def band_lum_stats(y0: int, y1: int, x0: int = 10, x1: int = 70) -> tuple[float, float, float]:
+                    all_lums: list[float] = []
+                    row_stds: list[float] = []
+                    row_col_rms: list[float] = []
+                    for y in range(y0, y1):
+                        row_rgb = [px(rx, ry, x, y)[:3] for x in range(x0, x1)]
+                        rl = [lum(*c) for c in row_rgb]
+                        all_lums.extend(rl)
+                        rm = sum(rl) / len(rl)
+                        row_stds.append(math.sqrt(sum((v - rm) ** 2 for v in rl) / len(rl)))
+                        ar = sum(c[0] for c in row_rgb) / len(row_rgb)
+                        ag = sum(c[1] for c in row_rgb) / len(row_rgb)
+                        ab = sum(c[2] for c in row_rgb) / len(row_rgb)
+                        row_col_rms.append(
+                            math.sqrt(
+                                sum((c[0] - ar) ** 2 + (c[1] - ag) ** 2 + (c[2] - ab) ** 2 for c in row_rgb)
+                                / len(row_rgb)
+                            )
+                        )
+                    return (
+                        sum(all_lums) / len(all_lums),
+                        sum(row_stds) / len(row_stds),
+                        sum(row_col_rms) / len(row_col_rms),
+                    )
+
+                top_lum, _, _ = band_lum_stats(2, 20)
+                bust_lum, bust_row_std, _ = band_lum_stats(20, 95)
+                mid_lum, _, _ = band_lum_stats(75, 125)
+                _, _, midlow_col_rms = band_lum_stats(132, 162)
+                bot_lum, bot_row_std, bot_col_rms = band_lum_stats(158, 198)
+
+                if top_lum - mid_lum < 25.0:
+                    errors.append(
+                        f"Diving suit locker regression ({win_key}): top backlight lum ({top_lum:.1f}) must exceed "
+                        f"mid-chest lum ({mid_lum:.1f}) by >= 25.0"
+                    )
+                if bot_lum - mid_lum < 15.0:
+                    errors.append(
+                        f"Diving suit locker regression ({win_key}): bottom mist lum ({bot_lum:.1f}) must exceed "
+                        f"mid-chest lum ({mid_lum:.1f}) by >= 15.0 (vanilla U-shaped backlit mist; catches dark-bottom inversion)"
+                    )
+
+                # 1d. Macro bust scale: prominent helmet dome width (y=18..33) + shoulders darkening side flanks (y=74..108)
+                helm_widths: list[int] = []
+                for y in range(18, 34):
+                    bgl = px(rx, ry, 4, y)[:3]
+                    bgr = px(rx, ry, rw - 5, y)[:3]
+                    bg = ((bgl[0] + bgr[0]) * 0.5, (bgl[1] + bgr[1]) * 0.5, (bgl[2] + bgr[2]) * 0.5)
+                    xs = [
+                        x
+                        for x in range(8, rw - 8)
+                        if math.sqrt(sum((px(rx, ry, x, y)[c] - bg[c]) ** 2 for c in range(3))) > 25.0
+                    ]
+                    if xs:
+                        helm_widths.append(xs[-1] - xs[0] + 1)
+                avg_helm_w = (sum(helm_widths) / len(helm_widths)) if helm_widths else 0.0
+                if avg_helm_w < 44.0:
+                    errors.append(
+                        f"Diving suit locker regression ({win_key}): helmet dome width in y=18..33 is only "
+                        f"{avg_helm_w:.1f}px (< 44.0px; indicates miniature full-body suit instead of macro bust)"
+                    )
+
+                flank_xs = list(range(4, 14)) + list(range(rw - 14, rw - 4))
+                top_flank_lum = sum(lum(*px(rx, ry, x, y)[:3]) for y in range(12, 26) for x in flank_xs) / (
+                    14 * len(flank_xs)
+                )
+                sh_flank_lum = sum(lum(*px(rx, ry, x, y)[:3]) for y in range(74, 108) for x in flank_xs) / (
+                    34 * len(flank_xs)
+                )
+                flank_ratio = sh_flank_lum / max(1.0, top_flank_lum)
+                if flank_ratio > 0.45:
+                    errors.append(
+                        f"Diving suit locker regression ({win_key}): shoulder flanks in y=74..108 are too bright "
+                        f"(shFlank/topFlank={flank_ratio:.2f} > 0.45; shoulders must fill/darken sides like vanilla bust)"
+                    )
+
+                # 1e. Crisp upper-bust contrast & early smooth mist dissolve (zero legs/boots in lower window)
+                if bust_row_std < 18.0:
+                    errors.append(
+                        f"Diving suit locker regression ({win_key}): upper bust contrast too flat "
+                        f"(row lum std={bust_row_std:.1f} < 18.0, mean={bust_lum:.1f}; washed-out armor regression)"
+                    )
+                if midlow_col_rms > 6.5:
+                    errors.append(
+                        f"Diving suit locker regression ({win_key}): lower-chest/leg zone y=132..162 still shows "
+                        f"excess suit structure (color RMS={midlow_col_rms:.1f} > 6.5; mist dissolve starts/ends too late)"
+                    )
+                if bot_row_std > 8.0 or bot_col_rms > 10.0:
+                    errors.append(
+                        f"Diving suit locker regression ({win_key}): bottom mist zone y=158..198 is not smooth "
+                        f"(row lum std={bot_row_std:.1f} <= 8.0, color RMS={bot_col_rms:.1f} <= 10.0)"
+                    )
+
+        # 2. Legacy horizontal locker sprite (224x64): detached helmet on left + gap + folded bundle on right
+        h_key = f"{prefix}_locker_h"
+        hrect = get_rect(h_key)
+        if hrect is not None:
+            rx, ry, rw, rh = hrect
+            col_opaque = [sum(1 for y in range(rh) if px(rx, ry, x, y)[3] > 20) for x in range(rw)]
+            # Find longest contiguous transparent gap inside x=45..100
+            best_start = best_len = cur_start = cur_len = 0
+            for x in range(45, min(100, rw)):
+                if col_opaque[x] == 0:
+                    if cur_len == 0:
+                        cur_start = x
+                    cur_len += 1
+                    if cur_len > best_len:
+                        best_start, best_len = cur_start, cur_len
+                else:
+                    cur_len = 0
+            left_px = sum(col_opaque[:best_start]) if best_len > 0 else 0
+            right_px = sum(col_opaque[best_start + best_len :]) if best_len > 0 else 0
+            if best_len < 3 or left_px < 800 or right_px < 2000:
+                errors.append(
+                    f"Diving suit locker regression ({h_key}): must use vanilla detached-helmet-left + "
+                    f"folded-bundle-right layout (gap_cols={best_len} >= 3, helmet_px={left_px} >= 800, "
+                    f"bundle_px={right_px} >= 2000; catches rotated standing plank regression)"
+                )
+
+        # 3. Legacy vertical locker sprite (76x192): full-height asymmetric side-profile hanging suit
+        v_key = f"{prefix}_locker_v"
+        vrect = get_rect(v_key)
+        if vrect is not None:
+            rx, ry, rw, rh = vrect
+            opaque_pts = [(x, y) for y in range(rh) for x in range(rw) if px(rx, ry, x, y)[3] > 20]
+            if not opaque_pts:
+                errors.append(f"Diving suit locker regression ({v_key}): sprite cell is blank")
+            else:
+                ys = [pt[1] for pt in opaque_pts]
+                bbox_h = max(ys) - min(ys) + 1
+                fill_pct = 100.0 * len(opaque_pts) / max(1, rw * rh)
+                asym_vals: list[float] = []
+                for y in range(rh):
+                    for x in range(rw // 2):
+                        p1 = px(rx, ry, x, y)
+                        p2 = px(rx, ry, rw - 1 - x, y)
+                        if p1[3] > 20 or p2[3] > 20:
+                            asym_vals.append(
+                                abs(p1[3] - p2[3]) / 255.0
+                                + sum(abs(p1[c] - p2[c]) for c in range(3)) / (3.0 * 255.0)
+                            )
+                lr_asym = sum(asym_vals) / max(1, len(asym_vals))
+                if bbox_h < 165 or fill_pct < 50.0 or lr_asym < 0.20:
+                    errors.append(
+                        f"Diving suit locker regression ({v_key}): must be a full-height side-profile hanging suit "
+                        f"(height={bbox_h}px >= 165, fill={fill_pct:.1f}% >= 50.0%, lrAsymmetry={lr_asym:.3f} >= 0.20; "
+                        "catches miniature symmetric standing mannequin regression)"
+                    )
+
+
+BREACH_SEAL_FALLBACK_RECTS = {
+    "subshield_breachseal_intact": (512, 512, 128, 128),
+    "subshield_breachseal_emissive": (896, 512, 128, 128),
+}
+
+
+def validate_breachseal_sprites(
+    pixels: bytearray,
+    img_w: int,
+    img_h: int,
+    dev_manifest: dict[str, list[int]] | None,
+    errors: list[str],
+) -> None:
+    """
+    Regression checks for SubShieldDevices.png Breach-Seal Projector cells:
+    - subshield_breachseal_intact (512,512,128,128): center lens (r <= 18 px around 64,64)
+      must be darkened smoked dark-slate glass (meanLuma < 75 and meanG - meanR < 18),
+      catching any baked neon-green lens regression.
+    - subshield_breachseal_emissive (896,512,128,128): center lens (r <= 18 px around 64,64)
+      must be neutral white (|meanR - meanG| < 12, |meanG - meanB| < 12, meanAlpha >= 180),
+      catching any baked-hue emissive regression.
+    """
+
+    def get_rect(key: str) -> tuple[int, int, int, int] | None:
+        raw = (dev_manifest or {}).get(key)
+        rect = tuple(raw) if raw is not None else BREACH_SEAL_FALLBACK_RECTS.get(key)
+        if rect is None:
+            errors.append(f"SubShieldDevices.png missing required Breach-Seal sprite cell '{key}'")
+            return None
+        rx, ry, rw, rh = rect
+        if rx < 0 or ry < 0 or rw <= 0 or rh <= 0 or rx + rw > img_w or ry + rh > img_h:
+            errors.append(f"SubShieldDevices.png:{key} rect {rect} out of bounds ({img_w}x{img_h})")
+            return None
+        return rx, ry, rw, rh
+
+    def px(rx: int, ry: int, x: int, y: int) -> tuple[int, int, int, int]:
+        i = ((ry + y) * img_w + (rx + x)) * 4
+        return pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]
+
+    # 1. Intact base sprite: darkened smoked glass lens (zero baked neon-green glow)
+    intact_rect = get_rect("subshield_breachseal_intact")
+    if intact_rect is not None:
+        rx, ry, rw, rh = intact_rect
+        cx, cy = rw * 0.5, rh * 0.5
+        sum_r = sum_g = sum_lum = 0.0
+        count = 0
+        for y in range(rh):
+            dy = y - cy
+            if abs(dy) > 18.0:
+                continue
+            for x in range(rw):
+                dx = x - cx
+                if dx * dx + dy * dy <= 18.0 * 18.0:
+                    r, g, b, a = px(rx, ry, x, y)
+                    if a > 10:
+                        sum_r += r
+                        sum_g += g
+                        sum_lum += 0.299 * r + 0.587 * g + 0.114 * b
+                        count += 1
+        if count == 0:
+            errors.append("Breach-Seal regression (subshield_breachseal_intact): center lens (r<=18) is blank")
+        else:
+            mean_r = sum_r / count
+            mean_g = sum_g / count
+            mean_luma = sum_lum / count
+            g_minus_r = mean_g - mean_r
+            if mean_luma >= 75.0 or g_minus_r >= 18.0:
+                errors.append(
+                    f"Breach-Seal regression (subshield_breachseal_intact): center lens (r<=18) must be "
+                    f"dark smoked glass (meanLuma={mean_luma:.1f} < 75.0, meanG-meanR={g_minus_r:.1f} < 18.0; "
+                    "catches baked neon-green lens regression)"
+                )
+
+    # 2. Emissive mask: pure neutral-white circular lens disc for clean dynamic state tinting
+    emissive_rect = get_rect("subshield_breachseal_emissive")
+    if emissive_rect is not None:
+        rx, ry, rw, rh = emissive_rect
+        cx, cy = rw * 0.5, rh * 0.5
+        sum_a = 0.0
+        total_px = 0
+        sum_r = sum_g = sum_b = sum_lum = 0.0
+        lit_px = 0
+        for y in range(rh):
+            dy = y - cy
+            if abs(dy) > 18.0:
+                continue
+            for x in range(rw):
+                dx = x - cx
+                if dx * dx + dy * dy <= 18.0 * 18.0:
+                    r, g, b, a = px(rx, ry, x, y)
+                    sum_a += a
+                    total_px += 1
+                    if a > 10:
+                        sum_r += r
+                        sum_g += g
+                        sum_b += b
+                        sum_lum += 0.299 * r + 0.587 * g + 0.114 * b
+                        lit_px += 1
+        mean_alpha = sum_a / max(1, total_px)
+        if lit_px == 0 or mean_alpha < 180.0:
+            errors.append(
+                f"Breach-Seal regression (subshield_breachseal_emissive): center lens (r<=18) alpha too low "
+                f"(meanAlpha={mean_alpha:.1f} >= 180.0, litPx={lit_px})"
+            )
+        else:
+            mean_r = sum_r / lit_px
+            mean_g = sum_g / lit_px
+            mean_b = sum_b / lit_px
+            mean_luma = sum_lum / lit_px
+            rg_diff = abs(mean_r - mean_g)
+            gb_diff = abs(mean_g - mean_b)
+            if rg_diff >= 12.0 or gb_diff >= 12.0 or mean_luma < 200.0:
+                errors.append(
+                    f"Breach-Seal regression (subshield_breachseal_emissive): center lens (r<=18) must be "
+                    f"neutral white (|R-G|={rg_diff:.1f} < 12.0, |G-B|={gb_diff:.1f} < 12.0, "
+                    f"meanLuma={mean_luma:.1f} >= 200.0, meanAlpha={mean_alpha:.1f} >= 180.0; "
+                    "catches baked-hue emissive regression)"
+                )
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     mod_dir = (Path(sys.argv[1]) if len(sys.argv) > 1 else repo_root / "mod").resolve()
@@ -210,6 +561,7 @@ def main() -> int:
         repo_root / "art_raw" / "sprite_manifest.json",
     ]
     manifest_path = next((p for p in manifest_candidates if p.is_file()), None)
+    manifest: dict[str, dict[str, list[int]]] = {}
     if manifest_path is not None:
         try:
             display_manifest = str(manifest_path.relative_to(repo_root))
@@ -240,6 +592,38 @@ def main() -> int:
         errors.append(
             "Missing art_raw/sprite_manifest.json (expected relative to mod parent or repo root)"
         )
+
+    # 2b. Diving suit locker storage regression guards (windowed bust + mist, horizontal folded, vertical hanging)
+    if "ShieldDivingSuits.png" in loaded_pngs:
+        s_meta, s_pixels = loaded_pngs["ShieldDivingSuits.png"]
+        if s_pixels is not None:
+            prev_err_count = len(errors)
+            validate_diving_suit_lockers(
+                s_pixels,
+                s_meta["width"],
+                s_meta["height"],
+                manifest.get("ShieldDivingSuits.png"),
+                errors,
+            )
+            locker_errs = len(errors) - prev_err_count
+            status_tag = "OK" if locker_errs == 0 else f"FAIL ({locker_errs} error(s))"
+            print(f"  [{status_tag}] Diving suit locker sprite regression checks (6 storage cells).")
+
+    # 2c. Breach-Seal Projector ON/OFF sprite regression guards (dark smoked intact lens + neutral-white emissive mask)
+    if "SubShieldDevices.png" in loaded_pngs:
+        d_meta, d_pixels = loaded_pngs["SubShieldDevices.png"]
+        if d_pixels is not None:
+            prev_err_count = len(errors)
+            validate_breachseal_sprites(
+                d_pixels,
+                d_meta["width"],
+                d_meta["height"],
+                manifest.get("SubShieldDevices.png"),
+                errors,
+            )
+            bs_errs = len(errors) - prev_err_count
+            status_tag = "OK" if bs_errs == 0 else f"FAIL ({bs_errs} error(s))"
+            print(f"  [{status_tag}] Breach-Seal sprite regression checks (intact dark lens + neutral-white emissive).")
 
     # 3. Validate any XML files present in mod/Content/
     xml_files = sorted(mod_dir.glob("Content/**/*.xml"))

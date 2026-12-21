@@ -265,9 +265,9 @@
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,304,32,88" origin="0.5,0.5" depth="0.6" />
     <Body radius="8" height="60" density="15" />
     <Wearable limbtype="LeftForearm" prostheticslimbtypes="LeftForearm,LeftHand" slots="Any,LeftHandProsthetic" msg="ItemMsgPickUpSelect">
-      <sprite name="Aegis-Link Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="36,304,24,56" limb="LeftForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.1" hideotherwearables="true" hidewearablesoftype="Item" origin="0.52,0.60" />
+      <sprite name="Aegis-Link Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="36,304,24,56" limb="LeftForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.15" hideotherwearables="true" hidewearablesoftype="Item" origin="0.48,0.42" />
       <sprite name="Aegis-Link Hand" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="64,304,24,24" limb="LeftHand" hidelimb="true" hideotherwearables="true" scale="0.6" origin="0.4,0.5" depthlimb="LeftForearm" />
-      <sprite name="Aegis-Link Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="92,304,24,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+      <sprite name="Aegis-Link Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="92,304,24,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
         <LightComponent range="165" lightcolor="126,242,255,140" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
@@ -275,9 +275,9 @@
       <Sound file="Content/Items/Jobgear/OTHER_prostheticsInstall.ogg" range="500" type="OnEquippedAsProsthetic" />
     </Wearable>
     <Wearable limbtype="RightForearm" prostheticslimbtypes="RightForearm,RightHand" slots="Any,RightHandProsthetic" msg="ItemMsgPickUpSelect">
-      <sprite name="Aegis-Link Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="36,304,24,56" limb="RightForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.1" hideotherwearables="true" hidewearablesoftype="Item" origin="0.52,0.60" />
+      <sprite name="Aegis-Link Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="36,304,24,56" limb="RightForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.15" hideotherwearables="true" hidewearablesoftype="Item" origin="0.48,0.42" />
       <sprite name="Aegis-Link Hand" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="64,304,24,24" limb="RightHand" hidelimb="true" hideotherwearables="true" scale="0.6" origin="0.4,0.5" depthlimb="RightForearm" />
-      <sprite name="Aegis-Link Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="92,304,24,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+      <sprite name="Aegis-Link Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="92,304,24,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
         <LightComponent range="165" lightcolor="126,242,255,140" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
@@ -327,11 +327,11 @@
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="768,0,32,88" origin="0.5,0.5" depth="0.6" />
     <Body radius="8" height="60" density="15" />
     <Wearable limbtype="LeftForearm" prostheticslimbtypes="LeftForearm,LeftHand" slots="Any,LeftHandProsthetic" msg="ItemMsgPickUpSelect">
-      <Sprite name="Aegis Blade Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="804,0,24,56" limb="LeftForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.1" hideotherwearables="true" hidewearablesoftype="Item" origin="0.52,0.60" />
-      <Sprite name="Aegis Blade Retracted" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="888,0,24,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+      <Sprite name="Aegis Blade Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="804,0,24,56" limb="LeftForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.15" hideotherwearables="true" hidewearablesoftype="Item" origin="0.48,0.42" />
+      <Sprite name="Aegis Blade Retracted" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="888,0,24,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
         <Conditional mode="0" targetitemcomponent="SwappableProsthetic" />
       </Sprite>
-      <Sprite name="Aegis Blade Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="860,0,24,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+      <Sprite name="Aegis Blade Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="860,0,24,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
         <LightComponent range="110" lightcolor="255,255,255,120" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
@@ -345,11 +345,11 @@
       <Sound file="Content/Items/Jobgear/OTHER_prostheticsInstall.ogg" range="500" type="OnEquippedAsProsthetic" />
     </Wearable>
     <Wearable limbtype="RightForearm" prostheticslimbtypes="RightForearm,RightHand" slots="Any,RightHandProsthetic" msg="ItemMsgPickUpSelect">
-      <Sprite name="Aegis Blade Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="804,0,24,56" limb="RightForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.1" hideotherwearables="true" hidewearablesoftype="Item" origin="0.52,0.60" />
-      <Sprite name="Aegis Blade Retracted" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="888,0,24,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+      <Sprite name="Aegis Blade Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="804,0,24,56" limb="RightForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.15" hideotherwearables="true" hidewearablesoftype="Item" origin="0.48,0.42" />
+      <Sprite name="Aegis Blade Retracted" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="888,0,24,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
         <Conditional mode="0" targetitemcomponent="SwappableProsthetic" />
       </Sprite>
-      <Sprite name="Aegis Blade Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="860,0,24,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+      <Sprite name="Aegis Blade Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="860,0,24,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
         <LightComponent range="110" lightcolor="255,255,255,120" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
@@ -375,9 +375,9 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="0,3" origin="0.5,0.5" />
     <Sprite name="Aegis Hardlight Blade Extended" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="768,96,112,28" origin="0.5,0.5" depth="0.55" />
     <Body width="124" height="32" density="15" />
-    <MeleeWeapon slots="RightHand,LeftHand" aimpos="48,5" handle1="-26,0" handle2="-26,0"
+    <MeleeWeapon slots="RightHand,LeftHand" aimpos="42,16" handle1="-16,0" handle2="-16,0"
                  EquipRotationDegrees="-90" EquipRotationDuration="0.05"
-                 reload="0.75" aimangle="15" holdangle="15" range="115" combatPriority="45"
+                 reload="0.75" aimangle="15" holdangle="0" range="115" combatPriority="45"
                  preferredcontaineditems="reactorfuel" usablewhenempty="true" msg="ItemMsgPickUpSelect">
       <Attack targetimpulse="6" severlimbsprobability="0.35" structuredamage="2" itemdamage="3" penetration="0" structuresoundtype="StructureSlash">
         <Affliction identifier="lacerations" strength="10" />
@@ -437,11 +437,11 @@
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="768,192,36,88" origin="0.5,0.5" depth="0.6" />
     <Body radius="8" height="60" density="15" />
     <Wearable limbtype="LeftForearm" prostheticslimbtypes="LeftForearm,LeftHand" slots="Any,LeftHandProsthetic" msg="ItemMsgPickUpSelect">
-      <Sprite name="Aegis Arc Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="808,192,28,56" limb="LeftForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.1" hideotherwearables="true" hidewearablesoftype="Item" origin="0.52,0.60" />
-      <Sprite name="Aegis Arc Retracted" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="900,192,28,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+      <Sprite name="Aegis Arc Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="808,192,28,56" limb="LeftForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.15" hideotherwearables="true" hidewearablesoftype="Item" origin="0.48,0.42" />
+      <Sprite name="Aegis Arc Retracted" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="900,192,28,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
         <Conditional mode="0" targetitemcomponent="SwappableProsthetic" />
       </Sprite>
-      <Sprite name="Aegis Arc Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="868,192,28,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+      <Sprite name="Aegis Arc Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="868,192,28,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
         <LightComponent range="120" lightcolor="255,255,255,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
@@ -455,11 +455,11 @@
       <Sound file="Content/Items/Jobgear/OTHER_prostheticsInstall.ogg" range="500" type="OnEquippedAsProsthetic" />
     </Wearable>
     <Wearable limbtype="RightForearm" prostheticslimbtypes="RightForearm,RightHand" slots="Any,RightHandProsthetic" msg="ItemMsgPickUpSelect">
-      <Sprite name="Aegis Arc Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="808,192,28,56" limb="RightForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.1" hideotherwearables="true" hidewearablesoftype="Item" origin="0.52,0.60" />
-      <Sprite name="Aegis Arc Retracted" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="900,192,28,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+      <Sprite name="Aegis Arc Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="808,192,28,56" limb="RightForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.15" hideotherwearables="true" hidewearablesoftype="Item" origin="0.48,0.42" />
+      <Sprite name="Aegis Arc Retracted" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="900,192,28,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
         <Conditional mode="0" targetitemcomponent="SwappableProsthetic" />
       </Sprite>
-      <Sprite name="Aegis Arc Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="868,192,28,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.1" origin="0.52,0.60" canbehiddenbyotherwearables="false">
+      <Sprite name="Aegis Arc Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="868,192,28,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
         <LightComponent range="120" lightcolor="255,255,255,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
@@ -483,10 +483,10 @@
         tags="weapon,gun,energyweapon,electrical,aegis_arc_weapon"
         hideinmenus="true" scale="0.5" impactsoundtag="impact_metal_heavy">
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="1,3" origin="0.5,0.5" />
-    <Sprite name="Aegis Arc Disruptor Extended" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="768,288,120,36" origin="0.25,0.5" depth="0.55" />
+    <Sprite name="Aegis Arc Disruptor Extended" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="768,288,120,36" origin="0.5,0.5" depth="0.55" />
     <Body width="110" height="32" density="15" />
-    <Holdable slots="RightHand,LeftHand" controlpose="true" holdpos="42,-28" aimpos="64,-6" handle1="-28,2" handle2="-28,2" holdangle="-25" msg="ItemMsgPickUpSelect" />
-    <RangedWeapon barrelpos="54,2" reload="0.85" maxchargetime="0.25" spread="1.5" unskilledspread="5" combatPriority="70" drawhudwhenequipped="true" crosshairscale="0.2" holdtrigger="true" suitableprojectiles="aegis_no_projectile">
+    <Holdable slots="RightHand,LeftHand" controlpose="true" holdpos="56,-26" aimpos="74,-4" handle1="-38,0" handle2="-38,0" holdangle="-25" msg="ItemMsgPickUpSelect" />
+    <RangedWeapon barrelpos="54,0" reload="0.85" maxchargetime="0.25" spread="1.5" unskilledspread="5" combatPriority="70" drawhudwhenequipped="true" crosshairscale="0.2" holdtrigger="true" suitableprojectiles="aegis_no_projectile">
       <Crosshair texture="Content/Items/Weapons/Crosshairs.png" sourcerect="0,256,256,256" />
       <CrosshairPointer texture="Content/Items/Weapons/Crosshairs.png" sourcerect="256,256,256,256" />
       <ChargeSound file="Content/Items/Weapons/WEAPONS_chargeUp.ogg" range="500" />
@@ -502,7 +502,7 @@
       <Containable items="reactorfuel" />
     </ItemContainer>
     <LightComponent range="155" lightcolor="255,255,255,160" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
-      <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="896,288,120,36" origin="0.25,0.5" alpha="1.0" />
+      <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="896,288,120,36" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <aitarget sightrange="2000" soundrange="3500" fadeouttime="4" />
     <ItemComponent>

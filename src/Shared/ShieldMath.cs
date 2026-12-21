@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using FarseerPhysics;
 using Microsoft.Xna.Framework;
 
@@ -1006,7 +1007,11 @@ namespace AegisEnergyShields
                 {
                     float minBurst = Math.Max(def.IdlePowerConsumptionKw, def.ActiveBurstPowerMinKw);
                     float maxBurst = Math.Max(minBurst, def.ActiveBurstPowerMaxKw);
-                    float t = Math.Clamp((sealedBreachCount - 1) / 2f, 0f, 1f);
+                    int effectiveCap = def.MaxSealedBreaches > 0
+                        ? def.MaxSealedBreaches
+                        : Math.Max(1, ShieldDefinitions.GlobalRules.BreachSealMaxSealedBreaches);
+                    float denom = Math.Max(1f, effectiveCap - 1f);
+                    float t = Math.Clamp((sealedBreachCount - 1) / denom, 0f, 1f);
                     rawKw = minBurst + (maxBurst - minBurst) * t;
                 }
                 else
@@ -2262,6 +2267,392 @@ namespace AegisEnergyShields
                 + 3.0f * MathF.Pow(safeMass, 0.56f)
                 + 2.8f * safeInward * MathF.Sqrt(safeMass / 20f);
             return Math.Clamp(drain, 14f, 260f);
+        }
+
+        // ---- Hardlight Breach-Seal Deterministic Capping, Room Scoping, Spillover & Traffic-Light Visuals ----
+
+        /// <summary>
+        /// Value-type exterior breach candidate in submarine-local coordinates for deterministic MP-safe
+        /// severity prioritization and per-projector capping (never uses unsynced dynamic <c>Gap.ID</c>).
+        /// </summary>
+        public readonly struct BreachGapCandidate
+        {
+            public readonly int GapIndex;
+            public readonly int SubmarineKey;
+            public readonly int TargetHullKey;
+            public readonly Vector2 SubLocalPos;
+            public readonly Rectangle SubLocalRect;
+            public readonly float SeverityScore;
+
+            public BreachGapCandidate(
+                int gapIndex,
+                int submarineKey,
+                int targetHullKey,
+                Vector2 subLocalPos,
+                Rectangle subLocalRect,
+                float size,
+                float open)
+            {
+                GapIndex = gapIndex;
+                SubmarineKey = submarineKey;
+                TargetHullKey = targetHullKey;
+                SubLocalPos = subLocalPos;
+                SubLocalRect = subLocalRect;
+                float safeSize = float.IsFinite(size) ? Math.Max(0f, size) : 0f;
+                float safeOpen = float.IsFinite(open) ? Math.Clamp(open, 0f, 1f) : 0f;
+                // Mirrors Barotrauma Gap.GetWaterFlowFromOutside water inflow scaling (Size * Open^2)
+                SeverityScore = safeSize * safeOpen * safeOpen;
+            }
+        }
+
+        /// <summary>
+        /// Value-type operational <c>subshield_breachseal</c> candidate referencing a slice of eligible
+        /// room/linked-hull keys in an external flat buffer.
+        /// </summary>
+        public readonly struct BreachSealCandidate
+        {
+            public readonly int SealIndex;
+            public readonly ushort ItemId;
+            public readonly int SubmarineKey;
+            public readonly Vector2 SubLocalPos;
+            public readonly float RadiusPx;
+            public readonly int MaxSealedBreaches;
+            public readonly bool SameRoomOnly;
+            public readonly int AllowedHullsStart;
+            public readonly int AllowedHullsCount;
+
+            public BreachSealCandidate(
+                int sealIndex,
+                ushort itemId,
+                int submarineKey,
+                Vector2 subLocalPos,
+                float radiusPx,
+                int maxSealedBreaches,
+                bool sameRoomOnly,
+                int allowedHullsStart,
+                int allowedHullsCount)
+            {
+                SealIndex = sealIndex;
+                ItemId = itemId;
+                SubmarineKey = submarineKey;
+                SubLocalPos = subLocalPos;
+                RadiusPx = float.IsFinite(radiusPx) ? Math.Max(1f, radiusPx) : 300f;
+                MaxSealedBreaches = Math.Max(0, maxSealedBreaches);
+                SameRoomOnly = sameRoomOnly;
+                AllowedHullsStart = Math.Max(0, allowedHullsStart);
+                AllowedHullsCount = Math.Max(0, allowedHullsCount);
+            }
+        }
+
+        private static readonly Comparison<BreachGapCandidate> BreachGapPriorityComparison =
+            static (a, b) => CompareBreachGapPriority(in a, in b);
+
+        /// <summary>
+        /// Strict weak ordering for exterior hull breaches: highest water inflow severity (<c>Size * Open^2</c>) first,
+        /// deterministically tie-broken by submarine-local <c>Gap.Rect</c> geometry (identical across Server and MP Clients).
+        /// </summary>
+        public static int CompareBreachGapPriority(in BreachGapCandidate a, in BreachGapCandidate b)
+        {
+            int sev = b.SeverityScore.CompareTo(a.SeverityScore);
+            if (sev != 0) { return sev; }
+
+            int rx = a.SubLocalRect.X.CompareTo(b.SubLocalRect.X);
+            if (rx != 0) { return rx; }
+
+            int ry = a.SubLocalRect.Y.CompareTo(b.SubLocalRect.Y);
+            if (ry != 0) { return ry; }
+
+            int rw = a.SubLocalRect.Width.CompareTo(b.SubLocalRect.Width);
+            if (rw != 0) { return rw; }
+
+            int rh = a.SubLocalRect.Height.CompareTo(b.SubLocalRect.Height);
+            if (rh != 0) { return rh; }
+
+            return a.GapIndex.CompareTo(b.GapIndex);
+        }
+
+        /// <summary>
+        /// Deterministically assigns prioritized exterior hull breaches to eligible operational Breach-Seal projectors
+        /// respecting per-projector radius, optional same-room hull scoping, and per-projector breach caps —
+        /// with automatic spillover to secondary overlapping projectors when the nearest unit reaches capacity.
+        /// </summary>
+        public static void AssignBreachSealGaps(
+            List<BreachGapCandidate> gapCandidates,
+            ReadOnlySpan<BreachSealCandidate> seals,
+            ReadOnlySpan<int> allowedHullKeys,
+            Span<int> sealAssignedCounts,
+            List<(int GapIndex, int SealIndex)> assignments)
+        {
+            assignments.Clear();
+            sealAssignedCounts.Clear();
+            if (gapCandidates == null || gapCandidates.Count == 0 || seals.Length == 0) { return; }
+
+            if (gapCandidates.Count > 1)
+            {
+                gapCandidates.Sort(BreachGapPriorityComparison);
+            }
+
+            for (int g = 0; g < gapCandidates.Count; g++)
+            {
+                BreachGapCandidate gap = gapCandidates[g];
+                int bestSealPos = -1;
+                float bestDistSq = float.MaxValue;
+                ushort bestItemId = ushort.MaxValue;
+
+                for (int s = 0; s < seals.Length; s++)
+                {
+                    ref readonly BreachSealCandidate seal = ref seals[s];
+                    if (seal.SubmarineKey != gap.SubmarineKey) { continue; }
+                    if (seal.MaxSealedBreaches > 0 && sealAssignedCounts[s] >= seal.MaxSealedBreaches) { continue; }
+
+                    if (seal.SameRoomOnly)
+                    {
+                        if (gap.TargetHullKey <= 0 || seal.AllowedHullsCount <= 0) { continue; }
+                        int end = Math.Min(allowedHullKeys.Length, seal.AllowedHullsStart + seal.AllowedHullsCount);
+                        bool hullMatches = false;
+                        for (int h = seal.AllowedHullsStart; h < end; h++)
+                        {
+                            if (allowedHullKeys[h] == gap.TargetHullKey)
+                            {
+                                hullMatches = true;
+                                break;
+                            }
+                        }
+                        if (!hullMatches) { continue; }
+                    }
+
+                    float distSq = Vector2.DistanceSquared(seal.SubLocalPos, gap.SubLocalPos);
+                    if (!float.IsFinite(distSq) || distSq > seal.RadiusPx * seal.RadiusPx) { continue; }
+
+                    if (distSq < bestDistSq || (distSq == bestDistSq && seal.ItemId < bestItemId))
+                    {
+                        bestDistSq = distSq;
+                        bestItemId = seal.ItemId;
+                        bestSealPos = s;
+                    }
+                }
+
+                if (bestSealPos >= 0)
+                {
+                    sealAssignedCounts[bestSealPos]++;
+                    assignments.Add((gap.GapIndex, seals[bestSealPos].SealIndex));
+                }
+            }
+        }
+
+        /// <summary>Canonical visual status buckets for <c>subshield_breachseal</c> Option A Traffic-Light indicators.</summary>
+        public enum BreachSealVisualKind
+        {
+            DetachedOff,
+            MountedOff,
+            ArmedStandby,
+            Sealing,
+            SealingAtCap,
+            LowVoltage,
+            LowHp,
+            Collapsed,
+            EmpDisrupted
+        }
+
+        /// <summary>
+        /// Pure visual descriptor for <c>subshield_breachseal</c>'s neutral-white emissive <c>LightComponent</c>
+        /// and post-lighting bezel status ring (shared between <c>ShieldWorldRenderer</c> and <c>SelfTests</c>).
+        /// </summary>
+        public readonly struct BreachSealLightVisual
+        {
+            public readonly BreachSealVisualKind Kind;
+            public readonly bool LightOn;
+            public readonly Color LightColor;
+            public readonly float RangePx;
+            public readonly float PulseFrequency;
+            public readonly float PulseAmount;
+            public readonly bool DrawBezelRing;
+            public readonly Color BezelRingColor;
+            public readonly float BezelRingAlpha;
+            public readonly bool BezelRingPulse;
+
+            public BreachSealLightVisual(
+                BreachSealVisualKind kind,
+                bool lightOn,
+                Color lightColor,
+                float rangePx,
+                float pulseFrequency,
+                float pulseAmount,
+                bool drawBezelRing,
+                Color bezelRingColor,
+                float bezelRingAlpha,
+                bool bezelRingPulse)
+            {
+                Kind = kind;
+                LightOn = lightOn;
+                LightColor = lightColor;
+                RangePx = rangePx;
+                PulseFrequency = pulseFrequency;
+                PulseAmount = pulseAmount;
+                DrawBezelRing = drawBezelRing;
+                BezelRingColor = bezelRingColor;
+                BezelRingAlpha = bezelRingAlpha;
+                BezelRingPulse = bezelRingPulse;
+            }
+        }
+
+        /// <summary>
+        /// Resolves the Option A Traffic-Light indicator palette for a <c>subshield_breachseal</c> unit:
+        /// Detached = unlit smoked glass; Mounted OFF = steady dim Crimson Red; ON Standby = vivid Bright Emerald Green;
+        /// ON Sealing = blazing Electric Cyan-Emerald (brighter/faster at cap); Low Voltage / Low HP (&lt;40%) = pulsing
+        /// Warning Amber-Orange; Collapsed = fast-strobe Crimson Red; EMP Disrupted = fast-strobe Electric Violet.
+        /// </summary>
+        public static BreachSealLightVisual ResolveBreachSealLightVisual(
+            bool isMounted,
+            bool isEnabled,
+            bool hasPower,
+            bool isCollapsed,
+            bool isEmpDisrupted,
+            float normalizedCharge,
+            int sealedBreachCount,
+            int maxSealedBreaches)
+        {
+            if (!isMounted)
+            {
+                return new BreachSealLightVisual(
+                    BreachSealVisualKind.DetachedOff,
+                    lightOn: false,
+                    lightColor: Color.Transparent,
+                    rangePx: 0f,
+                    pulseFrequency: 0f,
+                    pulseAmount: 0f,
+                    drawBezelRing: false,
+                    bezelRingColor: Color.Transparent,
+                    bezelRingAlpha: 0f,
+                    bezelRingPulse: false);
+            }
+
+            if (!isEnabled)
+            {
+                var dimCrimson = new Color(215, 42, 54, 195);
+                return new BreachSealLightVisual(
+                    BreachSealVisualKind.MountedOff,
+                    lightOn: true,
+                    lightColor: dimCrimson,
+                    rangePx: 55f,
+                    pulseFrequency: 0f,
+                    pulseAmount: 0f,
+                    drawBezelRing: false,
+                    bezelRingColor: Color.Transparent,
+                    bezelRingAlpha: 0f,
+                    bezelRingPulse: false);
+            }
+
+            if (isEmpDisrupted)
+            {
+                var strobeViolet = new Color(200, 100, 255, 255);
+                return new BreachSealLightVisual(
+                    BreachSealVisualKind.EmpDisrupted,
+                    lightOn: true,
+                    lightColor: strobeViolet,
+                    rangePx: 155f,
+                    pulseFrequency: 6.0f,
+                    pulseAmount: 0.65f,
+                    drawBezelRing: true,
+                    bezelRingColor: strobeViolet,
+                    bezelRingAlpha: 0.52f,
+                    bezelRingPulse: true);
+            }
+
+            if (isCollapsed)
+            {
+                var strobeCrimson = new Color(255, 46, 67, 255);
+                return new BreachSealLightVisual(
+                    BreachSealVisualKind.Collapsed,
+                    lightOn: true,
+                    lightColor: strobeCrimson,
+                    rangePx: 155f,
+                    pulseFrequency: 6.5f,
+                    pulseAmount: 0.75f,
+                    drawBezelRing: true,
+                    bezelRingColor: strobeCrimson,
+                    bezelRingAlpha: 0.58f,
+                    bezelRingPulse: true);
+            }
+
+            if (!hasPower)
+            {
+                var warnAmber = new Color(255, 158, 44, 240);
+                return new BreachSealLightVisual(
+                    BreachSealVisualKind.LowVoltage,
+                    lightOn: true,
+                    lightColor: warnAmber,
+                    rangePx: 145f,
+                    pulseFrequency: 3.2f,
+                    pulseAmount: 0.45f,
+                    drawBezelRing: true,
+                    bezelRingColor: new Color(255, 158, 44, 255),
+                    bezelRingAlpha: 0.44f,
+                    bezelRingPulse: true);
+            }
+
+            float safeCharge = float.IsFinite(normalizedCharge) ? Math.Clamp(normalizedCharge, 0f, 1f) : 0f;
+            if (safeCharge < 0.40f)
+            {
+                var lowAmber = new Color(255, 158, 44, 240);
+                return new BreachSealLightVisual(
+                    BreachSealVisualKind.LowHp,
+                    lightOn: true,
+                    lightColor: lowAmber,
+                    rangePx: 145f,
+                    pulseFrequency: 3.2f,
+                    pulseAmount: 0.45f,
+                    drawBezelRing: true,
+                    bezelRingColor: new Color(255, 158, 44, 255),
+                    bezelRingAlpha: 0.54f,
+                    bezelRingPulse: true);
+            }
+
+            if (sealedBreachCount > 0)
+            {
+                bool atCap = maxSealedBreaches > 0 && sealedBreachCount >= maxSealedBreaches;
+                if (atCap)
+                {
+                    var hotCyanEmerald = new Color(130, 255, 244, 255);
+                    return new BreachSealLightVisual(
+                        BreachSealVisualKind.SealingAtCap,
+                        lightOn: true,
+                        lightColor: hotCyanEmerald,
+                        rangePx: 230f,
+                        pulseFrequency: 4.5f,
+                        pulseAmount: 0.30f,
+                        drawBezelRing: true,
+                        bezelRingColor: new Color(96, 255, 232, 255),
+                        bezelRingAlpha: 0.88f,
+                        bezelRingPulse: true);
+                }
+
+                var cyanEmerald = new Color(96, 255, 232, 255);
+                return new BreachSealLightVisual(
+                    BreachSealVisualKind.Sealing,
+                    lightOn: true,
+                    lightColor: cyanEmerald,
+                    rangePx: 220f,
+                    pulseFrequency: 3.5f,
+                    pulseAmount: 0.25f,
+                    drawBezelRing: true,
+                    bezelRingColor: cyanEmerald,
+                    bezelRingAlpha: 0.76f,
+                    bezelRingPulse: true);
+            }
+
+            var vividEmerald = new Color(40, 255, 145, 250);
+            return new BreachSealLightVisual(
+                BreachSealVisualKind.ArmedStandby,
+                lightOn: true,
+                lightColor: vividEmerald,
+                rangePx: 175f,
+                pulseFrequency: 0.5f,
+                pulseAmount: 0.08f,
+                drawBezelRing: true,
+                bezelRingColor: new Color(40, 255, 145, 255),
+                bezelRingAlpha: 0.36f,
+                bezelRingPulse: false);
         }
     }
 }

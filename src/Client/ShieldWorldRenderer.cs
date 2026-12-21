@@ -1009,6 +1009,31 @@ namespace AegisEnergyShields.Client
                     var item = state?.Item;
                     if (state == null || item == null || item.Removed) { continue; }
 
+                    if (state.ShieldDef.Category == ShieldCategory.SubmarineBreachSeal)
+                    {
+                        bool isMounted = item.ParentInventory == null && item.Submarine != null && !IsDetachedAttachable(item);
+                        int maxCap = state.ShieldDef.MaxSealedBreaches > 0
+                            ? state.ShieldDef.MaxSealedBreaches
+                            : ShieldDefinitions.GlobalRules.BreachSealMaxSealedBreaches;
+                        var vis = ShieldMath.ResolveBreachSealLightVisual(
+                            isMounted,
+                            state.IsEnabled,
+                            state.HasPower,
+                            state.IsCollapsed,
+                            state.IsEmpDisrupted,
+                            state.NormalizedCharge,
+                            state.ActiveSealedBreachCount,
+                            maxCap);
+                        ApplyLightComponents(
+                            item,
+                            vis.LightOn,
+                            vis.LightColor,
+                            vis.PulseFrequency,
+                            vis.PulseAmount,
+                            rangeOverride: vis.RangePx);
+                        continue;
+                    }
+
                     bool operational = state.IsOperational;
                     bool shouldBeOn = operational && !state.IsCollapsed && !state.IsEmpDisrupted;
 
@@ -1199,7 +1224,8 @@ namespace AegisEnergyShields.Client
             float pulseFreq,
             float pulseAmt,
             float flicker = 0f,
-            float flickerSpeed = 1f)
+            float flickerSpeed = 1f,
+            float? rangeOverride = null)
         {
             foreach (var light in item.GetComponents<LightComponent>())
             {
@@ -1212,6 +1238,10 @@ namespace AegisEnergyShields.Client
                 light.IsOn = lightShouldBeOn;
                 if (!lightShouldBeOn) { continue; }
 
+                if (rangeOverride.HasValue && rangeOverride.Value > 0f)
+                {
+                    light.Range = rangeOverride.Value;
+                }
                 light.LightColor = targetColor;
                 light.PulseFrequency = pulseFreq;
                 light.PulseAmount = pulseAmt;
@@ -2166,72 +2196,88 @@ namespace AegisEnergyShields.Client
             var seals = ShieldStateStore.ActiveBreachSeals;
             if (seals.Count == 0) { return; }
 
-            var gaps = Gap.GapList;
-            if (gaps == null || gaps.Count == 0) { return; }
-
             Rectangle worldView = cam.WorldView;
             float pulse = 0.72f + 0.28f * (0.5f + 0.5f * (float)Math.Sin(now * 6.5));
             _projectingSealIds.Clear();
 
-            // Outer loop over exterior gaps so overlapping projectors never double-draw lattice bars
-            for (int g = 0; g < gaps.Count; g++)
+            // Single source of truth: render lattices strictly for gaps actively assigned in SubmarineShieldManager.SealedGaps
+            var sealedGaps = SubmarineShieldManager.Instance?.SealedGaps;
+            if (sealedGaps != null && sealedGaps.Count > 0)
             {
-                var gap = gaps[g];
-                if (gap == null || gap.Removed || gap.Submarine == null || gap.Submarine.Removed) { continue; }
-                if (gap.IsRoomToRoom || gap.ConnectedDoor != null || gap.Open <= 0.05f) { continue; }
-
-                Vector2 gapWorld = gap.DrawPosition;
-                if (!IsBoundsNearWorldView(gapWorld, Math.Max(32f, gap.Rect.Width), Math.Max(32f, gap.Rect.Height), worldView))
+                foreach (var kvp in sealedGaps)
                 {
-                    continue;
-                }
-
-                ShieldRuntimeState? closestSeal = null;
-                float closestDistSq = float.MaxValue;
-
-                for (int i = 0; i < seals.Count; i++)
-                {
-                    var state = seals[i];
-                    var item = state?.Item;
-                    if (state == null || item == null || item.Removed || item.ParentInventory != null) { continue; }
-                    if (!state.IsOperational || item.Submarine != gap.Submarine || IsDetachedAttachable(item)) { continue; }
-
-                    float sealRadius = state.ShieldDef.RadiusPx > 1f
-                        ? state.ShieldDef.RadiusPx
-                        : ShieldDefinitions.GlobalRules.BreachSealRadiusPx;
-                    float distSq = Vector2.DistanceSquared(item.DrawPosition, gapWorld);
-                    if (distSq <= sealRadius * sealRadius && distSq < closestDistSq)
+                    Gap? gap = kvp.Key;
+                    ShieldRuntimeState? seal = kvp.Value;
+                    Item? item = seal?.Item;
+                    if (gap == null || gap.Removed || gap.Submarine == null || gap.Submarine.Removed || gap.Open <= 0.05f)
                     {
-                        closestDistSq = distSq;
-                        closestSeal = state;
+                        continue;
                     }
+                    if (seal == null || item == null || item.Removed || item.ParentInventory != null) { continue; }
+                    if (!seal.IsOperational || !ReferenceEquals(item.Submarine, gap.Submarine) || IsDetachedAttachable(item))
+                    {
+                        continue;
+                    }
+
+                    _projectingSealIds.Add(item.ID);
+
+                    Vector2 gapWorld = gap.DrawPosition;
+                    if (!IsBoundsNearWorldView(gapWorld, Math.Max(32f, gap.Rect.Width), Math.Max(32f, gap.Rect.Height), worldView))
+                    {
+                        continue;
+                    }
+
+                    Color tint = GetShieldDisplayColor(seal, now, out float alphaMult, out float hitBoost);
+                    float alpha = Math.Clamp((0.68f + hitBoost * 0.25f) * pulse * alphaMult, 0.2f, 1.0f);
+                    Vector2 emitterDraw = WorldToDraw(item.DrawPosition);
+
+                    DrawBreachLattice(sb, emitterDraw, gap, tint, alpha, now);
                 }
-
-                if (closestSeal?.Item == null) { continue; }
-
-                Color tint = GetShieldDisplayColor(closestSeal, now, out float alphaMult, out float hitBoost);
-                float alpha = Math.Clamp((0.68f + hitBoost * 0.25f) * pulse * alphaMult, 0.2f, 1.0f);
-                Vector2 emitterDraw = WorldToDraw(closestSeal.Item.DrawPosition);
-
-                DrawBreachLattice(sb, emitterDraw, gap, tint, alpha, now);
-                _projectingSealIds.Add(closestSeal.Item.ID);
             }
 
-            if (_projectingSealIds.Count == 0) { return; }
-
-            // Draw subtle projector emitter ring once per actively projecting breach seal
+            // Draw Option A Traffic-Light bezel status halo on mounted ON/Fault Breach-Seal units
+            // (calm steady emerald ring on Standby, bold pulsing cyan-emerald ring while Sealing, pulsing warning rim on Faults)
+            int defaultMaxCap = ShieldDefinitions.GlobalRules.BreachSealMaxSealedBreaches;
             for (int i = 0; i < seals.Count; i++)
             {
                 var state = seals[i];
                 var item = state?.Item;
-                if (state == null || item == null || item.Removed || !_projectingSealIds.Contains(item.ID)) { continue; }
+                if (state == null || item == null || item.Removed) { continue; }
+
+                bool isMounted = item.ParentInventory == null && item.Submarine != null && !IsDetachedAttachable(item);
+                if (!isMounted) { continue; }
+
+                int maxCap = state.ShieldDef.MaxSealedBreaches > 0 ? state.ShieldDef.MaxSealedBreaches : defaultMaxCap;
+                int effectiveSealedCount = _projectingSealIds.Contains(item.ID)
+                    ? Math.Max(1, state.ActiveSealedBreachCount)
+                    : state.ActiveSealedBreachCount;
+
+                var vis = ShieldMath.ResolveBreachSealLightVisual(
+                    isMounted,
+                    state.IsEnabled,
+                    state.HasPower,
+                    state.IsCollapsed,
+                    state.IsEmpDisrupted,
+                    state.NormalizedCharge,
+                    effectiveSealedCount,
+                    maxCap);
+                if (!vis.DrawBezelRing) { continue; }
 
                 Vector2 emitterWorld = item.DrawPosition;
                 if (!IsBoundsNearWorldView(emitterWorld, 48f, 48f, worldView)) { continue; }
 
-                Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
-                float alpha = Math.Clamp((0.68f + hitBoost * 0.25f) * pulse * alphaMult, 0.2f, 1.0f);
-                DrawEllipseOutline(sb, WorldToDraw(emitterWorld), 16f + 3f * pulse, 16f + 3f * pulse, 18, tint * (alpha * 0.7f), 2.0f);
+                float ringPulse = vis.BezelRingPulse
+                    ? (0.62f + 0.38f * (0.5f + 0.5f * (float)Math.Sin(now * Math.Max(1.0f, vis.PulseFrequency * 2.2f))))
+                    : 1.0f;
+                float ringR = vis.Kind == ShieldMath.BreachSealVisualKind.Sealing || vis.Kind == ShieldMath.BreachSealVisualKind.SealingAtCap
+                    ? (16f + 3.5f * ringPulse)
+                    : 15.5f;
+                float thickness = vis.Kind == ShieldMath.BreachSealVisualKind.Sealing || vis.Kind == ShieldMath.BreachSealVisualKind.SealingAtCap
+                    ? 2.2f
+                    : 1.6f;
+                float ringAlpha = Math.Clamp(vis.BezelRingAlpha * ringPulse, 0.16f, 0.95f);
+
+                DrawEllipseOutline(sb, WorldToDraw(emitterWorld), ringR, ringR, 20, vis.BezelRingColor * ringAlpha, thickness);
             }
         }
 
@@ -3437,7 +3483,7 @@ namespace AegisEnergyShields.Client
             float scale = float.IsFinite(item.Scale) ? Math.Max(0.1f, item.Scale) : 0.5f;
             float spriteW = item.Sprite != null && item.Sprite.size.X > 1f ? item.Sprite.size.X : 120f;
             float spriteH = item.Sprite != null && item.Sprite.size.Y > 1f ? item.Sprite.size.Y : 36f;
-            float originX = (item.Sprite != null && float.IsFinite(item.Sprite.Origin.X)) ? Math.Clamp(item.Sprite.Origin.X, 0f, spriteW) : spriteW * 0.25f;
+            float originX = (item.Sprite != null && float.IsFinite(item.Sprite.Origin.X)) ? Math.Clamp(item.Sprite.Origin.X, 0f, spriteW) : spriteW * 0.5f;
             float originY = (item.Sprite != null && float.IsFinite(item.Sprite.Origin.Y)) ? Math.Clamp(item.Sprite.Origin.Y, 0f, spriteH) : spriteH * 0.5f;
 
             float centerOffY = (originY - spriteH * 0.5f) * scale;

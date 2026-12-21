@@ -35,8 +35,10 @@ namespace AegisEnergyShields
         public float OverchargeKnockbackBonus { get; set; } = 0.35f;
         public float OverchargeConditionDecayPerSec { get; set; } = 2.5f;
         public float SanctuaryDomeRadiusPx { get; set; } = 180f;
-        public float BreachSealRadiusPx { get; set; } = 400f;
-        public float BreachSealFloodReduction { get; set; } = 0.85f;
+        public float BreachSealRadiusPx { get; set; } = 300f;
+        public float BreachSealFloodReduction { get; set; } = 0.75f;
+        public int BreachSealMaxSealedBreaches { get; set; } = 2;
+        public bool BreachSealSameRoomOnly { get; set; } = true;
         public float UpgradeCapacityBonusPerLevel { get; set; } = 0.15f;
         public float UpgradeRechargeBonusPerLevel { get; set; } = 0.35f;
         public float UpgradeEfficiencyReductionPerLevel { get; set; } = 0.10f;
@@ -116,6 +118,8 @@ namespace AegisEnergyShields
         public float EmergencyPressureProtectionMeters { get; set; } = 0f;
         public bool UnderwaterSealed { get; set; }
         public float FloodReduction { get; set; } = 0f;
+        public int MaxSealedBreaches { get; set; } = 0;
+        public bool SameRoomOnly { get; set; } = false;
 
         // Personal special mechanics
         public float BashChargeCostFraction { get; set; } = 0f;
@@ -1338,8 +1342,10 @@ namespace AegisEnergyShields
                 ActiveWearPerSec = 0.0f,
                 MaxHp = 600f,
                 ArcWidthDegrees = 360f,
-                RadiusPx = 400f,
-                FloodReduction = 0.85f,
+                RadiusPx = 300f,
+                FloodReduction = 0.75f,
+                MaxSealedBreaches = 2,
+                SameRoomOnly = true,
                 RechargeDelay = 4.0f,
                 CollapseLockout = 8.0f,
                 EmpLockoutDuration = 7.0f,
@@ -1461,6 +1467,8 @@ namespace AegisEnergyShields
                     GlobalRules.SanctuaryDomeRadiusPx = GetFloatAttr(rulesEl, GlobalRules.SanctuaryDomeRadiusPx, "SanctuaryDomeRadiusPx");
                     GlobalRules.BreachSealRadiusPx = GetFloatAttr(rulesEl, GlobalRules.BreachSealRadiusPx, "BreachSealRadiusPx");
                     GlobalRules.BreachSealFloodReduction = GetFloatAttr(rulesEl, GlobalRules.BreachSealFloodReduction, "BreachSealFloodReduction");
+                    GlobalRules.BreachSealMaxSealedBreaches = Math.Max(1, (int)Math.Round(GetFloatAttr(rulesEl, GlobalRules.BreachSealMaxSealedBreaches, "BreachSealMaxSealedBreaches")));
+                    GlobalRules.BreachSealSameRoomOnly = GetBoolAttr(rulesEl, GlobalRules.BreachSealSameRoomOnly, "BreachSealSameRoomOnly");
                     GlobalRules.UpgradeCapacityBonusPerLevel = GetFloatAttr(rulesEl, GlobalRules.UpgradeCapacityBonusPerLevel, "UpgradeCapacityBonusPerLevel");
                     GlobalRules.UpgradeRechargeBonusPerLevel = GetFloatAttr(rulesEl, GlobalRules.UpgradeRechargeBonusPerLevel, "UpgradeRechargeBonusPerLevel");
                     GlobalRules.UpgradeEfficiencyReductionPerLevel = GetFloatAttr(rulesEl, GlobalRules.UpgradeEfficiencyReductionPerLevel, "UpgradeEfficiencyReductionPerLevel");
@@ -1531,6 +1539,8 @@ namespace AegisEnergyShields
                     def.EmergencyPressureProtectionMeters = GetFloatAttr(el, def.EmergencyPressureProtectionMeters, "emergencyPressureDepthMeters");
                     def.UnderwaterSealed = GetBoolAttr(el, def.UnderwaterSealed, "underwaterSealed");
                     def.FloodReduction = GetFloatAttr(el, def.FloodReduction, "floodReduction");
+                    def.MaxSealedBreaches = Math.Max(0, (int)Math.Round(GetFloatAttr(el, def.MaxSealedBreaches, "maxSealedBreaches")));
+                    def.SameRoomOnly = GetBoolAttr(el, def.SameRoomOnly, "sameRoomOnly");
 
                     float bashPct = GetFloatAttr(el, def.BashChargeCostFraction * 100f, "bashChargeCostPct");
                     def.BashChargeCostFraction = Math.Clamp(bashPct * 0.01f, 0f, 1f);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Barotrauma.Items.Components;
 using Barotrauma.Plugins;
 using FarseerPhysics;
@@ -108,6 +109,15 @@ namespace AegisEnergyShields
         private readonly Dictionary<Item, PeriscopeTriggerState> _periscopeTriggerStates = new Dictionary<Item, PeriscopeTriggerState>();
         private readonly Dictionary<Gap, ShieldRuntimeState> _sealedGaps = new Dictionary<Gap, ShieldRuntimeState>();
         private readonly Dictionary<Gap, float> _sealedGapReduction = new Dictionary<Gap, float>();
+        private readonly List<Gap> _breachGapRefsScratch = new List<Gap>(16);
+        private readonly List<ShieldMath.BreachGapCandidate> _breachGapCandidatesScratch = new List<ShieldMath.BreachGapCandidate>(16);
+        private readonly List<ShieldRuntimeState> _breachSealRefsScratch = new List<ShieldRuntimeState>(8);
+        private readonly List<ShieldMath.BreachSealCandidate> _breachSealCandidatesScratch = new List<ShieldMath.BreachSealCandidate>(8);
+        private readonly List<int> _breachAllowedHullKeysScratch = new List<int>(32);
+        private readonly List<Hull> _breachHullScratch = new List<Hull>(8);
+        private readonly Dictionary<Hull, int> _breachHullKeyMap = new Dictionary<Hull, int>(16);
+        private readonly Dictionary<Submarine, int> _breachSubKeyMap = new Dictionary<Submarine, int>(4);
+        private readonly List<(int GapIndex, int SealIndex)> _breachAssignmentsScratch = new List<(int, int)>(16);
         private readonly HashSet<Submarine> _crushBufferedSubs = new HashSet<Submarine>();
         private readonly List<Item> _trackedConsoles = new List<Item>();
 
@@ -222,6 +232,15 @@ namespace AegisEnergyShields
             _periscopeTriggerStates.Clear();
             _sealedGaps.Clear();
             _sealedGapReduction.Clear();
+            _breachGapRefsScratch.Clear();
+            _breachGapCandidatesScratch.Clear();
+            _breachSealRefsScratch.Clear();
+            _breachSealCandidatesScratch.Clear();
+            _breachAllowedHullKeysScratch.Clear();
+            _breachHullScratch.Clear();
+            _breachHullKeyMap.Clear();
+            _breachSubKeyMap.Clear();
+            _breachAssignmentsScratch.Clear();
             _crushBufferedSubs.Clear();
             _trackedConsoles.Clear();
             _rimContactCooldowns.Clear();
@@ -353,7 +372,7 @@ namespace AegisEnergyShields
                 AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate CustomInterface.ButtonClicked(CustomInterfaceElement, Character).");
             }
 
-            // 4. Hardlight Breach-Seal water ingress reduction (85%)
+            // 4. Hardlight Breach-Seal water ingress reduction (75% default, same-room & capped)
             var gapFlowMethod = FindGapWaterFlowMethod();
             if (gapFlowMethod != null)
             {
@@ -799,10 +818,10 @@ namespace AegisEnergyShields
         {
             if (AegisShieldsMod.IsAuthoritative || dt <= 0f) { return; }
 
-            // Lightweight client-side breach scan so Gap.GetWaterFlowFromOutside prediction and
-            // Breach-Seal "Sealing" status stay accurate on MP clients without extra wire traffic.
+            // Lightweight client-side breach scan (10 Hz) so Gap.GetWaterFlowFromOutside prediction,
+            // world lattices, Console MiniMap markers, and Breach-Seal status match server deterministically.
             double now = Timing.TotalTime;
-            if (now - _lastClientBreachScanTime >= 0.25)
+            if (now - _lastClientBreachScanTime >= 0.10)
             {
                 _lastClientBreachScanTime = now;
                 ScanSealedBreachGaps();
@@ -1354,6 +1373,119 @@ namespace AegisEnergyShields
 
         // ---- Hardlight Breach-Seal Projector ----
 
+        /// <summary>
+        /// Resolves the interior <see cref="Hull"/> flooded by an exterior breach <see cref="Gap"/>.
+        /// Prefers <see cref="Gap.FlowTargetHull"/> with fallback to the single linked <see cref="Hull"/> in <c>linkedTo</c>.
+        /// </summary>
+        internal static Hull? ResolveGapTargetHull(Gap? gap)
+        {
+            if (gap == null || gap.Removed) { return null; }
+            if (gap.FlowTargetHull != null && !gap.FlowTargetHull.Removed)
+            {
+                return gap.FlowTargetHull;
+            }
+            if (gap.linkedTo != null)
+            {
+                for (int i = 0; i < gap.linkedTo.Count; i++)
+                {
+                    if (gap.linkedTo[i] is Hull h && !h.Removed)
+                    {
+                        return h;
+                    }
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Collects all <see cref="Hull"/> rectangles belonging to the same logical room as <paramref name="item"/>:
+        /// <c>item.CurrentHull</c> (or <see cref="Hull.FindHull"/> fallback), all recursively linked multi-hull rectangles
+        /// (<see cref="Hull.GetLinkedHulls"/>), and 1-hop adjacent hulls connected by an open <b>doorless</b> room-to-room
+        /// gap (<c>IsRoomToRoom &amp;&amp; ConnectedDoor == null &amp;&amp; Open &gt; 0.05</c>). Never crosses solid bulkheads,
+        /// decks, or any doorway/hatch (<c>ConnectedDoor != null</c>).
+        /// </summary>
+        internal static void CollectEligibleBreachSealHulls(Item? item, List<Hull> results)
+        {
+            results.Clear();
+            if (item == null || item.Removed || item.Submarine == null) { return; }
+
+            Hull? rootHull = item.CurrentHull;
+            if (rootHull == null)
+            {
+                try
+                {
+                    rootHull = Hull.FindHull(item.WorldPosition, null, useWorldCoordinates: true, inclusive: true);
+                }
+                catch
+                {
+                    rootHull = null;
+                }
+            }
+
+            if (rootHull == null || rootHull.Removed || !ReferenceEquals(rootHull.Submarine, item.Submarine))
+            {
+                return;
+            }
+
+            results.Add(rootHull);
+
+            try
+            {
+                rootHull.GetLinkedHulls(results, includeHiddenHulls: true);
+            }
+            catch
+            {
+                // Defensive fallback for uninitialized/headless Hull mocks
+            }
+
+            int linkedBaseCount = results.Count;
+            for (int h = 0; h < linkedBaseCount; h++)
+            {
+                Hull? hull = results[h];
+                var connGaps = hull?.ConnectedGaps;
+                if (connGaps == null) { continue; }
+
+                for (int g = 0; g < connGaps.Count; g++)
+                {
+                    Gap? connGap = connGaps[g];
+                    if (connGap == null || connGap.Removed || !connGap.IsRoomToRoom || connGap.ConnectedDoor != null || connGap.Open <= 0.05f)
+                    {
+                        continue;
+                    }
+
+                    Hull? other = connGap.GetOtherLinkedHull(hull!);
+                    if (other != null &&
+                        !other.Removed &&
+                        ReferenceEquals(other.Submarine, item.Submarine) &&
+                        !results.Contains(other))
+                    {
+                        results.Add(other);
+                    }
+                }
+            }
+        }
+
+        private int GetOrAssignSubKey(Submarine sub)
+        {
+            if (!_breachSubKeyMap.TryGetValue(sub, out int key))
+            {
+                key = _breachSubKeyMap.Count + 1;
+                _breachSubKeyMap[sub] = key;
+            }
+            return key;
+        }
+
+        private int GetOrAssignHullKey(Hull? hull)
+        {
+            if (hull == null || hull.Removed) { return 0; }
+            if (!_breachHullKeyMap.TryGetValue(hull, out int key))
+            {
+                key = _breachHullKeyMap.Count + 1;
+                _breachHullKeyMap[hull] = key;
+            }
+            return key;
+        }
+
         private void ScanSealedBreachGaps()
         {
             _sealedGaps.Clear();
@@ -1375,6 +1507,63 @@ namespace AegisEnergyShields
 
             var rules = ShieldDefinitions.GlobalRules;
 
+            _breachGapRefsScratch.Clear();
+            _breachGapCandidatesScratch.Clear();
+            _breachSealRefsScratch.Clear();
+            _breachSealCandidatesScratch.Clear();
+            _breachAllowedHullKeysScratch.Clear();
+            _breachHullScratch.Clear();
+            _breachHullKeyMap.Clear();
+            _breachSubKeyMap.Clear();
+            _breachAssignmentsScratch.Clear();
+
+            // 1. Collect operational mounted Breach-Seal projectors in submarine-local coordinates
+            for (int i = 0; i < seals.Count; i++)
+            {
+                var st = seals[i];
+                var item = st?.Item;
+                if (st == null || item == null || item.Removed || item.Submarine == null || !st.IsOperational) { continue; }
+                if (!IsMountedForConsoleDiscovery(item)) { continue; }
+
+                int subKey = GetOrAssignSubKey(item.Submarine);
+                float radius = st.ShieldDef.RadiusPx > 10f ? st.ShieldDef.RadiusPx : rules.BreachSealRadiusPx;
+                int maxCap = st.ShieldDef.MaxSealedBreaches > 0
+                    ? st.ShieldDef.MaxSealedBreaches
+                    : Math.Max(1, rules.BreachSealMaxSealedBreaches);
+                bool sameRoomOnly = st.ShieldDef.SameRoomOnly || rules.BreachSealSameRoomOnly;
+
+                int allowedStart = _breachAllowedHullKeysScratch.Count;
+                if (sameRoomOnly)
+                {
+                    CollectEligibleBreachSealHulls(item, _breachHullScratch);
+                    for (int h = 0; h < _breachHullScratch.Count; h++)
+                    {
+                        int hullKey = GetOrAssignHullKey(_breachHullScratch[h]);
+                        if (hullKey > 0)
+                        {
+                            _breachAllowedHullKeysScratch.Add(hullKey);
+                        }
+                    }
+                }
+                int allowedCount = _breachAllowedHullKeysScratch.Count - allowedStart;
+
+                int sealIdx = _breachSealRefsScratch.Count;
+                _breachSealRefsScratch.Add(st);
+                _breachSealCandidatesScratch.Add(new ShieldMath.BreachSealCandidate(
+                    sealIdx,
+                    item.ID,
+                    subKey,
+                    item.Position,
+                    radius,
+                    maxCap,
+                    sameRoomOnly,
+                    allowedStart,
+                    allowedCount));
+            }
+
+            if (_breachSealCandidatesScratch.Count == 0) { return; }
+
+            // 2. Collect open exterior hull breaches in submarine-local coordinates
             for (int g = 0; g < gaps.Count; g++)
             {
                 var gap = gaps[g];
@@ -1382,34 +1571,48 @@ namespace AegisEnergyShields
                 {
                     continue;
                 }
-
-                ShieldRuntimeState? bestSeal = null;
-                float bestDistSq = float.MaxValue;
-
-                for (int i = 0; i < seals.Count; i++)
+                if (!_breachSubKeyMap.TryGetValue(gap.Submarine, out int subKey))
                 {
-                    var st = seals[i];
-                    if (st?.Item == null || st.Item.Removed || !st.IsOperational || st.Item.ParentInventory != null) { continue; }
-                    if (!ReferenceEquals(st.Item.Submarine, gap.Submarine)) { continue; }
-
-                    float radius = st.ShieldDef.RadiusPx > 10f ? st.ShieldDef.RadiusPx : rules.BreachSealRadiusPx;
-                    float distSq = Vector2.DistanceSquared(st.Item.WorldPosition, gap.WorldPosition);
-                    if (distSq <= radius * radius && distSq < bestDistSq)
-                    {
-                        bestDistSq = distSq;
-                        bestSeal = st;
-                    }
+                    continue;
                 }
 
-                if (bestSeal != null)
-                {
-                    float reduction = bestSeal.ShieldDef.FloodReduction > 0.01f
-                        ? bestSeal.ShieldDef.FloodReduction
-                        : rules.BreachSealFloodReduction;
-                    _sealedGaps[gap] = bestSeal;
-                    _sealedGapReduction[gap] = Math.Clamp(reduction, 0f, 0.95f);
-                    bestSeal.ActiveSealedBreachCount++;
-                }
+                int targetHullKey = GetOrAssignHullKey(ResolveGapTargetHull(gap));
+                int gapIdx = _breachGapRefsScratch.Count;
+                _breachGapRefsScratch.Add(gap);
+                _breachGapCandidatesScratch.Add(new ShieldMath.BreachGapCandidate(
+                    gapIdx,
+                    subKey,
+                    targetHullKey,
+                    gap.Position,
+                    gap.Rect,
+                    gap.Size,
+                    gap.Open));
+            }
+
+            if (_breachGapCandidatesScratch.Count == 0) { return; }
+
+            // 3. Deterministic severity-first + room-scoped + capped assignment with multi-projector spillover
+            int sealCount = _breachSealCandidatesScratch.Count;
+            Span<int> assignedCounts = sealCount <= 64 ? stackalloc int[sealCount] : new int[sealCount];
+            ShieldMath.AssignBreachSealGaps(
+                _breachGapCandidatesScratch,
+                CollectionsMarshal.AsSpan(_breachSealCandidatesScratch),
+                CollectionsMarshal.AsSpan(_breachAllowedHullKeysScratch),
+                assignedCounts,
+                _breachAssignmentsScratch);
+
+            for (int a = 0; a < _breachAssignmentsScratch.Count; a++)
+            {
+                var (gapIdx, sealIdx) = _breachAssignmentsScratch[a];
+                Gap gap = _breachGapRefsScratch[gapIdx];
+                ShieldRuntimeState bestSeal = _breachSealRefsScratch[sealIdx];
+
+                float reduction = bestSeal.ShieldDef.FloodReduction > 0.01f
+                    ? bestSeal.ShieldDef.FloodReduction
+                    : rules.BreachSealFloodReduction;
+                _sealedGaps[gap] = bestSeal;
+                _sealedGapReduction[gap] = Math.Clamp(reduction, 0f, 0.95f);
+                bestSeal.ActiveSealedBreachCount++;
             }
         }
 

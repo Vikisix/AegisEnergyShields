@@ -4472,26 +4472,16 @@ namespace AegisEnergyShields.Client
             float pulse = 0.55f + 0.45f * (0.5f + 0.5f * (float)Math.Sin(now * 8.0));
             float markerAlpha = pulse * alphaScale;
 
+            var sealedGaps = SubmarineShieldManager.Instance?.SealedGaps;
             for (int i = 0; i < gaps.Count; i++)
             {
                 var gap = gaps[i];
                 if (gap == null || gap.Removed || gap.Submarine != sub) { continue; }
                 if (gap.IsRoomToRoom || gap.ConnectedDoor != null || gap.IsHidden || gap.Open <= 0.05f) { continue; }
 
-                bool sealedByAny = false;
-                Vector2 gapWorld = gap.WorldPosition;
-                for (int s = 0; s < targets.Count; s++)
-                {
-                    var st = targets[s];
-                    if (st?.Item == null || st.Item.Removed || !st.IsOperational) { continue; }
-                    if (st.ShieldDef.Category != ShieldCategory.SubmarineBreachSeal) { continue; }
-                    float r = st.ShieldDef.RadiusPx > 1f ? st.ShieldDef.RadiusPx : ShieldDefinitions.GlobalRules.BreachSealRadiusPx;
-                    if (Vector2.DistanceSquared(st.Item.WorldPosition, gapWorld) <= r * r)
-                    {
-                        sealedByAny = true;
-                        break;
-                    }
-                }
+                // Single source of truth: only tint breaches green if actively assigned in SubmarineShieldManager.SealedGaps
+                // (respects same-room scoping, radius, and per-projector breach caps; overflow/other-room breaches stay red).
+                bool sealedByAny = sealedGaps != null && sealedGaps.ContainsKey(gap);
 
                 Vector2 gapUi = parentUiRect.Location + MiniMap.ScaleRectToUI(gap, parentUiRect, worldBorders).Center;
                 Color gapCol = sealedByAny ? UiGreen : UiRed;
@@ -5347,7 +5337,7 @@ namespace AegisEnergyShields.Client
             return col;
         }
 
-        private static string FormatStatusLine(ShieldRuntimeState state, ShieldStatusKind status, out Color color)
+        internal static string FormatStatusLine(ShieldRuntimeState state, ShieldStatusKind status, out Color color)
         {
             bool showTimers = AegisShieldsMod.IsAuthoritative;
             switch (status)
@@ -5393,7 +5383,16 @@ namespace AegisEnergyShields.Client
                 case ShieldStatusKind.Sealing:
                     color = UiGreen;
                     string lblSeal = GetLoc("shield.ui.status.sealing", "Sealing");
-                    return state.ActiveSealedBreachCount > 0 ? $"{lblSeal} ({state.ActiveSealedBreachCount})" : lblSeal;
+                    int maxBreaches = state.ShieldDef.MaxSealedBreaches > 0
+                        ? state.ShieldDef.MaxSealedBreaches
+                        : ShieldDefinitions.GlobalRules.BreachSealMaxSealedBreaches;
+                    if (state.ActiveSealedBreachCount > 0)
+                    {
+                        return maxBreaches > 0
+                            ? $"{lblSeal} ({state.ActiveSealedBreachCount}/{maxBreaches})"
+                            : $"{lblSeal} ({state.ActiveSealedBreachCount})";
+                    }
+                    return lblSeal;
                 default:
                     color = UiMutedWarm;
                     return GetLoc("shield.ui.status.off", "Off");

@@ -8,10 +8,12 @@ Usage:
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Callable
 
 FORBIDDEN_CUSTOM_COMPONENTS = {
     "PersonalEnergyShieldComponent",
@@ -220,6 +222,311 @@ def case_sensitive_exists(base: Path, rel_path: str) -> bool:
     return current.exists()
 
 
+# Canonical Barotrauma HumanDefaultRagdoll.xml arm kinematics (LimbScale=0.5, JointScale=0.5)
+RAGDOLL_LIMB_SCALE = 0.5
+RAGDOLL_UPPER_ARM_LEN = 28.405  # Shoulder to Elbow (px)
+RAGDOLL_FOREARM_LEN_L = 26.25   # LeftElbow (+11.75) to LeftWrist (-14.50) (px)
+RAGDOLL_FOREARM_LEN_R = 24.88   # RightElbow (+10.40) to RightWrist (-14.48) (px)
+RAGDOLL_LEFT_ELBOW_PX = -11.75  # Proximal from Forearm center (px)
+RAGDOLL_HAND_CENTER_PX = 18.40  # Distal from Forearm center to Hand PullJointWorldAnchorA (14.50 + 3.90 px)
+
+
+def _parse_vec2(raw: str | None) -> tuple[float, float] | None:
+    if not raw:
+        return None
+    parts = [p.strip() for p in raw.split(",")]
+    if len(parts) != 2:
+        return None
+    try:
+        return float(parts[0]), float(parts[1])
+    except ValueError:
+        return None
+
+
+def _parse_rect4(raw: str | None) -> tuple[float, float, float, float] | None:
+    if not raw:
+        return None
+    parts = [p.strip() for p in raw.split(",")]
+    if len(parts) != 4:
+        return None
+    try:
+        return float(parts[0]), float(parts[1]), float(parts[2]), float(parts[3])
+    except ValueError:
+        return None
+
+
+def _solve_hand_ik_forearm_angle(target_x: float, target_y: float, upper: float, fore: float) -> float:
+    """Exact 2-bone Barotrauma AnimController.HandIK forearm angle (facing right, Dir=+1)."""
+    d = math.hypot(target_x, target_y)
+    d_clamped = max(abs(upper - fore) + 0.01, min(upper + fore - 0.01, d))
+    base_ang = math.atan2(target_y, target_x)
+    cos_a = max(-1.0, min(1.0, (upper * upper + d_clamped * d_clamped - fore * fore) / (2.0 * upper * d_clamped)))
+    alpha = math.acos(cos_a)
+    upper_ang = base_ang - alpha
+    elbow_x = upper * math.cos(upper_ang)
+    elbow_y = upper * math.sin(upper_ang)
+    tx = d_clamped * math.cos(base_ang)
+    ty = d_clamped * math.sin(base_ang)
+    return math.atan2(ty - elbow_y, tx - elbow_x)
+
+
+def _wrap_angle_deg(rad: float) -> float:
+    return math.degrees(math.atan2(math.sin(rad), math.cos(rad)))
+
+
+def validate_prosthetic_kinematics(
+    prosthetic_items: dict[str, tuple[str, ET.Element]],
+    err: Callable[[str], None],
+) -> None:
+    """Regression guard locking forearm wearable alignment, weapon cuff overlap, IK wrist bend, and barrelpos."""
+    arm_ids = ("aegis_prosthetic_arm", "aegis_blade_arm", "aegis_arc_arm")
+    arm_distal_px: dict[str, float] = {}
+
+    # 1. Forearm wearable kinematics & lockstep layer alignment across all 3 prosthetic arms (Left & Right)
+    for arm_id in arm_ids:
+        entry = prosthetic_items.get(arm_id)
+        if entry is None:
+            err(f"Prosthetic alignment regression: missing item '{arm_id}'")
+            continue
+        fname, item_el = entry
+        wearables = item_el.findall("Wearable")
+        forearm_sprites: list[tuple[str, str, float, float, float, float]] = []
+        seen_sides: set[str] = set()
+
+        for wear in wearables:
+            for spr in list(wear.findall("Sprite")) + list(wear.findall("sprite")):
+                attrs = {k.lower(): v for k, v in spr.attrib.items()}
+                limb = attrs.get("limb", "").strip().lower()
+                if limb not in ("leftforearm", "rightforearm"):
+                    continue
+                seen_sides.add(limb)
+                sname = attrs.get("name", "<unnamed>")
+                if attrs.get("inheritscale", "").lower() != "true" or attrs.get("ignorelimbscale", "").lower() != "true":
+                    err(
+                        f"Prosthetic alignment regression in {fname} ({arm_id}): '{sname}' ({limb}) "
+                        "must set inheritscale='true' ignorelimbscale='true'"
+                    )
+                try:
+                    sc = float(attrs.get("scale", "1.0"))
+                except ValueError:
+                    err(f"Prosthetic alignment regression in {fname} ({arm_id}): '{sname}' invalid scale='{attrs.get('scale')}'")
+                    continue
+                orig = _parse_vec2(attrs.get("origin"))
+                rect = _parse_rect4(attrs.get("sourcerect"))
+                if orig is None or rect is None or rect[3] <= 2.0:
+                    err(f"Prosthetic alignment regression in {fname} ({arm_id}): '{sname}' missing/invalid origin or sourcerect")
+                    continue
+                forearm_sprites.append((sname, limb, sc, orig[0], orig[1], rect[3]))
+
+        if seen_sides != {"leftforearm", "rightforearm"} or not forearm_sprites:
+            err(
+                f"Prosthetic alignment regression in {fname} ({arm_id}): expected LeftForearm and RightForearm "
+                f"wearable sprites, found sides={sorted(seen_sides)}"
+            )
+            continue
+
+        ref_name, _, ref_sc, ref_ox, ref_oy, ref_h = forearm_sprites[0]
+        for sname, limb, sc, ox, oy, rh in forearm_sprites[1:]:
+            if abs(sc - ref_sc) > 1e-4 or abs(ox - ref_ox) > 1e-4 or abs(oy - ref_oy) > 1e-4 or abs(rh - ref_h) > 1e-4:
+                err(
+                    f"Prosthetic layer drift regression in {fname} ({arm_id}): '{sname}' ({limb}, scale={sc}, "
+                    f"origin={ox},{oy}, h={rh:.0f}) does not match '{ref_name}' (scale={ref_sc}, origin={ref_ox},{ref_oy}, h={ref_h:.0f})"
+                )
+
+        if not (0.42 <= ref_ox <= 0.50):
+            err(
+                f"Prosthetic alignment regression in {fname} ({arm_id}): forearm origin.X={ref_ox:.3f} "
+                "must stay centered within [0.42, 0.50] to avoid lateral flip offset"
+            )
+
+        eff_scale = ref_sc * RAGDOLL_LIMB_SCALE
+        prox_px = (1.0 - ref_oy * ref_h) * eff_scale
+        dist_px = ((ref_h - 2.0) - ref_oy * ref_h) * eff_scale
+        arm_distal_px[arm_id] = dist_px
+
+        if prox_px > RAGDOLL_LEFT_ELBOW_PX:
+            err(
+                f"Prosthetic elbow gap regression in {fname} ({arm_id}): forearm proximal edge {prox_px:+.2f} px "
+                f"fails to cover LeftElbow ({RAGDOLL_LEFT_ELBOW_PX:+.2f} px) [scale={ref_sc}, originY={ref_oy}]"
+            )
+        min_dist_px = RAGDOLL_HAND_CENTER_PX - 2.0
+        if dist_px < min_dist_px:
+            err(
+                f"Prosthetic wrist gap regression in {fname} ({arm_id}): forearm distal edge {dist_px:+.2f} px "
+                f"stops too short of HandCenter ({RAGDOLL_HAND_CENTER_PX:+.2f} px; need >= {min_dist_px:+.2f} px) "
+                f"[scale={ref_sc}, originY={ref_oy}]"
+            )
+
+    # 2. aegis_energy_blade (MeleeWeapon uses UNSCALED handle1/handle2)
+    blade_entry = prosthetic_items.get("aegis_energy_blade")
+    if blade_entry is not None and "aegis_blade_arm" in arm_distal_px:
+        fname, item_el = blade_entry
+        item_attrs = {k.lower(): v for k, v in item_el.attrib.items()}
+        item_scale = float(item_attrs.get("scale", "1.0"))
+        sp = item_el.find("Sprite")
+        mw = item_el.find("MeleeWeapon")
+        if sp is not None and mw is not None:
+            sp_attrs = {k.lower(): v for k, v in sp.attrib.items()}
+            mw_attrs = {k.lower(): v for k, v in mw.attrib.items()}
+            sp_rect = _parse_rect4(sp_attrs.get("sourcerect"))
+            sp_orig = _parse_vec2(sp_attrs.get("origin"))
+            h1 = _parse_vec2(mw_attrs.get("handle1"))
+            h2 = _parse_vec2(mw_attrs.get("handle2"))
+            aimpos = _parse_vec2(mw_attrs.get("aimpos"))
+            holdangle = float(mw_attrs.get("holdangle", "0"))
+            aimangle = float(mw_attrs.get("aimangle", "0"))
+
+            if h1 is None or h2 is None:
+                err(f"Prosthetic blade alignment regression in {fname} (aegis_energy_blade): <MeleeWeapon> must define handle1 and handle2")
+            else:
+                if abs(h1[0] - h2[0]) > 1e-4 or abs(h1[1] - h2[1]) > 1e-4:
+                    err(f"Prosthetic blade alignment regression in {fname} (aegis_energy_blade): handle1={h1} must equal handle2={h2} for Left/Right parity")
+                if abs(h1[1]) > 1.0:
+                    err(f"Prosthetic blade alignment regression in {fname} (aegis_energy_blade): handle1.Y={h1[1]} must stay vertically centered (|Y| <= 1)")
+                if abs(holdangle) > 1e-4:
+                    err(f"Prosthetic blade kink regression in {fname} (aegis_energy_blade): holdangle={holdangle} must be 0 to keep blade coaxial during idle/swing")
+
+                if sp_rect is not None and sp_orig is not None:
+                    rw = sp_rect[2]
+                    # MeleeWeapon.Update passes UNSCALED handlePos to AnimController.DoHoldItem
+                    rear_rel_item = (1.0 - sp_orig[0] * rw) * item_scale
+                    rear_rel_fa = RAGDOLL_HAND_CENTER_PX - h1[0] + rear_rel_item
+                    coax_overlap = arm_distal_px["aegis_blade_arm"] - rear_rel_fa
+                    if coax_overlap < 6.0:
+                        err(
+                            f"Prosthetic blade detachment regression in {fname} (aegis_energy_blade): coaxial cuff overlap "
+                            f"{coax_overlap:+.2f} px < 6.0 px (forearm ends at {arm_distal_px['aegis_blade_arm']:+.2f} px, "
+                            f"blade rear cuff starts at {rear_rel_fa:+.2f} px with unscaled handle1={h1[0]:+.1f})"
+                        )
+                    collar_rel_fa = RAGDOLL_HAND_CENTER_PX - h1[0] + (0.30 * rw - sp_orig[0] * rw) * item_scale
+                    collar_clear = collar_rel_fa - arm_distal_px["aegis_blade_arm"]
+                    if collar_clear < 2.0:
+                        err(
+                            f"Prosthetic blade occlusion regression in {fname} (aegis_energy_blade): emitter collar clearance "
+                            f"{collar_clear:+.2f} px < 2.0 px ahead of forearm tip (occluded on RightArm)"
+                        )
+
+                if aimpos is not None:
+                    hp = math.radians(45.0)
+                    item_rot = math.radians(45.0 + holdangle + 45.0 + aimangle)
+                    tx = aimpos[0] * math.cos(hp) - aimpos[1] * math.sin(hp) + h1[0] * math.cos(item_rot) - h1[1] * math.sin(item_rot)
+                    ty = aimpos[0] * math.sin(hp) + aimpos[1] * math.cos(hp) + h1[0] * math.sin(item_rot) + h1[1] * math.cos(item_rot)
+                    for side_label, fore_len in (("LeftArm", RAGDOLL_FOREARM_LEN_L), ("RightArm", RAGDOLL_FOREARM_LEN_R)):
+                        fa_ang = _solve_hand_ik_forearm_angle(tx, ty, RAGDOLL_UPPER_ARM_LEN, fore_len)
+                        bend_deg = abs(_wrap_angle_deg(item_rot - fa_ang))
+                        if bend_deg > 10.0:
+                            err(
+                                f"Prosthetic blade windup kink regression in {fname} (aegis_energy_blade, {side_label}): "
+                                f"RMB aim wrist bend {bend_deg:.1f} deg > 10.0 deg (aimpos={aimpos}, handle1={h1}, holdangle={holdangle}, aimangle={aimangle})"
+                            )
+
+    # 3. aegis_arc_emitter (Holdable uses SCALED handle1/handle2 * item.Scale)
+    arc_entry = prosthetic_items.get("aegis_arc_emitter")
+    if arc_entry is not None and "aegis_arc_arm" in arm_distal_px:
+        fname, item_el = arc_entry
+        item_attrs = {k.lower(): v for k, v in item_el.attrib.items()}
+        item_scale = float(item_attrs.get("scale", "1.0"))
+        sp = item_el.find("Sprite")
+        lc = item_el.find("LightComponent")
+        lc_sp = None
+        if lc is not None:
+            lc_sp = lc.find("sprite")
+            if lc_sp is None:
+                lc_sp = lc.find("Sprite")
+        hold = item_el.find("Holdable")
+        rw_el = item_el.find("RangedWeapon")
+
+        sp_orig = _parse_vec2(sp.attrib.get("origin")) if sp is not None else None
+        sp_rect = _parse_rect4(sp.attrib.get("sourcerect")) if sp is not None else None
+        lc_orig = _parse_vec2(lc_sp.attrib.get("origin")) if lc_sp is not None else None
+
+        if sp_orig is None or abs(sp_orig[0] - 0.5) > 1e-4 or abs(sp_orig[1] - 0.5) > 1e-4:
+            err(
+                f"Prosthetic arc origin regression in {fname} (aegis_arc_emitter): <Sprite> must set origin='0.5,0.5' "
+                f"for symmetric flip & 1:1 barrel alignment (got '{sp.attrib.get('origin') if sp is not None else None}')"
+            )
+        if lc_orig is None or abs(lc_orig[0] - 0.5) > 1e-4 or abs(lc_orig[1] - 0.5) > 1e-4:
+            err(
+                f"Prosthetic arc origin regression in {fname} (aegis_arc_emitter): <LightComponent><sprite> must set origin='0.5,0.5' "
+                f"(got '{lc_sp.attrib.get('origin') if lc_sp is not None else None}')"
+            )
+
+        if hold is None:
+            err(f"Prosthetic arc alignment regression in {fname} (aegis_arc_emitter): missing <Holdable>")
+        else:
+            h_attrs = {k.lower(): v for k, v in hold.attrib.items()}
+            h1 = _parse_vec2(h_attrs.get("handle1"))
+            h2 = _parse_vec2(h_attrs.get("handle2"))
+            aimpos = _parse_vec2(h_attrs.get("aimpos"))
+            holdpos = _parse_vec2(h_attrs.get("holdpos"))
+            holdangle = float(h_attrs.get("holdangle", "0"))
+
+            if h1 is None or h2 is None:
+                err(f"Prosthetic arc alignment regression in {fname} (aegis_arc_emitter): <Holdable> must define handle1 and handle2")
+            else:
+                if abs(h1[0] - h2[0]) > 1e-4 or abs(h1[1] - h2[1]) > 1e-4:
+                    err(f"Prosthetic arc alignment regression in {fname} (aegis_arc_emitter): handle1={h1} must equal handle2={h2} for Left/Right parity")
+                if abs(h1[1]) > 1e-4:
+                    err(f"Prosthetic arc alignment regression in {fname} (aegis_arc_emitter): handle1.Y={h1[1]} must be 0 to stay coaxial with forearm")
+
+                eff_hx = h1[0] * item_scale
+                eff_hy = h1[1] * item_scale
+                if sp_rect is not None and sp_orig is not None:
+                    rw = sp_rect[2]
+                    rear_rel_item = (1.0 - sp_orig[0] * rw) * item_scale
+                    rear_rel_fa = RAGDOLL_HAND_CENTER_PX - eff_hx + rear_rel_item
+                    coax_overlap = arm_distal_px["aegis_arc_arm"] - rear_rel_fa
+                    if coax_overlap < 6.0:
+                        err(
+                            f"Prosthetic arc detachment regression in {fname} (aegis_arc_emitter): coaxial cuff overlap "
+                            f"{coax_overlap:+.2f} px < 6.0 px (forearm ends at {arm_distal_px['aegis_arc_arm']:+.2f} px, "
+                            f"arc rear cuff starts at {rear_rel_fa:+.2f} px with scaled handle1={eff_hx:+.1f})"
+                        )
+
+                if aimpos is not None:
+                    for side_label, fore_len in (("LeftArm", RAGDOLL_FOREARM_LEN_L), ("RightArm", RAGDOLL_FOREARM_LEN_R)):
+                        fa_ang = _solve_hand_ik_forearm_angle(aimpos[0] + eff_hx, aimpos[1] + eff_hy, RAGDOLL_UPPER_ARM_LEN, fore_len)
+                        bend_deg = abs(_wrap_angle_deg(0.0 - fa_ang))
+                        if bend_deg > 15.0:
+                            err(
+                                f"Prosthetic arc aim kink regression in {fname} (aegis_arc_emitter, {side_label}): "
+                                f"aim wrist bend {bend_deg:.1f} deg > 15.0 deg (aimpos={aimpos}, scaledHandle=({eff_hx:.1f},{eff_hy:.1f}))"
+                            )
+
+                if holdpos is not None:
+                    ha = math.radians(holdangle)
+                    tx = (holdpos[0] + eff_hx) * math.cos(ha) - (holdpos[1] + eff_hy) * math.sin(ha)
+                    ty = (holdpos[0] + eff_hx) * math.sin(ha) + (holdpos[1] + eff_hy) * math.cos(ha)
+                    for side_label, fore_len in (("LeftArm", RAGDOLL_FOREARM_LEN_L), ("RightArm", RAGDOLL_FOREARM_LEN_R)):
+                        fa_ang = _solve_hand_ik_forearm_angle(tx, ty, RAGDOLL_UPPER_ARM_LEN, fore_len)
+                        bend_deg = abs(_wrap_angle_deg(ha - fa_ang))
+                        if bend_deg > 15.0:
+                            err(
+                                f"Prosthetic arc hold kink regression in {fname} (aegis_arc_emitter, {side_label}): "
+                                f"idle hold wrist bend {bend_deg:.1f} deg > 15.0 deg (holdpos={holdpos}, holdangle={holdangle})"
+                            )
+
+        if rw_el is not None:
+            rw_attrs = {k.lower(): v for k, v in rw_el.attrib.items()}
+            bpos = _parse_vec2(rw_attrs.get("barrelpos"))
+            if bpos is None:
+                err(f"Prosthetic arc barrel regression in {fname} (aegis_arc_emitter): <RangedWeapon> missing valid barrelpos")
+            else:
+                tx_barrel = bpos[0] * item_scale
+                if not (25.0 <= tx_barrel <= 29.0) or abs(bpos[1]) > 1.0:
+                    err(
+                        f"Prosthetic arc barrel regression in {fname} (aegis_arc_emitter): TransformedBarrelPos.X={tx_barrel:.2f} px "
+                        f"must lie in [25.0, 29.0] px with |barrelpos.Y| <= 1.0 (got barrelpos={bpos})"
+                    )
+                if sp_rect is not None and sp_orig is not None:
+                    prong_center_x = (0.94 * sp_rect[2] - sp_orig[0] * sp_rect[2]) * item_scale
+                    if abs(tx_barrel - prong_center_x) > 2.5:
+                        err(
+                            f"Prosthetic arc muzzle mismatch in {fname} (aegis_arc_emitter): TransformedBarrelPos.X={tx_barrel:.2f} px "
+                            f"drifts {abs(tx_barrel - prong_center_x):.2f} px from visual emitter prongs ({prong_center_x:.2f} px)"
+                        )
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print("Usage: python3 scripts/validate_xml.py <mod_dir>", file=sys.stderr)
@@ -420,6 +727,7 @@ def main() -> int:
         mod_dir / "Content/Items/ShieldRetrofitKits.xml",
         mod_dir / "Content/DLC_HomeAndHarbor/ShieldCatalogBlueprints.xml",
     ]
+    prosthetic_items: dict[str, tuple[str, ET.Element]] = {}
 
     for xf, root in parsed.items():
         rel_str = str(xf.relative_to(mod_dir))
@@ -590,6 +898,8 @@ def main() -> int:
             if iid in item_ids:
                 err(f"Duplicate item identifier '{iid}' in {ipath.name}")
             item_ids.add(iid)
+            if iid in ("aegis_prosthetic_arm", "aegis_blade_arm", "aegis_arc_arm", "aegis_energy_blade", "aegis_arc_emitter"):
+                prosthetic_items[iid] = (ipath.name, item)
             if item.find("SwappableItem") is not None:
                 swappable_item_ids.add(iid)
             fab = item.find("Fabricate")
@@ -867,6 +1177,9 @@ def main() -> int:
                         )
             # Check ItemCatalogBlueprint targets later
 
+    # Prosthetic forearm, blade, and arc emitter kinematic & barrel-alignment regression checks
+    validate_prosthetic_kinematics(prosthetic_items, err)
+
     # Standard UI, XML Prompt & Removed-Stealth/Silent Regression Checks (Content/**/*.xml)
     content_dir = mod_dir / "Content"
     if content_dir.is_dir():
@@ -951,6 +1264,22 @@ def main() -> int:
                             err(f"Local Breach-Seal regression in {sub_xml_name} ({iid}): <Controller> must set canbepicked='true'")
                         if ctrl_el.attrib.get("direction", "").lower() != "none":
                             err(f"Local Breach-Seal regression in {sub_xml_name} ({iid}): <Controller> must set direction='None'")
+                    lc_el = item_el.find("LightComponent")
+                    if lc_el is None:
+                        err(f"Breach-Seal visual regression in {sub_xml_name} ({iid}): missing <LightComponent>")
+                    else:
+                        if lc_el.attrib.get("alphablend", "").lower() != "true":
+                            err(f"Breach-Seal visual regression in {sub_xml_name} ({iid}): <LightComponent> must set alphablend='true'")
+                        raw_lc = lc_el.attrib.get("lightcolor", "").strip()
+                        try:
+                            lc_parts = [int(float(v.strip())) for v in raw_lc.split(",")]
+                            if len(lc_parts) < 3 or not (lc_parts[0] >= 240 and lc_parts[1] >= 240 and lc_parts[2] >= 240 and abs(lc_parts[0] - lc_parts[1]) <= 8 and abs(lc_parts[1] - lc_parts[2]) <= 8):
+                                err(
+                                    f"Breach-Seal visual regression in {sub_xml_name} ({iid}): <LightComponent lightcolor='{raw_lc}'> "
+                                    "must use neutral-white fallback RGB >= 240 so Traffic-Light tinting works cleanly"
+                                )
+                        except ValueError:
+                            err(f"Breach-Seal visual regression in {sub_xml_name} ({iid}): invalid lightcolor='{raw_lc}'")
                 if iid in ("subshield_emitter_small", "subshield_emitter_large"):
                     if item_el.attrib.get("focusonselected", "").lower() != "true":
                         err(
@@ -1064,6 +1393,31 @@ def main() -> int:
     else:
         sdef_root = parsed[sdef_path]
         gr_el = sdef_root.find("GlobalRules")
+        if gr_el is not None:
+            # Breach-Seal balance & capping regression guards on <GlobalRules>
+            for attr_name, lo, hi in (
+                ("BreachSealRadiusPx", 120.0, 320.0),
+                ("BreachSealFloodReduction", 0.30, 0.80),
+                ("BreachSealMaxSealedBreaches", 1.0, 4.0),
+            ):
+                raw_v = gr_el.attrib.get(attr_name)
+                if raw_v is None:
+                    err(f"Breach-Seal balance regression: ShieldDefinitions.xml <GlobalRules> missing '{attr_name}'")
+                else:
+                    try:
+                        val = float(raw_v)
+                        if not (lo <= val <= hi):
+                            err(
+                                f"Breach-Seal balance regression: ShieldDefinitions.xml <GlobalRules> "
+                                f"{attr_name}={val} out of balanced range ({lo}..{hi})"
+                            )
+                    except ValueError as exc:
+                        err(f"Breach-Seal balance regression: ShieldDefinitions.xml <GlobalRules> invalid {attr_name}: {exc}")
+            if gr_el.attrib.get("BreachSealSameRoomOnly", "").lower() != "true":
+                err(
+                    "Breach-Seal balance regression: ShieldDefinitions.xml <GlobalRules> must set "
+                    "BreachSealSameRoomOnly='true'"
+                )
         if gr_el is not None and recharge_upgrade_tooltip is not None:
             raw_bonus = gr_el.attrib.get("UpgradeRechargeBonusPerLevel", "").strip()
             try:
@@ -1136,6 +1490,27 @@ def main() -> int:
                             err(f"Diving suit regression: ShieldDefinitions.xml '{sid}' invalid emergencyPressureDepthMeters: {exc}")
                 if group_tag == "SubmarineShields" and "activeWearPerSec" not in sh.attrib:
                     err(f"ShieldDefinitions.xml <SubmarineShields> '{sid}' missing activeWearPerSec attribute")
+                if group_tag == "SubmarineShields" and sid == "subshield_breachseal":
+                    for attr_name, lo, hi in (
+                        ("sealRadiusPx", 120.0, 320.0),
+                        ("floodReduction", 0.30, 0.80),
+                        ("maxSealedBreaches", 1.0, 4.0),
+                    ):
+                        raw_v = sh.attrib.get(attr_name)
+                        if raw_v is None:
+                            err(f"Breach-Seal balance regression: ShieldDefinitions.xml '{sid}' missing '{attr_name}'")
+                        else:
+                            try:
+                                val = float(raw_v)
+                                if not (lo <= val <= hi):
+                                    err(
+                                        f"Breach-Seal balance regression: ShieldDefinitions.xml '{sid}' "
+                                        f"{attr_name}={val} out of balanced range ({lo}..{hi})"
+                                    )
+                            except ValueError as exc:
+                                err(f"Breach-Seal balance regression: ShieldDefinitions.xml '{sid}' invalid {attr_name}: {exc}")
+                    if sh.attrib.get("sameRoomOnly", "").lower() != "true":
+                        err(f"Breach-Seal balance regression: ShieldDefinitions.xml '{sid}' must set sameRoomOnly='true'")
                 if group_tag == "SubmarineShields" and sid in ("subshield_core_360", "subshield_phase_emp"):
                     if sh.attrib.get("bufferCrushDepth", "").lower() != "true":
                         err(f"Two-tier core regression: ShieldDefinitions.xml '{sid}' must set bufferCrushDepth='true'")
