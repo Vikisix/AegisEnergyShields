@@ -2887,7 +2887,7 @@ namespace AegisEnergyShields.Client
                 Vector2 tangentDraw = new Vector2(-normalDraw.Y, normalDraw.X);
 
                 float podHalfW = item.Rect.Width > 8 ? item.Rect.Width * 0.5f : (radiusPx > 350f ? 80f : 64f);
-                float podHalfH = item.Rect.Height > 8 ? item.Rect.Height * 0.5f : (radiusPx > 350f ? 28f : 24f);
+                float podHalfH = ExteriorMountPatches.GetPodHalfHeightPx(item);
 
                 // 1. Flush wall-rotated pod footprint outline at placement.SnapWorldPos
                 Vector2 c0 = snapDraw - tangentDraw * podHalfW - normalDraw * podHalfH; // inner-left
@@ -2906,8 +2906,11 @@ namespace AegisEnergyShields.Client
                 ShapeExtensions.DrawLine(sb, snapDraw - tangentDraw * 9f, snapDraw + tangentDraw * 9f, reticleCol, 1.8f);
                 ShapeExtensions.DrawLine(sb, snapDraw - normalDraw * 9f, snapDraw + normalDraw * 14f, reticleCol, 1.8f);
 
-                // 2. Leader tick & flush clamp bar on the outer hull face (14 px inward from SnapWorldPos)
-                Vector2 hullFaceDraw = snapDraw - normalDraw * 14f;
+                // 2. Leader tick & flush clamp bar on the exact solid outer hull body face
+                float centerOffsetPx = ExteriorMountPatches.ComputeMountCenterOffsetPx(podHalfH);
+                Vector2 hullFaceDraw = placement.HullFaceWorldPos != Vector2.Zero
+                    ? WorldToDraw(placement.HullFaceWorldPos)
+                    : (snapDraw - normalDraw * centerOffsetPx);
                 Color clampCol = WithAdditiveAlpha(emerald, 0.68f * pulse);
                 ShapeExtensions.DrawLine(
                     sb,
@@ -2917,7 +2920,7 @@ namespace AegisEnergyShields.Client
                     2.6f);
                 ShapeExtensions.DrawLine(sb, snapDraw, hullFaceDraw, reticleCol, 2.0f);
                 float strutOffset = podHalfW * 0.58f;
-                Vector2 innerMid = snapDraw - normalDraw * Math.Min(podHalfH, 14f);
+                Vector2 innerMid = snapDraw - normalDraw * Math.Min(podHalfH, centerOffsetPx * 0.65f);
                 ShapeExtensions.DrawLine(sb, innerMid - tangentDraw * strutOffset, hullFaceDraw - tangentDraw * strutOffset, clampCol, 1.6f);
                 ShapeExtensions.DrawLine(sb, innerMid + tangentDraw * strutOffset, hullFaceDraw + tangentDraw * strutOffset, clampCol, 1.6f);
 

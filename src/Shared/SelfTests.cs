@@ -176,11 +176,12 @@ namespace AegisEnergyShields
             RunCase("Personal_DivingSuit_BatteryFilter_IgnoresOxygenTank", TestPersonalDivingSuitBatteryFilterIgnoresOxygenTank);
             RunCase("Personal_DivingSuit_StackingAndPairing_WithHeliosBulwarkAndWeaponArms", TestPersonalDivingSuitStackingAndPairingWithHeliosBulwarkAndWeaponArms);
 
-            // Exterior EVA hull mount attach flow, team compatibility, fresh-vs-reload classification & placement guards
+            // Exterior EVA hull mount attach flow, team compatibility, fresh-vs-reload classification, placement guards & flush body snap
             RunCase("ExteriorMount_AttachFlow_TeamFilter_ReloadAndBlockReasons", TestExteriorMountAttachFlowTeamFilterReloadAndBlockReasons);
             RunCase("ExteriorMount_EvaluatePlacement_NullInvalidAndTagGuards", TestExteriorMountEvaluatePlacementNullInvalidAndTagGuards);
+            RunCase("ExteriorMount_BodySurfaceSnap_FlushOffsetsAndClamping", TestExteriorMountBodySurfaceSnapFlushOffsetsAndClamping);
 
-            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 88 tests
+            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 89 tests
             RunCase("Harmony_AllTargetsResolveAndBindParameters", TestAllHarmonyTargetsResolveAndBindParameters);
 
             return new TestSummary(passed, failed, logs);
@@ -5509,6 +5510,133 @@ namespace AegisEnergyShields
                 Reason = Patches.ExteriorMountPatches.ExteriorMountBlockReason.NoOuterHullInRange
             };
             Assert(!blockedStruct.IsReady, "Placement with Reason=NoOuterHullInRange must report IsReady=false");
+        }
+
+        private static void TestExteriorMountBodySurfaceSnapFlushOffsetsAndClamping()
+        {
+            const float SmallHalfH = Patches.ExteriorMountPatches.DefaultSmallPodHalfHeightPx; // 24 px
+            const float LargeHalfH = Patches.ExteriorMountPatches.DefaultLargePodHalfHeightPx; // 28 px
+
+            // 1. ComputeMountCenterOffsetPx & GetPodHalfHeightPx defaults/floors
+            AssertNear(Patches.ExteriorMountPatches.ComputeMountCenterOffsetPx(SmallHalfH), 20f, 0.01f, "Small pod center offset must be 24 - 4 = 20 px");
+            AssertNear(Patches.ExteriorMountPatches.ComputeMountCenterOffsetPx(LargeHalfH), 24f, 0.01f, "Large pod center offset must be 28 - 4 = 24 px");
+            AssertNear(Patches.ExteriorMountPatches.ComputeMountCenterOffsetPx(float.NaN), 20f, 0.01f, "NaN pod half-height must fall back to Small offset 20 px");
+            AssertNear(Patches.ExteriorMountPatches.ComputeMountCenterOffsetPx(0f), 20f, 0.01f, "Zero pod half-height must fall back to Small offset 20 px");
+            AssertNear(Patches.ExteriorMountPatches.ComputeMountCenterOffsetPx(10f), 8f, 0.01f, "Tiny pod center offset must clamp at 8 px floor");
+            AssertNear(Patches.ExteriorMountPatches.GetPodHalfHeightPx(null), SmallHalfH, 0.01f, "Null item half-height must default to Small 24 px");
+
+            var sub = (Submarine)RuntimeHelpers.GetUninitializedObject(typeof(Submarine));
+            var smallMock = CreateTestItem(903, ShieldDefinitions.IdSubRetrofitSmall, sub);
+            var largeMock = CreateTestItem(904, ShieldDefinitions.IdSubRetrofitLarge, sub);
+            AssertNear(Patches.ExteriorMountPatches.GetPodHalfHeightPx(smallMock), SmallHalfH, 0.01f, "Small retrofit prefab half-height must resolve to 24 px");
+            AssertNear(Patches.ExteriorMountPatches.GetPodHalfHeightPx(largeMock), LargeHalfH, 0.01f, "Large retrofit prefab half-height must resolve to 28 px");
+
+            // 2. Dorsal shella0deg (rect Y=272..368, bodyheight=72, bodyoffset=(0,-12) -> solid body top Y=344)
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(-436f, 400f), new Vector2(142f, 320f), new Vector2(0f, -12f),
+                Vector2.UnitX, Vector2.UnitY, 2308f, 72f, isHorizontal: true, SmallHalfH,
+                out Vector2 face, out Vector2 snap);
+            AssertNear(face.X, -436f, 0.01f, "Dorsal Small hullFace X");
+            AssertNear(face.Y, 344f, 0.01f, "Dorsal Small hullFace Y must hit solid body top 344 (not WorldRect 368)");
+            AssertNear(snap.Y, 364f, 0.01f, "Dorsal Small snap Y must seat flush at 364 (feet 340 embedded 4 px)");
+
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(-436f, 400f), new Vector2(142f, 320f), new Vector2(0f, -12f),
+                Vector2.UnitX, Vector2.UnitY, 2308f, 72f, isHorizontal: true, LargeHalfH,
+                out face, out snap);
+            AssertNear(face.Y, 344f, 0.01f, "Dorsal Large hullFace Y");
+            AssertNear(snap.Y, 368f, 0.01f, "Dorsal Large snap Y must seat flush at 368 (feet 340 embedded 4 px)");
+
+            // 3. Ventral shella0deg FlippedY=true (bodyoffset=(0,+12) -> solid body bottom Y=-336)
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(100f, -400f), new Vector2(0f, -312f), new Vector2(0f, 12f),
+                Vector2.UnitX, -Vector2.UnitY, 2592f, 72f, isHorizontal: true, SmallHalfH,
+                out face, out snap);
+            AssertNear(face.Y, -336f, 0.01f, "Ventral FlippedY Small hullFace Y");
+            AssertNear(snap.Y, -356f, 0.01f, "Ventral FlippedY Small snap Y");
+
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(100f, -400f), new Vector2(0f, -312f), new Vector2(0f, 12f),
+                Vector2.UnitX, -Vector2.UnitY, 2592f, 72f, isHorizontal: true, LargeHalfH,
+                out face, out snap);
+            AssertNear(snap.Y, -360f, 0.01f, "Ventral FlippedY Large snap Y");
+
+            // 4. Stern shella90deg (bodywidth=72, bodyoffset=(+12,0) -> solid body left X=-1268)
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(-1320f, 40f), new Vector2(-1244f, 0f), new Vector2(12f, 0f),
+                Vector2.UnitY, -Vector2.UnitX, 72f, 600f, isHorizontal: false, SmallHalfH,
+                out face, out snap);
+            AssertNear(face.X, -1268f, 0.01f, "Stern Small hullFace X");
+            AssertNear(snap.X, -1288f, 0.01f, "Stern Small snap X");
+            AssertNear(snap.Y, 40f, 0.01f, "Stern Small snap Y");
+
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(-1320f, 40f), new Vector2(-1244f, 0f), new Vector2(12f, 0f),
+                Vector2.UnitY, -Vector2.UnitX, 72f, 600f, isHorizontal: false, LargeHalfH,
+                out face, out snap);
+            AssertNear(snap.X, -1292f, 0.01f, "Stern Large snap X");
+
+            // 5. Bow shella90deg FlippedX=true (bodyoffset=(-12,0) -> solid body right X=+1268)
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(1320f, -25f), new Vector2(1244f, 0f), new Vector2(-12f, 0f),
+                Vector2.UnitY, Vector2.UnitX, 72f, 600f, isHorizontal: false, SmallHalfH,
+                out face, out snap);
+            AssertNear(face.X, 1268f, 0.01f, "Bow FlippedX Small hullFace X");
+            AssertNear(snap.X, 1288f, 0.01f, "Bow FlippedX Small snap X");
+
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(1320f, -25f), new Vector2(1244f, 0f), new Vector2(-12f, 0f),
+                Vector2.UnitY, Vector2.UnitX, 72f, 600f, isHorizontal: false, LargeHalfH,
+                out face, out snap);
+            AssertNear(snap.X, 1292f, 0.01f, "Bow FlippedX Large snap X");
+
+            // 6. Sloped 45° shella45deg (bodyW=180, bodyH=45, bodyoffset=(-5,-10)) — must use 22.5 body half-thickness, NOT WorldRect 108!
+            float invSqrt2 = 1f / MathF.Sqrt(2f);
+            Vector2 dir45 = new Vector2(invSqrt2, invSqrt2);
+            Vector2 out45 = new Vector2(-invSqrt2, invSqrt2);
+            Vector2 center45 = new Vector2(500f, 200f) + new Vector2(-5f, -10f);
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                center45 + out45 * 60f, new Vector2(500f, 200f), new Vector2(-5f, -10f),
+                dir45, out45, 180f, 45f, isHorizontal: true, SmallHalfH,
+                out face, out snap);
+            AssertNear(Vector2.Dot(face - center45, out45), 22.5f, 0.01f, "Sloped 45° hullFace normal distance must equal BodyHeight/2 = 22.5 px");
+            AssertNear(Vector2.Dot(snap - center45, out45), 42.5f, 0.01f, "Sloped 45° Small snap normal distance must equal 22.5 + 20 = 42.5 px");
+
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                center45 + out45 * 60f, new Vector2(500f, 200f), new Vector2(-5f, -10f),
+                dir45, out45, 180f, 45f, isHorizontal: true, LargeHalfH,
+                out face, out snap);
+            AssertNear(Vector2.Dot(snap - center45, out45), 46.5f, 0.01f, "Sloped 45° Large snap normal distance must equal 22.5 + 24 = 46.5 px");
+
+            // 7. Zero-padding shells (sshella02 bodyH=80 & icewall bodyH=96) and wall-end clamping along dir
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(20f, 180f), new Vector2(0f, 100f), Vector2.Zero,
+                Vector2.UnitX, Vector2.UnitY, 400f, 80f, isHorizontal: true, SmallHalfH,
+                out face, out snap);
+            AssertNear(face.Y, 140f, 0.01f, "Zero-padding sshella02 hullFace Y");
+            AssertNear(snap.Y, 160f, 0.01f, "Zero-padding sshella02 Small snap Y");
+
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(-30f, 200f), new Vector2(0f, 100f), Vector2.Zero,
+                Vector2.UnitX, Vector2.UnitY, 300f, 96f, isHorizontal: true, LargeHalfH,
+                out face, out snap);
+            AssertNear(face.Y, 148f, 0.01f, "Zero-padding icewall hullFace Y");
+            AssertNear(snap.Y, 172f, 0.01f, "Zero-padding icewall Large snap Y");
+
+            // Clamping past +halfLen and -halfLen along dir
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(500f, 180f), new Vector2(0f, 100f), Vector2.Zero,
+                Vector2.UnitX, Vector2.UnitY, 400f, 80f, isHorizontal: true, SmallHalfH,
+                out face, out snap);
+            AssertNear(face.X, 200f, 0.01f, "Query past +halfLen must clamp hullFace X to +200");
+            AssertNear(snap.X, 200f, 0.01f, "Query past +halfLen must clamp snap X to +200");
+
+            Patches.ExteriorMountPatches.ComputeOuterHullSnapGeometry(
+                new Vector2(-500f, 180f), new Vector2(0f, 100f), Vector2.Zero,
+                Vector2.UnitX, Vector2.UnitY, 400f, 80f, isHorizontal: true, SmallHalfH,
+                out face, out snap);
+            AssertNear(face.X, -200f, 0.01f, "Query past -halfLen must clamp hullFace X to -200");
+            AssertNear(snap.X, -200f, 0.01f, "Query past -halfLen must clamp snap X to -200");
         }
 
         private static void DummyBadParamNamePatch(Character __instance, float nonExistentParamName) { }

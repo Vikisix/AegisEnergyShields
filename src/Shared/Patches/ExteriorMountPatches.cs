@@ -20,7 +20,11 @@ namespace AegisEnergyShields.Patches
     public static class ExteriorMountPatches
     {
         public static readonly Identifier ExteriorMountableTag = new Identifier("aegis_exterior_mountable");
+        private static readonly Identifier LargeShieldEmitterTag = new Identifier("largeshieldemitter");
         public const float MaxExteriorAttachDistancePx = 140f;
+        public const float MountEmbedPx = 4.0f;
+        public const float DefaultSmallPodHalfHeightPx = 24.0f;
+        public const float DefaultLargePodHalfHeightPx = 28.0f;
 
         public enum ExteriorMountBlockReason
         {
@@ -36,6 +40,7 @@ namespace AegisEnergyShields.Patches
             public ExteriorMountBlockReason Reason { get; init; }
             public bool IsReady => Reason == ExteriorMountBlockReason.Ready;
             public Structure? Wall { get; init; }
+            public Vector2 HullFaceWorldPos { get; init; }
             public Vector2 SnapWorldPos { get; init; }
             public Vector2 OutwardNormal { get; init; }
             public float FacingDeg { get; init; }
@@ -264,6 +269,85 @@ namespace AegisEnergyShields.Patches
             return ExteriorMountBlockReason.NoOuterHullInRange;
         }
 
+        /// <summary>
+        /// Returns the outward center offset from the solid hull body face to the mounted retrofit emitter's center,
+        /// seating the pod's feet <see cref="MountEmbedPx"/> pixels into the solid outer armor so no air gap appears.
+        /// </summary>
+        public static float ComputeMountCenterOffsetPx(float podHalfHeightPx)
+        {
+            float halfH = (float.IsFinite(podHalfHeightPx) && podHalfHeightPx > 0f)
+                ? podHalfHeightPx
+                : DefaultSmallPodHalfHeightPx;
+            return Math.Max(8f, halfH - MountEmbedPx);
+        }
+
+        /// <summary>
+        /// Resolves the mounted retrofit pod's half-height perpendicular to the hull face in world pixels
+        /// (24 px for Small, 28 px for Large).
+        /// </summary>
+        public static float GetPodHalfHeightPx(Item? item)
+        {
+            if (item == null)
+            {
+                return DefaultSmallPodHalfHeightPx;
+            }
+            if (item.Rect.Height > 8)
+            {
+                return item.Rect.Height * 0.5f;
+            }
+            if (item.Prefab != null && item.Prefab.Identifier == ShieldDefinitions.IdSubRetrofitLarge)
+            {
+                return DefaultLargePodHalfHeightPx;
+            }
+            try
+            {
+                if (item.HasTag(LargeShieldEmitterTag))
+                {
+                    return DefaultLargePodHalfHeightPx;
+                }
+            }
+            catch { }
+            return DefaultSmallPodHalfHeightPx;
+        }
+
+        /// <summary>
+        /// Pure solid-body surface snap calculation for an exterior hull wall.
+        /// Uses the structure's actual physics body center (<paramref name="wallWorldPos"/> + <paramref name="bodyOffsetScaled"/>)
+        /// and solid body dimensions (<paramref name="bodyWidth"/> x <paramref name="bodyHeight"/>) rather than padded sprite
+        /// <c>WorldRect</c> bounds so retrofit pods seat flush on horizontal, vertical, flipped, and sloped shells alike.
+        /// </summary>
+        public static void ComputeOuterHullSnapGeometry(
+            Vector2 queryWorldPos,
+            Vector2 wallWorldPos,
+            Vector2 bodyOffsetScaled,
+            Vector2 wallDirUnit,
+            Vector2 outwardUnit,
+            float bodyWidth,
+            float bodyHeight,
+            bool isHorizontal,
+            float podHalfHeightPx,
+            out Vector2 hullFaceWorldPos,
+            out Vector2 snapWorldPos)
+        {
+            Vector2 wallBodyCenter = wallWorldPos + bodyOffsetScaled;
+            Vector2 dir = wallDirUnit.LengthSquared() > 1e-4f
+                ? Vector2.Normalize(wallDirUnit)
+                : (isHorizontal ? Vector2.UnitX : Vector2.UnitY);
+            Vector2 outward = outwardUnit.LengthSquared() > 1e-4f
+                ? Vector2.Normalize(outwardUnit)
+                : new Vector2(-dir.Y, dir.X);
+
+            float bodyLen = isHorizontal ? bodyWidth : bodyHeight;
+            float bodyThick = isHorizontal ? bodyHeight : bodyWidth;
+            float halfLen = Math.Max(16f, bodyLen * 0.5f);
+            float bodyHalfThick = Math.Max(4f, bodyThick * 0.5f);
+
+            float along = Math.Clamp(Vector2.Dot(queryWorldPos - wallBodyCenter, dir), -halfLen, halfLen);
+            Vector2 baseOnWall = wallBodyCenter + dir * along;
+            hullFaceWorldPos = baseOnWall + outward * bodyHalfThick;
+            snapWorldPos = hullFaceWorldPos + outward * ComputeMountCenterOffsetPx(podHalfHeightPx);
+        }
+
         internal static bool IsPhysicallyInsideAnyHull(Vector2 worldPos)
         {
             return Hull.FindHull(worldPos, null, useWorldCoordinates: true, inclusive: false) != null;
@@ -296,11 +380,14 @@ namespace AegisEnergyShields.Patches
             }
 
             Vector2 probePos = attachWorldPos == Vector2.Zero ? user.WorldPosition : attachWorldPos;
+            float podHalfH = GetPodHalfHeightPx(item);
             if (TryFindNearestOuterHullStructure(
                 probePos,
                 user.TeamID,
                 MaxExteriorAttachDistancePx,
+                podHalfH,
                 out Structure? targetWall,
+                out Vector2 hullFaceWorldPos,
                 out Vector2 snapWorldPos,
                 out Vector2 outwardNormal) &&
                 targetWall != null)
@@ -311,6 +398,7 @@ namespace AegisEnergyShields.Patches
                 {
                     Reason = ExteriorMountBlockReason.Ready,
                     Wall = targetWall,
+                    HullFaceWorldPos = hullFaceWorldPos,
                     SnapWorldPos = snapWorldPos,
                     OutwardNormal = outwardNormal,
                     FacingDeg = facingDeg,
@@ -323,6 +411,8 @@ namespace AegisEnergyShields.Patches
                 probePos,
                 requiredTeam: null,
                 MaxExteriorAttachDistancePx,
+                podHalfH,
+                out _,
                 out _,
                 out _,
                 out _);
@@ -514,12 +604,15 @@ namespace AegisEnergyShields.Patches
         {
             CharacterTeamType? requiredTeam = attacherTeam ?? item.Submarine?.TeamID;
             Vector2 probePos = item.WorldPosition;
+            float podHalfH = GetPodHalfHeightPx(item);
 
             if (!TryFindNearestOuterHullStructure(
                 probePos,
                 requiredTeam,
                 MaxExteriorAttachDistancePx,
+                podHalfH,
                 out Structure? targetStructure,
+                out _,
                 out Vector2 snapWorldPos,
                 out Vector2 outwardNormal))
             {
@@ -627,7 +720,36 @@ namespace AegisEnergyShields.Patches
             out Vector2 bestSnapWorldPos,
             out Vector2 bestOutwardNormal)
         {
+            return TryFindNearestOuterHullStructure(
+                worldPos,
+                requiredTeam,
+                maxDistancePx,
+                DefaultSmallPodHalfHeightPx,
+                out bestStructure,
+                out _,
+                out bestSnapWorldPos,
+                out bestOutwardNormal);
+        }
+
+        /// <summary>
+        /// Scans <see cref="Structure.WallList"/> for the closest solid exterior hull structure belonging to
+        /// a mount-compatible team (when <paramref name="requiredTeam"/> is provided) within
+        /// <paramref name="maxDistancePx"/>, using each structure's solid physics body geometry
+        /// (<see cref="Structure.BodyOffset"/>, <see cref="Structure.BodyWidth"/>, <see cref="Structure.BodyHeight"/>)
+        /// to return both the exact outer hull face point and the flush-seated emitter snap center.
+        /// </summary>
+        public static bool TryFindNearestOuterHullStructure(
+            Vector2 worldPos,
+            CharacterTeamType? requiredTeam,
+            float maxDistancePx,
+            float podHalfHeightPx,
+            out Structure? bestStructure,
+            out Vector2 bestHullFaceWorldPos,
+            out Vector2 bestSnapWorldPos,
+            out Vector2 bestOutwardNormal)
+        {
             bestStructure = null;
+            bestHullFaceWorldPos = worldPos;
             bestSnapWorldPos = worldPos;
             bestOutwardNormal = Vector2.UnitY;
 
@@ -635,6 +757,7 @@ namespace AegisEnergyShields.Patches
             if (walls == null || walls.Count == 0) { return false; }
 
             float bestDistSq = maxDistancePx * maxDistancePx;
+            float coarseMaxDistSq = (maxDistancePx + 48f) * (maxDistancePx + 48f);
 
             for (int i = 0; i < walls.Count; i++)
             {
@@ -656,13 +779,13 @@ namespace AegisEnergyShields.Patches
                 float maxY = wr.Y;
                 float minY = wr.Y - wr.Height;
 
-                // Quick AABB distance rejection before section-level inspection
+                // Quick padded AABB rejection before solid-body face projection (48 px accommodates BodyOffset shifts)
                 float clampedX = Math.Clamp(worldPos.X, minX, maxX);
                 float clampedY = Math.Clamp(worldPos.Y, minY, maxY);
                 float dx = worldPos.X - clampedX;
                 float dy = worldPos.Y - clampedY;
-                float distSq = dx * dx + dy * dy;
-                if (distSq > bestDistSq) { continue; }
+                float coarseDistSq = dx * dx + dy * dy;
+                if (coarseDistSq > coarseMaxDistSq) { continue; }
 
                 int secIdx = wall.FindSectionIndex(worldPos, world: true, clamp: true);
                 if (!SubmarineDamagePatches.IsOuterWallSection(wall, secIdx))
@@ -676,41 +799,78 @@ namespace AegisEnergyShields.Patches
                     subCenter = envCenter;
                 }
 
-                // Compute wall tangent & perpendicular normal respecting BodyRotation / DirectionUnit on sloped walls
-                Vector2 dir = wall.DirectionUnit;
-                Vector2 normal = dir.LengthSquared() > 0.01f
-                    ? new Vector2(-dir.Y, dir.X)
-                    : (wall.IsHorizontal ? Vector2.UnitY : Vector2.UnitX);
-                Vector2 sectionCenter = wall.SectionPosition(secIdx, world: true);
-                float halfThick = (wall.IsHorizontal ? wr.Height : wr.Width) * 0.5f;
+                // Match Structure.CreateRectBody: solid physics body sits at WorldPosition + BodyOffset * Scale
+                Vector2 bodyShift = wall.BodyOffset * wall.Scale;
+                Vector2 wallBodyCenter = wall.WorldPosition + bodyShift;
+                float bodyW = wall.BodyWidth > 0f ? wall.BodyWidth : wr.Width;
+                float bodyH = wall.BodyHeight > 0f ? wall.BodyHeight : wr.Height;
 
-                float sign = Vector2.Dot(worldPos - sectionCenter, normal) >= 0f ? 1f : -1f;
+                // Compute wall tangent & perpendicular normal respecting BodyRotation / DirectionUnit on sloped walls
+                Vector2 rawDir = wall.DirectionUnit;
+                Vector2 dir = rawDir.LengthSquared() > 0.01f
+                    ? Vector2.Normalize(rawDir)
+                    : (wall.IsHorizontal ? Vector2.UnitX : Vector2.UnitY);
+                Vector2 normal = new Vector2(-dir.Y, dir.X);
+
+                float sign = Vector2.Dot(worldPos - wallBodyCenter, normal) >= 0f ? 1f : -1f;
                 Vector2 outward = normal * sign;
 
-                // Project onto the rotated wall centerline, then offset flush onto the outer face
-                float along = Vector2.Dot(worldPos - sectionCenter, dir);
-                float maxHalfLen = Math.Max(16f, (wall.IsHorizontal ? wr.Width : wr.Height) * 0.5f);
-                Vector2 baseOnWall = sectionCenter + dir * Math.Clamp(along, -maxHalfLen, maxHalfLen);
+                ComputeOuterHullSnapGeometry(
+                    worldPos,
+                    wall.WorldPosition,
+                    bodyShift,
+                    dir,
+                    outward,
+                    bodyW,
+                    bodyH,
+                    wall.IsHorizontal,
+                    podHalfHeightPx,
+                    out Vector2 hullFacePt,
+                    out Vector2 snapPt);
 
-                // Verify sign points outward into open water rather than into an interior hull
-                Vector2 testOut = baseOnWall + outward * (halfThick + 24f);
-                if (Hull.FindHull(testOut, null, useWorldCoordinates: true, inclusive: false) != null)
+                // Verify outward normal points into open water rather than into an interior hull
+                if (Hull.FindHull(hullFacePt + outward * 24f, null, useWorldCoordinates: true, inclusive: false) != null)
                 {
                     outward = -outward;
+                    ComputeOuterHullSnapGeometry(
+                        worldPos,
+                        wall.WorldPosition,
+                        bodyShift,
+                        dir,
+                        outward,
+                        bodyW,
+                        bodyH,
+                        wall.IsHorizontal,
+                        podHalfHeightPx,
+                        out hullFacePt,
+                        out snapPt);
                 }
-
-                Vector2 snapPt = baseOnWall + outward * (halfThick + 14f);
 
                 // Fallback outward check using submarine center if probes were ambiguous
                 if (Vector2.Dot(outward, snapPt - subCenter) < -0.5f &&
                     Hull.FindHull(snapPt + outward * 16f, null, useWorldCoordinates: true, inclusive: false) != null)
                 {
                     outward = -outward;
-                    snapPt = baseOnWall + outward * (halfThick + 14f);
+                    ComputeOuterHullSnapGeometry(
+                        worldPos,
+                        wall.WorldPosition,
+                        bodyShift,
+                        dir,
+                        outward,
+                        bodyW,
+                        bodyH,
+                        wall.IsHorizontal,
+                        podHalfHeightPx,
+                        out hullFacePt,
+                        out snapPt);
                 }
 
-                bestDistSq = distSq;
+                float faceDistSq = Vector2.DistanceSquared(worldPos, hullFacePt);
+                if (faceDistSq > bestDistSq) { continue; }
+
+                bestDistSq = faceDistSq;
                 bestStructure = wall;
+                bestHullFaceWorldPos = hullFacePt;
                 bestSnapWorldPos = snapPt;
                 bestOutwardNormal = outward;
             }

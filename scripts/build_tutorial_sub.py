@@ -2079,7 +2079,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     retrofit_clamped = sb.add_item(
         "subshield_retrofit_small",
         -500,
-        406,
+        388,
         128,
         48,
         scale="0.5",

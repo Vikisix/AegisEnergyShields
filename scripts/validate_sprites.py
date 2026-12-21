@@ -632,6 +632,65 @@ def validate_breachseal_sprites(
                 )
 
 
+RETROFIT_FALLBACK_RECTS = {
+    "subshield_retrofit_small_intact": (0, 832, 256, 96),
+    "subshield_retrofit_large_intact": (512, 832, 320, 112),
+}
+
+
+def validate_retrofit_sprites(
+    pixels: bytearray,
+    atlas_w: int,
+    atlas_h: int,
+    manifest_cells: dict[str, list[int]] | None,
+    errors: list[str],
+) -> None:
+    """
+    Regression guard for exterior Bastion Retrofit Emitter sprites in SubShieldDevices.png:
+    ensures both Small and Large intact cells anchor their mounting feet flush to the bottom
+    edge of their sourcerect (<= 4 transparent rows at the bottom, alpha <= 12), preventing
+    floating-gap visual regressions when bolted onto submarine shells.
+    """
+    def get_rect(cell_name: str) -> tuple[int, int, int, int] | None:
+        if manifest_cells and cell_name in manifest_cells:
+            r = manifest_cells[cell_name]
+            rect = (int(r[0]), int(r[1]), int(r[2]), int(r[3]))
+        else:
+            rect = RETROFIT_FALLBACK_RECTS[cell_name]
+        rx, ry, rw, rh = rect
+        if rx < 0 or ry < 0 or rw <= 0 or rh <= 0 or rx + rw > atlas_w or ry + rh > atlas_h:
+            errors.append(f"Retrofit regression ({cell_name}): rect {rect} out of bounds ({atlas_w}x{atlas_h})")
+            return None
+        return rect
+
+    for cell_name in ("subshield_retrofit_small_intact", "subshield_retrofit_large_intact"):
+        rect = get_rect(cell_name)
+        if rect is None:
+            continue
+        rx, ry, rw, rh = rect
+        bottom_pad_px = 0
+        found_opaque = False
+        for local_y in range(rh - 1, -1, -1):
+            row_base = ((ry + local_y) * atlas_w + rx) * 4
+            row_has_opaque = False
+            for local_x in range(rw):
+                if pixels[row_base + local_x * 4 + 3] > 12:
+                    row_has_opaque = True
+                    break
+            if row_has_opaque:
+                found_opaque = True
+                break
+            bottom_pad_px += 1
+
+        if not found_opaque:
+            errors.append(f"Retrofit regression ({cell_name}): sprite cell {rect} is completely blank")
+        elif bottom_pad_px > 4:
+            errors.append(
+                f"Retrofit regression ({cell_name}): bottom transparent padding is {bottom_pad_px} tex px "
+                f"(max 4 tex px; causes visible floating gap above submarine exterior hull)"
+            )
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     mod_dir = (Path(sys.argv[1]) if len(sys.argv) > 1 else repo_root / "mod").resolve()
@@ -760,6 +819,19 @@ def main() -> int:
             bs_errs = len(errors) - prev_err_count
             status_tag = "OK" if bs_errs == 0 else f"FAIL ({bs_errs} error(s))"
             print(f"  [{status_tag}] Breach-Seal sprite regression checks (intact dark lens + neutral-white emissive).")
+
+            # 2d. Bastion Retrofit Emitter bottom-seating sprite regression guards (<= 4 transparent tex px at bottom)
+            prev_ret_err_count = len(errors)
+            validate_retrofit_sprites(
+                d_pixels,
+                d_meta["width"],
+                d_meta["height"],
+                manifest.get("SubShieldDevices.png"),
+                errors,
+            )
+            ret_errs = len(errors) - prev_ret_err_count
+            ret_status = "OK" if ret_errs == 0 else f"FAIL ({ret_errs} error(s))"
+            print(f"  [{ret_status}] Retrofit emitter bottom-seating regression checks (2 intact cells, <=4 tex px bottom pad).")
 
     # 3. Validate any XML files present in mod/Content/
     xml_files = sorted(mod_dir.glob("Content/**/*.xml"))

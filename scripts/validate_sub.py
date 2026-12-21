@@ -22,7 +22,7 @@ import sys
 import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 
 def resolve_baro_paths() -> Tuple[Path, Path]:
@@ -204,6 +204,47 @@ def load_known_prefabs(mod_dir: Path) -> Tuple[Set[str], Dict[str, Set[str]], Se
     return structure_ids, item_pins, dlc_ids, text_keys, loaded_vanilla_items, loaded_vanilla_texts
 
 
+FALLBACK_STRUCTURE_BODY_SPECS: Dict[str, Tuple[Optional[float], Optional[float], Tuple[float, float]]] = {
+    "shella0deg": (None, 72.0, (0.0, -12.0)),
+    "shella90deg": (72.0, None, (12.0, 0.0)),
+    "shella45deg": (180.0, 45.0, (-5.0, -10.0)),
+    "sshella02": (None, 80.0, (0.0, 0.0)),
+    "horizontalwindow": (None, None, (0.0, 0.0)),
+    "verticalwindow": (None, None, (0.0, 0.0)),
+}
+
+
+def load_structure_body_specs() -> Dict[str, Tuple[Optional[float], Optional[float], Tuple[float, float]]]:
+    """
+    Loads solid (non-platform) Structure physics body dimensions & offsets from Vanilla StructurePrefabs.xml,
+    seeded with built-in defaults so CI without a Barotrauma install still validates exterior shell seating.
+    """
+    specs: Dict[str, Tuple[Optional[float], Optional[float], Tuple[float, float]]] = dict(FALLBACK_STRUCTURE_BODY_SPECS)
+    struct_xml = BARO_ROOT / "Content" / "Map" / "StructurePrefabs.xml"
+    if not struct_xml.is_file():
+        return specs
+    try:
+        root = ET.parse(struct_xml).getroot()
+    except Exception:
+        return specs
+    for el in root:
+        attrs = {k.lower(): v for k, v in el.attrib.items()}
+        ident = attrs.get("identifier")
+        if not ident:
+            continue
+        if attrs.get("body", "").lower() != "true" or attrs.get("isplatform", "").lower() == "true":
+            continue
+        bw = float(attrs["bodywidth"]) if "bodywidth" in attrs else None
+        bh = float(attrs["bodyheight"]) if "bodyheight" in attrs else None
+        ox, oy = 0.0, 0.0
+        if "bodyoffset" in attrs:
+            parts = [p.strip() for p in attrs["bodyoffset"].split(",")]
+            if len(parts) == 2:
+                ox, oy = float(parts[0]), float(parts[1])
+        specs[ident] = (bw, bh, (ox, oy))
+    return specs
+
+
 def parse_rect(raw: str) -> Tuple[int, int, int, int]:
     parts = [int(round(float(x.strip()))) for x in raw.split(",")]
     if len(parts) != 4:
@@ -293,6 +334,7 @@ def main() -> int:
 
     # Load known prefabs
     struct_ids, item_pins, dlc_ids, text_keys, loaded_vanilla_items, loaded_vanilla_texts = load_known_prefabs(mod_dir)
+    struct_body_specs = load_structure_body_specs()
     if not BARO_ROOT.is_dir() or not loaded_vanilla_items:
         warnings.append(
             f"Barotrauma installation not found at {BARO_ROOT}; skipping vanilla structure/item/text cross-checks (set BARO_DIR to enable)."
@@ -305,6 +347,7 @@ def main() -> int:
     waypoints: Dict[int, ET.Element] = {}
     items: Dict[int, ET.Element] = {}
     structures: List[Tuple[int, str, int, int, int, int]] = []
+    structure_details: List[Tuple[int, str, int, int, int, int, bool, bool, float]] = []
     used_item_idents: Set[str] = set()
 
     for child in root:
@@ -326,7 +369,12 @@ def main() -> int:
             if ident in dlc_ids:
                 errors.append(f"Forbidden DLC Structure identifier '{ident}' (ID={eid})")
             x, y, w, h = parse_rect(child.attrib["rect"])
+            s_attrs = {k.lower(): v for k, v in child.attrib.items()}
+            flip_x = s_attrs.get("flippedx", "false").lower() == "true"
+            flip_y = s_attrs.get("flippedy", "false").lower() == "true"
+            s_scale = float(s_attrs.get("scale", "1") or "1")
             structures.append((eid, ident, x, y, w, h))
+            structure_details.append((eid, ident, x, y, w, h, flip_x, flip_y, s_scale))
 
         elif child.tag == "Hull":
             x, y, w, h = parse_rect(child.attrib["rect"])
@@ -709,6 +757,68 @@ def main() -> int:
                         errors.append(
                             f"navterminal (ID={iid}) CustomInterface label '{lbl_tok}' looks hardcoded English instead of a localization key"
                         )
+
+    # 7f. Attached exterior Bastion Retrofit emitters must seat flush on solid shell physics faces (no floating gap!)
+    for iid, it in items.items():
+        if iid in contained_children:
+            continue
+        ident = it.attrib.get("identifier", "")
+        if ident not in ("subshield_retrofit_small", "subshield_retrofit_large"):
+            continue
+        hold = it.find("Holdable")
+        if hold is None:
+            continue
+        hold_attrs = {k.lower(): v for k, v in hold.attrib.items()}
+        if hold_attrs.get("attached", "false").lower() != "true":
+            continue
+        ix, iy, iw, ih = parse_rect(it.attrib["rect"])
+        pod_cx = ix + iw * 0.5
+        pod_cy = iy - ih * 0.5
+        if point_in_any_hull(pod_cx, pod_cy):
+            continue
+        pod_half_h = ih * 0.5
+        best_wall: Optional[Tuple[float, float, int, str]] = None
+        for sid, sident, sx, sy, sw, sh, flip_x, flip_y, sscale in structure_details:
+            if sident not in struct_body_specs:
+                continue
+            bw_prefab, bh_prefab, (ox_prefab, oy_prefab) = struct_body_specs[sident]
+            bw = (bw_prefab * sscale) if (bw_prefab is not None and bw_prefab > 0) else float(sw)
+            bh = (bh_prefab * sscale) if (bh_prefab is not None and bh_prefab > 0) else float(sh)
+            ox = (-ox_prefab if flip_x else ox_prefab) * sscale
+            oy = (-oy_prefab if flip_y else oy_prefab) * sscale
+            bcx = sx + sw * 0.5 + ox
+            bcy = sy - sh * 0.5 + oy
+            b_min_x, b_max_x = bcx - bw * 0.5, bcx + bw * 0.5
+            b_min_y, b_max_y = bcy - bh * 0.5, bcy + bh * 0.5
+            if bw >= bh:
+                if not (b_min_x - 32.0 <= pod_cx <= b_max_x + 32.0):
+                    continue
+                center_to_face = (pod_cy - b_max_y) if pod_cy >= bcy else (b_min_y - pod_cy)
+            else:
+                if not (b_min_y - 32.0 <= pod_cy <= b_max_y + 32.0):
+                    continue
+                center_to_face = (pod_cx - b_max_x) if pod_cx >= bcx else (b_min_x - pod_cx)
+            if abs(center_to_face) > 140.0:
+                continue
+            gap_px = center_to_face - pod_half_h
+            if best_wall is None or abs(center_to_face) < best_wall[0]:
+                best_wall = (abs(center_to_face), gap_px, sid, sident)
+        if best_wall is None:
+            errors.append(
+                f"Attached exterior retrofit {ident} (ID={iid}) at ({pod_cx:.0f},{pod_cy:.0f}) has no solid outer shell wall within 140 px"
+            )
+        else:
+            _, gap_px, sid, sident = best_wall
+            if gap_px > 2.0:
+                errors.append(
+                    f"Attached exterior retrofit {ident} (ID={iid}) floats +{gap_px:.1f} px above solid hull face of "
+                    f"{sident} (ID={sid}); expected flush/embedded in [-8.0, +2.0] px"
+                )
+            elif gap_px < -8.0:
+                errors.append(
+                    f"Attached exterior retrofit {ident} (ID={iid}) is over-buried ({gap_px:.1f} px) inside solid hull face of "
+                    f"{sident} (ID={sid}); expected flush/embedded in [-8.0, +2.0] px"
+                )
 
     # 8. Report
     if warnings:
