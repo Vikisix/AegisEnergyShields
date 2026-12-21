@@ -3,7 +3,7 @@
   <!-- 1. Aegis-360 Shield Core (Base Tier-2 360° Hull Shield + +300 m Emergency Crush Buffer) -->
   <Item name="" description="" identifier="subshield_core_360" category="Electrical,Machine" subcategory="subweapons"
         tags="shieldgenerator,aegis_sub_shield,aegis_full360"
-        scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
+        scale="0.5" isshootable="true" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
     <Price baseprice="4800" sold="true" minleveldifficulty="10">
@@ -179,7 +179,7 @@
   <!-- 4. Hardlight Breach-Seal Projector (Interior Localized Gap Hardlight Patch) -->
   <Item name="" description="" identifier="subshield_breachseal" category="Electrical,Machine" subcategory="subweapons"
         tags="shieldgenerator,aegis_sub_shield,aegis_breach_seal"
-        scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.25"
+        scale="0.5" isshootable="true" damagedbyexplosions="true" explosiondamagemultiplier="0.25"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor">
     <Price baseprice="1600" sold="true" minleveldifficulty="5">
@@ -243,7 +243,7 @@
   <!-- 5. Aegis-720 Heavy Shield Core (Tier-3 Heavy EMP-Hardened 360° Hull Shield + +500 m Crush Buffer) -->
   <Item name="" description="" identifier="subshield_phase_emp" category="Electrical,Machine" subcategory="subweapons"
         tags="shieldgenerator,aegis_sub_shield,aegis_phase_emp"
-        scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.15"
+        scale="0.5" isshootable="true" damagedbyexplosions="true" explosiondamagemultiplier="0.15"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
     <Price baseprice="6800" sold="true" minleveldifficulty="30">
@@ -319,7 +319,7 @@
   <!-- 6. Shield Capacitor Bank (Standalone High-Discharge Buffer for Shield Cores & Emitters) -->
   <Item name="" description="" identifier="subshield_capacitor" category="Electrical,Machine" subcategory="subweapons"
         tags="shieldcapacitor,aegis_shield_capacitor"
-        scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
+        scale="0.5" isshootable="true" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldgenerator,shieldemitter,aegis_sub_shield"
         GrabWhenSelected="true">
@@ -425,7 +425,7 @@
   <!-- 8. Aegis Shield Control Console (Tactical Submarine/Outpost Shield Monitor & Master Switch) -->
   <Item name="" description="" identifier="subshield_console" category="Machine,Electrical" subcategory="subweapons"
         tags="command,statusmonitor,aegis_shield_console"
-        scale="0.5" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
+        scale="0.5" isshootable="true" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_light"
         linkable="true" allowedlinks="shieldgenerator,shieldemitter,aegis_sub_shield,navterminal"
         GrabWhenSelected="true">

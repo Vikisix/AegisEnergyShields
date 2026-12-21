@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using AegisEnergyShields.Patches;
 using Barotrauma.Items.Components;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
@@ -198,6 +199,17 @@ namespace AegisEnergyShields.Client
         private static Color _periscopeCacheStatusColor = Color.White;
         private static double _periscopeLastErrorLogTime = -999.0;
 
+        // Zero-allocation steady-state string caches for the EVA Retrofit Placement HUD (reset in Stop/OnLoadCompleted/RoundEnd)
+        private static ushort _retrofitHudCacheItemId;
+        private static bool _retrofitHudCacheAiming;
+        private static ExteriorMountPatches.ExteriorMountBlockReason _retrofitHudCacheReason = (ExteriorMountPatches.ExteriorMountBlockReason)(-1);
+        private static int _retrofitHudCacheArcDeg = int.MinValue;
+        private static int _retrofitHudCacheRadiusPx = int.MinValue;
+        private static LocalizedString? _retrofitHudCacheLocalizedText;
+        private static string _retrofitHudCacheResolvedText = string.Empty;
+        private static Color _retrofitHudCacheAccentColor = Color.White;
+        private static double _retrofitHudLastErrorLogTime = -999.0;
+
         private readonly ConditionalWeakTable<CustomInterface, DiegeticPanel> _panels =
             new ConditionalWeakTable<CustomInterface, DiegeticPanel>();
 
@@ -219,6 +231,7 @@ namespace AegisEnergyShields.Client
         {
             LocCache.Clear();
             ResetPeriscopeHudCache();
+            ResetRetrofitHudCache();
         }
 
         public void Stop()
@@ -278,6 +291,7 @@ namespace AegisEnergyShields.Client
             PassiveBreachSealScratch.Clear();
             LocCache.Clear();
             ResetPeriscopeHudCache();
+            ResetRetrofitHudCache();
 
             if (ReferenceEquals(Instance, this))
             {
@@ -308,6 +322,19 @@ namespace AegisEnergyShields.Client
             _periscopeCacheStatusText = string.Empty;
             _periscopeCacheStatusColor = Color.White;
             _periscopeLastErrorLogTime = -999.0;
+        }
+
+        private static void ResetRetrofitHudCache()
+        {
+            _retrofitHudCacheItemId = 0;
+            _retrofitHudCacheAiming = false;
+            _retrofitHudCacheReason = (ExteriorMountPatches.ExteriorMountBlockReason)(-1);
+            _retrofitHudCacheArcDeg = int.MinValue;
+            _retrofitHudCacheRadiusPx = int.MinValue;
+            _retrofitHudCacheLocalizedText = null;
+            _retrofitHudCacheResolvedText = string.Empty;
+            _retrofitHudCacheAccentColor = Color.White;
+            _retrofitHudLastErrorLogTime = -999.0;
         }
 
         private static void ClearPanelDelegatesAndChildren(DiegeticPanel? panel)
@@ -405,6 +432,7 @@ namespace AegisEnergyShields.Client
             PruneDeadTrackedRefs();
             PassiveBreachSealScratch.Clear();
             ResetPeriscopeHudCache();
+            ResetRetrofitHudCache();
         }
 
         // ---- Harmony Patch Registration ----
@@ -452,6 +480,198 @@ namespace AegisEnergyShields.Client
             {
                 AegisShieldsMod.LogPatchLookupMiss("ShieldInterfaceHud: Failed to locate Controller.DrawHUD(SpriteBatch, Character).");
             }
+
+            var holdableDrawHud = AccessTools.Method(
+                typeof(Holdable),
+                nameof(Holdable.DrawHUD),
+                new[] { typeof(SpriteBatch), typeof(Character) });
+            if (holdableDrawHud != null)
+            {
+                harmony.Patch(
+                    holdableDrawHud,
+                    postfix: new HarmonyMethod(typeof(ShieldInterfaceHud), nameof(HoldableDrawHudPostfix)));
+            }
+            else
+            {
+                AegisShieldsMod.LogPatchLookupMiss("ShieldInterfaceHud: Failed to locate Holdable.DrawHUD(SpriteBatch, Character).");
+            }
+        }
+
+        // ---- Harmony Postfix: Holdable.DrawHUD (EVA Exterior Retrofit Placement Prompt HUD) ----
+
+        private static void HoldableDrawHudPostfix(Holdable __instance, SpriteBatch spriteBatch, Character character)
+        {
+            if (Instance == null || __instance == null || spriteBatch == null) { return; }
+            if (character == null || character.Removed || character.IsDead || !ReferenceEquals(character, Character.Controlled)) { return; }
+            if (Screen.Selected == GameMain.SubEditorScreen) { return; }
+
+            Item? item = __instance.Item;
+            if (item == null || item.Removed || !__instance.Attachable || __instance.Attached) { return; }
+            if (!item.HasTag(ExteriorMountPatches.ExteriorMountableTag)) { return; }
+            if (!character.HasEquippedItem(item)) { return; }
+
+            try
+            {
+                DrawRetrofitPlacementHud(spriteBatch, __instance, item, character);
+            }
+            catch (Exception ex)
+            {
+                double now = Timing.TotalTime;
+                if (now - _retrofitHudLastErrorLogTime > 5.0)
+                {
+                    _retrofitHudLastErrorLogTime = now;
+                    AegisShieldsMod.LogWarning($"ShieldInterfaceHud Retrofit Placement HUD draw error: {ex.Message}");
+                }
+            }
+        }
+
+        private static void DrawRetrofitPlacementHud(
+            SpriteBatch sb,
+            Holdable holdable,
+            Item item,
+            Character character)
+        {
+            var smallFont = GUIStyle.SmallFont ?? GUIStyle.Font;
+            if (smallFont == null || GUI.WhiteTexture == null) { return; }
+
+            bool isAiming = character.IsKeyDown(InputType.Aim);
+            int arcDeg = 110;
+            int radiusPx = 300;
+            if (ShieldDefinitions.TryGet(item, out ShieldDefinition? def) && def != null)
+            {
+                if (def.ArcWidthDegrees > 1f) { arcDeg = (int)MathF.Round(def.ArcWidthDegrees); }
+                if (def.RadiusPx > 1f) { radiusPx = (int)MathF.Round(def.RadiusPx); }
+            }
+
+            ExteriorMountPatches.ExteriorMountBlockReason reason = ExteriorMountPatches.ExteriorMountBlockReason.InvalidTarget;
+            if (isAiming)
+            {
+                Vector2 attachWorldPos = holdable.GetAttachPosition(character, useWorldCoordinates: true);
+                if (attachWorldPos == Vector2.Zero || !float.IsFinite(attachWorldPos.X) || !float.IsFinite(attachWorldPos.Y))
+                {
+                    attachWorldPos = character.CursorWorldPosition;
+                }
+                ExteriorMountPatches.ExteriorMountPlacement placement =
+                    ExteriorMountPatches.EvaluateExteriorMountPlacement(item, character, attachWorldPos);
+                reason = placement.Reason;
+            }
+
+            bool cacheDirty =
+                item.ID != _retrofitHudCacheItemId ||
+                isAiming != _retrofitHudCacheAiming ||
+                (isAiming && (reason != _retrofitHudCacheReason || arcDeg != _retrofitHudCacheArcDeg || radiusPx != _retrofitHudCacheRadiusPx)) ||
+                _retrofitHudCacheLocalizedText == null;
+
+            if (cacheDirty)
+            {
+                _retrofitHudCacheItemId = item.ID;
+                _retrofitHudCacheAiming = isAiming;
+                _retrofitHudCacheReason = reason;
+                _retrofitHudCacheArcDeg = arcDeg;
+                _retrofitHudCacheRadiusPx = radiusPx;
+
+                string rawTemplate;
+                if (!isAiming)
+                {
+                    _retrofitHudCacheAccentColor = UiBlue;
+                    rawTemplate = GetLoc(
+                        "aegis.retrofit.hud.idle",
+                        "EVA Hull Mount: Exit submarine on EVA, hold [[aim]] near outer hull + [[shoot]] to bolt (Wrench to detach)");
+                }
+                else
+                {
+                    switch (reason)
+                    {
+                        case ExteriorMountPatches.ExteriorMountBlockReason.Ready:
+                            _retrofitHudCacheAccentColor = new Color(79, 232, 168, 255);
+                            rawTemplate = GetLoc(
+                                    "aegis.retrofit.hud.ready",
+                                    "READY — [[shoot]] Mount to Outer Hull ([arc]° / [radius] px)")
+                                .Replace("[arc]", arcDeg.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                                .Replace("[radius]", radiusPx.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+                            break;
+                        case ExteriorMountPatches.ExteriorMountBlockReason.InsideSubmarine:
+                            _retrofitHudCacheAccentColor = UiOrange;
+                            rawTemplate = GetLoc(
+                                "aegis.retrofit.hud.inside",
+                                "Exit submarine on EVA first (exterior hull only)");
+                            break;
+                        case ExteriorMountPatches.ExteriorMountBlockReason.HostileTeam:
+                            _retrofitHudCacheAccentColor = UiRed;
+                            rawTemplate = GetLoc(
+                                "aegis.retrofit.hud.hostile",
+                                "Cannot mount on hostile hull");
+                            break;
+                        default:
+                            _retrofitHudCacheAccentColor = UiOrange;
+                            rawTemplate = GetLoc(
+                                "aegis.retrofit.hud.outofrange",
+                                "Swim closer to a solid outer hull wall (within 140 px)");
+                            break;
+                    }
+                }
+
+                try
+                {
+                    _retrofitHudCacheLocalizedText = TextManager.ParseInputTypes(rawTemplate, useColorHighlight: false);
+                    _retrofitHudCacheResolvedText = _retrofitHudCacheLocalizedText?.Value ?? rawTemplate;
+                }
+                catch
+                {
+                    _retrofitHudCacheLocalizedText = null;
+                    _retrofitHudCacheResolvedText = rawTemplate;
+                }
+            }
+            else if (_retrofitHudCacheLocalizedText != null)
+            {
+                _retrofitHudCacheResolvedText = _retrofitHudCacheLocalizedText.Value;
+            }
+
+            string promptText = _retrofitHudCacheResolvedText;
+            if (string.IsNullOrEmpty(promptText)) { return; }
+
+            Color accentCol = _retrofitHudCacheAccentColor;
+            int padX = Math.Max(12, GUI.IntScale(14f));
+            int padY = Math.Max(7, GUI.IntScale(8f));
+            int indicatorW = Math.Max(4, GUI.IntScale(4f));
+            int indicatorGap = Math.Max(8, GUI.IntScale(9f));
+            int maxScreenW = Math.Max(260, GameMain.GraphicsWidth - 32);
+
+            int maxTextW = Math.Max(140, maxScreenW - padX * 2 - indicatorW - indicatorGap);
+            string displayText = smallFont.MeasureString(promptText).X <= maxTextW
+                ? promptText
+                : TruncateToFitFont(smallFont, promptText, maxTextW);
+
+            Vector2 textSz = smallFont.MeasureString(displayText);
+            int pillW = Math.Min(maxScreenW, (int)MathF.Ceiling(textSz.X) + padX * 2 + indicatorW + indicatorGap);
+            int pillH = (int)MathF.Ceiling(textSz.Y) + padY * 2 + 2;
+
+            // Anchor bottom-center cleanly above the equipment/inventory hotbar
+            int bottomMargin = Math.Max(118, GUI.IntScale(128f));
+            int pillX = (GameMain.GraphicsWidth - pillW) / 2;
+            int pillY = Math.Max(12, GameMain.GraphicsHeight - pillH - bottomMargin);
+            var pillRect = new Rectangle(pillX, pillY, pillW, pillH);
+
+            DrawHudFilledRect(sb, pillRect, new Color(10, 16, 22, 222));
+            DrawHudBorder(sb, pillRect, accentCol * (isAiming ? 0.85f : 0.65f), 1);
+            DrawHudFilledRect(sb, new Rectangle(pillRect.X + 1, pillRect.Y + 1, pillRect.Width - 2, 2), accentCol * (isAiming ? 0.90f : 0.68f));
+
+            // Left status accent pip
+            int pipH = Math.Max(8, pillRect.Height - padY * 2);
+            DrawHudFilledRect(
+                sb,
+                new Rectangle(pillRect.X + padX, pillRect.Y + (pillRect.Height - pipH) / 2 + 1, indicatorW, pipH),
+                accentCol);
+
+            Color textCol = !isAiming
+                ? UiTextBright
+                : (reason == ExteriorMountPatches.ExteriorMountBlockReason.Ready ? accentCol : Color.Lerp(UiTextBright, accentCol, 0.45f));
+
+            Vector2 textPos = new Vector2(
+                pillRect.X + padX + indicatorW + indicatorGap,
+                pillRect.Y + (pillRect.Height - textSz.Y) * 0.5f + 1f);
+            GUI.DrawString(sb, textPos + Vector2.One, displayText, Color.Black * 0.85f, font: smallFont);
+            GUI.DrawString(sb, textPos, displayText, textCol, font: smallFont);
         }
 
         // ---- Harmony Postfix: Controller.DrawHUD (Periscope Bastion Turret Gunner HUD) ----

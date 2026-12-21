@@ -176,7 +176,11 @@ namespace AegisEnergyShields
             RunCase("Personal_DivingSuit_BatteryFilter_IgnoresOxygenTank", TestPersonalDivingSuitBatteryFilterIgnoresOxygenTank);
             RunCase("Personal_DivingSuit_StackingAndPairing_WithHeliosBulwarkAndWeaponArms", TestPersonalDivingSuitStackingAndPairingWithHeliosBulwarkAndWeaponArms);
 
-            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 85 tests
+            // Exterior EVA hull mount attach flow, team compatibility, fresh-vs-reload classification & placement guards
+            RunCase("ExteriorMount_AttachFlow_TeamFilter_ReloadAndBlockReasons", TestExteriorMountAttachFlowTeamFilterReloadAndBlockReasons);
+            RunCase("ExteriorMount_EvaluatePlacement_NullInvalidAndTagGuards", TestExteriorMountEvaluatePlacementNullInvalidAndTagGuards);
+
+            // Version-resilient Harmony target resolution & exact patch-parameter binding — total 88 tests
             RunCase("Harmony_AllTargetsResolveAndBindParameters", TestAllHarmonyTargetsResolveAndBindParameters);
 
             return new TestSummary(passed, failed, logs);
@@ -5395,6 +5399,118 @@ namespace AegisEnergyShields
                 $"Non-finite sub-layer must stay finite inside (LeftFoot, LeftArm), got {nanSub}");
         }
 
+        private static void TestExteriorMountAttachFlowTeamFilterReloadAndBlockReasons()
+        {
+            // 1. IsCompatibleMountTeam: same team, FriendlyNPC (outposts), and None (wrecks/beacons/test structures) allowed;
+            //    opposing teams (Team2 vs Team1) rejected; null requiredTeam allows any wall.
+            Assert(Patches.ExteriorMountPatches.IsCompatibleMountTeam(CharacterTeamType.Team1, CharacterTeamType.Team1),
+                "Team1 player must be allowed to mount on Team1 submarine");
+            Assert(Patches.ExteriorMountPatches.IsCompatibleMountTeam(CharacterTeamType.FriendlyNPC, CharacterTeamType.Team1),
+                "Team1 player must be allowed to mount on FriendlyNPC outpost hull");
+            Assert(Patches.ExteriorMountPatches.IsCompatibleMountTeam(CharacterTeamType.None, CharacterTeamType.Team1),
+                "Team1 player must be allowed to mount on neutral/None test/beacon/wreck hull");
+            Assert(!Patches.ExteriorMountPatches.IsCompatibleMountTeam(CharacterTeamType.Team2, CharacterTeamType.Team1),
+                "Team1 player must be blocked from mounting on hostile Team2 submarine");
+            Assert(!Patches.ExteriorMountPatches.IsCompatibleMountTeam(CharacterTeamType.Team1, CharacterTeamType.Team2),
+                "Team2 player must be blocked from mounting on opposing Team1 submarine");
+            Assert(Patches.ExteriorMountPatches.IsCompatibleMountTeam(CharacterTeamType.Team2, CharacterTeamType.Team2),
+                "Team2 player must be allowed to mount on Team2 submarine");
+            Assert(Patches.ExteriorMountPatches.IsCompatibleMountTeam(CharacterTeamType.FriendlyNPC, CharacterTeamType.Team2),
+                "Team2 player must be allowed to mount on FriendlyNPC outpost hull");
+            Assert(Patches.ExteriorMountPatches.IsCompatibleMountTeam(CharacterTeamType.Team2, null),
+                "Null requiredTeam must match any submarine wall");
+
+            // 2. ClassifyIsReload: SP fresh (open water & airlock-edge where PrevSubmarine != null), MP Server, and MP Client
+            //    (where Drop() cleared Picker AND forceSubmarine set PrevSubmarine != null) MUST all classify as fresh attach (false).
+            //    Only calls with no fresh-attach/network context AND PrevSubmarine != null classify as save/map reload (true).
+            Assert(!Patches.ExteriorMountPatches.ClassifyIsReload(hasFreshAttachContext: true, isNetworkSync: false, hasPrevSubmarine: false),
+                "SP open-water fresh attach must NOT classify as reload");
+            Assert(!Patches.ExteriorMountPatches.ClassifyIsReload(hasFreshAttachContext: true, isNetworkSync: false, hasPrevSubmarine: true),
+                "SP airlock-edge fresh attach (PrevSubmarine != null) must NOT classify as reload");
+            Assert(!Patches.ExteriorMountPatches.ClassifyIsReload(hasFreshAttachContext: true, isNetworkSync: true, hasPrevSubmarine: false),
+                "MP server fresh attach must NOT classify as reload");
+            Assert(!Patches.ExteriorMountPatches.ClassifyIsReload(hasFreshAttachContext: true, isNetworkSync: true, hasPrevSubmarine: true),
+                "MP client fresh attach (forceSubmarine set PrevSubmarine != null, Picker == null) must NOT classify as reload");
+            Assert(!Patches.ExteriorMountPatches.ClassifyIsReload(hasFreshAttachContext: false, isNetworkSync: true, hasPrevSubmarine: true),
+                "Network sync attach must NOT classify as reload even without local Holdable.Use context");
+            Assert(Patches.ExteriorMountPatches.ClassifyIsReload(hasFreshAttachContext: false, isNetworkSync: false, hasPrevSubmarine: true),
+                "Genuine map/save reload (RefreshAttachedState -> AttachToWall with PrevSubmarine != null) MUST classify as reload");
+            Assert(!Patches.ExteriorMountPatches.ClassifyIsReload(hasFreshAttachContext: false, isNetworkSync: false, hasPrevSubmarine: false),
+                "Detached world item without PrevSubmarine must NOT classify as reload");
+
+            // 3. ResolveExteriorMountBlockReason: indoor, airlock-hysteresis EVA ready, hostile-only hull, and out-of-range
+            Assert(
+                Patches.ExteriorMountPatches.ResolveExteriorMountBlockReason(
+                    isPhysicallyInsideHull: true, hasCompatibleWallInRange: true, hasHostileWallOnly: false)
+                == Patches.ExteriorMountPatches.ExteriorMountBlockReason.InsideSubmarine,
+                "Player physically inside hull must always return InsideSubmarine even if an outer wall is nearby");
+            Assert(
+                Patches.ExteriorMountPatches.ResolveExteriorMountBlockReason(
+                    isPhysicallyInsideHull: true, hasCompatibleWallInRange: false, hasHostileWallOnly: true)
+                == Patches.ExteriorMountPatches.ExteriorMountBlockReason.InsideSubmarine,
+                "InsideSubmarine must take priority over HostileTeam");
+            Assert(
+                Patches.ExteriorMountPatches.ResolveExteriorMountBlockReason(
+                    isPhysicallyInsideHull: false, hasCompatibleWallInRange: true, hasHostileWallOnly: false)
+                == Patches.ExteriorMountPatches.ExteriorMountBlockReason.Ready,
+                "Physical EVA diver near compatible outer hull (including open-airlock gap hysteresis) must return Ready");
+            Assert(
+                Patches.ExteriorMountPatches.ResolveExteriorMountBlockReason(
+                    isPhysicallyInsideHull: false, hasCompatibleWallInRange: false, hasHostileWallOnly: true)
+                == Patches.ExteriorMountPatches.ExteriorMountBlockReason.HostileTeam,
+                "Physical EVA diver near only a hostile team hull must return HostileTeam");
+            Assert(
+                Patches.ExteriorMountPatches.ResolveExteriorMountBlockReason(
+                    isPhysicallyInsideHull: false, hasCompatibleWallInRange: false, hasHostileWallOnly: false)
+                == Patches.ExteriorMountPatches.ExteriorMountBlockReason.NoOuterHullInRange,
+                "Physical EVA diver in open water with no outer hull within range must return NoOuterHullInRange");
+        }
+
+        private static void TestExteriorMountEvaluatePlacementNullInvalidAndTagGuards()
+        {
+            const BindingFlags instFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            // Null item / null user / untagged item / non-reattachable item must fail closed with InvalidTarget
+            var pNullBoth = Patches.ExteriorMountPatches.EvaluateExteriorMountPlacement(null, null, Vector2.Zero);
+            Assert(!pNullBoth.IsReady && pNullBoth.Reason == Patches.ExteriorMountPatches.ExteriorMountBlockReason.InvalidTarget,
+                "Null item & null user must yield InvalidTarget");
+
+            var sub = (Submarine)RuntimeHelpers.GetUninitializedObject(typeof(Submarine));
+            var nonExteriorItem = CreateTestItem(901, ShieldDefinitions.IdSubCore360, sub);
+            typeof(Item).GetField("tags", instFlags)?.SetValue(nonExteriorItem, new HashSet<Identifier>());
+            typeof(ItemPrefab).GetField("tags", instFlags)?.SetValue(nonExteriorItem.Prefab, ImmutableHashSet<Identifier>.Empty);
+            AttachMockHoldable(nonExteriorItem, attachable: true, attached: false);
+            var dummyUser = (Character)RuntimeHelpers.GetUninitializedObject(typeof(Character));
+            var pUntagged = Patches.ExteriorMountPatches.EvaluateExteriorMountPlacement(nonExteriorItem, dummyUser, new Vector2(100f, 100f));
+            Assert(!pUntagged.IsReady && pUntagged.Reason == Patches.ExteriorMountPatches.ExteriorMountBlockReason.InvalidTarget,
+                "Item without aegis_exterior_mountable tag must yield InvalidTarget");
+
+            var taggedNonReattachable = CreateTestItem(902, ShieldDefinitions.IdSubRetrofitSmall, sub);
+            typeof(Item).GetField("tags", instFlags)?.SetValue(
+                taggedNonReattachable,
+                new HashSet<Identifier> { Patches.ExteriorMountPatches.ExteriorMountableTag });
+            typeof(ItemPrefab).GetField("tags", instFlags)?.SetValue(taggedNonReattachable.Prefab, ImmutableHashSet<Identifier>.Empty);
+            AttachMockHoldable(taggedNonReattachable, attachable: true, attached: false);
+            var pNoReattach = Patches.ExteriorMountPatches.EvaluateExteriorMountPlacement(taggedNonReattachable, dummyUser, new Vector2(100f, 100f));
+            Assert(!pNoReattach.IsReady && pNoReattach.Reason == Patches.ExteriorMountPatches.ExteriorMountBlockReason.InvalidTarget,
+                "Exterior-tagged Holdable with Reattachable=false must yield InvalidTarget");
+
+            // ExteriorMountPlacement.IsReady must be true iff Reason == Ready
+            var readyStruct = new Patches.ExteriorMountPatches.ExteriorMountPlacement
+            {
+                Reason = Patches.ExteriorMountPatches.ExteriorMountBlockReason.Ready,
+                FacingDeg = 90f,
+                WallRotDeg = 0f,
+                OutwardNormal = Vector2.UnitY
+            };
+            Assert(readyStruct.IsReady, "Placement with Reason=Ready must report IsReady=true");
+            var blockedStruct = new Patches.ExteriorMountPatches.ExteriorMountPlacement
+            {
+                Reason = Patches.ExteriorMountPatches.ExteriorMountBlockReason.NoOuterHullInRange
+            };
+            Assert(!blockedStruct.IsReady, "Placement with Reason=NoOuterHullInRange must report IsReady=false");
+        }
+
         private static void DummyBadParamNamePatch(Character __instance, float nonExistentParamName) { }
         private static void DummyBadParamTypePatch(Character __instance, string stun) { }
 
@@ -5629,7 +5745,7 @@ namespace AegisEnergyShields
                 typeof(Patches.ProjectileInterceptPatches),
                 "ProjectileDoHitscanPrefix", "ProjectileDoHitscanFinalizer");
 
-            // 7. ExteriorMountPatches hooks (4 distinct targets, 5 handlers)
+            // 7. ExteriorMountPatches hooks (6 distinct targets, 9 handlers on Client & Server)
             VerifyHook(
                 "Holdable.CanBeAttached(Character, bool, ...)",
                 Patches.ExteriorMountPatches.FindCanBeAttachedDirectMethod(),
@@ -5650,9 +5766,27 @@ namespace AegisEnergyShields
                 AccessTools.Method(typeof(Holdable), nameof(Holdable.AttachToWall), Type.EmptyTypes),
                 typeof(Patches.ExteriorMountPatches),
                 "AttachToWallPrefix", "AttachToWallPostfix");
+            VerifyHook(
+                "Holdable.Use(float, Character)",
+                Patches.ExteriorMountPatches.FindHoldableUseMethod(),
+                typeof(Patches.ExteriorMountPatches),
+                "HoldableUsePrefix", "HoldableUseFinalizer");
+#if CLIENT
+            VerifyHook(
+                "Holdable.ClientEventRead(IReadMessage, float)",
+                Patches.ExteriorMountPatches.FindClientEventReadMethod(),
+                typeof(Patches.ExteriorMountPatches),
+                "ClientEventReadPrefix", "ClientEventReadFinalizer");
+#elif SERVER
+            VerifyHook(
+                "Holdable.ServerEventRead(IReadMessage, Client)",
+                Patches.ExteriorMountPatches.FindServerEventReadMethod(),
+                typeof(Patches.ExteriorMountPatches),
+                "ServerEventReadPrefix", "ServerEventReadFinalizer");
+#endif
 
 #if CLIENT
-            // 8. Client-only renderer, sonar & HUD hooks (7 distinct targets, 7 handlers)
+            // 8. Client-only renderer, sonar & HUD hooks (8 distinct targets, 8 handlers)
             VerifyHook(
                 "LightManager.DebugDrawVertices(SpriteBatch)",
                 AccessTools.Method(typeof(LightManager), nameof(LightManager.DebugDrawVertices), new[] { typeof(SpriteBatch) }),
@@ -5688,12 +5822,17 @@ namespace AegisEnergyShields
                 AccessTools.Method(typeof(Controller), nameof(Controller.DrawHUD), new[] { typeof(SpriteBatch), typeof(Character) }),
                 typeof(Client.ShieldInterfaceHud),
                 "ControllerDrawHudPostfix");
+            VerifyHook(
+                "Holdable.DrawHUD(SpriteBatch, Character)",
+                AccessTools.Method(typeof(Holdable), nameof(Holdable.DrawHUD), new[] { typeof(SpriteBatch), typeof(Character) }),
+                typeof(Client.ShieldInterfaceHud),
+                "HoldableDrawHudPostfix");
 
-            Assert(distinctTargets.Count == 48, $"Expected 48 distinct Client Harmony target methods, validated {distinctTargets.Count}");
-            Assert(totalHandlersValidated == 57, $"Expected 57 Client Harmony patch handlers, validated {totalHandlersValidated}");
+            Assert(distinctTargets.Count == 51, $"Expected 51 distinct Client Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 62, $"Expected 62 Client Harmony patch handlers, validated {totalHandlersValidated}");
 #else
-            Assert(distinctTargets.Count == 41, $"Expected 41 distinct Server Harmony target methods, validated {distinctTargets.Count}");
-            Assert(totalHandlersValidated == 50, $"Expected 50 Server Harmony patch handlers, validated {totalHandlersValidated}");
+            Assert(distinctTargets.Count == 43, $"Expected 43 distinct Server Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 54, $"Expected 54 Server Harmony patch handlers, validated {totalHandlersValidated}");
 #endif
 
             // Negative validator checks: confirm misspelled parameter name and incompatible type are rejected

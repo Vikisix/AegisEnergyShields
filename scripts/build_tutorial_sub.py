@@ -1936,8 +1936,8 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     jb_airlock = sb.add_item("junctionbox", -1190, UPPER_BOT + 224, 55, 88, scale="0.5", depth="0.82", tags="junctionbox,light", pins=[("out", "power"), ("out", "condition_out")])
     relay_airlock_aux = sb.add_power_relay(-984, UPPER_BOT + 168, is_on=True)
 
-    # Lit Exterior EVA Retrofit Test Pad label right above stern roof shell
-    sb.add_wall_label("aegis.tutorial.header.evapad", -920, 412, 220, 26, text_scale="0.9", text_color="126,242,255,255")
+    # Lit Exterior EVA Retrofit Test Pad label right above stern roof shell (clear of mounted pods)
+    sb.add_wall_label("aegis.tutorial.header.evapad", -920, 446, 220, 26, text_scale="0.9", text_color="126,242,255,255")
 
     # =========================================================================
     # 11. PROPULSION, BALLAST PUMPS & BILGE PUMP (Lower Deck)

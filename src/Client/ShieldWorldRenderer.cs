@@ -2059,7 +2059,8 @@ namespace AegisEnergyShields.Client
                 inst._bladeSlashes.Count == 0 &&
                 inst._bladeEmbers.Count == 0 &&
                 Character.Controlled?.ViewTarget is not Item &&
-                !HasAnyDeployedProstheticWeapon())
+                !HasAnyDeployedProstheticWeapon() &&
+                !IsLocalPlayerAimingExteriorRetrofit())
             {
                 return;
             }
@@ -2088,6 +2089,7 @@ namespace AegisEnergyShields.Client
 
                 inst.DrawSubmarineShields(spriteBatch, cam, now);
                 inst.DrawPeriscopeTurretStops(spriteBatch, cam);
+                inst.DrawExteriorRetrofitPlacementPreview(spriteBatch, cam, now);
                 inst.DrawBreachSeals(spriteBatch, cam, now);
                 inst.DrawSanctuaryDomes(spriteBatch, cam, now);
                 inst.DrawPersonalShields(spriteBatch, cam, now);
@@ -2779,6 +2781,240 @@ namespace AegisEnergyShields.Client
                 rimPt + tangentDraw * 8f,
                 WithAdditiveAlpha(sightCol, atStop ? 0.50f : 0.34f),
                 1.8f);
+        }
+
+        // ---- World-Space EVA Exterior Retrofit Flush-Snap & Shield Arc Preview ----
+
+        private static bool IsLocalPlayerAimingExteriorRetrofit()
+        {
+            return TryGetLocalAimedExteriorRetrofit(out _, out _, out _);
+        }
+
+        private static bool TryGetLocalAimedExteriorRetrofit(
+            out Character? controlled,
+            out Item? retrofitItem,
+            out Holdable? holdable)
+        {
+            controlled = null;
+            retrofitItem = null;
+            holdable = null;
+
+            if (Screen.Selected == GameMain.SubEditorScreen) { return false; }
+
+            Character? localChar = Character.Controlled;
+            if (localChar == null || localChar.Removed || localChar.IsDead || !localChar.IsKeyDown(InputType.Aim))
+            {
+                return false;
+            }
+
+            var inv = localChar.Inventory;
+            if (inv == null) { return false; }
+
+            Item? right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
+            if (IsUnattachedExteriorRetrofit(right, out Holdable? rightHoldable))
+            {
+                controlled = localChar;
+                retrofitItem = right;
+                holdable = rightHoldable;
+                return true;
+            }
+
+            Item? left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
+            if (!ReferenceEquals(left, right) && IsUnattachedExteriorRetrofit(left, out Holdable? leftHoldable))
+            {
+                controlled = localChar;
+                retrofitItem = left;
+                holdable = leftHoldable;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsUnattachedExteriorRetrofit(Item? item, out Holdable? holdable)
+        {
+            holdable = null;
+            if (item == null || item.Removed) { return false; }
+            if (!item.HasTag(ExteriorMountPatches.ExteriorMountableTag)) { return false; }
+            var h = item.GetComponent<Holdable>();
+            if (h == null || !h.Attachable || h.Attached) { return false; }
+            holdable = h;
+            return true;
+        }
+
+        private void DrawExteriorRetrofitPlacementPreview(SpriteBatch sb, Camera cam, double now)
+        {
+            if (!TryGetLocalAimedExteriorRetrofit(out Character? controlled, out Item? item, out Holdable? holdable) ||
+                controlled == null || item == null || holdable == null)
+            {
+                return;
+            }
+
+            Vector2 attachWorldPos = holdable.GetAttachPosition(controlled, useWorldCoordinates: true);
+            if (attachWorldPos == Vector2.Zero || !float.IsFinite(attachWorldPos.X) || !float.IsFinite(attachWorldPos.Y))
+            {
+                attachWorldPos = controlled.CursorWorldPosition;
+            }
+
+            ExteriorMountPatches.ExteriorMountPlacement placement =
+                ExteriorMountPatches.EvaluateExteriorMountPlacement(item, controlled, attachWorldPos);
+
+            float arcWidthDeg = 110f;
+            float radiusPx = 300f;
+            if (ShieldDefinitions.TryGet(item, out ShieldDefinition? def) && def != null)
+            {
+                if (def.ArcWidthDegrees > 1f) { arcWidthDeg = Math.Clamp(def.ArcWidthDegrees, 10f, 360f); }
+                if (def.RadiusPx > 1f) { radiusPx = def.RadiusPx; }
+            }
+
+            float pulse = 0.80f + 0.20f * MathF.Sin((float)(now * 5.0));
+
+            if (placement.IsReady)
+            {
+                if (!IsBoundsNearWorldView(placement.SnapWorldPos, radiusPx + 100f, radiusPx + 100f, cam.WorldView))
+                {
+                    return;
+                }
+
+                Color emerald = new Color(78, 240, 174, 255);
+                Vector2 snapDraw = WorldToDraw(placement.SnapWorldPos);
+
+                // Orthonormal draw-space basis (+X right, +Y down) aligned to the outer wall normal / WallRotDeg
+                Vector2 normalWorld = placement.OutwardNormal.LengthSquared() > 1e-4f
+                    ? Vector2.Normalize(placement.OutwardNormal)
+                    : ShieldMath.AngleDegToVector(placement.FacingDeg);
+                Vector2 normalDraw = new Vector2(normalWorld.X, -normalWorld.Y);
+                Vector2 tangentDraw = new Vector2(-normalDraw.Y, normalDraw.X);
+
+                float podHalfW = item.Rect.Width > 8 ? item.Rect.Width * 0.5f : (radiusPx > 350f ? 80f : 64f);
+                float podHalfH = item.Rect.Height > 8 ? item.Rect.Height * 0.5f : (radiusPx > 350f ? 28f : 24f);
+
+                // 1. Flush wall-rotated pod footprint outline at placement.SnapWorldPos
+                Vector2 c0 = snapDraw - tangentDraw * podHalfW - normalDraw * podHalfH; // inner-left
+                Vector2 c1 = snapDraw + tangentDraw * podHalfW - normalDraw * podHalfH; // inner-right
+                Vector2 c2 = snapDraw + tangentDraw * podHalfW + normalDraw * podHalfH; // outer-right
+                Vector2 c3 = snapDraw - tangentDraw * podHalfW + normalDraw * podHalfH; // outer-left
+
+                Color outlineCol = WithAdditiveAlpha(emerald, 0.78f * pulse);
+                ShapeExtensions.DrawLine(sb, c0, c1, outlineCol, 2.2f);
+                ShapeExtensions.DrawLine(sb, c1, c2, outlineCol, 2.2f);
+                ShapeExtensions.DrawLine(sb, c2, c3, outlineCol, 2.2f);
+                ShapeExtensions.DrawLine(sb, c3, c0, outlineCol, 2.2f);
+
+                // Center anchor crosshair + outward normal arrow tick
+                Color reticleCol = WithAdditiveAlpha(emerald, 0.88f * pulse);
+                ShapeExtensions.DrawLine(sb, snapDraw - tangentDraw * 9f, snapDraw + tangentDraw * 9f, reticleCol, 1.8f);
+                ShapeExtensions.DrawLine(sb, snapDraw - normalDraw * 9f, snapDraw + normalDraw * 14f, reticleCol, 1.8f);
+
+                // 2. Leader tick & flush clamp bar on the outer hull face (14 px inward from SnapWorldPos)
+                Vector2 hullFaceDraw = snapDraw - normalDraw * 14f;
+                Color clampCol = WithAdditiveAlpha(emerald, 0.68f * pulse);
+                ShapeExtensions.DrawLine(
+                    sb,
+                    hullFaceDraw - tangentDraw * (podHalfW * 0.90f),
+                    hullFaceDraw + tangentDraw * (podHalfW * 0.90f),
+                    clampCol,
+                    2.6f);
+                ShapeExtensions.DrawLine(sb, snapDraw, hullFaceDraw, reticleCol, 2.0f);
+                float strutOffset = podHalfW * 0.58f;
+                Vector2 innerMid = snapDraw - normalDraw * Math.Min(podHalfH, 14f);
+                ShapeExtensions.DrawLine(sb, innerMid - tangentDraw * strutOffset, hullFaceDraw - tangentDraw * strutOffset, clampCol, 1.6f);
+                ShapeExtensions.DrawLine(sb, innerMid + tangentDraw * strutOffset, hullFaceDraw + tangentDraw * strutOffset, clampCol, 1.6f);
+
+                // Subtle dashed snap tether from cursor aim point when snapped from a distance
+                Vector2 cursorDraw = WorldToDraw(attachWorldPos);
+                if (Vector2.DistanceSquared(cursorDraw, snapDraw) > 400f)
+                {
+                    DrawWorldDashedLine(sb, cursorDraw, snapDraw, dashLen: 8f, gapLen: 8f, WithAdditiveAlpha(emerald, 0.34f), 1.3f);
+                }
+
+                // 3. Translucent dashed 110°/120° outward shield coverage arc preview (300 / 440 px)
+                int arcSegs = Math.Clamp((int)MathF.Round(arcWidthDeg / 3.8f), 18, 48);
+                DrawDashedCircularArcOutline(
+                    sb,
+                    snapDraw,
+                    radiusPx,
+                    placement.FacingDeg,
+                    arcWidthDeg,
+                    arcSegs,
+                    WithAdditiveAlpha(emerald, 0.52f * pulse),
+                    2.2f);
+                DrawDashedCircularArcOutline(
+                    sb,
+                    snapDraw,
+                    Math.Max(24f, radiusPx - 10f),
+                    placement.FacingDeg,
+                    arcWidthDeg,
+                    arcSegs,
+                    WithAdditiveAlpha(emerald, 0.22f * pulse),
+                    1.4f);
+
+                // Radial sector boundary spokes + outward center bearing tick
+                float startR = Math.Max(podHalfH + 6f, 28f);
+                float halfArc = arcWidthDeg * 0.5f;
+                DrawPreviewArcSpoke(sb, snapDraw, placement.FacingDeg - halfArc, startR, radiusPx, emerald, pulse);
+                DrawPreviewArcSpoke(sb, snapDraw, placement.FacingDeg + halfArc, startR, radiusPx, emerald, pulse);
+
+                Vector2 rimCenter = snapDraw + normalDraw * radiusPx;
+                ShapeExtensions.DrawLine(sb, rimCenter - tangentDraw * 9f, rimCenter + tangentDraw * 9f, WithAdditiveAlpha(emerald, 0.65f * pulse), 2.0f);
+                ShapeExtensions.DrawLine(sb, rimCenter, rimCenter + normalDraw * 12f, WithAdditiveAlpha(emerald, 0.65f * pulse), 2.0f);
+            }
+            else
+            {
+                if (!IsBoundsNearWorldView(attachWorldPos, 80f, 80f, cam.WorldView))
+                {
+                    return;
+                }
+
+                // Blocked placement indicator (crimson for hostile hull, amber for inside-hull / out-of-range)
+                Color blockedCol = placement.Reason == ExteriorMountPatches.ExteriorMountBlockReason.HostileTeam
+                    ? new Color(255, 76, 86, 255)
+                    : new Color(255, 168, 72, 255);
+                Vector2 pt = WorldToDraw(attachWorldPos);
+
+                const float arm = 14f;
+                Color xCol = WithAdditiveAlpha(blockedCol, 0.72f * pulse);
+                ShapeExtensions.DrawLine(sb, pt + new Vector2(-arm, -arm), pt + new Vector2(arm, arm), xCol, 2.4f);
+                ShapeExtensions.DrawLine(sb, pt + new Vector2(-arm, arm), pt + new Vector2(arm, -arm), xCol, 2.4f);
+
+                const float ringR = 22f;
+                Color ringCol = WithAdditiveAlpha(blockedCol, 0.42f * pulse);
+                Vector2 d0 = pt + new Vector2(0f, -ringR);
+                Vector2 d1 = pt + new Vector2(ringR, 0f);
+                Vector2 d2 = pt + new Vector2(0f, ringR);
+                Vector2 d3 = pt + new Vector2(-ringR, 0f);
+                ShapeExtensions.DrawLine(sb, d0, d1, ringCol, 1.5f);
+                ShapeExtensions.DrawLine(sb, d1, d2, ringCol, 1.5f);
+                ShapeExtensions.DrawLine(sb, d2, d3, ringCol, 1.5f);
+                ShapeExtensions.DrawLine(sb, d3, d0, ringCol, 1.5f);
+            }
+        }
+
+        private static void DrawPreviewArcSpoke(
+            SpriteBatch sb,
+            Vector2 originDraw,
+            float worldAngleDeg,
+            float startR,
+            float endR,
+            Color tint,
+            float pulse)
+        {
+            float drawRad = -worldAngleDeg * ShieldMath.DegToRad;
+            Vector2 dirDraw = new Vector2(MathF.Cos(drawRad), MathF.Sin(drawRad));
+            DrawWorldDashedLine(
+                sb,
+                originDraw + dirDraw * startR,
+                originDraw + dirDraw * endR,
+                dashLen: 14f,
+                gapLen: 12f,
+                WithAdditiveAlpha(tint, 0.34f * pulse),
+                1.5f);
+            ShapeExtensions.DrawLine(
+                sb,
+                originDraw + dirDraw * Math.Max(startR, endR - 10f),
+                originDraw + dirDraw * (endR + 10f),
+                WithAdditiveAlpha(tint, 0.62f * pulse),
+                2.0f);
         }
 
         private static void DrawPeriscopeStopBoundary(

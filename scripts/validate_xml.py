@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -130,6 +131,11 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.periscope.stop",
     "shield.periscope.directgrid",
     "shield.periscope.capacitor",
+    "aegis.retrofit.hud.idle",
+    "aegis.retrofit.hud.ready",
+    "aegis.retrofit.hud.inside",
+    "aegis.retrofit.hud.hostile",
+    "aegis.retrofit.hud.outofrange",
 }
 
 EXPECTED_UPGRADE_CATEGORIES = {
@@ -965,14 +971,54 @@ def main() -> int:
                         "<RequiredItem> entries (vanilla Fabricator input inventory holds max 5 slots)"
                     )
 
+            is_item_prefab = root.tag == "Items"
+            item_attrs_ci = {k.lower(): v for k, v in item_el.attrib.items()}
+            item_tags_ci = {t.strip().lower() for t in item_attrs_ci.get("tags", "").split(",") if t.strip()}
+            is_exterior_mountable = is_item_prefab and ("aegis_exterior_mountable" in item_tags_ci)
+            has_valid_exterior_holdable = False
+
             for hold in item_el.findall("Holdable"):
                 attrs_ci = {k.lower(): v for k, v in hold.attrib.items()}
-                if attrs_ci.get("attachable", "").lower() == "true":
+                is_attachable = attrs_ci.get("attachable", "").lower() == "true"
+                is_reattachable = attrs_ci.get("reattachable", "true").lower() != "false"
+                if is_attachable:
                     if not attrs_ci.get("msgwhendropped"):
                         err(
                             f"Bug 1D regression in {rel_str} ({iid}): <Holdable attachable='true'> "
                             "must set MsgWhenDropped='ItemMsgPickUpSelect'"
                         )
+                    if is_item_prefab and is_reattachable:
+                        # Vanilla Barotrauma routes Hold RMB + Click LMB to Holdable.Use ONLY when isshootable='true'
+                        if item_attrs_ci.get("isshootable", "").lower() != "true":
+                            err(
+                                f"Attachable input regression in {rel_str} ({iid}): reattachable <Holdable attachable='true'> "
+                                "requires <Item isshootable='true'> so Hold RMB + Click LMB invokes Holdable.Use"
+                            )
+                        if attrs_ci.get("aimable", "").lower() != "true":
+                            err(
+                                f"Attachable aim regression in {rel_str} ({iid}): reattachable <Holdable attachable='true'> "
+                                "must set aimable='true'"
+                            )
+                        aimpos_val = _parse_vec2(attrs_ci.get("aimpos"))
+                        if aimpos_val is None or (abs(aimpos_val[0]) < 1e-4 and abs(aimpos_val[1]) < 1e-4):
+                            err(
+                                f"Attachable aimpos regression in {rel_str} ({iid}): reattachable <Holdable attachable='true'> "
+                                f"must set a non-empty non-zero aimpos (got '{attrs_ci.get('aimpos', '')}')"
+                            )
+                if is_exterior_mountable and is_attachable and attrs_ci.get("reattachable", "").lower() == "true":
+                    has_valid_exterior_holdable = True
+
+            if is_exterior_mountable:
+                if item_attrs_ci.get("isshootable", "").lower() != "true":
+                    err(
+                        f"Exterior mount regression in {rel_str} ({iid}): item tagged 'aegis_exterior_mountable' "
+                        "must set isshootable='true'"
+                    )
+                if not has_valid_exterior_holdable:
+                    err(
+                        f"Exterior mount regression in {rel_str} ({iid}): item tagged 'aegis_exterior_mountable' "
+                        "must define <Holdable attachable='true' reattachable='true'>"
+                    )
 
             for pc in item_el.findall("PowerContainer"):
                 attr_keys_lower = [k.lower() for k in pc.attrib.keys()]
@@ -1860,6 +1906,13 @@ def main() -> int:
     for tkey in sorted(REQUIRED_TUTORIAL_KEYS):
         if tkey not in text_keys or not text_values.get(tkey):
             err(f"English.xml missing or empty tutorial key <{tkey}>")
+
+    station4_text = text_values.get("aegis.tutorial.station4", "")
+    if re.search(r"\b(clamp|bolt|attach|mount|install)\b[^.\n]{0,100}\bwith a wrench\b", station4_text, re.IGNORECASE):
+        err(
+            "English.xml <aegis.tutorial.station4> copy regression: must NOT instruct players to clamp/bolt/attach "
+            "the retrofit kit 'with a wrench' (attach uses Hold RMB + Click LMB; wrench is detach-only)"
+        )
 
     for skey in sorted(REQUIRED_SETTING_KEYS):
         if skey not in text_keys or not text_values.get(skey):
