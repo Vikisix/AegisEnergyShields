@@ -3,30 +3,33 @@
   <UpgradeCategory name="" identifier="shieldgenerators" items="shieldgenerator,shieldemitter" ShowInCustomizeTab="true" />
   <UpgradeCategory name="" identifier="shieldcapacitors" items="shieldcapacitor" />
 
-  <UpgradeModule identifier="aegis_shield_capacity" maxlevel="5" categories="shieldgenerators" increaseontooltip="15">
+  <UpgradeModule identifier="aegis_shield_capacity" maxlevel="5" categories="shieldgenerators" increaseontooltip="12">
     <Price baseprice="2000" increaselow="+0%" increasehigh="+300%" />
-    <MaxLevel tier="1" level="2" />
+    <MaxLevel tier="1" level="1" />
     <MaxLevel tier="2" level="3" />
     <MaxLevel class="attack" level="+1" />
+    <ResourceCost item="titaniumaluminiumalloy" amount="2" levels="1-2" />
+    <ResourceCost item="physicorium" amount="2" levels="3-4" />
+    <ResourceCost item="dementonite" amount="2" levels="5-6" />
     <Item healthmultiplier="+0.1" />
     <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,0,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
-  <UpgradeModule identifier="aegis_shield_recharge" maxlevel="5" categories="shieldgenerators" increaseontooltip="35">
+  <UpgradeModule identifier="aegis_shield_recharge" maxlevel="4" categories="shieldgenerators" increaseontooltip="15">
     <Price baseprice="1800" increaselow="+0%" increasehigh="+300%" />
-    <MaxLevel tier="1" level="2" />
-    <MaxLevel tier="2" level="3" />
+    <MaxLevel tier="1" level="1" />
+    <MaxLevel tier="2" level="2" />
     <MaxLevel class="scout" level="+1" />
     <Repairable fixdurationlowskill="-10%" />
     <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
-  <UpgradeModule identifier="aegis_shield_efficiency" maxlevel="5" categories="shieldgenerators" increaseontooltip="-10">
+  <UpgradeModule identifier="aegis_shield_efficiency" maxlevel="4" categories="shieldgenerators" increaseontooltip="-6">
     <Price baseprice="1800" increaselow="+0%" increasehigh="+300%" />
-    <MaxLevel tier="1" level="2" />
-    <MaxLevel tier="2" level="3" />
+    <MaxLevel tier="1" level="1" />
+    <MaxLevel tier="2" level="2" />
     <MaxLevel class="transport" level="+1" />
-    <Powered powerconsumption="-10%" />
+    <Powered powerconsumption="-6%" />
     <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="0,0,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
@@ -39,7 +42,7 @@
     <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="128,256,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
-  <UpgradeModule identifier="aegis_shield_hardening" maxlevel="3" categories="shieldgenerators" increaseontooltip="-12">
+  <UpgradeModule identifier="aegis_shield_hardening" maxlevel="3" categories="shieldgenerators" increaseontooltip="-8">
     <Price baseprice="2400" increaselow="+0%" increasehigh="+200%" />
     <MaxLevel tier="1" level="0" />
     <MaxLevel tier="2" level="2" />
@@ -48,12 +51,12 @@
     <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="128,0,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
-  <UpgradeModule identifier="aegis_capacitor_overhaul" maxlevel="4" categories="shieldcapacitors" increaseontooltip="15">
+  <UpgradeModule identifier="aegis_capacitor_overhaul" maxlevel="3" categories="shieldcapacitors" increaseontooltip="10">
     <Price baseprice="1800" increaselow="+0%" increasehigh="+250%" />
     <MaxLevel tier="1" level="1" />
     <MaxLevel tier="2" level="2" />
     <MaxLevel class="transport" level="+1" />
-    <PowerContainer capacity="+15%" maxrechargespeed="+15%" />
+    <PowerContainer capacity="+10%" maxrechargespeed="+10%" />
     <Sprite texture="Content/UI/CampaignUIAtlas2.png" sourcerect="512,768,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 </UpgradeModules>

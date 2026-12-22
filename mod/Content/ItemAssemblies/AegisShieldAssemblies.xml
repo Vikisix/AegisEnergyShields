@@ -8,26 +8,16 @@
         <link w="104" i="1" />
       </input>
       <input name="toggle" />
-      <input name="set_state">
-        <link w="107" i="1" />
-      </input>
-      <input name="focus_mode_in">
-        <link w="108" i="1" />
-      </input>
-      <input name="set_angle">
-        <link w="109" i="1" />
-      </input>
+      <input name="set_state" />
+      <input name="focus_mode_in" />
+      <input name="set_angle" />
       <input name="set_recharge_rate" />
       <input name="overcharge_in" />
-      <output name="shield_hp_out">
-        <link w="105" i="0" />
-      </output>
+      <output name="shield_hp_out" />
       <output name="capacitor_charge_out" />
       <output name="state_out" />
       <output name="focus_mode_out" />
-      <output name="hit_detected_out">
-        <link w="106" i="0" />
-      </output>
+      <output name="hit_detected_out" />
       <output name="impact_angle_out" />
       <output name="overload_out" />
       <output name="condition_out" />
@@ -36,7 +26,7 @@
 
   <Item name="" identifier="subshield_capacitor" ID="102" markedfordeconstruction="false" rect="-112,96,64,80" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="255,255,255,255" InventoryIconColor="255,255,255,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="shieldcapacitor,aegis_shield_capacitor" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100">
     <Holdable Attached="True" PickingTime="8" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect" />
-    <PowerContainer Capacity="1800" Charge="450" MaxOutput="4500" MaxRechargeSpeed="1200" RechargeSpeed="600" ExponentialRechargeSpeed="False" Efficiency="0.8" />
+    <PowerContainer Capacity="900" Charge="225" MaxOutput="2800" MaxRechargeSpeed="800" RechargeSpeed="400" ExponentialRechargeSpeed="False" Efficiency="0.8" />
     <ConnectionPanel Locked="False" AllowInGameEditing="True" Msg="ItemMsgRewireScrewdriver">
       <output name="power_out">
         <link w="104" i="0" />
@@ -58,22 +48,6 @@
     <Powered PowerConsumption="80" MinVoltage="0.4" IsActive="True" VulnerableToEMP="True" />
     <ConnectionPanel Locked="False" AllowInGameEditing="True" Msg="ItemMsgRewireScrewdriver">
       <input name="power_in" />
-      <input name="shield_hp_in">
-        <link w="105" i="1" />
-      </input>
-      <input name="hit_detected_in">
-        <link w="106" i="1" />
-      </input>
-      <output name="set_state_out">
-        <link w="107" i="0" />
-      </output>
-      <output name="focus_mode_out">
-        <link w="108" i="0" />
-      </output>
-      <output name="overcharge_out" />
-      <output name="angle_out">
-        <link w="109" i="0" />
-      </output>
       <output name="condition_out" />
     </ConnectionPanel>
   </Item>
@@ -81,30 +55,5 @@
   <Item name="" identifier="bluewire" ID="104" markedfordeconstruction="false" rect="-50981,-14728,42,16" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="51,121,173,255" InventoryIconColor="51,121,173,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="smallitem,electricalwire,wire" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100" hideinassemblypreview="true">
     <Holdable CanBePicked="True" AllowInGameEditing="True" Msg="ItemMsgPickUpSelect" />
     <Wire Width="0.3" NoAutoLock="False" UseSpriteDepth="False" nodes="-80;56;64;56" />
-  </Item>
-
-  <Item name="" identifier="bluewire" ID="105" markedfordeconstruction="false" rect="-50981,-14728,42,16" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="51,121,173,255" InventoryIconColor="51,121,173,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="smallitem,electricalwire,wire" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100" hideinassemblypreview="true">
-    <Holdable CanBePicked="True" AllowInGameEditing="True" Msg="ItemMsgPickUpSelect" />
-    <Wire Width="0.3" NoAutoLock="False" UseSpriteDepth="False" nodes="64;64;200;64" />
-  </Item>
-
-  <Item name="" identifier="bluewire" ID="106" markedfordeconstruction="false" rect="-50981,-14728,42,16" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="51,121,173,255" InventoryIconColor="51,121,173,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="smallitem,electricalwire,wire" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100" hideinassemblypreview="true">
-    <Holdable CanBePicked="True" AllowInGameEditing="True" Msg="ItemMsgPickUpSelect" />
-    <Wire Width="0.3" NoAutoLock="False" UseSpriteDepth="False" nodes="64;48;200;48" />
-  </Item>
-
-  <Item name="" identifier="bluewire" ID="107" markedfordeconstruction="false" rect="-50981,-14728,42,16" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="51,121,173,255" InventoryIconColor="51,121,173,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="smallitem,electricalwire,wire" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100" hideinassemblypreview="true">
-    <Holdable CanBePicked="True" AllowInGameEditing="True" Msg="ItemMsgPickUpSelect" />
-    <Wire Width="0.3" NoAutoLock="False" UseSpriteDepth="False" nodes="200;72;64;72" />
-  </Item>
-
-  <Item name="" identifier="bluewire" ID="108" markedfordeconstruction="false" rect="-50981,-14728,42,16" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="51,121,173,255" InventoryIconColor="51,121,173,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="smallitem,electricalwire,wire" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100" hideinassemblypreview="true">
-    <Holdable CanBePicked="True" AllowInGameEditing="True" Msg="ItemMsgPickUpSelect" />
-    <Wire Width="0.3" NoAutoLock="False" UseSpriteDepth="False" nodes="200;80;64;80" />
-  </Item>
-
-  <Item name="" identifier="bluewire" ID="109" markedfordeconstruction="false" rect="-50981,-14728,42,16" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="51,121,173,255" InventoryIconColor="51,121,173,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="smallitem,electricalwire,wire" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100" hideinassemblypreview="true">
-    <Holdable CanBePicked="True" AllowInGameEditing="True" Msg="ItemMsgPickUpSelect" />
-    <Wire Width="0.3" NoAutoLock="False" UseSpriteDepth="False" nodes="200;88;64;88" />
   </Item>
 </ItemAssembly>

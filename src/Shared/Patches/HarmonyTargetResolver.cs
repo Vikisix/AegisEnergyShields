@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
+using HarmonyLib;
 
 namespace AegisEnergyShields.Patches
 {
@@ -17,6 +19,33 @@ namespace AegisEnergyShields.Patches
 
         public const BindingFlags AllMembers =
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+
+        /// <summary>
+        /// Applies a Harmony patch to <paramref name="target"/> if non-null; otherwise logs a startup-safe
+        /// lookup miss via <see cref="AegisShieldsMod.LogPatchLookupMiss"/> and returns <c>false</c>.
+        /// </summary>
+        internal static bool TryPatch(
+            Harmony harmony,
+            MethodInfo? target,
+            Type patchType,
+            string missMsg,
+            string? prefix = null,
+            string? postfix = null,
+            string? finalizer = null)
+        {
+            if (target == null)
+            {
+                AegisShieldsMod.LogPatchLookupMiss(missMsg);
+                return false;
+            }
+
+            harmony.Patch(
+                target,
+                prefix: !string.IsNullOrEmpty(prefix) ? new HarmonyMethod(patchType, prefix) : null,
+                postfix: !string.IsNullOrEmpty(postfix) ? new HarmonyMethod(patchType, postfix) : null,
+                finalizer: !string.IsNullOrEmpty(finalizer) ? new HarmonyMethod(patchType, finalizer) : null);
+            return true;
+        }
 
         /// <summary>
         /// Resolves a method on <paramref name="declaringType"/> whose leading parameters match
@@ -42,6 +71,7 @@ namespace AegisEnergyShields.Patches
             int bestDeclaredLen = int.MaxValue;
             MethodInfo? bestInherited = null;
             int bestInheritedLen = int.MaxValue;
+            bool bestInheritedExact = false;
 
             for (int i = 0; i < methods.Length; i++)
             {
@@ -65,9 +95,10 @@ namespace AegisEnergyShields.Patches
                 if (extraFilter != null && !extraFilter(m)) { continue; }
 
                 bool isDeclared = m.DeclaringType == declaringType;
+                bool isExact = preferredExactLength.HasValue && ps.Length == preferredExactLength.Value;
                 if (isDeclared)
                 {
-                    if (preferredExactLength.HasValue && ps.Length == preferredExactLength.Value)
+                    if (isExact)
                     {
                         return m;
                     }
@@ -79,12 +110,16 @@ namespace AegisEnergyShields.Patches
                 }
                 else
                 {
-                    if (preferredExactLength.HasValue && ps.Length == preferredExactLength.Value && bestInherited == null)
+                    if (isExact)
                     {
-                        bestInherited = m;
-                        bestInheritedLen = ps.Length;
+                        if (!bestInheritedExact)
+                        {
+                            bestInherited = m;
+                            bestInheritedLen = ps.Length;
+                            bestInheritedExact = true;
+                        }
                     }
-                    else if (bestInherited == null || ps.Length < bestInheritedLen)
+                    else if (!bestInheritedExact && (bestInherited == null || ps.Length < bestInheritedLen))
                     {
                         bestInherited = m;
                         bestInheritedLen = ps.Length;
@@ -92,7 +127,23 @@ namespace AegisEnergyShields.Patches
                 }
             }
 
-            return bestDeclared ?? bestInherited;
+            if (bestDeclared != null) { return bestDeclared; }
+
+            if (bestInherited != null &&
+                bestInherited.DeclaringType != null &&
+                bestInherited.ReflectedType != bestInherited.DeclaringType)
+            {
+                ParameterInfo[] bps = bestInherited.GetParameters();
+                Type[] bTypes = new Type[bps.Length];
+                for (int i = 0; i < bps.Length; i++)
+                {
+                    bTypes[i] = bps[i].ParameterType;
+                }
+                return bestInherited.DeclaringType.GetMethod(bestInherited.Name, AllDeclared, binder: null, types: bTypes, modifiers: null)
+                    ?? bestInherited;
+            }
+
+            return bestInherited;
         }
 
         /// <summary>
@@ -183,9 +234,10 @@ namespace AegisEnergyShields.Patches
                         error = $"{patchMethod.DeclaringType?.Name}.{patchMethod.Name} declares __instance for static target {target.DeclaringType?.Name}.{target.Name}.";
                         return false;
                     }
-                    if (target.DeclaringType != null && !pElemType.IsAssignableFrom(target.DeclaringType))
+                    if (target.DeclaringType != null &&
+                        !IsTypeCompatible(pElemType, target.DeclaringType, pIsByRef, targetIsByRef: false))
                     {
-                        error = $"{patchMethod.DeclaringType?.Name}.{patchMethod.Name} __instance type {pElemType.Name} is not assignable from {target.DeclaringType.Name}.";
+                        error = $"{patchMethod.DeclaringType?.Name}.{patchMethod.Name} __instance type {pp.ParameterType.Name} is incompatible with {target.DeclaringType.Name}.";
                         return false;
                     }
                     continue;
@@ -260,6 +312,11 @@ namespace AegisEnergyShields.Patches
                         error = $"{patchMethod.DeclaringType?.Name}.{patchMethod.Name} field injection '{pName}' not found on {target.DeclaringType?.FullName}.";
                         return false;
                     }
+                    if (target.IsStatic && !field.IsStatic)
+                    {
+                        error = $"{patchMethod.DeclaringType?.Name}.{patchMethod.Name} field injection '{pName}' references instance field on static target {target.DeclaringType?.Name}.{target.Name}.";
+                        return false;
+                    }
                     if (!IsTypeCompatible(pElemType, field.FieldType, pIsByRef, targetIsByRef: false))
                     {
                         error = $"{patchMethod.DeclaringType?.Name}.{patchMethod.Name} field injection '{pName}' type {pp.ParameterType.Name} is incompatible with {field.FieldType.Name}.";
@@ -270,7 +327,7 @@ namespace AegisEnergyShields.Patches
 
                 // Positional numeric injection (__0, __1, ...)
                 if (pName.Length > 2 && pName.StartsWith("__", StringComparison.Ordinal) &&
-                    int.TryParse(pName.Substring(2), out int posIndex) && posIndex >= 0)
+                    int.TryParse(pName.AsSpan(2), NumberStyles.None, CultureInfo.InvariantCulture, out int posIndex) && posIndex >= 0)
                 {
                     if (posIndex >= targetParams.Length)
                     {

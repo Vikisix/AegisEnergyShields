@@ -24,27 +24,7 @@ import zlib
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-
-def resolve_baro_paths() -> Tuple[Path, Path]:
-    env_baro = os.environ.get("BARO_DIR")
-    if env_baro:
-        baro_root = Path(env_baro)
-    elif sys.platform == "darwin":
-        baro_root = Path.home() / "Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS"
-    elif sys.platform == "win32":
-        baro_root = Path("C:/Program Files (x86)/Steam/steamapps/common/Barotrauma")
-    else:
-        baro_root = Path.home() / ".local/share/Steam/steamapps/common/Barotrauma"
-
-    env_dlc = os.environ.get("BARO_DLC_DIR")
-    if env_dlc:
-        dlc_root = Path(env_dlc)
-    elif baro_root.name == "MacOS" and baro_root.parent.name == "Contents":
-        dlc_root = baro_root.parent.parent.parent / "DLC/Home & Harbor"
-    else:
-        dlc_root = baro_root / "DLC/Home & Harbor"
-
-    return baro_root, dlc_root
+from baro_paths import resolve_baro_paths
 
 
 BARO_ROOT, DLC_ROOT = resolve_baro_paths()
@@ -126,7 +106,7 @@ def load_known_prefabs(mod_dir: Path) -> Tuple[Set[str], Dict[str, Set[str]], Se
     items_root = BARO_ROOT / "Content" / "Items"
     if items_root.is_dir():
         for xf in glob.glob(str(items_root / "**" / "*.xml"), recursive=True):
-            if "/Assemblies/" in xf:
+            if "Assemblies" in Path(xf).parts:
                 continue
             try:
                 r = ET.parse(xf).getroot()
@@ -308,7 +288,8 @@ def main() -> int:
         return 1
 
     try:
-        xml_bytes = gzip.open(sub_path, "rb").read()
+        with gzip.open(sub_path, "rb") as gz:
+            xml_bytes = gz.read()
     except Exception as exc:
         print(f"ERROR: Failed to gzip-decompress {sub_path}: {exc}", file=sys.stderr)
         return 1

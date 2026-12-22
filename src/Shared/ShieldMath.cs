@@ -76,19 +76,42 @@ namespace AegisEnergyShields
     {
         public const float DegToRad = (float)(Math.PI / 180.0);
         public const float RadToDeg = (float)(180.0 / Math.PI);
-        public const float AegisStraightBarrierWingExtPx = 42f;
+        public const float AegisStraightBarrierWingExtPx = 24f;
         public const float AegisStraightBarrierSpriteWidthPx = 64f;
         public const float AegisStraightBarrierSpriteHeightPx = 296f;
 
         // Heavy Bulwark body-anchored directional arc geometry for aegis_prosthetic_arm
         // (shared across renderer, mid-flight interception, melee/explosion ally cover, and self-tests)
         public const float ProstheticEmitterForwardOffsetPx = 4f;
-        public const float ProstheticDefaultRadiusPx = 145f;
+        public const float ProstheticDefaultRadiusPx = 125f;
+
+        // Combined submarine DR floors (prevents multiplicative Focus + Overcharge + Hardening invulnerability)
+        public const float SubmarineMinKineticDamageMultiplier = 0.25f;
+        public const float SubmarineMinEnergyEmpDamageMultiplier = 0.15f;
         public const float ProstheticArcCenterBackOffsetPx = 18f;
         public const float ProstheticArcInnerRatio = 0.76f;
         public const float ProstheticArcFeatherRatio = 0.11f;
         public const float ProstheticAllyShelterBehindMaxMult = 2.2f;
         private const float Epsilon = 1e-5f;
+
+        private static bool IsFiniteVec(Vector2 v) => float.IsFinite(v.X) && float.IsFinite(v.Y);
+
+        private static bool TryNormalize(Vector2 v, out Vector2 unit, float minLenSq = 1e-8f)
+        {
+            if (!IsFiniteVec(v))
+            {
+                unit = Vector2.Zero;
+                return false;
+            }
+            float lenSq = v.LengthSquared();
+            if (!float.IsFinite(lenSq) || lenSq < minLenSq)
+            {
+                unit = Vector2.Zero;
+                return false;
+            }
+            unit = MathF.Abs(lenSq - 1f) > 1e-4f ? (v / MathF.Sqrt(lenSq)) : v;
+            return true;
+        }
 
         /// <summary>Normalizes any angle in degrees into [0, 360).</summary>
         public static float NormalizeAngleDeg(float deg)
@@ -114,7 +137,10 @@ namespace AegisEnergyShields
         /// </summary>
         public static bool IsAngleInArc(float testAngleDeg, float facingAngleDeg, float arcWidthDeg)
         {
-            if (arcWidthDeg <= 0f) { return false; }
+            if (!float.IsFinite(testAngleDeg) || !float.IsFinite(facingAngleDeg) || !float.IsFinite(arcWidthDeg) || arcWidthDeg <= 0f)
+            {
+                return false;
+            }
             if (arcWidthDeg >= 360f) { return true; }
             float halfArc = arcWidthDeg * 0.5f;
             return Math.Abs(DeltaAngleDeg(testAngleDeg, facingAngleDeg)) <= halfArc + 1e-4f;
@@ -123,15 +149,73 @@ namespace AegisEnergyShields
         /// <summary>Converts a 2D direction vector into degrees [0, 360) using Barotrauma world coords (+X right, +Y up).</summary>
         public static float VectorToAngleDeg(Vector2 dir)
         {
-            if (dir.LengthSquared() < Epsilon * Epsilon) { return 0f; }
+            if (!IsFiniteVec(dir) || dir.LengthSquared() < Epsilon * Epsilon) { return 0f; }
             return NormalizeAngleDeg((float)Math.Atan2(dir.Y, dir.X) * RadToDeg);
         }
 
         /// <summary>Converts degrees into a unit 2D vector.</summary>
         public static Vector2 AngleDegToVector(float deg)
         {
-            float rad = deg * DegToRad;
-            return new Vector2((float)Math.Cos(rad), (float)Math.Sin(rad));
+            float rad = NormalizeAngleDeg(deg) * DegToRad;
+            (float sin, float cos) = MathF.SinCos(rad);
+            return new Vector2(cos, sin);
+        }
+
+        private static bool TryGetSubmarineBounds(
+            Submarine? sub,
+            bool useDrawPosition,
+            out Vector2 subOrigin,
+            out float localCenterX,
+            out float localCenterY,
+            out Vector2 centerWorld,
+            out Rectangle borders)
+        {
+            if (sub == null || sub.Removed || sub.SubBody == null)
+            {
+                subOrigin = Vector2.Zero;
+                localCenterX = 0f;
+                localCenterY = 0f;
+                centerWorld = Vector2.Zero;
+                borders = default;
+                return false;
+            }
+
+            borders = sub.Borders;
+            if (borders.Width <= 0 || borders.Height <= 0)
+            {
+                subOrigin = Vector2.Zero;
+                localCenterX = 0f;
+                localCenterY = 0f;
+                centerWorld = Vector2.Zero;
+                return false;
+            }
+
+            // In Barotrauma, Submarine.Borders is in sub-local coordinates (+X right, +Y up):
+            // X = minX, Y = maxY (top), Width = maxX - minX, Height = maxY - minY.
+            localCenterX = borders.X + borders.Width * 0.5f;
+            localCenterY = borders.Y - borders.Height * 0.5f;
+            subOrigin = useDrawPosition ? (sub.DrawPosition + sub.HiddenSubPosition) : sub.WorldPosition;
+            centerWorld = subOrigin + new Vector2(localCenterX, localCenterY);
+            if (!IsFiniteVec(centerWorld))
+            {
+                subOrigin = Vector2.Zero;
+                localCenterX = 0f;
+                localCenterY = 0f;
+                centerWorld = Vector2.Zero;
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Computes a submarine's world-space hull center in O(1) without scanning <c>HullVertices</c>.
+        /// </summary>
+        public static bool TryGetSubmarineCenter(
+            Submarine? sub,
+            out Vector2 centerWorld,
+            bool useDrawPosition = false)
+        {
+            return TryGetSubmarineBounds(sub, useDrawPosition, out _, out _, out _, out centerWorld, out _);
         }
 
         /// <summary>
@@ -147,51 +231,35 @@ namespace AegisEnergyShields
             out float ry,
             bool useDrawPosition = false)
         {
-            if (sub == null || sub.Removed || sub.SubBody == null)
+            if (!TryGetSubmarineBounds(sub, useDrawPosition, out _, out float localCenterX, out float localCenterY, out centerWorld, out Rectangle borders))
             {
-                centerWorld = Vector2.Zero;
                 rx = 0f;
                 ry = 0f;
                 return false;
             }
-
-            Rectangle borders = sub.Borders;
-            if (borders.Width <= 0 || borders.Height <= 0)
-            {
-                centerWorld = Vector2.Zero;
-                rx = 0f;
-                ry = 0f;
-                return false;
-            }
-
-            // In Barotrauma, Submarine.Borders is in sub-local coordinates (+X right, +Y up):
-            // X = minX, Y = maxY (top), Width = maxX - minX, Height = maxY - minY.
-            float localCenterX = borders.X + borders.Width * 0.5f;
-            float localCenterY = borders.Y - borders.Height * 0.5f;
-            Vector2 subOrigin = useDrawPosition ? (sub.DrawPosition + sub.HiddenSubPosition) : sub.WorldPosition;
-            centerWorld = subOrigin + new Vector2(localCenterX, localCenterY);
 
             float halfW = Math.Max(64f, borders.Width * 0.5f);
             float halfH = Math.Max(48f, borders.Height * 0.5f);
 
             // Scale base ellipse minimally to circumscribe actual convex hull corners (HullVertices are in sub-local sim units)
             float cornerScale = 1.0f;
-            var hullVerts = sub.SubBody.HullVertices;
+            var hullVerts = sub!.SubBody.HullVertices;
             if (hullVerts != null && hullVerts.Count > 0)
             {
                 float maxR2 = 1.0f;
                 for (int i = 0; i < hullVerts.Count; i++)
                 {
                     Vector2 disp = ConvertUnits.ToDisplayUnits(hullVerts[i]);
+                    if (!IsFiniteVec(disp)) { continue; }
                     float nx = (disp.X - localCenterX) / halfW;
                     float ny = (disp.Y - localCenterY) / halfH;
                     float r2 = nx * nx + ny * ny;
-                    if (r2 > maxR2) { maxR2 = r2; }
+                    if (float.IsFinite(r2) && r2 > maxR2) { maxR2 = r2; }
                 }
                 cornerScale = Math.Clamp(MathF.Sqrt(maxR2), 1.0f, 1.42f);
             }
 
-            float pad = Math.Max(16f, paddingPx);
+            float pad = float.IsFinite(paddingPx) ? Math.Max(16f, paddingPx) : 50f;
             rx = halfW * cornerScale + pad;
             ry = halfH * cornerScale + pad;
             return true;
@@ -204,13 +272,13 @@ namespace AegisEnergyShields
         /// </summary>
         public static float ComputeEllipseRadiusAtAngle(float rx, float ry, float bearingDeg)
         {
+            if (!float.IsFinite(rx) || !float.IsFinite(ry)) { return 0f; }
             float a = Math.Max(0f, rx);
             float b = Math.Max(0f, ry);
             if (a <= Epsilon || b <= Epsilon) { return 0f; }
 
             float rad = NormalizeAngleDeg(bearingDeg) * DegToRad;
-            float c = MathF.Cos(rad);
-            float s = MathF.Sin(rad);
+            (float s, float c) = MathF.SinCos(rad);
             float denomSq = (b * c) * (b * c) + (a * s) * (a * s);
             return (a * b) / MathF.Sqrt(Math.Max(1e-6f, denomSq));
         }
@@ -228,19 +296,22 @@ namespace AegisEnergyShields
 
         /// <summary>
         /// Scales Sanctuary Dome wired kW and battery drain non-linearly with adjustable radius relative to 180 px:
-        /// <c>clamp((max(60, radiusPx) / 180)^1.5, 0.45, 2.25)</c>.
+        /// <c>clamp((max(60, radiusPx) / 180)^1.5, 0.70, 2.25)</c>.
         /// </summary>
         public static float ComputeDomeRadiusPowerScale(float radiusPx)
         {
             if (!float.IsFinite(radiusPx)) { return 1.0f; }
             float clampedRadius = Math.Max(60f, radiusPx);
-            return Math.Clamp(MathF.Pow(clampedRadius / 180f, 1.5f), 0.45f, 2.25f);
+            return Math.Clamp(MathF.Pow(clampedRadius / 180f, 1.5f), 0.70f, 2.25f);
         }
 
         /// <summary>Returns true if <paramref name="point"/> lies strictly inside or on the ellipse.</summary>
         public static bool IsPointInsideEllipse(Vector2 point, Vector2 center, float rx, float ry)
         {
-            if (rx <= Epsilon || ry <= Epsilon) { return false; }
+            if (!IsFiniteVec(point) || !IsFiniteVec(center) || !float.IsFinite(rx) || !float.IsFinite(ry) || rx <= Epsilon || ry <= Epsilon)
+            {
+                return false;
+            }
             float nx = (point.X - center.X) / rx;
             float ny = (point.Y - center.Y) / ry;
             return (nx * nx + ny * ny) <= 1.0f;
@@ -249,7 +320,10 @@ namespace AegisEnergyShields
         /// <summary>Returns true if <paramref name="point"/> lies inside or on the circle.</summary>
         public static bool IsPointInsideCircle(Vector2 point, Vector2 center, float radius)
         {
-            if (radius <= Epsilon) { return false; }
+            if (!IsFiniteVec(point) || !IsFiniteVec(center) || !float.IsFinite(radius) || radius <= Epsilon)
+            {
+                return false;
+            }
             float dx = point.X - center.X;
             float dy = point.Y - center.Y;
             return (dx * dx + dy * dy) <= radius * radius;
@@ -271,7 +345,11 @@ namespace AegisEnergyShields
         {
             hitWorldPos = Vector2.Zero;
             t = 0f;
-            if (rx <= Epsilon || ry <= Epsilon) { return false; }
+            if (!IsFiniteVec(p0) || !IsFiniteVec(p1) || !IsFiniteVec(center) ||
+                !float.IsFinite(rx) || !float.IsFinite(ry) || rx <= Epsilon || ry <= Epsilon)
+            {
+                return false;
+            }
 
             // Transform into normalized unit-circle coordinates
             float ox = (p0.X - center.X) / rx;
@@ -336,10 +414,8 @@ namespace AegisEnergyShields
         {
             hitWorldPos = Vector2.Zero;
             t = 0f;
-            if (!float.IsFinite(maxRange) || maxRange <= Epsilon) { return false; }
-            float lenSq = dir.LengthSquared();
-            if (!float.IsFinite(lenSq) || lenSq < 1e-10f) { return false; }
-            Vector2 unitDir = dir / (float)Math.Sqrt(lenSq);
+            if (!IsFiniteVec(origin) || !float.IsFinite(maxRange) || maxRange <= Epsilon) { return false; }
+            if (!TryNormalize(dir, out Vector2 unitDir, 1e-10f)) { return false; }
             Vector2 endPos = origin + unitDir * maxRange;
             return TryIntersectSegmentEllipse(origin, endPos, center, rx, ry, out hitWorldPos, out t);
         }
@@ -465,6 +541,10 @@ namespace AegisEnergyShields
         {
             hitPoint = Vector2.Zero;
             tAlongRay = 0f;
+            if (!IsFiniteVec(p0) || !IsFiniteVec(p1) || !IsFiniteVec(a) || !IsFiniteVec(b))
+            {
+                return false;
+            }
 
             Vector2 r = p1 - p0;
             Vector2 s = b - a;
@@ -546,15 +626,17 @@ namespace AegisEnergyShields
             float edgeTolerancePx = 6f,
             float closeMeleeMarginPx = 36f)
         {
-            barrierHitPos = faceCenter;
-            if (!float.IsFinite(barrierHalfH) || barrierHalfH <= Epsilon) { return false; }
+            barrierHitPos = IsFiniteVec(faceCenter) ? faceCenter : Vector2.Zero;
+            if (!IsFiniteVec(attackOrigin) || !IsFiniteVec(targetPos) || !IsFiniteVec(limbHitPos) ||
+                !IsFiniteVec(faceCenter) || !float.IsFinite(barrierHalfH) || barrierHalfH <= Epsilon)
+            {
+                return false;
+            }
 
-            float fwdLenSq = forward.LengthSquared();
-            float edgeLenSq = edgeAxis.LengthSquared();
-            if (fwdLenSq < 1e-8f || edgeLenSq < 1e-8f) { return false; }
-
-            Vector2 unitFwd = MathF.Abs(fwdLenSq - 1f) > 1e-4f ? (forward / MathF.Sqrt(fwdLenSq)) : forward;
-            Vector2 unitEdge = MathF.Abs(edgeLenSq - 1f) > 1e-4f ? (edgeAxis / MathF.Sqrt(edgeLenSq)) : edgeAxis;
+            if (!TryNormalize(forward, out Vector2 unitFwd) || !TryNormalize(edgeAxis, out Vector2 unitEdge))
+            {
+                return false;
+            }
 
             // Reject attacks originating behind (or strictly sideways to) the bearer relative to shield forward
             Vector2 toOrigin = attackOrigin - targetPos;
@@ -568,7 +650,9 @@ namespace AegisEnergyShields
                 return false;
             }
 
-            float halfSpan = barrierHalfH + Math.Max(0f, edgeTolerancePx);
+            float safeTol = float.IsFinite(edgeTolerancePx) ? Math.Max(0f, edgeTolerancePx) : 0f;
+            float safeMeleeMargin = float.IsFinite(closeMeleeMarginPx) ? Math.Max(0f, closeMeleeMarginPx) : 0f;
+            float halfSpan = barrierHalfH + safeTol;
             Vector2 segA = faceCenter - unitEdge * halfSpan;
             Vector2 segB = faceCenter + unitEdge * halfSpan;
 
@@ -591,7 +675,7 @@ namespace AegisEnergyShields
                 float originDist = MathF.Sqrt(toOrigin.LengthSquared());
                 float shieldDist = Vector2.Distance(faceCenter, targetPos);
                 float signedAlong = Vector2.Dot(attackOrigin - faceCenter, unitEdge);
-                if (originDist <= shieldDist + Math.Max(0f, closeMeleeMarginPx) &&
+                if (originDist <= shieldDist + safeMeleeMargin &&
                     MathF.Abs(signedAlong) <= halfSpan)
                 {
                     float clampedAlong = Math.Clamp(signedAlong, -barrierHalfH, barrierHalfH);
@@ -610,12 +694,10 @@ namespace AegisEnergyShields
         /// </summary>
         public static Vector2 ComputeProstheticArcCenter(Vector2 characterWorldPos, Vector2 aimDir)
         {
-            float lenSq = aimDir.LengthSquared();
-            if (!float.IsFinite(lenSq) || lenSq < 1e-8f)
+            if (!TryNormalize(aimDir, out Vector2 unitAim))
             {
                 return characterWorldPos;
             }
-            Vector2 unitAim = MathF.Abs(lenSq - 1f) > 1e-4f ? (aimDir / MathF.Sqrt(lenSq)) : aimDir;
             return characterWorldPos - unitAim * ProstheticArcCenterBackOffsetPx;
         }
 
@@ -632,10 +714,10 @@ namespace AegisEnergyShields
             float arcWidthDeg,
             float radiusPx = ProstheticDefaultRadiusPx)
         {
-            float aimLenSq = aimDir.LengthSquared();
-            Vector2 unitAim = (float.IsFinite(aimLenSq) && aimLenSq >= 1e-8f)
-                ? (MathF.Abs(aimLenSq - 1f) > 1e-4f ? (aimDir / MathF.Sqrt(aimLenSq)) : aimDir)
-                : Vector2.UnitX;
+            if (!TryNormalize(aimDir, out Vector2 unitAim))
+            {
+                unitAim = Vector2.UnitX;
+            }
 
             Vector2 arcCenter = characterWorldPos - unitAim * ProstheticArcCenterBackOffsetPx;
             float safeRadius = (float.IsFinite(radiusPx) && radiusPx > 0f) ? radiusPx : ProstheticDefaultRadiusPx;
@@ -644,7 +726,7 @@ namespace AegisEnergyShields
             float aimDeg = VectorToAngleDeg(unitAim);
             float hitLenSq = hitDir.LengthSquared();
             float clampedDeg = aimDeg;
-            if (float.IsFinite(hitLenSq) && hitLenSq >= 1e-8f)
+            if (IsFiniteVec(hitDir) && float.IsFinite(hitLenSq) && hitLenSq >= 1e-8f)
             {
                 float hitDeg = VectorToAngleDeg(hitDir);
                 float delta = Math.Clamp(DeltaAngleDeg(hitDeg, aimDeg), -halfArcDeg, halfArcDeg);
@@ -677,10 +759,8 @@ namespace AegisEnergyShields
                 return true;
             }
 
-            float aimLenSq = aimDir.LengthSquared();
-            if (!originInside && float.IsFinite(aimLenSq) && aimLenSq >= 1e-8f)
+            if (!originInside && TryNormalize(aimDir, out Vector2 unitAim))
             {
-                Vector2 unitAim = MathF.Abs(aimLenSq - 1f) > 1e-4f ? (aimDir / MathF.Sqrt(aimLenSq)) : aimDir;
                 if (Vector2.Dot(launchPos - arcCenter, unitAim) <= safeR * 0.25f &&
                     Vector2.Dot(velocity, unitAim) > 0f)
                 {
@@ -711,18 +791,21 @@ namespace AegisEnergyShields
             out Vector2 arcHitPos,
             out float hitAngleDeg)
         {
-            arcHitPos = limbHitPos;
+            arcHitPos = IsFiniteVec(limbHitPos) ? limbHitPos : Vector2.Zero;
             hitAngleDeg = NormalizeAngleDeg(facingDeg);
 
-            if (!float.IsFinite(radiusPx) || radiusPx <= Epsilon || !float.IsFinite(arcWidthDeg) || arcWidthDeg <= 0f)
+            if (!IsFiniteVec(arcCenter) || !IsFiniteVec(bearerPos) || !IsFiniteVec(attackOrigin) ||
+                !IsFiniteVec(targetPos) || !IsFiniteVec(limbHitPos) ||
+                !float.IsFinite(facingDeg) || !float.IsFinite(radiusPx) || radiusPx <= Epsilon ||
+                !float.IsFinite(arcWidthDeg) || arcWidthDeg <= 0f)
             {
                 return false;
             }
 
-            float aimLenSq = aimDir.LengthSquared();
-            Vector2 unitAim = (float.IsFinite(aimLenSq) && aimLenSq >= 1e-8f)
-                ? (MathF.Abs(aimLenSq - 1f) > 1e-4f ? (aimDir / MathF.Sqrt(aimLenSq)) : aimDir)
-                : AngleDegToVector(facingDeg);
+            if (!TryNormalize(aimDir, out Vector2 unitAim))
+            {
+                unitAim = AngleDegToVector(facingDeg);
+            }
 
             // 1. Non-bearer allies must sit inside the concave pocket or in the shadow behind the arc plane
             if (!isBearerTarget)
@@ -878,9 +961,19 @@ namespace AegisEnergyShields
             float empMult,
             float energyMult,
             bool isUnderwater,
-            float frontBoostMult = 1.0f)
+            float frontBoostMult = 1.0f,
+            float underwaterEmpMult = 1.25f,
+            float underwaterEnergyMult = -1f)
         {
             float safeHp = float.IsFinite(currentHp) ? Math.Max(0f, currentHp) : 0f;
+            if (float.IsPositiveInfinity(rawDamage))
+            {
+                if (safeHp <= Epsilon)
+                {
+                    return new AbsorptionResult(0f, 0f, 1f, false, float.MaxValue);
+                }
+                return new AbsorptionResult(safeHp, 0f, 1f, true, float.MaxValue);
+            }
             if (!float.IsFinite(rawDamage) || rawDamage <= 0f)
             {
                 return new AbsorptionResult(0f, safeHp, 0f, false, 0f);
@@ -896,17 +989,27 @@ namespace AegisEnergyShields
             if (isEmp)
             {
                 float safeEmp = float.IsFinite(empMult) ? Math.Max(0.05f, empMult) : 1.0f;
+                float safeUwEmp = float.IsFinite(underwaterEmpMult) ? Math.Max(0.1f, underwaterEmpMult) : 1.25f;
                 mult *= safeEmp;
-                if (isUnderwater) { mult *= 1.25f; }
+                if (isUnderwater) { mult *= safeUwEmp; }
             }
             else if (isEnergy)
             {
                 float safeEnergy = float.IsFinite(energyMult) ? Math.Max(0.05f, energyMult) : 1.0f;
+                float rulesUwEnergy = ShieldDefinitions.GlobalRules.UnderwaterEnergyMultiplier;
+                float defaultUwEnergy = float.IsFinite(rulesUwEnergy) ? Math.Max(0.1f, rulesUwEnergy) : 1.15f;
+                float safeUwEnergy = (float.IsFinite(underwaterEnergyMult) && underwaterEnergyMult > 0f)
+                    ? Math.Max(0.1f, underwaterEnergyMult)
+                    : defaultUwEnergy;
                 mult *= safeEnergy;
-                if (isUnderwater) { mult *= 1.15f; }
+                if (isUnderwater) { mult *= safeUwEnergy; }
             }
 
             float effectiveDamage = rawDamage * mult;
+            if (float.IsPositiveInfinity(effectiveDamage))
+            {
+                return new AbsorptionResult(safeHp, 0f, 1f, true, float.MaxValue);
+            }
             if (!float.IsFinite(effectiveDamage) || effectiveDamage <= Epsilon)
             {
                 return new AbsorptionResult(0f, safeHp, 0f, false, 0f);
@@ -926,6 +1029,13 @@ namespace AegisEnergyShields
             return new AbsorptionResult(absorbed, 0f, overflowRatio, true, effectiveDamage);
         }
 
+        private static float StepFiniteTimer(float timer, float dt)
+        {
+            if (float.IsNaN(timer) || float.IsPositiveInfinity(timer)) { return 1f; }
+            if (!float.IsFinite(timer)) { return 0f; }
+            return Math.Max(0f, timer - dt);
+        }
+
         /// <summary>
         /// Deterministic shield timer and recharge stepper.
         /// Recharge only begins once delay, collapse lockout, and EMP lockout have all reached 0.
@@ -941,32 +1051,39 @@ namespace AegisEnergyShields
             float availableEnergyHp,
             float dt)
         {
-            if (dt <= 0f || maxHp <= 0f)
+            float safeMaxHp = float.IsFinite(maxHp) ? Math.Max(0f, maxHp) : 0f;
+            float clampedHp = float.IsFinite(currentHp) ? Math.Clamp(currentHp, 0f, safeMaxHp) : 0f;
+
+            if (!float.IsFinite(dt) || dt <= 0f || safeMaxHp <= 0f)
             {
                 return new ShieldStepResult(
-                    Math.Clamp(currentHp, 0f, Math.Max(0f, maxHp)),
-                    Math.Max(0f, delayTimer),
-                    Math.Max(0f, lockoutTimer),
-                    Math.Max(0f, empLockoutTimer),
+                    clampedHp,
+                    StepFiniteTimer(delayTimer, 0f),
+                    StepFiniteTimer(lockoutTimer, 0f),
+                    StepFiniteTimer(empLockoutTimer, 0f),
                     0f,
                     false);
             }
 
-            float clampedHp = Math.Clamp(currentHp, 0f, maxHp);
-            float newDelay = Math.Max(0f, delayTimer - dt);
-            float newLockout = Math.Max(0f, lockoutTimer - dt);
-            float newEmpLockout = Math.Max(0f, empLockoutTimer - dt);
+            float newDelay = StepFiniteTimer(delayTimer, dt);
+            float newLockout = StepFiniteTimer(lockoutTimer, dt);
+            float newEmpLockout = StepFiniteTimer(empLockoutTimer, dt);
+            float safeRate = float.IsFinite(rechargeRate) ? Math.Max(0f, rechargeRate) : 0f;
+            float safeAvail = float.IsPositiveInfinity(availableEnergyHp)
+                ? float.MaxValue
+                : (float.IsFinite(availableEnergyHp) ? Math.Max(0f, availableEnergyHp) : 0f);
 
-            if (newDelay > 0f || newLockout > 0f || newEmpLockout > 0f || clampedHp >= maxHp - Epsilon || rechargeRate <= 0f || availableEnergyHp <= 0f)
+            if (newDelay > 0f || newLockout > 0f || newEmpLockout > 0f || clampedHp >= safeMaxHp - Epsilon || safeRate <= 0f || safeAvail <= 0f)
             {
                 return new ShieldStepResult(clampedHp, newDelay, newLockout, newEmpLockout, 0f, false);
             }
 
-            float desired = Math.Min(maxHp - clampedHp, rechargeRate * dt);
-            float restored = Math.Min(desired, availableEnergyHp);
-            float nextHp = Math.Min(maxHp, clampedHp + restored);
-            bool justFull = (clampedHp < maxHp - Epsilon) && (nextHp >= maxHp - Epsilon);
-            if (justFull) { nextHp = maxHp; }
+            float desired = Math.Min(safeMaxHp - clampedHp, safeRate * dt);
+            float restored = Math.Min(desired, safeAvail);
+            if (!float.IsFinite(restored) || restored < 0f) { restored = 0f; }
+            float nextHp = Math.Min(safeMaxHp, clampedHp + restored);
+            bool justFull = (clampedHp < safeMaxHp - Epsilon) && (nextHp >= safeMaxHp - Epsilon);
+            if (justFull) { nextHp = safeMaxHp; }
 
             return new ShieldStepResult(nextHp, 0f, 0f, 0f, restored, justFull);
         }
@@ -993,10 +1110,15 @@ namespace AegisEnergyShields
         {
             if (def == null || !isEnabled || isEmpDisrupted) { return 0f; }
 
-            float upgradeStep = ShieldDefinitions.GlobalRules.UpgradeEfficiencyReductionPerLevel;
-            float effMult = Math.Max(0.4f, 1.0f - upgradeStep * Math.Max(0, efficiencyUpgradeLevel));
-            float scale = Math.Max(0.1f, globalPowerScale) * effMult;
-            float clampedRate = Math.Clamp(rechargeRatePct, 0f, 1f);
+            float upgradeStep = float.IsFinite(ShieldDefinitions.GlobalRules.UpgradeEfficiencyReductionPerLevel)
+                ? Math.Max(0f, ShieldDefinitions.GlobalRules.UpgradeEfficiencyReductionPerLevel)
+                : 0f;
+            float effMult = Math.Max(0.70f, 1.0f - upgradeStep * Math.Max(0, efficiencyUpgradeLevel));
+            float safeGlobalScale = float.IsFinite(globalPowerScale) ? Math.Max(0.1f, globalPowerScale) : 1.0f;
+            float scale = safeGlobalScale * effMult;
+            float clampedRate = float.IsFinite(rechargeRatePct) ? Math.Clamp(rechargeRatePct, 0f, 1f) : 0f;
+            float idleKw = float.IsFinite(def.IdlePowerConsumptionKw) ? Math.Max(0f, def.IdlePowerConsumptionKw) : 0f;
+            float maxRechKw = float.IsFinite(def.MaxRechargePowerKw) ? Math.Max(0f, def.MaxRechargePowerKw) : 0f;
 
             float rawKw;
             if (def.Category == ShieldCategory.SubmarineBreachSeal)
@@ -1005,8 +1127,10 @@ namespace AegisEnergyShields
 
                 if (sealedBreachCount > 0 && isOperational)
                 {
-                    float minBurst = Math.Max(def.IdlePowerConsumptionKw, def.ActiveBurstPowerMinKw);
-                    float maxBurst = Math.Max(minBurst, def.ActiveBurstPowerMaxKw);
+                    float minBurstCfg = float.IsFinite(def.ActiveBurstPowerMinKw) ? def.ActiveBurstPowerMinKw : 0f;
+                    float maxBurstCfg = float.IsFinite(def.ActiveBurstPowerMaxKw) ? def.ActiveBurstPowerMaxKw : 0f;
+                    float minBurst = Math.Max(idleKw, minBurstCfg);
+                    float maxBurst = Math.Max(minBurst, maxBurstCfg);
                     int effectiveCap = def.MaxSealedBreaches > 0
                         ? def.MaxSealedBreaches
                         : Math.Max(1, ShieldDefinitions.GlobalRules.BreachSealMaxSealedBreaches);
@@ -1016,30 +1140,32 @@ namespace AegisEnergyShields
                 }
                 else
                 {
-                    rawKw = def.IdlePowerConsumptionKw;
+                    rawKw = idleKw;
                 }
 
                 if (isRecharging)
                 {
-                    rawKw = Math.Max(rawKw, def.IdlePowerConsumptionKw + def.MaxRechargePowerKw * clampedRate);
+                    rawKw = Math.Max(rawKw, idleKw + maxRechKw * clampedRate);
                 }
 
-                return rawKw * scale;
+                float breachTotal = rawKw * scale;
+                return float.IsFinite(breachTotal) ? Math.Max(0f, breachTotal) : 0f;
             }
 
             // Base 360, Heavy 360 (EMP-hardened), and Directional Arc emitters
             if (isCollapsed && !isRecharging) { return 0f; }
 
-            float sustainKw = def.IdlePowerConsumptionKw;
+            float sustainKw = idleKw;
             if (focusMode && def.SupportsFocusMode)
             {
-                sustainKw *= Math.Max(0.1f, def.FocusPowerMultiplier);
+                float focusMult = float.IsFinite(def.FocusPowerMultiplier) ? Math.Max(0.1f, def.FocusPowerMultiplier) : 1.0f;
+                sustainKw *= focusMult;
             }
 
             rawKw = sustainKw;
             if (isRecharging)
             {
-                rawKw += def.MaxRechargePowerKw * clampedRate;
+                rawKw += maxRechKw * clampedRate;
             }
 
             if (overchargeMode && def.SupportsOvercharge)
@@ -1047,7 +1173,8 @@ namespace AegisEnergyShields
                 rawKw *= 1.25f;
             }
 
-            return rawKw * scale;
+            float totalKw = rawKw * scale;
+            return float.IsFinite(totalKw) ? Math.Max(0f, totalKw) : 0f;
         }
 
         /// <summary>
@@ -1061,12 +1188,40 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Returns incoming damage drain multiplier for Focus Mode (0.35x on Base and Heavy 360° cores).
+        /// Returns incoming damage drain multiplier for Focus Mode (0.50x on Base and Heavy 360° cores).
         /// </summary>
         public static float ComputeFocusDamageMultiplier(ShieldDefinition def, bool focusMode)
         {
             if (def == null) { return 1f; }
             return (focusMode && def.SupportsFocusMode) ? Math.Clamp(def.FocusDamageMultiplier, 0.1f, 2f) : 1f;
+        }
+
+        /// <summary>
+        /// Computes the combined incoming damage multiplier for a submarine shield after stacking Focus Mode,
+        /// Overcharge, and type/Hardening multipliers, enforcing hard lower floors
+        /// (<see cref="SubmarineMinKineticDamageMultiplier"/> = 0.25x kinetic,
+        /// <see cref="SubmarineMinEnergyEmpDamageMultiplier"/> = 0.15x energy/EMP) so multiplicative stacking
+        /// cannot produce near-invulnerable effective HP.
+        /// </summary>
+        public static float ComputeSubmarineCombinedDamageMultiplier(
+            float baseScaleMult,
+            bool isEmp,
+            bool isEnergy,
+            float empMult,
+            float energyMult)
+        {
+            float safeBase = float.IsFinite(baseScaleMult) ? Math.Max(0.05f, baseScaleMult) : 1.0f;
+            if (isEmp)
+            {
+                float safeEmp = float.IsFinite(empMult) ? Math.Max(0.05f, empMult) : 1.0f;
+                return Math.Max(SubmarineMinEnergyEmpDamageMultiplier, safeBase * safeEmp);
+            }
+            if (isEnergy)
+            {
+                float safeEnergy = float.IsFinite(energyMult) ? Math.Max(0.05f, energyMult) : 1.0f;
+                return Math.Max(SubmarineMinEnergyEmpDamageMultiplier, safeBase * safeEnergy);
+            }
+            return Math.Max(SubmarineMinKineticDamageMultiplier, safeBase);
         }
 
         /// <summary>
@@ -1108,11 +1263,12 @@ namespace AegisEnergyShields
             out float gridKw,
             out float capDrainKwMin)
         {
-            float total = Math.Max(0f, totalDemandKw);
-            float sustain = Math.Max(0f, sustainKw);
+            float total = float.IsFinite(totalDemandKw) ? Math.Max(0f, totalDemandKw) : 0f;
+            float sustain = float.IsFinite(sustainKw) ? Math.Max(0f, sustainKw) : 0f;
+            float availCap = float.IsFinite(availableCapKwMin) ? Math.Max(0f, availableCapKwMin) : 0f;
             float spikeKw = Math.Max(0f, total - sustain);
 
-            if (spikeKw <= Epsilon || availableCapKwMin <= Epsilon || dt <= 0f)
+            if (spikeKw <= Epsilon || availCap <= Epsilon || !float.IsFinite(dt) || dt <= 0f)
             {
                 gridKw = total;
                 capDrainKwMin = 0f;
@@ -1120,11 +1276,17 @@ namespace AegisEnergyShields
             }
 
             float neededKwMin = spikeKw * (dt / 60f);
-            float actualDrainKwMin = Math.Min(availableCapKwMin, neededKwMin);
+            if (!float.IsFinite(neededKwMin) || neededKwMin <= 0f)
+            {
+                gridKw = total;
+                capDrainKwMin = 0f;
+                return;
+            }
+            float actualDrainKwMin = Math.Min(availCap, neededKwMin);
             float assistedKw = actualDrainKwMin * (60f / dt);
 
             capDrainKwMin = actualDrainKwMin;
-            gridKw = Math.Max(0f, total - assistedKw);
+            gridKw = float.IsFinite(assistedKw) ? Math.Max(0f, total - assistedKw) : total;
         }
 
         /// <summary>
@@ -1133,8 +1295,12 @@ namespace AegisEnergyShields
         /// </summary>
         public static float ComputeCapacitorSustainSeconds(float capacityKwMin, float drawKw)
         {
-            if (capacityKwMin <= 0f || drawKw <= Epsilon) { return 0f; }
-            return (capacityKwMin * 60f) / drawKw;
+            if (!float.IsFinite(capacityKwMin) || !float.IsFinite(drawKw) || capacityKwMin <= 0f || drawKw <= Epsilon)
+            {
+                return 0f;
+            }
+            float seconds = (capacityKwMin * 60f) / drawKw;
+            return float.IsFinite(seconds) ? seconds : 0f;
         }
 
         /// <summary>
@@ -1149,13 +1315,14 @@ namespace AegisEnergyShields
             float overchargeWearPerSec,
             float dt)
         {
-            if (!isEnabled || !isOperational || dt <= 0f) { return 0f; }
-            float rate = Math.Max(0f, activeWearPerSec);
-            if (overchargeMode)
+            if (!isEnabled || !isOperational || !float.IsFinite(dt) || dt <= 0f) { return 0f; }
+            float rate = float.IsFinite(activeWearPerSec) ? Math.Max(0f, activeWearPerSec) : 0f;
+            if (overchargeMode && float.IsFinite(overchargeWearPerSec))
             {
                 rate += Math.Max(0f, overchargeWearPerSec);
             }
-            return rate * dt;
+            float wear = rate * dt;
+            return float.IsFinite(wear) ? wear : 0f;
         }
 
         // ---- Outpost Station Upgrade & Crafting Quality Multipliers ----
@@ -1171,7 +1338,7 @@ namespace AegisEnergyShields
         /// <summary>
         /// Returns the multiplier applied to submarine shield recharge speed (HP/s) from the
         /// <c>aegis_shield_recharge</c> (Shield Recharge Rate) station upgrade:
-        /// <c>1 + max(0, bonusPerLevel) * max(0, rechargeLevel)</c> (default +35% per level).
+        /// <c>1 + max(0, bonusPerLevel) * max(0, rechargeLevel)</c> (default +15% per level).
         /// </summary>
         public static float ComputeRechargeRateMultiplier(int rechargeLevel, float bonusPerLevel)
         {
@@ -1190,20 +1357,23 @@ namespace AegisEnergyShields
 
         /// <summary>
         /// Returns the multiplier applied to incoming EMP and Energy damage multipliers from the
-        /// <c>aegis_shield_hardening</c> (Phase-Insulated Dampeners) station upgrade: -12% per level, floored at 0.50x.
+        /// <c>aegis_shield_hardening</c> (Phase-Insulated Dampeners) station upgrade:
+        /// <c>-UpgradeHardeningReductionPerLevel</c> (default -8%) per level, floored at 0.70x.
         /// </summary>
         public static float ComputeHardeningDamageMultiplier(int hardeningLevel)
         {
-            return Math.Clamp(1f - 0.12f * Math.Max(0, hardeningLevel), 0.50f, 1f);
+            float step = ShieldDefinitions.GlobalRules.UpgradeHardeningReductionPerLevel;
+            float safeStep = float.IsFinite(step) ? Math.Max(0f, step) : 0.08f;
+            return Math.Clamp(1f - safeStep * Math.Max(0, hardeningLevel), 0.70f, 1f);
         }
 
         /// <summary>
         /// Returns the multiplier applied to active thermal emitter wear from the
-        /// <c>aegis_shield_hardening</c> (Phase-Insulated Dampeners) station upgrade: -15% per level, floored at 0.50x.
+        /// <c>aegis_shield_hardening</c> (Phase-Insulated Dampeners) station upgrade: -10% per level, floored at 0.70x.
         /// </summary>
         public static float ComputeHardeningWearMultiplier(int hardeningLevel)
         {
-            return Math.Clamp(1f - 0.15f * Math.Max(0, hardeningLevel), 0.50f, 1f);
+            return Math.Clamp(1f - 0.10f * Math.Max(0, hardeningLevel), 0.70f, 1f);
         }
 
         // ---- Turret Rotation Limits & Turret-Anchored Local Shield Geometry ----
@@ -1317,7 +1487,11 @@ namespace AegisEnergyShields
             Vector2? attackOrigin,
             out float distanceToTurret)
         {
-            if (!float.IsFinite(radiusPx) || radiusPx <= Epsilon || !float.IsFinite(effectiveArcDeg) || effectiveArcDeg <= 0f)
+            if (!IsFiniteVec(turretPos) || !IsFiniteVec(protectedPoint) ||
+                !float.IsFinite(facingDeg) || !float.IsFinite(mountCenterDeg) ||
+                !float.IsFinite(radiusPx) || radiusPx <= Epsilon ||
+                !float.IsFinite(effectiveArcDeg) || effectiveArcDeg <= 0f ||
+                (attackOrigin.HasValue && !IsFiniteVec(attackOrigin.Value)))
             {
                 distanceToTurret = float.PositiveInfinity;
                 return false;
@@ -1373,7 +1547,9 @@ namespace AegisEnergyShields
             tAlongSegment = 0f;
             hitAngleDeg = 0f;
 
-            if (!float.IsFinite(radiusPx) || radiusPx <= Epsilon || !float.IsFinite(effectiveArcDeg) || effectiveArcDeg <= 0f)
+            if (!IsFiniteVec(p0) || !IsFiniteVec(p1) || !IsFiniteVec(turretPos) ||
+                !float.IsFinite(facingDeg) || !float.IsFinite(radiusPx) || radiusPx <= Epsilon ||
+                !float.IsFinite(effectiveArcDeg) || effectiveArcDeg <= 0f)
             {
                 return false;
             }
@@ -1401,7 +1577,7 @@ namespace AegisEnergyShields
             }
 
             float t0 = (-b - MathF.Sqrt(disc)) / (2f * a);
-            if (t0 < 0f && t0 > -1e-3f && c >= -1e-2f)
+            if (t0 < 0f && t0 > -1e-3f)
             {
                 t0 = 0f;
             }
@@ -1448,18 +1624,16 @@ namespace AegisEnergyShields
             distanceAlongRay = 0f;
             hitAngleDeg = 0f;
 
-            if (!float.IsFinite(maxRangePx) || maxRangePx <= Epsilon)
+            if (!IsFiniteVec(origin) || !IsFiniteVec(turretPos) || !float.IsFinite(maxRangePx) || maxRangePx <= Epsilon)
             {
                 return false;
             }
 
-            float lenSq = unitDir.LengthSquared();
-            if (!float.IsFinite(lenSq) || lenSq < 1e-10f)
+            if (!TryNormalize(unitDir, out Vector2 dir, 1e-10f))
             {
                 return false;
             }
 
-            Vector2 dir = Math.Abs(lenSq - 1f) > 1e-3f ? unitDir / MathF.Sqrt(lenSq) : unitDir;
             if (!TryIntersectSegmentTurretArc(
                 origin,
                 origin + dir * maxRangePx,
@@ -1534,6 +1708,43 @@ namespace AegisEnergyShields
         public static OrientedBodyEnvelope CreateDefaultPersonal360Envelope(Vector2 torsoWorldPos)
             => new OrientedBodyEnvelope(torsoWorldPos + new Vector2(0f, -29f), new Vector2(0f, 1f), 104f, 48f);
 
+        private static bool TryProjectLimbSample(
+            in BodyLimbSample s,
+            Vector2 torsoWorldPos,
+            Vector2 axisUp,
+            Vector2 axisRight,
+            out float u,
+            out float v,
+            out float top,
+            out float bot,
+            out float lat)
+        {
+            if (!IsFiniteVec(s.WorldPos))
+            {
+                u = v = top = bot = lat = 0f;
+                return false;
+            }
+
+            Vector2 d = s.WorldPos - torsoWorldPos;
+            u = Vector2.Dot(d, axisUp);
+            v = Vector2.Dot(d, axisRight);
+            if (!float.IsFinite(u) || !float.IsFinite(v))
+            {
+                top = bot = lat = 0f;
+                return false;
+            }
+
+            if (s.ClampLateralReach)
+            {
+                v = Math.Clamp(v, -56f, 56f);
+            }
+
+            top = float.IsFinite(s.TopClearancePx) ? Math.Max(0f, s.TopClearancePx) : 0f;
+            bot = float.IsFinite(s.BottomClearancePx) ? Math.Max(0f, s.BottomClearancePx) : 0f;
+            lat = float.IsFinite(s.LateralClearancePx) ? Math.Max(0f, s.LateralClearancePx) : 0f;
+            return true;
+        }
+
         /// <summary>
         /// Fits a minimal spine-aligned full-body ellipse enclosing all valid <paramref name="samples"/>
         /// with their visual clearances while softly clamping outstretched hand/forearm lateral reach
@@ -1546,23 +1757,16 @@ namespace AegisEnergyShields
             Vector2 spineTopWorld,
             bool hasValidSpine)
         {
-            if (samples.Length == 0 || !float.IsFinite(torsoWorldPos.X) || !float.IsFinite(torsoWorldPos.Y))
+            if (samples.Length == 0 || !IsFiniteVec(torsoWorldPos))
             {
-                return CreateDefaultPersonal360Envelope(
-                    float.IsFinite(torsoWorldPos.X) && float.IsFinite(torsoWorldPos.Y) ? torsoWorldPos : Vector2.Zero);
+                return CreateDefaultPersonal360Envelope(IsFiniteVec(torsoWorldPos) ? torsoWorldPos : Vector2.Zero);
             }
 
             Vector2 axisUp = new Vector2(0f, 1f);
-            if (hasValidSpine &&
-                float.IsFinite(spineBottomWorld.X) && float.IsFinite(spineBottomWorld.Y) &&
-                float.IsFinite(spineTopWorld.X) && float.IsFinite(spineTopWorld.Y))
+            if (hasValidSpine && IsFiniteVec(spineBottomWorld) && IsFiniteVec(spineTopWorld) &&
+                TryNormalize(spineTopWorld - spineBottomWorld, out Vector2 spineUnit, minLenSq: 16f))
             {
-                Vector2 spine = spineTopWorld - spineBottomWorld;
-                float spineLenSq = spine.LengthSquared();
-                if (float.IsFinite(spineLenSq) && spineLenSq > 16f)
-                {
-                    axisUp = spine / MathF.Sqrt(spineLenSq);
-                }
+                axisUp = spineUnit;
             }
 
             // World +Y up right-hand normal perpendicular to axisUp
@@ -1576,22 +1780,10 @@ namespace AegisEnergyShields
 
             for (int i = 0; i < samples.Length; i++)
             {
-                ref readonly var s = ref samples[i];
-                if (!float.IsFinite(s.WorldPos.X) || !float.IsFinite(s.WorldPos.Y)) { continue; }
-
-                Vector2 d = s.WorldPos - torsoWorldPos;
-                float u = Vector2.Dot(d, axisUp);
-                float v = Vector2.Dot(d, axisRight);
-                if (!float.IsFinite(u) || !float.IsFinite(v)) { continue; }
-
-                if (s.ClampLateralReach)
+                if (!TryProjectLimbSample(in samples[i], torsoWorldPos, axisUp, axisRight, out float u, out float v, out float top, out float bot, out float lat))
                 {
-                    v = Math.Clamp(v, -56f, 56f);
+                    continue;
                 }
-
-                float top = float.IsFinite(s.TopClearancePx) ? Math.Max(0f, s.TopClearancePx) : 0f;
-                float bot = float.IsFinite(s.BottomClearancePx) ? Math.Max(0f, s.BottomClearancePx) : 0f;
-                float lat = float.IsFinite(s.LateralClearancePx) ? Math.Max(0f, s.LateralClearancePx) : 0f;
 
                 if (u - bot < minU) { minU = u - bot; }
                 if (u + top > maxU) { maxU = u + top; }
@@ -1618,22 +1810,10 @@ namespace AegisEnergyShields
 
             for (int i = 0; i < samples.Length; i++)
             {
-                ref readonly var s = ref samples[i];
-                if (!float.IsFinite(s.WorldPos.X) || !float.IsFinite(s.WorldPos.Y)) { continue; }
-
-                Vector2 d = s.WorldPos - torsoWorldPos;
-                float u = Vector2.Dot(d, axisUp);
-                float v = Vector2.Dot(d, axisRight);
-                if (!float.IsFinite(u) || !float.IsFinite(v)) { continue; }
-
-                if (s.ClampLateralReach)
+                if (!TryProjectLimbSample(in samples[i], torsoWorldPos, axisUp, axisRight, out float u, out float v, out float top, out float bot, out float lat))
                 {
-                    v = Math.Clamp(v, -56f, 56f);
+                    continue;
                 }
-
-                float top = float.IsFinite(s.TopClearancePx) ? Math.Max(0f, s.TopClearancePx) : 0f;
-                float bot = float.IsFinite(s.BottomClearancePx) ? Math.Max(0f, s.BottomClearancePx) : 0f;
-                float lat = float.IsFinite(s.LateralClearancePx) ? Math.Max(0f, s.LateralClearancePx) : 0f;
 
                 float du = u - centerU;
                 float dv = v - centerV;
@@ -1691,10 +1871,13 @@ namespace AegisEnergyShields
 
             public SubmarineEnvelope(Vector2 center, float halfW, float halfH, float cornerR)
             {
-                Center = center;
-                HalfW = Math.Max(1f, halfW);
-                HalfH = Math.Max(1f, halfH);
-                CornerR = Math.Clamp(cornerR, 1f, 0.99f * Math.Min(HalfW, HalfH));
+                Center = IsFiniteVec(center) ? center : Vector2.Zero;
+                HalfW = float.IsFinite(halfW) ? Math.Max(1f, halfW) : 1f;
+                HalfH = float.IsFinite(halfH) ? Math.Max(1f, halfH) : 1f;
+                float maxCorner = 0.99f * Math.Min(HalfW, HalfH);
+                float minCorner = Math.Min(1f, maxCorner);
+                float safeCornerR = float.IsFinite(cornerR) ? cornerR : minCorner;
+                CornerR = Math.Clamp(safeCornerR, minCorner, maxCorner);
                 InnerHalfW = Math.Max(0f, HalfW - CornerR);
                 InnerHalfH = Math.Max(0f, HalfH - CornerR);
             }
@@ -1713,36 +1896,35 @@ namespace AegisEnergyShields
             float paddingPx,
             float minCornerFloorPx = DefaultSubmarineMinCornerFloorPx)
         {
+            Vector2 safeCenter = IsFiniteVec(center) ? center : Vector2.Zero;
             float hw = float.IsFinite(baseHalfW) ? Math.Max(64f, baseHalfW) : 64f;
             float hh = float.IsFinite(baseHalfH) ? Math.Max(48f, baseHalfH) : 48f;
             float pad = float.IsFinite(paddingPx) ? Math.Max(16f, paddingPx) : 50f;
-            float minDim = Math.Min(hw, hh);
-            float maxBevelCap = 0.65f * minDim;
-            float minFloor = float.IsFinite(minCornerFloorPx)
-                ? Math.Clamp(minCornerFloorPx, 0f, maxBevelCap)
-                : 0f;
 
             // Expand baseHalfW/baseHalfH if any hull vertex lies slightly outside Borders
             int validVerts = 0;
             for (int i = 0; i < hullVerticesWorld.Length; i++)
             {
                 Vector2 v = hullVerticesWorld[i];
-                if (!float.IsFinite(v.X) || !float.IsFinite(v.Y)) { continue; }
-                float ax = Math.Abs(v.X - center.X);
-                float ay = Math.Abs(v.Y - center.Y);
+                if (!IsFiniteVec(v)) { continue; }
+                float ax = Math.Abs(v.X - safeCenter.X);
+                float ay = Math.Abs(v.Y - safeCenter.Y);
+                if (!float.IsFinite(ax) || !float.IsFinite(ay)) { continue; }
                 if (ax > hw) { hw = ax; }
                 if (ay > hh) { hh = ay; }
                 validVerts++;
             }
 
-            minDim = Math.Min(hw, hh);
-            maxBevelCap = 0.65f * minDim;
-            minFloor = Math.Min(minFloor, maxBevelCap);
+            float minDim = Math.Min(hw, hh);
+            float maxBevelCap = 0.65f * minDim;
+            float minFloor = float.IsFinite(minCornerFloorPx)
+                ? Math.Clamp(minCornerFloorPx, 0f, maxBevelCap)
+                : 0f;
 
             if (validVerts == 0)
             {
                 float fallbackCr = Math.Clamp(Math.Max(minFloor, 0.30f * minDim), 1f, maxBevelCap);
-                return new SubmarineEnvelope(center, hw + pad, hh + pad, fallbackCr + pad);
+                return new SubmarineEnvelope(safeCenter, hw + pad, hh + pad, fallbackCr + pad);
             }
 
             // Closed-form maximum corner bevel cr that encloses all hull vertices with ZERO bow/top overhang bloat:
@@ -1751,9 +1933,9 @@ namespace AegisEnergyShields
             for (int i = 0; i < hullVerticesWorld.Length; i++)
             {
                 Vector2 v = hullVerticesWorld[i];
-                if (!float.IsFinite(v.X) || !float.IsFinite(v.Y)) { continue; }
-                float dx = Math.Max(0f, hw - Math.Abs(v.X - center.X));
-                float dy = Math.Max(0f, hh - Math.Abs(v.Y - center.Y));
+                if (!IsFiniteVec(v)) { continue; }
+                float dx = Math.Max(0f, hw - Math.Abs(v.X - safeCenter.X));
+                float dy = Math.Max(0f, hh - Math.Abs(v.Y - safeCenter.Y));
                 float crV = dx + dy + MathF.Sqrt(2f * dx * dy);
                 if (crV < crExact)
                 {
@@ -1774,9 +1956,9 @@ namespace AegisEnergyShields
                 for (int i = 0; i < hullVerticesWorld.Length; i++)
                 {
                     Vector2 v = hullVerticesWorld[i];
-                    if (!float.IsFinite(v.X) || !float.IsFinite(v.Y)) { continue; }
-                    float qx = Math.Max(0f, Math.Abs(v.X - center.X) - innerBx);
-                    float qy = Math.Max(0f, Math.Abs(v.Y - center.Y) - innerBy);
+                    if (!IsFiniteVec(v)) { continue; }
+                    float qx = Math.Max(0f, Math.Abs(v.X - safeCenter.X) - innerBx);
+                    float qy = Math.Max(0f, Math.Abs(v.Y - safeCenter.Y) - innerBy);
                     float d = MathF.Sqrt(qx * qx + qy * qy);
                     if (d > maxVertDist) { maxVertDist = d; }
                 }
@@ -1786,7 +1968,7 @@ namespace AegisEnergyShields
             float cornerR = preCornerR + pad;
             float outerHalfW = innerBx + cornerR;
             float outerHalfH = innerBy + cornerR;
-            return new SubmarineEnvelope(center, outerHalfW, outerHalfH, cornerR);
+            return new SubmarineEnvelope(safeCenter, outerHalfW, outerHalfH, cornerR);
         }
 
         /// <summary>
@@ -1801,28 +1983,16 @@ namespace AegisEnergyShields
             out SubmarineEnvelope env,
             bool useDrawPosition = false)
         {
-            if (sub == null || sub.Removed || sub.SubBody == null)
+            if (!TryGetSubmarineBounds(sub, useDrawPosition, out Vector2 subOrigin, out _, out _, out Vector2 centerWorld, out Rectangle borders))
             {
                 env = default;
                 return false;
             }
-
-            Rectangle borders = sub.Borders;
-            if (borders.Width <= 0 || borders.Height <= 0)
-            {
-                env = default;
-                return false;
-            }
-
-            float localCenterX = borders.X + borders.Width * 0.5f;
-            float localCenterY = borders.Y - borders.Height * 0.5f;
-            Vector2 subOrigin = useDrawPosition ? (sub.DrawPosition + sub.HiddenSubPosition) : sub.WorldPosition;
-            Vector2 centerWorld = subOrigin + new Vector2(localCenterX, localCenterY);
 
             float halfW = Math.Max(64f, borders.Width * 0.5f);
             float halfH = Math.Max(48f, borders.Height * 0.5f);
 
-            var hullVerts = sub.SubBody.HullVertices;
+            var hullVerts = sub!.SubBody.HullVertices;
             if (hullVerts != null && hullVerts.Count > 0)
             {
                 int count = hullVerts.Count;
@@ -1923,6 +2093,10 @@ namespace AegisEnergyShields
         {
             tEnter = float.NegativeInfinity;
             tExit = float.PositiveInfinity;
+            if (!IsFiniteVec(a) || !IsFiniteVec(d) || !float.IsFinite(halfX) || !float.IsFinite(halfY))
+            {
+                return false;
+            }
 
             if (Math.Abs(d.X) < 1e-8f)
             {
@@ -2001,6 +2175,13 @@ namespace AegisEnergyShields
             tAlongSegment = 0f;
             outwardNormal = Vector2.UnitY;
 
+            if (!IsFiniteVec(p0) || !IsFiniteVec(p1) || !IsFiniteVec(env.Center) ||
+                !float.IsFinite(env.HalfW) || !float.IsFinite(env.HalfH) || !float.IsFinite(env.CornerR) ||
+                env.HalfW <= Epsilon || env.HalfH <= Epsilon || env.CornerR <= Epsilon)
+            {
+                return false;
+            }
+
             Vector2 a = p0 - env.Center;
             Vector2 d = p1 - p0;
             if (d.LengthSquared() < 1e-10f)
@@ -2067,6 +2248,13 @@ namespace AegisEnergyShields
 
             if (!hitAny) { return false; }
 
+            // Tolerate boundary-origin inward segments where float rounding leaves unionEnter slightly negative
+            if (unionEnter < 0f && unionEnter > -1e-4f && unionExit > 0f &&
+                EvaluateRoundedBoxSdf(p0, in env, out _, out _) >= -1e-2f)
+            {
+                unionEnter = 0f;
+            }
+
             if (unionEnter >= 0f && unionEnter <= 1f)
             {
                 tAlongSegment = unionEnter;
@@ -2102,11 +2290,8 @@ namespace AegisEnergyShields
             distanceAlongRay = 0f;
             outwardNormal = Vector2.UnitY;
 
-            if (!float.IsFinite(maxRangePx) || maxRangePx <= Epsilon) { return false; }
-            float lenSq = unitDir.LengthSquared();
-            if (!float.IsFinite(lenSq) || lenSq < 1e-10f) { return false; }
-
-            Vector2 dir = Math.Abs(lenSq - 1f) > 1e-3f ? unitDir / MathF.Sqrt(lenSq) : unitDir;
+            if (!IsFiniteVec(origin) || !float.IsFinite(maxRangePx) || maxRangePx <= Epsilon) { return false; }
+            if (!TryNormalize(unitDir, out Vector2 dir, 1e-10f)) { return false; }
             if (!TryIntersectSegmentRoundedBox(origin, origin + dir * maxRangePx, in env, out hitPoint, out float t, out outwardNormal))
             {
                 return false;
@@ -2229,11 +2414,8 @@ namespace AegisEnergyShields
             float baseTargetSpeedSim = 7.0f)
         {
             inwardRelSpeedSim = 0f;
-            float nLenSq = outwardNormalWorld.LengthSquared();
-            if (!float.IsFinite(nLenSq) || nLenSq < 1e-8f) { return Vector2.Zero; }
-
-            Vector2 n = Math.Abs(nLenSq - 1f) > 1e-3f ? outwardNormalWorld / MathF.Sqrt(nLenSq) : outwardNormalWorld;
-            Vector2 safeRel = (float.IsFinite(relVelSim.X) && float.IsFinite(relVelSim.Y)) ? relVelSim : Vector2.Zero;
+            if (!TryNormalize(outwardNormalWorld, out Vector2 n)) { return Vector2.Zero; }
+            Vector2 safeRel = IsFiniteVec(relVelSim) ? relVelSim : Vector2.Zero;
 
             float outwardRelSpeed = Vector2.Dot(safeRel, n);
             inwardRelSpeedSim = Math.Max(0f, -outwardRelSpeed);
@@ -2391,9 +2573,13 @@ namespace AegisEnergyShields
             Span<int> sealAssignedCounts,
             List<(int GapIndex, int SealIndex)> assignments)
         {
-            assignments.Clear();
+            assignments?.Clear();
             sealAssignedCounts.Clear();
-            if (gapCandidates == null || gapCandidates.Count == 0 || seals.Length == 0) { return; }
+            if (assignments == null || gapCandidates == null || gapCandidates.Count == 0 ||
+                seals.Length == 0 || sealAssignedCounts.Length < seals.Length)
+            {
+                return;
+            }
 
             if (gapCandidates.Count > 1)
             {
@@ -2432,7 +2618,7 @@ namespace AegisEnergyShields
                     float distSq = Vector2.DistanceSquared(seal.SubLocalPos, gap.SubLocalPos);
                     if (!float.IsFinite(distSq) || distSq > seal.RadiusPx * seal.RadiusPx) { continue; }
 
-                    if (distSq < bestDistSq || (distSq == bestDistSq && seal.ItemId < bestItemId))
+                    if (bestSealPos < 0 || distSq < bestDistSq || (distSq == bestDistSq && seal.ItemId < bestItemId))
                     {
                         bestDistSq = distSq;
                         bestItemId = seal.ItemId;
@@ -2504,6 +2690,25 @@ namespace AegisEnergyShields
             }
         }
 
+        private static readonly BreachSealLightVisual VisualDetachedOff = new BreachSealLightVisual(
+            BreachSealVisualKind.DetachedOff, false, Color.Transparent, 0f, 0f, 0f, false, Color.Transparent, 0f, false);
+        private static readonly BreachSealLightVisual VisualMountedOff = new BreachSealLightVisual(
+            BreachSealVisualKind.MountedOff, true, new Color(215, 42, 54, 195), 55f, 0f, 0f, false, Color.Transparent, 0f, false);
+        private static readonly BreachSealLightVisual VisualEmpDisrupted = new BreachSealLightVisual(
+            BreachSealVisualKind.EmpDisrupted, true, new Color(200, 100, 255, 255), 155f, 6.0f, 0.65f, true, new Color(200, 100, 255, 255), 0.52f, true);
+        private static readonly BreachSealLightVisual VisualCollapsed = new BreachSealLightVisual(
+            BreachSealVisualKind.Collapsed, true, new Color(255, 46, 67, 255), 155f, 6.5f, 0.75f, true, new Color(255, 46, 67, 255), 0.58f, true);
+        private static readonly BreachSealLightVisual VisualLowVoltage = new BreachSealLightVisual(
+            BreachSealVisualKind.LowVoltage, true, new Color(255, 158, 44, 240), 145f, 3.2f, 0.45f, true, new Color(255, 158, 44, 255), 0.44f, true);
+        private static readonly BreachSealLightVisual VisualLowHp = new BreachSealLightVisual(
+            BreachSealVisualKind.LowHp, true, new Color(255, 158, 44, 240), 145f, 3.2f, 0.45f, true, new Color(255, 158, 44, 255), 0.54f, true);
+        private static readonly BreachSealLightVisual VisualSealingAtCap = new BreachSealLightVisual(
+            BreachSealVisualKind.SealingAtCap, true, new Color(130, 255, 244, 255), 230f, 4.5f, 0.30f, true, new Color(96, 255, 232, 255), 0.88f, true);
+        private static readonly BreachSealLightVisual VisualSealing = new BreachSealLightVisual(
+            BreachSealVisualKind.Sealing, true, new Color(96, 255, 232, 255), 220f, 3.5f, 0.25f, true, new Color(96, 255, 232, 255), 0.76f, true);
+        private static readonly BreachSealLightVisual VisualArmedStandby = new BreachSealLightVisual(
+            BreachSealVisualKind.ArmedStandby, true, new Color(40, 255, 145, 250), 175f, 0.5f, 0.08f, true, new Color(40, 255, 145, 255), 0.36f, false);
+
         /// <summary>
         /// Resolves the Option A Traffic-Light indicator palette for a <c>subshield_breachseal</c> unit:
         /// Detached = unlit smoked glass; Mounted OFF = steady dim Crimson Red; ON Standby = vivid Bright Emerald Green;
@@ -2520,147 +2725,22 @@ namespace AegisEnergyShields
             int sealedBreachCount,
             int maxSealedBreaches)
         {
-            if (!isMounted)
-            {
-                return new BreachSealLightVisual(
-                    BreachSealVisualKind.DetachedOff,
-                    lightOn: false,
-                    lightColor: Color.Transparent,
-                    rangePx: 0f,
-                    pulseFrequency: 0f,
-                    pulseAmount: 0f,
-                    drawBezelRing: false,
-                    bezelRingColor: Color.Transparent,
-                    bezelRingAlpha: 0f,
-                    bezelRingPulse: false);
-            }
-
-            if (!isEnabled)
-            {
-                var dimCrimson = new Color(215, 42, 54, 195);
-                return new BreachSealLightVisual(
-                    BreachSealVisualKind.MountedOff,
-                    lightOn: true,
-                    lightColor: dimCrimson,
-                    rangePx: 55f,
-                    pulseFrequency: 0f,
-                    pulseAmount: 0f,
-                    drawBezelRing: false,
-                    bezelRingColor: Color.Transparent,
-                    bezelRingAlpha: 0f,
-                    bezelRingPulse: false);
-            }
-
-            if (isEmpDisrupted)
-            {
-                var strobeViolet = new Color(200, 100, 255, 255);
-                return new BreachSealLightVisual(
-                    BreachSealVisualKind.EmpDisrupted,
-                    lightOn: true,
-                    lightColor: strobeViolet,
-                    rangePx: 155f,
-                    pulseFrequency: 6.0f,
-                    pulseAmount: 0.65f,
-                    drawBezelRing: true,
-                    bezelRingColor: strobeViolet,
-                    bezelRingAlpha: 0.52f,
-                    bezelRingPulse: true);
-            }
-
-            if (isCollapsed)
-            {
-                var strobeCrimson = new Color(255, 46, 67, 255);
-                return new BreachSealLightVisual(
-                    BreachSealVisualKind.Collapsed,
-                    lightOn: true,
-                    lightColor: strobeCrimson,
-                    rangePx: 155f,
-                    pulseFrequency: 6.5f,
-                    pulseAmount: 0.75f,
-                    drawBezelRing: true,
-                    bezelRingColor: strobeCrimson,
-                    bezelRingAlpha: 0.58f,
-                    bezelRingPulse: true);
-            }
-
-            if (!hasPower)
-            {
-                var warnAmber = new Color(255, 158, 44, 240);
-                return new BreachSealLightVisual(
-                    BreachSealVisualKind.LowVoltage,
-                    lightOn: true,
-                    lightColor: warnAmber,
-                    rangePx: 145f,
-                    pulseFrequency: 3.2f,
-                    pulseAmount: 0.45f,
-                    drawBezelRing: true,
-                    bezelRingColor: new Color(255, 158, 44, 255),
-                    bezelRingAlpha: 0.44f,
-                    bezelRingPulse: true);
-            }
+            if (!isMounted) { return VisualDetachedOff; }
+            if (!isEnabled) { return VisualMountedOff; }
+            if (isEmpDisrupted) { return VisualEmpDisrupted; }
+            if (isCollapsed) { return VisualCollapsed; }
+            if (!hasPower) { return VisualLowVoltage; }
 
             float safeCharge = float.IsFinite(normalizedCharge) ? Math.Clamp(normalizedCharge, 0f, 1f) : 0f;
-            if (safeCharge < 0.40f)
-            {
-                var lowAmber = new Color(255, 158, 44, 240);
-                return new BreachSealLightVisual(
-                    BreachSealVisualKind.LowHp,
-                    lightOn: true,
-                    lightColor: lowAmber,
-                    rangePx: 145f,
-                    pulseFrequency: 3.2f,
-                    pulseAmount: 0.45f,
-                    drawBezelRing: true,
-                    bezelRingColor: new Color(255, 158, 44, 255),
-                    bezelRingAlpha: 0.54f,
-                    bezelRingPulse: true);
-            }
+            if (safeCharge < 0.40f) { return VisualLowHp; }
 
             if (sealedBreachCount > 0)
             {
                 bool atCap = maxSealedBreaches > 0 && sealedBreachCount >= maxSealedBreaches;
-                if (atCap)
-                {
-                    var hotCyanEmerald = new Color(130, 255, 244, 255);
-                    return new BreachSealLightVisual(
-                        BreachSealVisualKind.SealingAtCap,
-                        lightOn: true,
-                        lightColor: hotCyanEmerald,
-                        rangePx: 230f,
-                        pulseFrequency: 4.5f,
-                        pulseAmount: 0.30f,
-                        drawBezelRing: true,
-                        bezelRingColor: new Color(96, 255, 232, 255),
-                        bezelRingAlpha: 0.88f,
-                        bezelRingPulse: true);
-                }
-
-                var cyanEmerald = new Color(96, 255, 232, 255);
-                return new BreachSealLightVisual(
-                    BreachSealVisualKind.Sealing,
-                    lightOn: true,
-                    lightColor: cyanEmerald,
-                    rangePx: 220f,
-                    pulseFrequency: 3.5f,
-                    pulseAmount: 0.25f,
-                    drawBezelRing: true,
-                    bezelRingColor: cyanEmerald,
-                    bezelRingAlpha: 0.76f,
-                    bezelRingPulse: true);
+                return atCap ? VisualSealingAtCap : VisualSealing;
             }
 
-            var vividEmerald = new Color(40, 255, 145, 250);
-            return new BreachSealLightVisual(
-                BreachSealVisualKind.ArmedStandby,
-                lightOn: true,
-                lightColor: vividEmerald,
-                rangePx: 175f,
-                pulseFrequency: 0.5f,
-                pulseAmount: 0.08f,
-                drawBezelRing: true,
-                bezelRingColor: new Color(40, 255, 145, 255),
-                bezelRingAlpha: 0.36f,
-                bezelRingPulse: false);
+            return VisualArmedStandby;
         }
 
         // ---- Behind-Arm (LeftArm / LeftForearm / LeftHand) Prosthetic Occlusion & BackToFront Depth Math ----
@@ -2726,7 +2806,7 @@ namespace AegisEnergyShields
             float safeLeftArm = float.IsFinite(leftArmDepth) ? leftArmDepth : DefaultHumanLeftArmDepth;
             float safeLeftFoot = float.IsFinite(leftFootDepth) ? leftFootDepth : DefaultHumanLeftFootDepth;
             float safeOffset = float.IsFinite(depthOffset) ? depthOffset : 0f;
-            int safeWearables = Math.Max(0, leftArmWearableCount);
+            int safeWearables = Math.Clamp(leftArmWearableCount, 0, 64);
 
             float armTarget = Math.Clamp(safeLeftArm + safeOffset, 0.002f, 0.999f);
             float footTarget = Math.Clamp(safeLeftFoot + safeOffset, 0.0005f, Math.Max(0.0005f, armTarget - BehindArmDepthStep));

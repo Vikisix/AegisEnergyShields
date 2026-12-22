@@ -66,8 +66,8 @@ namespace AegisEnergyShields.Patches
         private static readonly (string TierId, int RowIndex, string TechId)[] TechTreeInjections =
         {
             ("advanced", 2, "aegis_personal_shielding"),
-            ("alien", 2, "aegis_hull_containment"),
-            ("alien", 3, "aegis_phase_shielding")
+            ("advanced", 1, "aegis_hull_containment"),
+            ("alien", 1, "aegis_phase_shielding")
         };
 
         private static readonly CatalogEntrySpec[] DeviceCatalogEntries =
@@ -76,38 +76,38 @@ namespace AegisEnergyShields.Patches
                 "electricity",
                 ShieldDefinitions.IdSubCore360,
                 "blueprint_subshield_core_360",
-                5400,
+                1500,
                 "aegis_hull_containment",
-                maxPerSub: 2,
+                maxPerSub: 1,
                 maxPerOutpost: 4,
                 maxPerModule: 2,
                 attachesToFloor: true,
-                ("titaniumaluminiumalloy", 4),
-                ("physicorium", 3),
-                ("fulgurium", 3),
+                ("titaniumaluminiumalloy", 6),
+                ("fulguriumbatterycell", 3),
+                ("ballisticfiber", 3),
                 ("fpgacircuit", 3)),
 
             new CatalogEntrySpec(
                 "electricity",
                 ShieldDefinitions.IdSubBreachSeal,
                 "blueprint_subshield_breachseal",
-                2000,
+                700,
                 "aegis_hull_containment",
                 maxPerSub: 6,
                 maxPerOutpost: 10,
                 maxPerModule: 4,
                 attachesToFloor: false,
-                ("titaniumaluminiumalloy", 2),
-                ("physicorium", 2),
-                ("fpgacircuit", 2)),
+                ("titaniumaluminiumalloy", 3),
+                ("fulguriumbatterycell", 1),
+                ("fpgacircuit", 3)),
 
             new CatalogEntrySpec(
                 "electricity",
                 ShieldDefinitions.IdSubPhaseEmp,
                 "blueprint_subshield_phase_emp",
-                8800,
+                2500,
                 "aegis_phase_shielding",
-                maxPerSub: 2,
+                maxPerSub: 1,
                 maxPerOutpost: 4,
                 maxPerModule: 2,
                 attachesToFloor: true,
@@ -120,50 +120,52 @@ namespace AegisEnergyShields.Patches
                 "electricity",
                 ShieldDefinitions.IdSubCapacitor,
                 "blueprint_subshield_capacitor",
-                1400,
+                500,
                 "aegis_hull_containment",
                 maxPerSub: 10,
                 maxPerOutpost: 20,
                 maxPerModule: 10,
                 attachesToFloor: true,
-                ("titaniumaluminiumalloy", 2),
-                ("fulgurium", 2),
-                ("copper", 4)),
+                ("titaniumaluminiumalloy", 4),
+                ("fulguriumbatterycell", 2),
+                ("fpgacircuit", 3)),
 
             new CatalogEntrySpec(
                 "security",
                 ShieldDefinitions.IdSubConsole,
                 "blueprint_subshield_console",
-                1100,
+                400,
                 "aegis_hull_containment",
                 maxPerSub: 4,
                 maxPerOutpost: 8,
                 maxPerModule: 4,
                 attachesToFloor: false,
-                ("fpgacircuit", 3),
-                ("titaniumaluminiumalloy", 2),
-                ("plastic", 2)),
+                ("fpgacircuit", 4),
+                ("steel", 5),
+                ("plastic", 4)),
 
             new CatalogEntrySpec(
                 "security",
                 ShieldDefinitions.IdSanctuaryDome,
                 "blueprint_sanctuary_dome_projector",
-                1250,
+                500,
                 "aegis_personal_shielding",
                 maxPerSub: 6,
                 maxPerOutpost: 12,
                 maxPerModule: 4,
                 attachesToFloor: true,
                 ("titaniumaluminiumalloy", 2),
-                ("physicorium", 1),
+                ("fulguriumbatterycell", 1),
                 ("fpgacircuit", 2))
         };
 
         private bool _catalogInjected;
         private bool _techTreeInjected;
 
-        // Rollback snapshot for clean Home & Harbor XML / TechnologyTree restoration in Stop()
+        // Rollback snapshot for clean Home & Harbor XML / TechnologyTree restoration in Stop() & content reloads
         private readonly List<XElement> _injectedCatalogElements = new List<XElement>();
+        private ItemPrefab? _injectedCatalogPrefab;
+        private XElement? _injectedCatalogRootElement;
         private object? _injectedTreePrefab;
         private FieldInfo? _injectedTiersField;
         private object? _originalTiersValue;
@@ -180,12 +182,45 @@ namespace AegisEnergyShields.Patches
         {
             if (!ShieldDefinitions.IsHomeAndHarborActive())
             {
+                if (_catalogInjected || _injectedCatalogElements.Count > 0 || _injectedCatalogPrefab != null)
+                {
+                    RestoreDeviceCatalogXml();
+                    _catalogInjected = false;
+                }
+                if (_techTreeInjected || _injectedTreePrefab != null || _mutatedTierRows.Count > 0)
+                {
+                    RestoreTechnologyTreeNodes();
+                    _techTreeInjected = false;
+                }
                 return;
+            }
+
+            // Detect content-package reloads that recreated devicecatalog or TechnologyTreePrefab instances
+            if (_catalogInjected)
+            {
+                ItemPrefab.Prefabs.TryGet(new Identifier("devicecatalog"), out ItemPrefab? liveCatalog);
+                XElement? liveRoot = liveCatalog?.ConfigElement?.Element;
+                if (!ReferenceEquals(liveCatalog, _injectedCatalogPrefab) ||
+                    !ReferenceEquals(liveRoot, _injectedCatalogRootElement))
+                {
+                    RestoreDeviceCatalogXml();
+                    _catalogInjected = false;
+                }
             }
 
             if (!_catalogInjected)
             {
                 InjectDeviceCatalogXml();
+            }
+
+            if (_techTreeInjected)
+            {
+                object? liveTree = TryLocateLiveTechnologyTreePrefab(out _);
+                if (!ReferenceEquals(liveTree, _injectedTreePrefab))
+                {
+                    RestoreTechnologyTreeNodes();
+                    _techTreeInjected = false;
+                }
             }
 
             if (!_techTreeInjected)
@@ -229,6 +264,8 @@ namespace AegisEnergyShields.Patches
             finally
             {
                 _injectedCatalogElements.Clear();
+                _injectedCatalogPrefab = null;
+                _injectedCatalogRootElement = null;
             }
         }
 
@@ -239,7 +276,10 @@ namespace AegisEnergyShields.Patches
                 for (int i = _mutatedTierRows.Count - 1; i >= 0; i--)
                 {
                     var (tierObj, rowsProp, origRows) = _mutatedTierRows[i];
-                    rowsProp.SetValue(tierObj, origRows);
+                    if (rowsProp.CanWrite)
+                    {
+                        rowsProp.SetValue(tierObj, origRows);
+                    }
                 }
 
                 if (_injectedTreePrefab != null && _injectedTiersField != null && _originalTiersValue != null)
@@ -263,11 +303,49 @@ namespace AegisEnergyShields.Patches
 
         // ---- 1. HomeAndHarbor.TechnologyTreePrefab Reflection Injection ----
 
+        private static object? TryLocateLiveTechnologyTreePrefab(out Type? treeType)
+        {
+            treeType = AccessTools.TypeByName("HomeAndHarbor.TechnologyTreePrefab");
+            if (treeType == null) { return null; }
+
+            FieldInfo? prefabsField = AccessTools.Field(treeType, "Prefabs");
+            object? prefabsObj = prefabsField?.GetValue(null);
+            if (prefabsObj == null) { return null; }
+
+            object? treePrefab = null;
+            MethodInfo? getItemMethod = AccessTools.Method(prefabsObj.GetType(), "get_Item", new[] { typeof(Identifier) });
+            if (getItemMethod != null)
+            {
+                try
+                {
+                    treePrefab = getItemMethod.Invoke(prefabsObj, new object[] { new Identifier("technologytree") });
+                }
+                catch
+                {
+                    treePrefab = null;
+                }
+            }
+
+            if (treePrefab == null && prefabsObj is IEnumerable enumerablePrefabs)
+            {
+                foreach (object? candidate in enumerablePrefabs)
+                {
+                    if (candidate != null)
+                    {
+                        treePrefab = candidate;
+                        break;
+                    }
+                }
+            }
+
+            return treePrefab;
+        }
+
         private void InjectTechnologyTreeNodes()
         {
             try
             {
-                Type? treeType = AccessTools.TypeByName("HomeAndHarbor.TechnologyTreePrefab");
+                object? treePrefab = TryLocateLiveTechnologyTreePrefab(out Type? treeType);
                 Type? tierType = AccessTools.TypeByName("HomeAndHarbor.TechnologyTier");
                 Type? tierRowType = AccessTools.TypeByName("HomeAndHarbor.TierRow");
 
@@ -275,41 +353,6 @@ namespace AegisEnergyShields.Patches
                 {
                     AegisShieldsMod.LogWarning("DlcInteropPatches: HomeAndHarbor TechnologyTree types not found; skipping tech tree injection.");
                     return;
-                }
-
-                FieldInfo? prefabsField = AccessTools.Field(treeType, "Prefabs");
-                object? prefabsObj = prefabsField?.GetValue(null);
-                if (prefabsObj == null)
-                {
-                    AegisShieldsMod.LogWarning("DlcInteropPatches: TechnologyTreePrefab.Prefabs was null; skipping tech tree injection.");
-                    return;
-                }
-
-                // Locate "technologytree" singleton prefab inside PrefabCollection<TechnologyTreePrefab>
-                object? treePrefab = null;
-                MethodInfo? getItemMethod = AccessTools.Method(prefabsObj.GetType(), "get_Item", new[] { typeof(Identifier) });
-                if (getItemMethod != null)
-                {
-                    try
-                    {
-                        treePrefab = getItemMethod.Invoke(prefabsObj, new object[] { new Identifier("technologytree") });
-                    }
-                    catch
-                    {
-                        treePrefab = null;
-                    }
-                }
-
-                if (treePrefab == null && prefabsObj is IEnumerable enumerablePrefabs)
-                {
-                    foreach (object? candidate in enumerablePrefabs)
-                    {
-                        if (candidate != null)
-                        {
-                            treePrefab = candidate;
-                            break;
-                        }
-                    }
                 }
 
                 if (treePrefab == null)
@@ -330,8 +373,19 @@ namespace AegisEnergyShields.Patches
                 PropertyInfo? tierColorProp = AccessTools.Property(tierType, "Color");
                 PropertyInfo? tierUnlockProp = AccessTools.Property(tierType, "UnlockText");
                 PropertyInfo? tierRowsProp = AccessTools.Property(tierType, "Rows");
-                ConstructorInfo? tierCtor = tierType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                    .FirstOrDefault(c => c.GetParameters().Length == 4);
+
+                ConstructorInfo? tierCtor = (tierIdProp != null && tierColorProp != null && tierUnlockProp != null && tierRowsProp != null)
+                    ? tierType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                        .FirstOrDefault(c =>
+                        {
+                            ParameterInfo[] ps = c.GetParameters();
+                            return ps.Length == 4 &&
+                                   ps[0].ParameterType.IsAssignableFrom(tierIdProp.PropertyType) &&
+                                   ps[1].ParameterType.IsAssignableFrom(tierColorProp.PropertyType) &&
+                                   ps[2].ParameterType.IsAssignableFrom(tierUnlockProp.PropertyType) &&
+                                   ps[3].ParameterType.IsAssignableFrom(tierRowsProp.PropertyType);
+                        })
+                    : null;
 
                 PropertyInfo? rowIndexProp = AccessTools.Property(tierRowType, "Index");
                 PropertyInfo? rowPrefabsProp = AccessTools.Property(tierRowType, "Prefabs");
@@ -340,6 +394,12 @@ namespace AegisEnergyShields.Patches
                 if (tierIdProp == null || tierRowsProp == null || rowIndexProp == null || rowPrefabsProp == null || rowCtor == null)
                 {
                     AegisShieldsMod.LogWarning("DlcInteropPatches: TechnologyTier/TierRow members did not match expected schema.");
+                    return;
+                }
+
+                if (tierCtor == null && !tierRowsProp.CanWrite)
+                {
+                    AegisShieldsMod.LogWarning("DlcInteropPatches: TechnologyTier has neither a matching 4-arg ctor nor writable Rows property; skipping tech tree injection.");
                     return;
                 }
 
@@ -419,10 +479,14 @@ namespace AegisEnergyShields.Patches
                             });
                             updatedTiers.Add(newTier);
                         }
-                        else
+                        else if (tierRowsProp.CanWrite)
                         {
                             _mutatedTierRows.Add((tierObj, tierRowsProp, rowsVal));
                             tierRowsProp.SetValue(tierObj, newRowsImmutable);
+                            updatedTiers.Add(tierObj);
+                        }
+                        else
+                        {
                             updatedTiers.Add(tierObj);
                         }
                     }
@@ -444,6 +508,7 @@ namespace AegisEnergyShields.Patches
                 }
                 else
                 {
+                    _injectedTreePrefab = treePrefab;
                     AegisShieldsMod.LogWarning("DlcInteropPatches: injected 0 Aegis research nodes into Home & Harbor TechnologyTree (tiers missing or already present).");
                 }
 
@@ -468,8 +533,7 @@ namespace AegisEnergyShields.Patches
                 }
 
                 XElement? rootEl = catalogPrefab.ConfigElement?.Element;
-                XElement? catalogEl = rootEl?.Element("ItemCatalog")
-                    ?? rootEl?.Elements().FirstOrDefault(e => e.Name.LocalName.Equals("ItemCatalog", StringComparison.OrdinalIgnoreCase));
+                XElement? catalogEl = rootEl?.Elements().FirstOrDefault(e => e.Name.LocalName.Equals("ItemCatalog", StringComparison.OrdinalIgnoreCase));
                 if (catalogEl == null)
                 {
                     AegisShieldsMod.LogWarning("DlcInteropPatches: 'devicecatalog' ConfigElement has no <ItemCatalog> child; skipping blueprint catalog injection.");
@@ -480,18 +544,20 @@ namespace AegisEnergyShields.Patches
                 XElement? firstCategory = null;
                 var existingItemIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                foreach (XElement catEl in catalogEl.Elements("Category"))
+                foreach (XElement catEl in catalogEl.Elements())
                 {
+                    if (!catEl.Name.LocalName.Equals("Category", StringComparison.OrdinalIgnoreCase)) { continue; }
                     firstCategory ??= catEl;
-                    string cid = catEl.Attribute("identifier")?.Value ?? string.Empty;
+                    string cid = GetAttributeValueIgnoreCase(catEl, "identifier");
                     if (!string.IsNullOrEmpty(cid))
                     {
                         categoryMap[cid] = catEl;
                     }
 
-                    foreach (XElement itemEl in catEl.Elements("CatalogItem"))
+                    foreach (XElement itemEl in catEl.Elements())
                     {
-                        string existingId = itemEl.Attribute("identifier")?.Value ?? string.Empty;
+                        if (!itemEl.Name.LocalName.Equals("CatalogItem", StringComparison.OrdinalIgnoreCase)) { continue; }
+                        string existingId = GetAttributeValueIgnoreCase(itemEl, "identifier");
                         if (!string.IsNullOrEmpty(existingId))
                         {
                             existingItemIds.Add(existingId);
@@ -544,12 +610,28 @@ namespace AegisEnergyShields.Patches
                     AegisShieldsMod.LogWarning("DlcInteropPatches: injected 0 Aegis blueprints into 'devicecatalog' XML.");
                 }
 
+                _injectedCatalogPrefab = catalogPrefab;
+                _injectedCatalogRootElement = rootEl;
                 _catalogInjected = true;
             }
             catch (Exception ex)
             {
                 AegisShieldsMod.LogError($"DlcInteropPatches.InjectDeviceCatalogXml failed: {ex.Message}");
             }
+        }
+
+        private static string GetAttributeValueIgnoreCase(XElement element, string attrName)
+        {
+            XAttribute? exact = element.Attribute(attrName);
+            if (exact != null) { return exact.Value; }
+            foreach (XAttribute attr in element.Attributes())
+            {
+                if (attr.Name.LocalName.Equals(attrName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return attr.Value;
+                }
+            }
+            return string.Empty;
         }
 
         private static XElement BuildCatalogItemXml(CatalogEntrySpec spec)

@@ -25,8 +25,8 @@
     </Unlock>
   </Technology>
 
-  <Technology category="power" tier="alien" identifier="aegis_hull_containment" cost="32">
-    <Prerequisite identifiers="descendantturrets" />
+  <Technology category="power" tier="advanced" identifier="aegis_hull_containment" cost="24">
+    <Prerequisite identifiers="advancedengineering" />
     <Unlock tag="technologyunlock.catalogitem">
       <Replace tag="[item]" value="entityname.subshield_core_360" />
     </Unlock>
@@ -45,17 +45,20 @@
     <Unlock tag="technologyunlock.swappableitem">
       <Replace tag="[item]" value="entityname.subshield_emitter_large" />
     </Unlock>
+    <Unlock tag="technologyunlock.swappableitem">
+      <Replace tag="[item]" value="entityname.subshield_core_360" />
+    </Unlock>
+    <Unlock tag="technologyunlock.swappableitem">
+      <Replace tag="[item]" value="entityname.subshield_retrofit_small" />
+    </Unlock>
+    <Unlock tag="technologyunlock.swappableitem">
+      <Replace tag="[item]" value="entityname.subshield_retrofit_large" />
+    </Unlock>
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.subshield_core_360" />
     </Unlock>
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.subshield_breachseal" />
-    </Unlock>
-    <Unlock tag="technologyunlock.recipe">
-      <Replace tag="[item]" value="entityname.subshield_capacitor" />
-    </Unlock>
-    <Unlock tag="technologyunlock.recipe">
-      <Replace tag="[item]" value="entityname.subshield_console" />
     </Unlock>
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.subshield_retrofit_small" />
@@ -65,8 +68,8 @@
     </Unlock>
   </Technology>
 
-  <Technology category="power" tier="alien" identifier="aegis_phase_shielding" cost="45">
-    <Prerequisite identifiers="aegis_hull_containment,experimentalweaponry" />
+  <Technology category="power" tier="alien" identifier="aegis_phase_shielding" cost="36">
+    <Prerequisite identifiers="aegis_hull_containment,gloopweaponry" />
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.vanguard_phase_harness" />
     </Unlock>
@@ -80,6 +83,9 @@
       <Replace tag="[item]" value="entityname.subshield_phase_emp" />
     </Unlock>
     <Unlock tag="technologyunlock.catalogitem">
+      <Replace tag="[item]" value="entityname.subshield_phase_emp" />
+    </Unlock>
+    <Unlock tag="technologyunlock.swappableitem">
       <Replace tag="[item]" value="entityname.subshield_phase_emp" />
     </Unlock>
   </Technology>

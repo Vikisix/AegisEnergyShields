@@ -6,7 +6,7 @@
   <Item name="" description="" identifier="blueprint_recipe_directional_shield" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="aegis_directional_shield"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="450" minavailable="1" maxavailable="1" minleveldifficulty="0" sold="false">
+    <Price baseprice="450" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="0" sold="false">
       <Price storeidentifier="merchantoutpost" sold="true" />
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantarmory" sold="true" />
@@ -15,7 +15,7 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" spawnprobability="0.02" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" spawnprobability="0.01" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="0,256,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -32,7 +32,7 @@
   <Item name="" description="" identifier="blueprint_recipe_helios_belt" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="helios_personal_shield"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="950" minavailable="1" maxavailable="1" minleveldifficulty="15" sold="false">
+    <Price baseprice="950" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="15" sold="false">
       <Price storeidentifier="merchantoutpost" sold="true" />
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantengineering" sold="true" />
@@ -43,7 +43,7 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="15" spawnprobability="0.02" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="15" spawnprobability="0.01" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="64,256,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -60,7 +60,7 @@
   <Item name="" description="" identifier="blueprint_recipe_sanctuary_dome" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="sanctuary_dome_projector"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="1350" minavailable="1" maxavailable="1" minleveldifficulty="20" sold="false">
+    <Price baseprice="1350" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="20" sold="false">
       <Price storeidentifier="merchantoutpost" minavailable="0" maxavailable="1" sold="true" />
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantengineering" sold="true" />
@@ -71,7 +71,7 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="20" spawnprobability="0.02" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="20" spawnprobability="0.01" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="128,256,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -88,7 +88,7 @@
   <Item name="" description="" identifier="blueprint_recipe_blade_arm" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="aegis_blade_arm"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="1500" minavailable="1" maxavailable="1" minleveldifficulty="22" sold="false">
+    <Price baseprice="1500" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="22" sold="false">
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantmedical" sold="true" />
       <Price storeidentifier="merchantarmory" sold="true" />
@@ -98,7 +98,7 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="22" spawnprobability="0.015" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="22" spawnprobability="0.01" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="192,256,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -111,11 +111,11 @@
     </Holdable>
   </Item>
 
-  <!-- 5. Biome 3 (Aphotic Plateau, diff 30): Aegis-Link Cybernetic Shield Arm Schematic -->
+  <!-- 5. Biome 3 (Aphotic Plateau, diff 35): Aegis-Link Cybernetic Shield Arm Schematic -->
   <Item name="" description="" identifier="blueprint_recipe_prosthetic_arm" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="aegis_prosthetic_arm"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="1800" minavailable="1" maxavailable="1" minleveldifficulty="30" sold="false">
+    <Price baseprice="1800" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantmedical" sold="true" />
       <Price storeidentifier="merchantresearch" sold="true" />
@@ -125,7 +125,7 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="30" spawnprobability="0.015" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="35" spawnprobability="0.005" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="256,256,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -142,7 +142,7 @@
   <Item name="" description="" identifier="blueprint_recipe_arc_arm" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="aegis_arc_arm"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="2100" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
+    <Price baseprice="2100" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantresearch" sold="true" />
       <Price storeidentifier="merchantmilitary" sold="true" />
@@ -153,10 +153,10 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="35" spawnprobability="0.01" />
-    <PreferredContainer primary="ruinstorage,ruinstoragesmall" amount="1" spawnprobability="0.01" />
-    <PreferredContainer primary="ruinstoragelarge" amount="1" spawnprobability="0.03" />
-    <PreferredContainer primary="ruintreasure" amount="1" spawnprobability="0.06" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="35" spawnprobability="0.005" />
+    <PreferredContainer primary="ruinstorage,ruinstoragesmall" amount="1" minleveldifficulty="35" spawnprobability="0.01" />
+    <PreferredContainer primary="ruinstoragelarge" amount="1" minleveldifficulty="35" spawnprobability="0.03" />
+    <PreferredContainer primary="ruintreasure" amount="1" minleveldifficulty="35" spawnprobability="0.06" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="320,256,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -169,11 +169,11 @@
     </Holdable>
   </Item>
 
-  <!-- 7. Biome 4 (Great Sea, diff 45): Vanguard Phase-Capacitor Harness Schematic -->
+  <!-- 7. Biome 4 (Great Sea, diff 50): Vanguard Phase-Capacitor Harness Schematic -->
   <Item name="" description="" identifier="blueprint_recipe_vanguard_harness" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="vanguard_phase_harness"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="2400" minavailable="1" maxavailable="1" minleveldifficulty="45" sold="false">
+    <Price baseprice="2400" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="50" sold="false">
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantmilitary" sold="true" />
       <Price storeidentifier="merchantarmory" sold="true" />
@@ -183,9 +183,9 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="40" spawnprobability="0.01" />
-    <PreferredContainer primary="ruinstoragelarge" amount="1" spawnprobability="0.025" />
-    <PreferredContainer primary="ruintreasure" amount="1" spawnprobability="0.05" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="50" spawnprobability="0.005" />
+    <PreferredContainer primary="ruinstoragelarge" amount="1" minleveldifficulty="50" spawnprobability="0.025" />
+    <PreferredContainer primary="ruintreasure" amount="1" minleveldifficulty="50" spawnprobability="0.05" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="384,256,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -198,11 +198,11 @@
     </Holdable>
   </Item>
 
-  <!-- 8. Biome 2 (Europan Ridge, diff 20): Aegis-EVA Combat Containment Suit Schematic -->
+  <!-- 8. Biome 3 (Aphotic Plateau, diff 35): Aegis-EVA Combat Containment Suit Schematic -->
   <Item name="" description="" identifier="blueprint_recipe_combat_divingsuit" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="aegis_combat_divingsuit"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="1200" minavailable="1" maxavailable="1" minleveldifficulty="20" sold="false">
+    <Price baseprice="1200" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
       <Price storeidentifier="merchantoutpost" minavailable="0" maxavailable="1" sold="true" />
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantengineering" sold="true" />
@@ -213,7 +213,7 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="20" spawnprobability="0.02" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="35" spawnprobability="0.005" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="448,256,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -226,11 +226,11 @@
     </Holdable>
   </Item>
 
-  <!-- 9. Biome 4 (Great Sea, diff 45): Abyssal Aegis-Phase Diving Suit Schematic -->
+  <!-- 9. Biome 4 (Great Sea, diff 50): Abyssal Aegis-Phase Diving Suit Schematic -->
   <Item name="" description="" identifier="blueprint_recipe_abyss_divingsuit" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="aegis_abyss_divingsuit"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="2600" minavailable="1" maxavailable="1" minleveldifficulty="45" sold="false">
+    <Price baseprice="2600" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="50" sold="false">
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantresearch" sold="true" />
       <Price storeidentifier="merchantmilitary" sold="true" />
@@ -240,8 +240,8 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="40" spawnprobability="0.01" />
-    <PreferredContainer primary="ruintreasure" amount="1" spawnprobability="0.04" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="50" spawnprobability="0.005" />
+    <PreferredContainer primary="ruintreasure" amount="1" minleveldifficulty="50" spawnprobability="0.04" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="0,320,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -258,7 +258,7 @@
   <Item name="" description="" identifier="blueprint_recipe_hull_defense" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="subshield_breachseal;subshield_retrofit_small"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="1600" minavailable="1" maxavailable="1" minleveldifficulty="15" sold="false">
+    <Price baseprice="1600" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="15" sold="false">
       <Price storeidentifier="merchantoutpost" sold="true" />
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantengineering" sold="true" />
@@ -269,7 +269,7 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="15" spawnprobability="0.02" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="15" spawnprobability="0.01" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="64,320,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -286,7 +286,7 @@
   <Item name="" description="" identifier="blueprint_recipe_subshield_core" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="subshield_core_360"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="1800" minavailable="1" maxavailable="1" minleveldifficulty="20" sold="false">
+    <Price baseprice="1800" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="20" sold="false">
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantengineering" sold="true" />
       <Price storeidentifier="merchantresearch" sold="true" />
@@ -296,7 +296,7 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="20" spawnprobability="0.015" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="20" spawnprobability="0.01" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="128,320,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -313,7 +313,7 @@
   <Item name="" description="" identifier="blueprint_recipe_retrofit_large" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="subshield_retrofit_large"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="2200" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
+    <Price baseprice="2200" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantengineering" sold="true" />
       <Price storeidentifier="merchantmilitary" sold="true" />
@@ -323,7 +323,7 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="35" spawnprobability="0.015" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="35" spawnprobability="0.005" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="192,320,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />
@@ -336,11 +336,11 @@
     </Holdable>
   </Item>
 
-  <!-- 13. Biome 4 (Great Sea, diff 45): Aegis-720 Heavy Shield Core Schematic -->
+  <!-- 13. Biome 4 (Great Sea, diff 50): Aegis-720 Heavy Shield Core Schematic -->
   <Item name="" description="" identifier="blueprint_recipe_heavy_core" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="subshield_phase_emp"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="3000" minavailable="1" maxavailable="1" minleveldifficulty="45" sold="false">
+    <Price baseprice="3000" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="50" sold="false">
       <Price storeidentifier="merchantcity" sold="true" />
       <Price storeidentifier="merchantresearch" sold="true" />
       <Price storeidentifier="merchantmilitary" sold="true" />
@@ -350,9 +350,9 @@
       <Price storeidentifier="merchantplayeroutpost" sold="true" />
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="40" spawnprobability="0.01" />
-    <PreferredContainer primary="ruinstoragelarge" amount="1" spawnprobability="0.02" />
-    <PreferredContainer primary="ruintreasure" amount="1" spawnprobability="0.05" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="50" spawnprobability="0.005" />
+    <PreferredContainer primary="ruinstoragelarge" amount="1" minleveldifficulty="50" spawnprobability="0.02" />
+    <PreferredContainer primary="ruintreasure" amount="1" minleveldifficulty="50" spawnprobability="0.05" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sourcerect="256,320,64,64" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />

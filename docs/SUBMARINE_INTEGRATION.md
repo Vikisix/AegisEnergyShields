@@ -8,18 +8,18 @@ This handbook covers everything submarine builders, captains, and campaign engin
 
 ## 0. Interactive Tutorial & Testing Submarine (`AEV-01 Aegis Proving Ground`)
 
-Before wiring your own submarine, load the included guided tutorial & testing vessel **`AEV-01 Aegis Proving Ground`** (`mod/Content/Submarines/AegisProvingGround.sub` — **Tier 1 / `1,000 mk` Scout**, Vanilla structures + all **19 base Aegis items**, no DLC required):
+Before wiring your own submarine, load the included guided tutorial & testing vessel **`AEV-01 Aegis Proving Ground`** (`mod/Content/Submarines/AegisProvingGround.sub` — **Testing Vessel (`HideInMenus`)**, Vanilla structures + all **19 base Aegis items**, no DLC required):
 
-- **Quick Launch (Native v2.0 Plugin — No `LuaCsForBarotrauma` Required):** Enable **Aegis Energy Shields** in Barotrauma → **Mods** (approve the one-time community native plugin prompt and restart), then open `AEV-01 Aegis Proving Ground` in **Sub Editor → Test Mode** to inspect live wires and run risk-free tests, or launch directly in **Singleplayer Sandbox / Mission**, **Multiplayer**, or **Campaign** (`1,000 mk` starter-friendly price) to test monsters, crush depth, and Shipyard swaps/upgrades. v1.0 custom submarines, wired circuits, and `aegis_*` save attributes remain compatible in v2.0.
+- **Quick Launch (Native v2.0 Plugin — No `LuaCsForBarotrauma` Required):** Enable **Aegis Energy Shields** in Barotrauma → **Mods** (approve the one-time community native plugin prompt and restart), then open `AEV-01 Aegis Proving Ground` in **Sub Editor → Test Mode** to inspect live wires and run risk-free combat, monster, crush-depth, and wiring tests (marked `HideInMenus` like vanilla `Dugong_Tutorial.sub` so it stays out of Campaign purchase lists). v1.0 custom submarines, wired circuits, and `aegis_*` save attributes remain compatible in v2.0.
 - Every compartment has a wall sign (`label`) and a read-only **Tutorial Terminal** (`terminal`) with step-by-step checklists:
 
 | Station | Key Hardware Installed | Hands-On Tests |
 |---|---|---|
-| **Station 1 — Bridge & Shield Console** | `subshield_console`, `navterminal` (`signal_out1`–`3` pre-wired), `sonarmonitor`, 3× `periscope`s (dorsal & ventral Bastion emitters + `coilgun`), live `textdisplay` | Managing 360° Cores & Fixed Retrofits on Console (**360° Bubble ↔ 30° Focus Mode**, click/drag Focus aiming, passive read-only turret/Breach-Seal view), Sonar arc overlay, **Periscope gun-control Bastion LMB tap ON/OFF & hold Overcharge** + Gunner HUD & world-space stop fan, outward friendly-fire `coilgun` pass-through |
-| **Station 2 — Reactor & Shield Cores** | `reactor1` (pre-loaded fuel), 2× inline `subshield_capacitor` (`JB → Cap → Core`), `subshield_core_360` (**Base**), `subshield_phase_emp` (**Heavy**), 2× `subshield_capacitor_loader`, **OFF-by-default `"Auto-Track Demo"` lever** (`lever` → `relaycomponent` bridging `impact_angle_out → set_angle`) | Inline capacitor buffering, Base `1,200 kW` (`900 HP`, `+300 m` Crush Buffer, `780 kW` Focus) vs. Heavy `2,400 kW` (`1,800 HP`, `+500 m` Crush Buffer, `1,560 kW` Focus, `0.25×` EMP-to-charge), flipping the **Auto-Track Demo** lever ON to see automatic hit-bearing focus tracking |
-| **Station 3 — Personal Shields Armory** | All 5 personal shields (`aegis_directional_shield` ×2 [1 loaded, 1 empty], `helios_personal_shield` ×2, `vanguard_phase_harness` ×2, ambidextrous `aegis_prosthetic_arm` ×2 [both pre-loaded for Left/Right side-swapping & single-arm install-cap testing], portable `sanctuary_dome_projector`) **plus both toggleable weapon prosthetics** (`aegis_blade_arm` & `aegis_arc_arm`, pre-loaded with `reactorfuel` rods), stocked `medcabinet` (`bonesaw` ×2 + surgical recovery meds: Plastiseal, Morphine, Blood Packs, Saline, Chloral Hydrate, Naloxone), standard & Fulgurium cells, 1H/2H weapons, `empgrenade`s, `fabricator`, `deconstructor` | `No Battery` state vs. cell insertion, `Bag`-slot EVA-compatible Helios belt, Vanguard Phase Discharge + Double-360° Interference check, **Right-Click mouse-aimed** Aegis-IV & Heavy Bulwark Prosthetic Arm (`260 HP`, `170°` / `145 px` one-way team-cover arc, RMB anchor movement lock & single-arm install limit using the adjacent `bonesaw` + meds), **Fire Mode toggle (`Mode 0 ↔ Mode 1`)** on `aegis_blade_arm` & `aegis_arc_arm` (and pairing Bulwark Left + Blade/Arc Right), EMP `3.5×` counterplay |
-| **Station 4 — Breach-Seal, Dome & EVA Airlock** | Local 1-click `subshield_breachseal` (starts OFF, dim red lens) beside outer shell, pre-wired `sanctuary_dome_projector` (starts OFF), spare `subshield_retrofit_small` & `subshield_retrofit_large` kits + wrench/screwdriver/cutter/welder/wires, 3× stocked `divingsuitlocker`s (**vanilla `divingsuit` baseline + pre-loaded `aegis_combat_divingsuit` + pre-loaded `aegis_abyss_divingsuit`**), stern airlock + lit exterior **EVA Retrofit Test Pad** | Clicking **`[E]`** locally on `subshield_breachseal` to engage it (dim red OFF → bright emerald ON Standby → pulsing cyan-emerald Sealing) and observe 75% flood reduction across up to 2 simultaneous same-room breaches (`300 px`) while cutting/welding outer hull, adjusting Sanctuary Dome **`100–280 px` Dome Radius** & observing `(r/180)^1.5` power scale, equipping both shielded EVA diving suits (testing `6000m`/`10000m Seal` vs amber `4000m`/`5750m Hull!`, locker O₂ auto-refill vs separate battery cells, and helmet headlamp isolation), swimming outside to carry either spare retrofit kit onto the exterior test pad (**hold `RMB` + click `LMB`** to bolt flush; Wrench detaches) and wire `power_in` through the roof |
-| **Exterior Hull** | Dorsal `subshield_emitter_small` (`90°` dorsal, `360 px` / `90°` arc), ventral `subshield_emitter_large` (`270°` ventral, `500 px` / `105°` arc), stern-dorsal `subshield_retrofit_small` (fixed `90°` outward hull barrier, `300 px` / `110°` arc), bow-dorsal `coilgun`, lit **EVA Retrofit Test Pad** | ~50 px conformal Core envelope vs. Periscope-operated turret local umbrellas (with world-space stop brackets) vs. fixed bolted EVA hull barriers, rotating turret barrels, Shipyard `AllowSwapping` core/retrofit upgrades |
+| **Station 1 — Bridge & Shield Console** | `subshield_console`, `navterminal` (`signal_out1`–`3` pre-wired), `sonarmonitor`, 3× `periscope`s (dorsal & ventral Bastion emitters + `coilgun`), live `textdisplay` | Managing 360° Cores (max 1 active core via Field Interference) & Fixed Retrofits on Console (**360° Bubble ↔ 30° Focus Mode**, click/drag Focus aiming, passive read-only turret/Breach-Seal view), Sonar arc overlay, **Periscope gun-control Bastion LMB tap ON/OFF & hold Overcharge** + Gunner HUD & world-space stop fan, outward friendly-fire `coilgun` pass-through |
+| **Station 2 — Reactor & Shield Cores** | `reactor1` (pre-loaded fuel), 2× inline `subshield_capacitor` (`JB → Cap → Core`, `900 kW·min`), `subshield_core_360` (**Base**), `subshield_phase_emp` (**Heavy**), 2× `subshield_capacitor_loader`, **OFF-by-default `"Auto-Track Demo"` lever** (`lever` → `relaycomponent` bridging `impact_angle_out → set_angle`) | Inline capacitor buffering, Base `1,200 kW` (`900 HP`, `+300 m` Crush Buffer, `780 kW` / `0.50×` Focus) vs. Heavy `2,400 kW` (`1,800 HP`, `+500 m` Crush Buffer, `1,560 kW` Focus, `0.45×` EMP w/ 15% capacitor harvest), flipping the **Auto-Track Demo** lever ON to see automatic hit-bearing focus tracking |
+| **Station 3 — Personal Shields Armory** | 5 personal shields (`aegis_directional_shield` ×2 [1 loaded, 1 empty], `helios_personal_shield` ×2, `vanguard_phase_harness` ×2, ambidextrous `aegis_prosthetic_arm` ×2 [both pre-loaded for Left/Right side-swapping & single-arm install-cap testing], portable `sanctuary_dome_projector`) **plus both toggleable weapon prosthetics** (`aegis_blade_arm` & `aegis_arc_arm`, pre-loaded with `reactorfuel` rods), stocked `medcabinet` (`bonesaw` ×2 + surgical recovery meds: Plastiseal, Morphine, Blood Packs, Saline, Chloral Hydrate, Naloxone), standard & Fulgurium cells, 1H/2H weapons, `empgrenade`s, `fabricator`, `deconstructor` | `No Battery` state vs. cell insertion, `Bag`-slot EVA-compatible Helios belt, Vanguard Phase Discharge + Double-360° Interference check, **Right-Click mouse-aimed** Aegis-IV (`0.85×` speed while raised) & Heavy Bulwark Prosthetic Arm (`180 HP`, `140°` / `125 px` one-way team-cover arc, `0.35 s` ramp-up, RMB anchor lock w/ `0.50 s` release linger, mutual exclusion with Buckler & single-arm install limit using the adjacent `bonesaw` + meds), **Fire Mode toggle (`Mode 0 ↔ Mode 1`)** on `aegis_blade_arm` & `aegis_arc_arm` (and pairing Bulwark Left + Blade/Arc Right), EMP `3.5×` counterplay |
+| **Station 4 — Breach-Seal, Dome & EVA Airlock** | Local 1-click `subshield_breachseal` (starts OFF, dim red lens) beside outer shell, pre-wired `sanctuary_dome_projector` (starts OFF), spare `subshield_retrofit_small` & `subshield_retrofit_large` kits + wrench/screwdriver/cutter/welder/wires, 3× stocked `divingsuitlocker`s (**vanilla `divingsuit` baseline + pre-loaded `aegis_combat_divingsuit` + pre-loaded `aegis_abyss_divingsuit`**), stern airlock + lit exterior **EVA Retrofit Test Pad** | Clicking **`[E]`** locally on `subshield_breachseal` to engage it (dim red OFF → bright emerald ON Standby → pulsing cyan-emerald Sealing) and observe 75% flood reduction across up to 2 simultaneous same-room breaches (`300 px`) while cutting/welding outer hull, adjusting Sanctuary Dome **`100–280 px` Dome Radius** & observing `(r/180)^1.5` (`0.70×–1.94×`) power scale, equipping both shielded EVA diving suits (testing `6000m`/`7000m Seal` vs amber `4000m`/`5750m Hull!`, locker O₂ auto-refill vs separate battery cells, and helmet headlamp isolation), swimming outside to carry either spare retrofit kit onto the exterior test pad (**hold `RMB` + click `LMB`** to bolt flush; Wrench detaches) and wire `power_in` through the roof |
+| **Exterior Hull** | Dorsal `subshield_emitter_small` (`90°` dorsal, `360 px` / `90°` arc), ventral `subshield_emitter_large` (`270°` ventral, `500 px` / `105°` arc), stern-dorsal `subshield_retrofit_small` (fixed `90°` outward hull barrier, `300 px` / `90°` arc), bow-dorsal `coilgun`, lit **EVA Retrofit Test Pad** | ~50 px conformal Core envelope vs. Periscope-operated turret local umbrellas (with world-space stop brackets) vs. fixed bolted EVA hull barriers, rotating turret barrels, Shipyard `AllowSwapping` core/retrofit upgrades |
 
 ---
 
@@ -31,15 +31,10 @@ The mod ships a ready-to-use Sub Editor `ItemAssembly` named **`Aegis-360 Shield
 2. Open the **Item Assemblies** tab and drop **`Aegis-360 Shield Bay`** into an engineering or operations compartment.
 3. The assembly already includes and pre-wires:
    - `subshield_capacitor` (`power_out`) → `subshield_core_360` (`power_in`)
-   - `subshield_core_360` (`shield_hp_out`) → `subshield_console` (`shield_hp_in`)
-   - `subshield_core_360` (`hit_detected_out`) → `subshield_console` (`hit_detected_in`)
-   - `subshield_console` (`set_state_out`) → `subshield_core_360` (`set_state`)
-   - `subshield_console` (`focus_mode_out`) → `subshield_core_360` (`focus_mode_in`)
-   - `subshield_console` (`angle_out`) → `subshield_core_360` (`set_angle`)
 4. **Run just 2 power wires** from any submarine **Junction Box (`power`)**:
    - `Junction Box [power]` → `subshield_capacitor [power_in]`
    - `Junction Box [power]` → `subshield_console [power_in]`
-5. *(Optional)* Move `subshield_console` up to the Command Bridge—its telemetry and control wires remain attached. If you link (`Space`) the console to specific 360° Core or Fixed Retrofit items, it scopes its controls strictly to those linked units; if left unlinked, it auto-discovers all mounted **360° Cores & Fixed EVA Retrofits** aboard the same submarine (Periscope turrets and local Breach-Seals are operated directly and appear passively on the MiniMap).
+5. *(Optional)* Move `subshield_console` up to the Command Bridge—the console communicates directly with mounted **360° Cores & Fixed EVA Retrofits** on the same submarine via native plugin dispatch without needing extra signal wires. If you link (`Space`) the console to specific 360° Core or Fixed Retrofit items, it scopes its controls strictly to those linked units; if left unlinked, it auto-discovers all mounted **360° Cores & Fixed EVA Retrofits** aboard the same submarine (Periscope turrets and local Breach-Seals are operated directly and appear passively on the MiniMap).
 
 ---
 
@@ -47,7 +42,7 @@ The mod ships a ready-to-use Sub Editor `ItemAssembly` named **`Aegis-360 Shield
 
 ### Diagram 1 — Inline Capacitor-Buffered Aegis-360 Core + Bridge Console
 
-Putting a `subshield_capacitor` (`1,800 kW·min`, `4,500 kW` max output, `1,200 kW` max recharge) inline between your main Junction Box and `subshield_core_360` (or `subshield_phase_emp`) prevents sudden `1,200–2,800 kW` (Base) or `2,400–5,200 kW` (Heavy) shield spikes from browning out your reactor grid.
+Putting a `subshield_capacitor` (`900 kW·min`, `2,800 kW` max output, `800 kW` max recharge; keep recharge slider `<= 75%` to avoid overheat wear) inline between your main Junction Box and `subshield_core_360` (or `subshield_phase_emp`) buffers combat shield surges so your reactor grid stays stable. The Bridge Console (`subshield_console`) discovers and manages mounted 360° Cores & Fixed Retrofits on the submarine directly once powered—no signal wires between console and core are required:
 
 ```text
   [Reactor] ===> [Main Junction Box]
@@ -56,27 +51,23 @@ Putting a `subshield_capacitor` (`1,800 kW·min`, `4,500 kW` max output, `1,200 
                       ▼        ▼
             ┌──────────────────┐   ┌───────────────────────────────┐
             │subshield_capacitor│  │       subshield_console       │
-            │  (1,800 kW·min)  │   │  (Bridge Tactical Terminal)   │
+            │   (900 kW·min)   │   │  (Bridge Tactical Terminal)   │
             │  power_in        │   │  power_in                     │
-            │  power_out ──────┼──┐│  set_state_out  ──────────┐   │
-            └──────────────────┘  ││  focus_mode_out ─────────┐│   │
-                                  ││  overcharge_out ────────┐││   │
-                                  ││  angle_out      ───────┐│││   │
-                                  ││  shield_hp_in   ◄─────┐││││   │
-                                  ││  hit_detected_in◄────┐│││││   │
-                                  │└──────────────────────┼┼┼┼┼┼───┘
-                                  ▼                       ││││││
-                        ┌─────────────────────────────────┴┴┴┴┴┴───┐
+            │  power_out ──────┼──┐│  condition_out                │
+            └──────────────────┘  │└───────────────────────────────┘
+                                  │     (direct per-unit control)
+                                  ▼
+                        ┌──────────────────────────────────────────┐
                         │            subshield_core_360            │
-                        │  power_in        shield_hp_out    ───────┘
-                        │  set_state       hit_detected_out ───────┘
-                        │  focus_mode_in                           │
-                        │  overcharge_in                           │
-                        │  set_angle                               │
+                        │  power_in        shield_hp_out           │
+                        │  set_state       hit_detected_out        │
+                        │  focus_mode_in   impact_angle_out        │
+                        │  overcharge_in   overload_out            │
+                        │  set_angle       state_out               │
                         └──────────────────────────────────────────┘
 ```
 
-> **Tip:** Set `subshield_capacitor`'s Recharge Rate slider to `50–70%` (`600–840 kW`) on vanilla fission submarines so your reactor recovers smoothly between fights without frying junction boxes.
+> **Tip:** Set `subshield_capacitor`'s Recharge Rate slider to `50–70%` (`400–560 kW`) on vanilla fission submarines—staying at or below `75%` prevents supercapacitor-style thermal deterioration while smoothly recharging between fights.
 
 ---
 
@@ -85,7 +76,7 @@ Putting a `subshield_capacitor` (`1,800 kW·min`, `4,500 kW` max output, `1,200 
 Bastion emitters (`subshield_emitter_small` / `subshield_emitter_large`) mount on standard turret hardpoints, inherit the hardpoint's exact coilgun-style outward `RotationLimits` (Edge-Clamped so the `90°`/`105°` local `360`/`500 px` umbrella never clips into the hull, and restored automatically on uninstall), and are **operated directly from their wired `periscope` ("gun control")** — not from the Bridge Shield Console:
 
 ```text
-  [Junction Box] ──power──► [subshield_capacitor_loader] (900 kW·min, 2,800 kW out)
+  [Junction Box] ──power──► [subshield_capacitor_loader] (500 kW·min, 2,200 kW out)
                                        │
                                   power_out
                                        ▼
@@ -175,7 +166,7 @@ All pin names below match `mod/Content/Items/SubmarineShields.xml`, `mod/Content
 | `power_in` | Input | Electrical Power | Power feed (`1,200 kW` sustain / `2,800 kW` peak on Base `subshield_core_360`; `2,400 kW` / `5,200 kW` on Heavy `subshield_phase_emp`) |
 | `toggle` | Input | Any non-empty / `"1"` | Toggles shield On/Off |
 | `set_state` | Input | `"0"` / `"1"` | Explicitly disables (`0`) or enables (`1`) the shield |
-| `focus_mode_in` | Input | `"0"` / `"1"` | Sets `0` = **360° Bubble** (enables Crush-Depth Buffer), `1` = **30° Focused Arc** (`0.35×` drain, `-35%` sustain power, `+50%` knockback, Crush Buffer disabled) |
+| `focus_mode_in` | Input | `"0"` / `"1"` | Sets `0` = **360° Bubble** (enables Crush-Depth Buffer), `1` = **30° Focused Arc** (`0.50×` drain, `-35%` sustain power, `+50%` knockback, Crush Buffer disabled; anti-cheese rim contact drain remains `100%`) |
 | `set_angle` | Input | Float `0`–`360` | Sets the 30° Focus Mode aim bearing in degrees (`0°` = bow/right, `90°` = dorsal/up, `180°` = stern/left, `270°` = ventral/down) |
 | `set_recharge_rate` | Input | Float `0`–`100` (or `0.1`–`1.0`) | Sets capacitor recharge throttle (`10%`–`100%`) |
 | `overcharge_in` | Input | `"0"` / `"1"` | Toggles Overcharge (`+35%` absorption & knockback, `2.5%/s` condition wear) |
@@ -192,7 +183,7 @@ All pin names below match `mod/Content/Items/SubmarineShields.xml`, `mod/Content
 
 | Pin Name | Direction | Signal Format | Function |
 |---|---|---|---|
-| `power_in` | Input | Electrical Power | Power feed (`450–850 kW` idle; up to `1,550–2,800 kW` recharging) |
+| `power_in` | Input | Electrical Power | Power feed (`450–950 kW` idle; up to `1,550–2,900 kW` recharging) |
 | `position_in` *(Turrets only)* | Input | Degrees (Periscope) | Live aim angle from a wired `periscope` (clamped to turret sweep limits) |
 | `trigger_in` *(Turrets only)* | Input | `"0"` / `"1"` | **Hybrid Periscope trigger:** Click when OFF → **ON (`0 ms`)**; quick tap (`< 0.45 s`) when ON → **OFF on release**; hold (`>= 0.45 s`) when ON → **Overcharge Surge** until release (stays ON); single vanilla button pulses toggle ON/OFF |
 | `toggle` | Input | Any non-empty / `"1"` | Toggles emitter/barrier On/Off |
@@ -212,7 +203,7 @@ All pin names below match `mod/Content/Items/SubmarineShields.xml`, `mod/Content
 
 | Pin Name | Direction | Signal Format | Function |
 |---|---|---|---|
-| `power_in` | Input | Electrical Power | `60 kW` idle; bursts `1,200 kW` (1/2) – `2,600 kW` (2/2) while sealing up to `2` same-room hull breaches within `300 px` |
+| `power_in` | Input | Electrical Power | `60 kW` idle; bursts `1,000 kW` (1/2) – `2,000 kW` (2/2) while sealing up to `2` same-room hull breaches within `300 px` |
 | `toggle` / `set_state` | Input | Pulse / `"0"`–`"1"` | Toggles or sets standby/active state (starts **OFF**; syncs bidirectionally with the local `[E]` wall switch — ideal for wiring a **Water Detector** to `set_state`) |
 | `shield_hp_out` | Output | Integer `0`–`100` | Current containment integrity % |
 | `state_out` | Output | `"0"` / `"1"` | `"1"` when actively sealing breaches |
@@ -225,20 +216,16 @@ All pin names below match `mod/Content/Items/SubmarineShields.xml`, `mod/Content
 | Pin Name | Direction | Signal Format | Function |
 |---|---|---|---|
 | `power_in` | Input | Electrical Power | `80 kW` (min voltage `0.4`) |
-| `shield_hp_in` | Input | Float `0`–`100` | Optional wired telemetry input from a core/emitter |
-| `hit_detected_in` | Input | Pulse `"1"` | Optional wired hit-alert input |
-| `set_state_out` | Output | `"0"` / `"1"` | Legacy wiring pin kept for submarine compatibility (Bridge Console commands target individual units directly without firing bulk broadcast signals) |
-| `focus_mode_out` | Output | `"0"` / `"1"` | Emitted when **360° Bubble / Focus 30°** switch changes |
-| `overcharge_out` | Output | `"0"` / `"1"` | Emitted when **OVERCHARGE** switch changes |
-| `angle_out` | Output | Float `0`–`359` | Emitted when clicking/dragging an aim bearing on the live hull diagram |
 | `condition_out` | Output | Integer `0`–`100` | Physical console condition % |
+
+> *(Bridge Console commands dispatch directly per-unit over the native plugin protocol to auto-discovered or `Space`-linked 360° Cores and Fixed Retrofits—no signal wires between the console and shield cores are required.)*
 
 ### 3.5 `subshield_capacitor` & `subshield_capacitor_loader`
 
 | Pin Name | Direction | Available On | Function |
 |---|---|---|---|
-| `power_in` | Input | Both | Grid power input (`maxRechargeSpeed` `1,200 kW` / `900 kW`) |
-| `power_out` | Output | Both | High-discharge shielded output (`4,500 kW` / `2,800 kW`) |
+| `power_in` | Input | Both | Grid power input (`maxRechargeSpeed` `800 kW` / `700 kW`; incurs overheat wear above `75%` recharge rate) |
+| `power_out` | Output | Both | High-discharge shielded output (`2,800 kW` / `2,200 kW`) |
 | `charge_%` | Output | Both | Current charge percentage (`0`–`100`) |
 | `set_rate` | Input | Both | Sets capacitor recharge rate (`0`–`100`) |
 | `condition_out` | Output | Both | Device condition percentage |
@@ -248,7 +235,7 @@ All pin names below match `mod/Content/Items/SubmarineShields.xml`, `mod/Content
 
 | Pin Name | Direction | Signal Format | Function |
 |---|---|---|---|
-| `power_in` | Input | Electrical Power | Optional wired feed (`60 kW` idle / `180 kW` recharging at default `180 px`, scaled by `(r/180)^1.5` across `100–280 px`); supersedes internal battery drain when powered by an energized grid |
+| `power_in` | Input | Electrical Power | Optional wired feed (`180 kW` idle / `450 kW` recharging at default `180 px`, scaled by `max(0.70, (r/180)^1.5)` across `100–280 px`); supersedes internal battery drain when powered by an energized grid (Fulgurium cell boosts apply only on battery power) |
 | `toggle` / `set_state` | Input | Pulse / `"0"`–`"1"` | Remote On/Off switch (starts **OFF** by default on spawn/placement) |
 | `shield_hp_out` / `state_out` | Output | `0`–`100` / `"0"`–`"1"` | Dome HP % and active status |
 
@@ -262,7 +249,7 @@ Submarine shield controls follow Barotrauma's natural crew roles — **360° Hul
   - **Target Selector (`◀` / `▶`):** Cycle individually between connected **360° Core and Fixed EVA Retrofit units** (`1/N · Unit Name`; opens automatically on an active shield or the first connected unit, with no bulk grid mode). Each button/toggle activates or tunes **one shield unit at a time** without clobbering other wired shields, while preserving **multi-shield stacking** when multiple units are enabled individually.
   - **Left Viewport — Live Interactive Submarine Hull Diagram:** Renders the submarine's live rooms and active hull breaches (`MiniMap`), overlaid with online **adaptive rounded-box 360° shield shells**, **conformal `30°` Focus wedges**, **fixed outward EVA Retrofit barriers**, a highlight for the selected unit (with other active shields gently dimmed for full awareness), and a fading crimson tick showing the last impact bearing — plus **faint read-only passive overlays** of active Periscope Bastion turrets and active Breach-Seal rings/breach markers so the Captain retains full situational awareness.
   - **Click or drag anywhere on the hull diagram** (`0°` = bow/right, `90°` = dorsal/up, `180°` = stern/left, `270°` = ventral/down) to rotate the selected 360° Core's **Focus Mode (30°)** aim immediately while **Fixed Barrier** retrofits remain permanently locked to their installed hull normal.
-  - **Right Control Deck:** Round **`Power`** button + LED, `Status` / `Power Load` / unit telemetry (**Crush Buffer `+300 m` / `+500 m`**, **EMP Resistance `75%`**, **`Fixed Barrier`** on retrofits), **`Focus Mode (30°)`** switch (on cores) or latched **`Fixed Barrier`** indicator (on retrofits), **`Overcharge`** switch, **`Bearing`** & **`Mode`** tiles, draggable **`Recharge Rate`** lever (`10%–100%`), `Integrity` & `Capacitor` bars, and **live Outpost Upgrade summary tooltips** showing installed `Energy Shields` upgrade levels and effective bonuses for the selected unit.
+  - **Right Control Deck:** Round **`Power`** button + LED, `Status` / `Power Load` / unit telemetry (**Crush Buffer `+300 m` / `+500 m`**, **EMP Resistance `55%`**, **`Fixed Barrier`** on retrofits), **`Focus Mode (30°)`** switch (on cores) or latched **`Fixed Barrier`** indicator (on retrofits), **`Overcharge`** switch, **`Bearing`** & **`Mode`** tiles, draggable **`Recharge Rate`** lever (`10%–100%`), `Integrity` & `Capacitor` bars, and **live Outpost Upgrade summary tooltips** showing installed `Energy Shields` upgrade levels and effective bonuses for the selected unit.
 - **Periscope Shield Gunner HUD & World-Space Sweep Stops (`subshield_emitter_small` / `subshield_emitter_large`):**
   - Manning any `periscope` wired to a Bastion Shield Turret automatically focuses the camera onto the exterior emitter (`focusonselected="true"`, `700`/`800 px` lookahead) and renders a compact bottom-center **Periscope Gunner HUD** showing emitter name, live status badge (`ONLINE`, `OVERCHARGED`, `OFF`, `REBOOTING`, `EMP`, `LOW VOLTAGE`), **Shield Integrity bar**, **Capacitor Loader %** (or `Direct Grid`) + live `kW` load, live clamped bearing with an amber **`STOP`** indicator at physical hull limits, and the quick-reference control hint (`LMB: Toggle Shield · Hold: Overcharge`).
   - Even while the turret shield is **OFF**, a subtle world-space dashed sweep arc, twin radial stop brackets (highlighting amber when pressing against a hull stop), and barrel aim sightline render directly through the periscope viewport so the gunner sees exact Coilgun-like traversal stops before firing up the barrier.
@@ -280,27 +267,27 @@ Submarine shield controls follow Barotrauma's natural crew roles — **360° Hul
 You do **not** have to edit `.sub` files to buy, install, swap, or level up energy shields during an ongoing campaign on any **vanilla or custom submarine**:
 
 1. **Buy, Learn Schematics & Bolt On Shields Across All 5 Biomes:**
-   - Outpost, City, Engineering, Military, Research, Armory, Medical, and Mining merchants progress from **Cold Caverns (`difficulty 0–10`)** through **Europan Ridge (`15–25`)**, **Aphotic Plateau (`30–40`)**, and **The Great Sea (`45–55`)** into **Hydrothermal Wastes (`60+`)**:
-     - **Biome 1 Infrastructure (always craftable, no recipe required):** `subshield_console` (`1,100 mk`, `diff 0`) and `subshield_capacitor` (`1,400 mk`, `diff 0`) are directly stocked from Cold Caverns.
-     - **Dual-Path Submarine Shields (Store OR Schematic Crafting):** `subshield_breachseal` (`2,000 mk`, `diff 15`), `subshield_retrofit_small` (`3,600 mk`, `diff 15`), `subshield_core_360` (`5,400 mk`, `diff 20`), and `subshield_retrofit_large` (`6,200 mk`, `diff 35`) can be bought finished at specialist stores or fabricated at savings via their outpost-buyable schematics; `subshield_phase_emp` (Heavy Core) is craft-only via schematic (`diff 45`) or swapped in-place at Shipyards (`8,800 mk`).
-     - **Craft-Only Personal, Cybernetic, Dome & Diving Suit Gear (`sold="false"`):** All 9 personal items unlock crew-wide via the **13 outpost-buyable fabrication schematics** in `mod/Content/Items/ShieldBlueprints.xml` (plus rare wreck/alien-ruin drops and optional Home & Harbor Research), with Mechanical Engineering (`45–75`) gates and `<Quality>` (`+8% / +16% / +24%`) shield/weapon scaling.
+   - Outpost, City, Engineering, Military, Research, Armory, Medical, and Mining merchants follow Barotrauma's real `Biomes.xml` difficulty bands: **Cold Caverns (`diff 0–15`)**, **Europan Ridge (`15–35`)**, **Aphotic Plateau (`35–50`)**, **The Great Sea (`50–65`)**, and **Hydrothermal Wastes (`65+`)**:
+     - **Always-Craftable Infrastructure (no recipe required):** `subshield_console` (`1,100 mk`, `diff 0` B1) and `subshield_capacitor` (`2,200 mk`, `diff 15` B2).
+     - **Dual-Path Submarine Shields (Store OR Schematic Crafting):** `subshield_breachseal` (`1,500 mk`, `diff 15`), `subshield_retrofit_small` (`2,400 mk` retail / `3,600 mk` swap, `diff 15`), `subshield_core_360` (`3,600 mk` retail / `5,400 mk` swap, `diff 20`), and `subshield_retrofit_large` (`3,800 mk` retail / `6,200 mk` swap, `diff 35`) can be bought finished at specialist stores or fabricated via their outpost-buyable schematics; `subshield_phase_emp` (Heavy Core) is craft-only via schematic (`diff 50`) or swapped in-place at Shipyards (`8,800 mk`). Submarine mount caps enforce **max `1` 360° Core** and **max `2` EVA Hull Retrofits** per submarine.
+     - **Craft-Only Personal, Cybernetic, Dome & Diving Suit Gear (`sold="false"`):** All 9 personal items unlock crew-wide via the **13 outpost-buyable fabrication schematics** in `mod/Content/Items/ShieldBlueprints.xml` (plus rare difficulty-gated wreck/alien-ruin drops and optional Home & Harbor Research), using biome-native materials and focused primary crafting skill gates (`35–70`). Personal gear & prosthetic weapons scale `+8% / +16% / +24%` via `<Quality>`; submarine shields gain physical `Condition` durability from `<Quality>` while Outpost Upgrades scale HP & regen.
    - Equip a store-bought or fabricated `subshield_core_360` in your hands, **hold `RMB` (Aim) + click `LMB` (Shoot)** to mount it onto an interior bulkhead (no wrench needed to attach; Wrench + `E` detaches it later), wire it behind a `subshield_capacitor`, and mount a `subshield_console` the same way (auto-detects all mounted shields on the same sub once powered).
 2. **Shipyard Core, Turret & Retrofit Swaps (`Customize → Energy Shields`):**
-   - **Upgrade Shield Core In-Place (`shieldcore`):** Any wall-mounted **`Aegis-360 Shield Core`** (`5,400 mk`) automatically enables `AllowSwapping` on vanilla and custom subs so you can swap it directly into an **`Aegis-720 Heavy Shield Core`** (`8,800 mk`) at any Outpost Shipyard without rewiring! All 15 `ConnectionPanel` wires, wall mount, settings, and purchased `Energy Shields` upgrades carry over cleanly, and previously purchased cores can be re-swapped back for free.
-   - **Upgrade EVA Retrofit Barriers In-Place (`shieldretrofit`):** Bolted exterior **`Bastion Hull Retrofit Emitter (Small)`** (`3,600 mk`) pods can likewise be swapped directly into **`Bastion Hull Retrofit Emitter (Heavy)`** (`6,200 mk`) at stations, preserving all 12 through-hull wires and outward orientation.
-   - **Turret Hardpoint Swaps (`basicturret` / `largeturret`):** Swap any Small Turret Hardpoint into a **`Bastion Small Emitter`** (`6,000 mk`) or Large Turret Hardpoint into a **`Bastion Heavy Emitter`** (`9,800 mk`). Linked turret loaders convert into **`subshield_capacitor_loader`** (`900 kW·min`, `2,800 kW` out), hardpoint `RotationLimits` are inherited (and restored on uninstall), and existing wired periscopes work immediately for live gun-control aiming, LMB toggle / hold Overcharge, Gunner HUD, and world-space stop brackets.
+   - **Upgrade Shield Core In-Place (`shieldcore`):** Any wall-mounted **`Aegis-360 Shield Core`** (`5,400 mk` swap) automatically enables `AllowSwapping` on vanilla and custom subs so you can swap it directly into an **`Aegis-720 Heavy Shield Core`** (`8,800 mk` swap; campaign-gated until late biomes or recipe unlock) at Outpost Shipyards without rewiring! All `ConnectionPanel` wires, wall mount, settings, and purchased `Energy Shields` upgrades carry over cleanly, and previously purchased cores can be re-swapped back for free.
+   - **Upgrade EVA Retrofit Barriers In-Place (`shieldretrofit`):** Bolted exterior **`Bastion Hull Retrofit Emitter (Small)`** (`3,600 mk` swap) pods can likewise be swapped directly into **`Bastion Hull Retrofit Emitter (Heavy)`** (`6,200 mk` swap; campaign-gated until Aphotic Plateau / recipe unlock) at stations, preserving all through-hull wires and outward orientation.
+   - **Turret Hardpoint Swaps (`basicturret` / `largeturret`):** Swap any Small Turret Hardpoint into a **`Bastion Small Emitter`** (`6,000 mk`) or Large Turret Hardpoint into a **`Bastion Heavy Emitter`** (`7,500 mk` — exact parity with vanilla/DLC large turrets). Linked turret loaders convert into **`subshield_capacitor_loader`** (`500 kW·min`, `2,200 kW` out), hardpoint `RotationLimits` are inherited (and restored on uninstall), and existing wired periscopes work immediately for live gun-control aiming, LMB toggle / hold Overcharge, Gunner HUD, and world-space stop brackets.
 3. **EVA Exterior Hull Retrofit Emitters (Vanilla & DLC):**
    - Buy or fabricate **`Bastion Hull Retrofit Emitter (Small)`** (`subshield_retrofit_small`, unlocked via `blueprint_recipe_hull_defense` or DLC Research) / **`Bastion Hull Retrofit Emitter (Heavy)`** (`subshield_retrofit_large`, unlocked via `blueprint_recipe_retrofit_large` or DLC Research), paired with **`subshield_console`** (always craftable without a recipe and stocked from Biome 1; legacy `ShieldTalents_Standalone.xml` overrides are retired).
-   - Carry the pod in both hands outside on EVA, **hold `RMB` (Aim)** near any solid exterior submarine or friendly outpost hull wall until the emerald flush-snap & shield-arc preview locks on, and **click `LMB` (Shoot)** to bolt it directly onto the outer hull (**no wrench needed to attach**; equip a Wrench + press `E` later to detach and relocate).
-   - Connect `power_in` (and optional control/telemetry wires) through the hull to an interior junction box or shield capacitor — the **fixed outward hull barrier (`110°/300 px` Small, `120°/440 px` Heavy) activates automatically once bolted and powered**, persists across campaign saves and swaps, and appears in both your **`subshield_console`** and Shipyard **Customize** tab (unmounted spares in crates/shelves stay hidden).
+   - Carry the pod in both hands outside on EVA, **hold `RMB` (Aim)** near any solid exterior submarine or friendly outpost hull wall until the emerald flush-snap & shield-arc preview locks on, and **click `LMB` (Shoot)** to bolt it directly onto the outer hull (**no wrench needed to attach**; equip a Wrench + press `E` later to detach and relocate; **max `2` retrofits per submarine**).
+   - Connect `power_in` (and optional control/telemetry wires) through the hull to an interior junction box or shield capacitor — the **fixed outward hull barrier (`90°/300 px` Small, `100°/440 px` Heavy) activates automatically once bolted and powered**, persists across campaign saves and swaps, and appears in both your **`subshield_console`** and Shipyard **Customize** tab (unmounted spares in crates/shelves stay hidden).
 4. **6 Outpost Station Upgrade Modules (`Upgrades → Energy Shields` & `Shield Capacitors`):**
    - **Energy Shields (`shieldgenerators` — applies to all mounted Cores, Bastion Turrets, EVA Retrofits & Breach-Seals):**
-     - **Containment Field Capacity** (`aegis_shield_capacity`, `2,000 mk` base, Max `5` — T1: `2`, T2: `3`, T3: `5`, Attack `+1`): **`+15%`** Max Shield HP & `+10%` physical durability per level.
-     - **Shield Recharge Rate** (`aegis_shield_recharge`, `1,800 mk` base, Max `5` — T1: `2`, T2: `3`, T3: `5`, Scout `+1`): **`+35%`** shield recharge speed (`2.75×` at Lv.5 / `3.10×` on Scout Lv.6) & `-10%` low-skill repair duration per level.
-     - **Harmonic Power Efficiency** (`aegis_shield_efficiency`, `1,800 mk` base, Max `5` — T1: `2`, T2: `3`, T3: `5`, Transport `+1`): **`-10%`** electrical kW draw per level across sustain, recharge, Focus Mode & Overcharge (down to `0.40×` floor = up to `-60%` power).
-     - **Rapid Recovery Coils** (`aegis_shield_reboot`, `2,000 mk` base, Max `3` — T1: `0`, T2: `2`, T3: `3`, Scout `+1`): **`-10%`** post-hit recharge delay, collapse lockout & EMP lockout per level (floor `0.50×`) + `-8%` repair skill requirement *(unlocks on Tier 2+ submarines)*.
-     - **Phase-Insulated Dampeners** (`aegis_shield_hardening`, `2,400 mk` base, Max `3` — T1: `0`, T2: `2`, T3: `3`, Attack `+1`): **`-12%`** incoming EMP & energy damage + **`-15%`** active emitter heat wear per level (floor `0.50×`) + `-10%` passive deterioration *(unlocks on Tier 2+ submarines)*.
+     - **Containment Field Capacity** (`aegis_shield_capacity`, `2,000 mk` base + alloy/alien ingots, Max `5` — T1: `1`, T2: `3`, T3: `5`, Attack `+1`): **`+12%`** Max Shield HP (`+60%` Lv.5 / `+72%` Attack Lv.6) & `+10%` physical durability per level.
+     - **Shield Recharge Rate** (`aegis_shield_recharge`, `1,800 mk` base, Max `4` — T1: `1`, T2: `2`, T3: `4`, Scout `+1`): **`+15%`** shield recharge speed (`1.60×` Lv.4 / `1.75×` Scout Lv.5) & `-10%` low-skill repair duration per level.
+     - **Harmonic Power Efficiency** (`aegis_shield_efficiency`, `1,800 mk` base, Max `4` — T1: `1`, T2: `2`, T3: `4`, Transport `+1`): **`-6%`** electrical kW draw per level across sustain, recharge, Focus Mode & Overcharge (down to `0.70×` floor = up to `-24%` Lv.4 / `-30%` Transport Lv.5).
+     - **Rapid Recovery Coils** (`aegis_shield_reboot`, `2,000 mk` base, Max `3` — T1: `0`, T2: `2`, T3: `3`, Scout `+1`): **`-10%`** post-hit recharge delay, collapse lockout & EMP lockout per level (up to `-30%` Lv.3 / `-40%` Scout Lv.4) + `-8%` repair skill requirement *(unlocks on Tier 2+ submarines)*.
+     - **Phase-Insulated Dampeners** (`aegis_shield_hardening`, `2,400 mk` base, Max `3` — T1: `0`, T2: `2`, T3: `3`, Attack `+1`): **`-8%`** incoming EMP & energy damage (floor `0.70×`, `-24%` Lv.3 / `-30%` Attack Lv.4) + **`-10%`** active emitter heat wear & passive deterioration per level (floor `0.70×`) *(unlocks on Tier 2+ submarines)*.
    - **Shield Capacitors (`shieldcapacitors` — applies to both `subshield_capacitor` AND `subshield_capacitor_loader`):**
-     - **Shield Capacitor Overhaul** (`aegis_capacitor_overhaul`, `1,800 mk` base, Max `4` — T1: `1`, T2: `2`, T3: `4`, Transport `+1`): **`+15%`** storage capacity & **`+15%`** max recharge speed per level.
+     - **Shield Capacitor Overhaul** (`aegis_capacitor_overhaul`, `1,800 mk` base, Max `3` — T1: `1`, T2: `2`, T3: `3`, Transport `+1`): **`+10%`** storage capacity & **`+10%`** max recharge speed per level (`+30%` Lv.3 / `+40%` Transport Lv.4).
 5. **Home & Harbor `devicecatalog` Blueprints & Outpost Swaps (DLC Active):**
    - Once researched, purchase and place `blueprint_subshield_core_360`, `blueprint_subshield_breachseal`, `blueprint_subshield_phase_emp`, `blueprint_subshield_capacitor`, `blueprint_subshield_console`, and `blueprint_sanctuary_dome_projector` directly inside **both your submarine and player-owned outposts** using the **Device Catalog**, and swap Base↔Heavy Cores, Small↔Heavy Retrofits, and Bastion Emitters via `OutpostSwappableInfos`.

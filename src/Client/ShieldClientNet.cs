@@ -22,7 +22,8 @@ namespace AegisEnergyShields.Client
         public static ShieldClientNet? Instance { get; private set; }
 
         private const double ContinuousControlIntervalSec = 0.066; // ~15 Hz continuous drag cap
-        private const int MaxShieldsPerStatePacket = 64;
+        private const double PendingStateTtlSec = 5.0;
+        private const int MaxPendingUnmatchedStates = 256;
         private const byte ProtocolVersion = 2;
 
         private static bool IsMultiplayerClient => GameMain.NetworkMember != null && GameMain.NetworkMember.IsClient;
@@ -30,6 +31,9 @@ namespace AegisEnergyShields.Client
         private readonly Dictionary<string, Sound?> _soundCache = new Dictionary<string, Sound?>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, double> _lastSoundPlayTime = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<ulong, double> _lastContinuousCtrlSend = new Dictionary<ulong, double>();
+        private readonly Dictionary<ushort, (AegisShieldStateRecord Record, double ExpireTime)> _pendingUnmatchedStates =
+            new Dictionary<ushort, (AegisShieldStateRecord, double)>();
+        private readonly List<ushort> _expiredPendingKeys = new List<ushort>();
         private readonly Random _rng = new Random();
 
         private bool _initialized;
@@ -62,9 +66,20 @@ namespace AegisEnergyShields.Client
         {
             _dlcDirResolved = false;
             _cachedDlcDir = null;
+            // Clear cached sound lookups (including any early negative null entries) after content reloads
+            _soundCache.Clear();
 #if CLIENT
             RegisterNetworkReceivers();
 #endif
+        }
+
+        internal void OnWorldUnload()
+        {
+            _requestedInitialSync = false;
+            _lastClientScanTime = -999.0;
+            _pendingUnmatchedStates.Clear();
+            _expiredPendingKeys.Clear();
+            _lastContinuousCtrlSend.Clear();
         }
 
         public void Stop()
@@ -84,8 +99,7 @@ namespace AegisEnergyShields.Client
             // Do NOT Dispose Sound instances here: Barotrauma's SoundManager owns and shares cached Sounds.
             _soundCache.Clear();
             _lastSoundPlayTime.Clear();
-            _lastContinuousCtrlSend.Clear();
-            _requestedInitialSync = false;
+            OnWorldUnload();
 
             if (ReferenceEquals(Instance, this))
             {
@@ -95,18 +109,14 @@ namespace AegisEnergyShields.Client
 
         private void HandleRoundStarted()
         {
-            _requestedInitialSync = false;
-            _lastClientScanTime = -999.0;
             _lastSoundPlayTime.Clear();
-            _lastContinuousCtrlSend.Clear();
+            OnWorldUnload();
         }
 
         private void HandleRoundEnded()
         {
-            _requestedInitialSync = false;
-            _lastClientScanTime = -999.0;
             _lastSoundPlayTime.Clear();
-            _lastContinuousCtrlSend.Clear();
+            OnWorldUnload();
         }
 
         /// <summary>
@@ -214,7 +224,15 @@ namespace AegisEnergyShields.Client
 
         private void HandleClientTick(float deltaTime)
         {
-            if (!IsMultiplayerClient) { return; }
+            if (!IsMultiplayerClient)
+            {
+                if (_requestedInitialSync || _pendingUnmatchedStates.Count > 0)
+                {
+                    _requestedInitialSync = false;
+                    _pendingUnmatchedStates.Clear();
+                }
+                return;
+            }
 
 #if CLIENT
             if (!_receiversRegistered)
@@ -222,9 +240,16 @@ namespace AegisEnergyShields.Client
                 RegisterNetworkReceivers();
             }
 
-            // Once the native multiplayer client peer has finished round/mid-round entity streaming, request a full snapshot
             var gc = GameMain.Client;
-            if (!_requestedInitialSync && gc?.ClientPeer != null && gc.GameStarted && !gc.MidRoundSyncing)
+            if (gc == null || gc.ClientPeer == null || !gc.GameStarted)
+            {
+                _requestedInitialSync = false;
+                _pendingUnmatchedStates.Clear();
+                return;
+            }
+
+            // Once the native multiplayer client peer has finished round/mid-round entity streaming, request a full snapshot
+            if (!_requestedInitialSync && !gc.MidRoundSyncing)
             {
                 try
                 {
@@ -241,17 +266,19 @@ namespace AegisEnergyShields.Client
                 }
             }
 
-            // Mirror shield-boosted depth seals (Vanguard 4,000 m, Combat Suit 6,000 m, Abyssal Suit 10,000 m)
+            // Mirror shield-boosted depth seals (Vanguard 4,000 m, Combat Suit 6,000 m, Abyssal Suit 7,000 m)
             // locally on MP clients because Character.PressureProtection is not networked and expires 0.1 s after last set.
             ApplyClientPressureProtection();
 #endif
 
             // Ensure newly streamed/spawned shield items on remote clients are registered in ShieldStateStore
+            // (poll faster while pending StateBatch records await EntitySpawner arrival).
             double now = Timing.TotalTime;
-            if (now - _lastClientScanTime >= 2.0)
+            double scanInterval = _pendingUnmatchedStates.Count > 0 ? 0.25 : 2.0;
+            if (now - _lastClientScanTime >= scanInterval)
             {
                 _lastClientScanTime = now;
-                ScanClientShieldItems();
+                ScanClientShieldItems(now);
             }
         }
 
@@ -301,7 +328,7 @@ namespace AegisEnergyShields.Client
         {
             if (prevOwner != null && !prevOwner.Removed && !prevOwner.IsDead)
             {
-                float currentBaseDepth = GetEquippedWearableBasePressureProtection(prevOwner);
+                float currentBaseDepth = ShieldManagerHelpers.GetEquippedWearableBasePressureProtection(prevOwner);
                 if (prevOwner.pressureProtection > currentBaseDepth)
                 {
                     prevOwner.pressureProtection = currentBaseDepth;
@@ -310,50 +337,100 @@ namespace AegisEnergyShields.Client
             state.AppliedPressureBoost = false;
         }
 
-        private static float GetEquippedWearableBasePressureProtection(Character ch)
-        {
-            var inv = ch.Inventory;
-            if (inv == null) { return 0f; }
-
-            float maxDepth = 0f;
-            Item? outer = inv.GetItemInLimbSlot(InvSlotType.OuterClothes);
-            if (outer != null && !outer.Removed)
-            {
-                var w = outer.GetComponent<Wearable>();
-                if (w != null && float.IsFinite(w.PressureProtection)) { maxDepth = Math.Max(maxDepth, w.PressureProtection); }
-            }
-
-            Item? inner = inv.GetItemInLimbSlot(InvSlotType.InnerClothes);
-            if (inner != null && !inner.Removed && !ReferenceEquals(inner, outer))
-            {
-                var w = inner.GetComponent<Wearable>();
-                if (w != null && float.IsFinite(w.PressureProtection)) { maxDepth = Math.Max(maxDepth, w.PressureProtection); }
-            }
-
-            Item? head = inv.GetItemInLimbSlot(InvSlotType.Head);
-            if (head != null && !head.Removed && !ReferenceEquals(head, outer) && !ReferenceEquals(head, inner))
-            {
-                var w = head.GetComponent<Wearable>();
-                if (w != null && float.IsFinite(w.PressureProtection)) { maxDepth = Math.Max(maxDepth, w.PressureProtection); }
-            }
-
-            return maxDepth;
-        }
-
-        private static void ScanClientShieldItems()
+        private void ScanClientShieldItems(double now)
         {
             var items = Item.ItemList;
-            if (items == null) { return; }
-            for (int i = 0; i < items.Count; i++)
+            if (items != null)
             {
-                var item = items[i];
-                if (item == null || item.Removed) { continue; }
-                if (ShieldDefinitions.TryGet(item, out _))
+                for (int i = 0; i < items.Count; i++)
                 {
-                    var st = ShieldStateStore.GetOrCreate(item);
-                    if (st != null)
+                    var item = items[i];
+                    if (item == null || item.Removed) { continue; }
+                    if (ShieldDefinitions.TryGet(item, out _))
                     {
-                        st.OwnerCharacter = item.ParentInventory?.Owner is Character owner && !owner.Removed ? owner : null;
+                        var st = ShieldStateStore.GetOrCreate(item);
+                        if (st != null)
+                        {
+                            st.OwnerCharacter = item.ParentInventory?.Owner is Character owner && !owner.Removed ? owner : null;
+                            if (_pendingUnmatchedStates.Remove(item.ID, out var pending) && now <= pending.ExpireTime)
+                            {
+                                ApplyStateRecord(st, in pending.Record, now);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Expire stale pending records whose items never spawned within TTL
+            if (_pendingUnmatchedStates.Count > 0)
+            {
+                _expiredPendingKeys.Clear();
+                foreach (var kv in _pendingUnmatchedStates)
+                {
+                    if (now > kv.Value.ExpireTime)
+                    {
+                        _expiredPendingKeys.Add(kv.Key);
+                    }
+                }
+                for (int i = 0; i < _expiredPendingKeys.Count; i++)
+                {
+                    _pendingUnmatchedStates.Remove(_expiredPendingKeys[i]);
+                }
+            }
+        }
+
+        private void ApplyStateRecord(ShieldRuntimeState state, in AegisShieldStateRecord rec, double now)
+        {
+            bool hadPriorSync = state.LastSyncTime > 0.0;
+            float prevHp = state.CurrentHp;
+            float prevMax = state.MaxHp;
+            bool prevEnabled = state.IsEnabled;
+
+            bool isDome = state.ShieldDef.Category == ShieldCategory.DeployableDome;
+            float facingDeg = isDome ? state.FacingAngleDeg : (rec.AngleQuant / 255f) * 360f;
+            float phaseCharge = (rec.PhaseQuant / 255f) * Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold);
+            float livePowerKw = ShieldRuntimeState.DequantizePowerKw(rec.PowerKwQuant);
+            float linkedCapPct = AegisShieldStateRecord.DecodeCapacitorPct(rec.CapPctQuant);
+            float rechargeRatePct = ShieldRuntimeState.DequantizeRechargePct(rec.RechargePctQuant);
+
+            state.ApplySyncedState(rec.Hp, rec.MaxHp, rec.Flags, facingDeg, phaseCharge, livePowerKw, linkedCapPct, rechargeRatePct);
+            if (AegisShieldStateRecord.TryDecodeMountLimits(
+                rec.MountCenterQuant,
+                rec.MountSweepQuant,
+                out float syncedMountCenter,
+                out float syncedMountSweep))
+            {
+                state.MountCenterDeg = syncedMountCenter;
+                state.MountSweepDeg = syncedMountSweep;
+                state.HasExplicitMountLimits = true;
+            }
+            if (isDome)
+            {
+                ShieldDefinitions.ResolveDomeRadiusBounds(state.ShieldDef, out float minR, out float maxR, out _);
+                state.DomeRadiusPx = ShieldRuntimeState.DequantizeDomeRadius(rec.AngleQuant, minR, maxR);
+            }
+            state.LastSyncTime = now;
+
+            Character? prevOwner = state.OwnerCharacter;
+            Character? newOwner = state.Item?.ParentInventory?.Owner is Character owner && !owner.Removed ? owner : null;
+            if (state.AppliedPressureBoost && prevOwner != null && !ReferenceEquals(prevOwner, newOwner))
+            {
+                ClearUnequippedClientPressureBoost(prevOwner, state);
+            }
+            state.OwnerCharacter = newOwner;
+
+            // Suppress transition audio on initial snapshot (hadPriorSync == false) to avoid join-time sound spam
+            if (hadPriorSync)
+            {
+                if (prevEnabled != state.IsEnabled && state.Item != null)
+                {
+                    PlayShieldSound("ActivateToggle", state.Item.WorldPosition, 0.7f);
+                }
+                else if (prevMax > 1f && prevHp < prevMax * 0.96f && state.CurrentHp >= state.MaxHp * 0.995f && state.Item != null)
+                {
+                    if (IsLocalPlayerRelevant(state))
+                    {
+                        PlayShieldSound("RechargeFull", state.Item.WorldPosition, 0.65f);
                     }
                 }
             }
@@ -371,7 +448,7 @@ namespace AegisEnergyShields.Client
                 var entries = packet.Entries;
                 if (entries == null || entries.Length == 0) { return; }
 
-                int safeCount = Math.Min(entries.Length, MaxShieldsPerStatePacket);
+                int safeCount = Math.Min(entries.Length, AegisStateBatchPacket.MaxEntries);
                 double now = Timing.TotalTime;
 
                 for (int i = 0; i < safeCount; i++)
@@ -380,59 +457,26 @@ namespace AegisEnergyShields.Client
                     if (!float.IsFinite(rec.Hp) || !float.IsFinite(rec.MaxHp) || rec.MaxHp <= 0f) { continue; }
 
                     var state = ShieldStateStore.FindByItemId(rec.ItemId);
-                    if (state == null) { continue; }
-
-                    float prevHp = state.CurrentHp;
-                    float prevMax = state.MaxHp;
-                    bool prevEnabled = state.IsEnabled;
-
-                    bool isDome = state.ShieldDef.Category == ShieldCategory.DeployableDome;
-                    float facingDeg = isDome ? state.FacingAngleDeg : (rec.AngleQuant / 255f) * 360f;
-                    float phaseCharge = (rec.PhaseQuant / 255f) * Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold);
-                    float livePowerKw = ShieldRuntimeState.DequantizePowerKw(rec.PowerKwQuant);
-                    float linkedCapPct = rec.CapPctQuant == 255 ? -1f : Math.Clamp((float)rec.CapPctQuant, 0f, 100f);
-                    float rechargeRatePct = ShieldRuntimeState.DequantizeRechargePct(rec.RechargePctQuant);
-
-                    state.ApplySyncedState(rec.Hp, rec.MaxHp, rec.Flags, facingDeg, phaseCharge, livePowerKw, linkedCapPct, rechargeRatePct);
-                    if (AegisShieldStateRecord.TryDecodeMountLimits(
-                        rec.MountCenterQuant,
-                        rec.MountSweepQuant,
-                        out float syncedMountCenter,
-                        out float syncedMountSweep))
+                    if (state == null &&
+                        Entity.FindEntityByID(rec.ItemId) is Item liveItem &&
+                        !liveItem.Removed &&
+                        ShieldDefinitions.TryGet(liveItem, out _))
                     {
-                        state.MountCenterDeg = syncedMountCenter;
-                        state.MountSweepDeg = syncedMountSweep;
-                        state.HasExplicitMountLimits = true;
+                        state = ShieldStateStore.GetOrCreate(liveItem);
                     }
-                    if (isDome)
-                    {
-                        state.DomeRadiusPx = ShieldRuntimeState.DequantizeDomeRadius(
-                            rec.AngleQuant,
-                            state.ShieldDef.MinRadiusPx,
-                            state.ShieldDef.MaxRadiusPx);
-                    }
-                    state.LastSyncTime = now;
 
-                    Character? prevOwner = state.OwnerCharacter;
-                    Character? newOwner = state.Item?.ParentInventory?.Owner is Character owner && !owner.Removed ? owner : null;
-                    if (state.AppliedPressureBoost && prevOwner != null && !ReferenceEquals(prevOwner, newOwner))
+                    if (state == null)
                     {
-                        ClearUnequippedClientPressureBoost(prevOwner, state);
-                    }
-                    state.OwnerCharacter = newOwner;
-
-                    // Play subtle toggle or full-recharge feedback on meaningful state transitions
-                    if (prevEnabled != state.IsEnabled && state.Item != null)
-                    {
-                        PlayShieldSound("ActivateToggle", state.Item.WorldPosition, 0.7f);
-                    }
-                    else if (prevMax > 1f && prevHp < prevMax * 0.96f && state.CurrentHp >= state.MaxHp * 0.995f && state.Item != null)
-                    {
-                        if (IsLocalPlayerRelevant(state))
+                        // Buffer unmatched records briefly (~5s) so newly fabricated/swapped items receive state upon spawn
+                        if (_pendingUnmatchedStates.Count < MaxPendingUnmatchedStates || _pendingUnmatchedStates.ContainsKey(rec.ItemId))
                         {
-                            PlayShieldSound("RechargeFull", state.Item.WorldPosition, 0.65f);
+                            _pendingUnmatchedStates[rec.ItemId] = (rec, now + PendingStateTtlSec);
                         }
+                        continue;
                     }
+
+                    _pendingUnmatchedStates.Remove(rec.ItemId);
+                    ApplyStateRecord(state, in rec, now);
                 }
             }
             catch (Exception ex)
@@ -463,7 +507,7 @@ namespace AegisEnergyShields.Client
                 Item? item = state?.Item ?? Entity.FindEntityByID(itemId) as Item;
                 if (item == null || item.Removed) { return; }
 
-                Vector2 anchor = ComputeHitAnchor(item, isSubmarine);
+                Vector2 anchor = AegisNetPackets.ComputeHitAnchor(item, isSubmarine);
                 Vector2 hitWorldPos = anchor + new Vector2(relX, relY);
 
                 // Compute localized glow-lobe bearing relative to the shield's true geometric center:
@@ -776,10 +820,14 @@ namespace AegisEnergyShields.Client
                 }
             }
 
-            // Local player standing inside a collapsing Sanctuary Dome
-            if (args.IsDome && Vector2.DistanceSquared(controlled.WorldPosition, args.WorldPos) <= 220f * 220f)
+            // Local player standing inside a collapsing Sanctuary Dome (honoring adjustable DomeRadiusPx)
+            if (args.IsDome)
             {
-                renderer.TriggerScreenBreakFlash(0.55f, args.IsEmp);
+                float domeRadius = state != null && state.DomeRadiusPx > 1f ? state.DomeRadiusPx : 220f;
+                if (Vector2.DistanceSquared(controlled.WorldPosition, args.WorldPos) <= domeRadius * domeRadius)
+                {
+                    renderer.TriggerScreenBreakFlash(0.55f, args.IsEmp);
+                }
             }
         }
 
@@ -976,19 +1024,6 @@ namespace AegisEnergyShields.Client
                 return true;
             }
             return state.ShieldDef.IsSubmarine && controlled.Submarine != null && ReferenceEquals(state.Item?.Submarine, controlled.Submarine);
-        }
-
-        private static Vector2 ComputeHitAnchor(Item item, bool isSubmarine)
-        {
-            if (isSubmarine && item.Submarine != null)
-            {
-                return item.Submarine.WorldPosition;
-            }
-            if (item.ParentInventory?.Owner is Entity owner && !owner.Removed)
-            {
-                return owner.WorldPosition;
-            }
-            return item.WorldPosition;
         }
     }
 }

@@ -76,6 +76,12 @@ namespace AegisEnergyShields
         public double LastSyncTime { get; set; } = -999.0;
         public double LastSignalEmitTime { get; set; } = -999.0;
         public float GridBrownoutTimer { get; set; }
+        /// <summary>Elapsed seconds of continuous RMB aim projection on ramp-up shields (e.g. Prosthetic Bulwark 0.35 s windup).</summary>
+        public float AimProjectElapsedSec { get; set; }
+        /// <summary>Remaining seconds of post-release movement anchor linger after dropping RMB on ImmobilizeWhileProjecting shields (0.50 s).</summary>
+        public float AnchorLingerTimerSec { get; set; }
+        /// <summary>Client-only prediction timestamp of last active aim frame for ImmobilizeWhileProjecting anchor linger.</summary>
+        public double LastAimAnchorTime { get; set; } = -999.0;
         public bool NotifiedInterference { get; set; }
         public bool UiInitialized { get; set; }
         public float LastSyncedHp { get; set; } = -1f;
@@ -120,6 +126,7 @@ namespace AegisEnergyShields
             IsEnabled &&
             !IsInterferenceDisabled &&
             HasPower &&
+            LockoutTimer <= 0f &&
             EmpLockoutTimer <= 0f &&
             CurrentHp > 0.001f;
 
@@ -159,9 +166,8 @@ namespace AegisEnergyShields
         /// <summary>Quantizes live power demand kW into a compact ushort (1 kW steps, 0..65535 kW).</summary>
         public static ushort QuantizePowerKw(float kw)
         {
-            if (float.IsNaN(kw) || float.IsInfinity(kw) || kw <= 0f) { return 0; }
-            int rounded = (int)Math.Round(kw);
-            return (ushort)Math.Clamp(rounded, 0, ushort.MaxValue);
+            if (!float.IsFinite(kw) || kw <= 0f) { return 0; }
+            return (ushort)MathF.Round(Math.Clamp(kw, 0f, ushort.MaxValue));
         }
 
         /// <summary>Dequantizes a network-synced power demand ushort back to kW.</summary>
@@ -173,9 +179,8 @@ namespace AegisEnergyShields
         /// <summary>Quantizes linked capacitor charge % into a signed byte (-1 = none, 0..100 = percent).</summary>
         public static sbyte QuantizeCapacitorPct(float pct)
         {
-            if (float.IsNaN(pct) || float.IsInfinity(pct) || pct < 0f) { return -1; }
-            int rounded = (int)Math.Round(pct);
-            return (sbyte)Math.Clamp(rounded, 0, 100);
+            if (!float.IsFinite(pct) || pct < 0f) { return -1; }
+            return (sbyte)MathF.Round(Math.Clamp(pct, 0f, 100f));
         }
 
         /// <summary>Dequantizes a network-synced capacitor percentage sbyte (-1f = none, 0..100f = percent).</summary>
@@ -187,8 +192,8 @@ namespace AegisEnergyShields
         /// <summary>Quantizes recharge rate [0.1..1.0] into a compact percentage byte [10..100].</summary>
         public static byte QuantizeRechargePct(float rate)
         {
-            if (float.IsNaN(rate) || float.IsInfinity(rate)) { return 100; }
-            return (byte)Math.Clamp((int)MathF.Round(rate * 100f), 10, 100);
+            if (!float.IsFinite(rate)) { return 100; }
+            return (byte)MathF.Round(Math.Clamp(rate * 100f, 10f, 100f));
         }
 
         /// <summary>Dequantizes a network-synced recharge percentage byte [10..100] back to [0.1..1.0].</summary>
@@ -200,17 +205,21 @@ namespace AegisEnergyShields
         /// <summary>Quantizes Sanctuary Dome radius [minR..maxR] into a single byte [0..255] (&lt;0.71 px resolution for 100..280 px).</summary>
         public static byte QuantizeDomeRadius(float radiusPx, float minR = 100f, float maxR = 280f)
         {
-            if (!float.IsFinite(radiusPx)) { return QuantizeDomeRadius(180f, minR, maxR); }
-            float span = Math.Max(1f, maxR - minR);
-            float t = Math.Clamp((radiusPx - minR) / span, 0f, 1f);
-            return (byte)Math.Clamp((int)MathF.Round(t * 255f), 0, 255);
+            float safeMin = float.IsFinite(minR) ? minR : 100f;
+            float safeMax = float.IsFinite(maxR) ? Math.Max(safeMin, maxR) : Math.Max(safeMin, 280f);
+            if (!float.IsFinite(radiusPx)) { return QuantizeDomeRadius(180f, safeMin, safeMax); }
+            float span = Math.Max(1f, safeMax - safeMin);
+            float t = Math.Clamp((radiusPx - safeMin) / span, 0f, 1f);
+            return (byte)MathF.Round(t * 255f);
         }
 
         /// <summary>Dequantizes a network-synced Sanctuary Dome radius byte [0..255] back to [minR..maxR] px.</summary>
         public static float DequantizeDomeRadius(byte q, float minR = 100f, float maxR = 280f)
         {
-            float span = Math.Max(1f, maxR - minR);
-            return minR + (q / 255f) * span;
+            float safeMin = float.IsFinite(minR) ? minR : 100f;
+            float safeMax = float.IsFinite(maxR) ? Math.Max(safeMin, maxR) : Math.Max(safeMin, 280f);
+            float span = Math.Max(1f, safeMax - safeMin);
+            return safeMin + (q / 255f) * span;
         }
 
         /// <summary>
@@ -271,10 +280,15 @@ namespace AegisEnergyShields
             float linkedCapPct,
             float rechargeRatePct)
         {
-            MaxHp = Math.Max(1f, maxHp);
-            CurrentHp = Math.Clamp(currentHp, 0f, MaxHp);
+            float fallbackMaxHp = float.IsFinite(MaxHp) && MaxHp >= 1f ? MaxHp : 1f;
+            MaxHp = float.IsFinite(maxHp) ? Math.Max(1f, maxHp) : fallbackMaxHp;
+            CurrentHp = float.IsFinite(currentHp) ? Math.Clamp(currentHp, 0f, MaxHp) : 0f;
             FacingAngleDeg = ShieldMath.NormalizeAngleDeg(facingAngleDeg);
-            PhaseCharge = Math.Clamp(phaseCharge, 0f, ShieldDef.PhaseDischargeThreshold);
+
+            float maxPhase = ShieldDef != null && float.IsFinite(ShieldDef.PhaseDischargeThreshold)
+                ? Math.Max(1f, ShieldDef.PhaseDischargeThreshold)
+                : 100f;
+            PhaseCharge = float.IsFinite(phaseCharge) ? Math.Clamp(phaseCharge, 0f, maxPhase) : 0f;
 
             IsEnabled = (flags & (1 << 0)) != 0;
             // Bit 1 reserved (formerly SilentMode)
@@ -284,6 +298,10 @@ namespace AegisEnergyShields
             IsInterferenceDisabled = (flags & (1 << 5)) != 0;
             FocusMode = (flags & (1 << 8)) != 0;
             IsAimProjecting = (flags & (1 << 9)) != 0;
+            if (ShieldDef != null && ShieldDef.ImmobilizeWhileProjecting)
+            {
+                AimProjectElapsedSec = IsAimProjecting ? PersonalShieldManager.ProstheticProjectionRampUpSec : 0f;
+            }
             bool noPowerFlag = (flags & (1 << 10)) != 0;
             SyncedIsRecharging = (flags & (1 << 11)) != 0;
 
@@ -295,9 +313,9 @@ namespace AegisEnergyShields
             if (collapsed && LockoutTimer <= 0f) { LockoutTimer = 1f; }
             else if (!collapsed) { LockoutTimer = 0f; }
 
-            LivePowerDemandKw = IsEnabled ? Math.Max(0f, livePowerKw) : 0f;
-            LinkedCapacitorChargePct = linkedCapPct < 0f ? -1f : Math.Clamp(linkedCapPct, 0f, 100f);
-            RechargeRatePct = Math.Clamp(rechargeRatePct, 0.1f, 1.0f);
+            LivePowerDemandKw = (IsEnabled && float.IsFinite(livePowerKw)) ? Math.Max(0f, livePowerKw) : 0f;
+            LinkedCapacitorChargePct = (!float.IsFinite(linkedCapPct) || linkedCapPct < 0f) ? -1f : Math.Clamp(linkedCapPct, 0f, 100f);
+            RechargeRatePct = float.IsFinite(rechargeRatePct) ? Math.Clamp(rechargeRatePct, 0.1f, 1.0f) : 1.0f;
             HasPower = IsEnabled && !noPowerFlag;
         }
 
@@ -314,23 +332,40 @@ namespace AegisEnergyShields
     /// </summary>
     public sealed class ExplosionContextScope
     {
-        public Vector2 WorldPosition { get; }
-        public float Range { get; }
-        public float EmpStrength { get; }
-        public Entity? DamageSource { get; }
-        public Character? Attacker { get; }
+        public Vector2 WorldPosition { get; private set; }
+        public float Range { get; private set; }
+        public float EmpStrength { get; private set; }
+        public Entity? DamageSource { get; private set; }
+        public Character? Attacker { get; private set; }
 
         public HashSet<Submarine> AbsorbedSubmarines { get; } = new HashSet<Submarine>();
         public HashSet<Submarine> EvaluatedSubmarines { get; } = new HashSet<Submarine>();
         public Dictionary<Submarine, float> SubOverflowRatios { get; } = new Dictionary<Submarine, float>();
         public HashSet<ushort> AbsorbedDomeIds { get; } = new HashSet<ushort>();
+        public Dictionary<ushort, float> DomeOverflowRatios { get; } = new Dictionary<ushort, float>();
         public HashSet<ushort> EvaluatedPersonalBulwarkIds { get; } = new HashSet<ushort>();
         public HashSet<ushort> DedupEmpCharacterIds { get; } = new HashSet<ushort>();
         public List<(ShieldRuntimeState State, float LockoutSec)> PendingEmpLockouts { get; } =
             new List<(ShieldRuntimeState, float)>();
         public float ProjectileOverflowScale { get; set; } = 1.0f;
 
+        /// <summary>
+        /// Optional callback registered during <c>Explosion.Explode</c> to query whether a world point
+        /// is already shielded from EMP by an operational turret umbrella or Sanctuary Dome (used by Breach-Seal EMP gating).
+        /// </summary>
+        public Func<Vector2, bool>? IsPointEmpShielded { get; set; }
+
         public ExplosionContextScope(
+            Vector2 worldPosition,
+            float range,
+            float empStrength,
+            Entity? damageSource,
+            Character? attacker)
+        {
+            Initialize(worldPosition, range, empStrength, damageSource, attacker);
+        }
+
+        internal void Initialize(
             Vector2 worldPosition,
             float range,
             float empStrength,
@@ -342,6 +377,27 @@ namespace AegisEnergyShields
             EmpStrength = empStrength;
             DamageSource = damageSource;
             Attacker = attacker;
+            ProjectileOverflowScale = 1.0f;
+            IsPointEmpShielded = null;
+        }
+
+        internal void ResetForPool()
+        {
+            WorldPosition = Vector2.Zero;
+            Range = 0f;
+            EmpStrength = 0f;
+            DamageSource = null;
+            Attacker = null;
+            AbsorbedSubmarines.Clear();
+            EvaluatedSubmarines.Clear();
+            SubOverflowRatios.Clear();
+            AbsorbedDomeIds.Clear();
+            DomeOverflowRatios.Clear();
+            EvaluatedPersonalBulwarkIds.Clear();
+            DedupEmpCharacterIds.Clear();
+            PendingEmpLockouts.Clear();
+            ProjectileOverflowScale = 1.0f;
+            IsPointEmpShielded = null;
         }
 
         public bool IsSubmarineFullyShielded(Submarine? sub)
@@ -410,19 +466,21 @@ namespace AegisEnergyShields
     public static class ShieldStateStore
     {
         private static readonly object SyncLock = new object();
+        private const int ExplosionScopePoolCap = 4;
 
-        private static readonly ConditionalWeakTable<Item, ShieldRuntimeState> StateTable =
+        private static ConditionalWeakTable<Item, ShieldRuntimeState> StateTable =
             new ConditionalWeakTable<Item, ShieldRuntimeState>();
 
-        private static readonly List<ShieldRuntimeState> _activePersonalShields = new List<ShieldRuntimeState>();
-        private static readonly List<ShieldRuntimeState> _activeDomes = new List<ShieldRuntimeState>();
-        private static readonly List<ShieldRuntimeState> _activeSubShields = new List<ShieldRuntimeState>();
-        private static readonly List<ShieldRuntimeState> _activeBreachSeals = new List<ShieldRuntimeState>();
-        private static readonly List<ShieldRuntimeState> _allTracked = new List<ShieldRuntimeState>();
+        private static List<ShieldRuntimeState> _activePersonalShields = new List<ShieldRuntimeState>();
+        private static List<ShieldRuntimeState> _activeDomes = new List<ShieldRuntimeState>();
+        private static List<ShieldRuntimeState> _activeSubShields = new List<ShieldRuntimeState>();
+        private static List<ShieldRuntimeState> _activeBreachSeals = new List<ShieldRuntimeState>();
+        private static List<ShieldRuntimeState> _allTracked = new List<ShieldRuntimeState>();
 
-        private static readonly Stack<ExplosionContextScope> ExplosionStack = new Stack<ExplosionContextScope>();
+        private static Stack<ExplosionContextScope> ExplosionStack = new Stack<ExplosionContextScope>();
+        private static Stack<ExplosionContextScope> ExplosionScopePool = new Stack<ExplosionContextScope>(ExplosionScopePoolCap);
 
-        private static readonly ConditionalWeakTable<Character, OverflowScale> CharacterOverflowTable =
+        private static ConditionalWeakTable<Character, OverflowScale> CharacterOverflowTable =
             new ConditionalWeakTable<Character, OverflowScale>();
 
         // Snapshot read-only views (callers should iterate via Copy* or standard indexed loops on main thread)
@@ -432,8 +490,16 @@ namespace AegisEnergyShields
         public static IReadOnlyList<ShieldRuntimeState> ActiveBreachSeals => _activeBreachSeals;
         public static IReadOnlyList<ShieldRuntimeState> AllTrackedStates => _allTracked;
 
-        public static ExplosionContextScope? CurrentExplosionScope =>
-            ExplosionStack.Count > 0 ? ExplosionStack.Peek() : null;
+        public static ExplosionContextScope? CurrentExplosionScope
+        {
+            get
+            {
+                lock (SyncLock)
+                {
+                    return ExplosionStack.Count > 0 ? ExplosionStack.Peek() : null;
+                }
+            }
+        }
 
         /// <summary>
         /// Gets existing runtime state for a shield item or creates &amp; registers it if the item matches a known definition.
@@ -479,12 +545,15 @@ namespace AegisEnergyShields
         public static ShieldRuntimeState? FindByItemId(ushort itemId)
         {
             if (itemId == 0) { return null; }
-            for (int i = 0; i < _allTracked.Count; i++)
+            lock (SyncLock)
             {
-                var st = _allTracked[i];
-                if (st.Item != null && !st.Item.Removed && st.Item.ID == itemId)
+                for (int i = 0; i < _allTracked.Count; i++)
                 {
-                    return st;
+                    var st = _allTracked[i];
+                    if (st.Item != null && !st.Item.Removed && st.Item.ID == itemId)
+                    {
+                        return st;
+                    }
                 }
             }
 
@@ -493,6 +562,15 @@ namespace AegisEnergyShields
                 return GetOrCreate(item);
             }
             return null;
+        }
+
+        private static void RemoveFromCategoryLists(ShieldRuntimeState state)
+        {
+            _allTracked.Remove(state);
+            _activePersonalShields.Remove(state);
+            _activeDomes.Remove(state);
+            _activeSubShields.Remove(state);
+            _activeBreachSeals.Remove(state);
         }
 
         private static void RegisterInCategoryList(ShieldRuntimeState state)
@@ -563,6 +641,7 @@ namespace AegisEnergyShields
                 _activeBreachSeals.Clear();
                 _allTracked.Clear();
                 ExplosionStack.Clear();
+                ExplosionScopePool.Clear();
                 StateTable.Clear();
                 CharacterOverflowTable.Clear();
             }
@@ -631,6 +710,71 @@ namespace AegisEnergyShields
             }
         }
 
+        /// <summary>
+        /// Isolates all <see cref="ShieldStateStore"/> tables, tracked lists, explosion stack, pool,
+        /// and character overflow table for the duration of a test scope so in-game <c>aegis_selftest</c>
+        /// runs never disturb live session shields or in-flight combat scopes.
+        /// </summary>
+        internal readonly struct IsolatedTestScope : IDisposable
+        {
+            private readonly bool _active;
+            private readonly ConditionalWeakTable<Item, ShieldRuntimeState> _stateTable;
+            private readonly List<ShieldRuntimeState> _personal;
+            private readonly List<ShieldRuntimeState> _domes;
+            private readonly List<ShieldRuntimeState> _subs;
+            private readonly List<ShieldRuntimeState> _breachSeals;
+            private readonly List<ShieldRuntimeState> _all;
+            private readonly Stack<ExplosionContextScope> _explosionStack;
+            private readonly Stack<ExplosionContextScope> _explosionPool;
+            private readonly ConditionalWeakTable<Character, OverflowScale> _charOverflow;
+
+            internal IsolatedTestScope(bool active)
+            {
+                _active = active;
+                lock (SyncLock)
+                {
+                    _stateTable = StateTable;
+                    _personal = _activePersonalShields;
+                    _domes = _activeDomes;
+                    _subs = _activeSubShields;
+                    _breachSeals = _activeBreachSeals;
+                    _all = _allTracked;
+                    _explosionStack = ExplosionStack;
+                    _explosionPool = ExplosionScopePool;
+                    _charOverflow = CharacterOverflowTable;
+
+                    StateTable = new ConditionalWeakTable<Item, ShieldRuntimeState>();
+                    _activePersonalShields = new List<ShieldRuntimeState>();
+                    _activeDomes = new List<ShieldRuntimeState>();
+                    _activeSubShields = new List<ShieldRuntimeState>();
+                    _activeBreachSeals = new List<ShieldRuntimeState>();
+                    _allTracked = new List<ShieldRuntimeState>();
+                    ExplosionStack = new Stack<ExplosionContextScope>();
+                    ExplosionScopePool = new Stack<ExplosionContextScope>(ExplosionScopePoolCap);
+                    CharacterOverflowTable = new ConditionalWeakTable<Character, OverflowScale>();
+                }
+            }
+
+            public void Dispose()
+            {
+                if (!_active) { return; }
+                lock (SyncLock)
+                {
+                    StateTable = _stateTable;
+                    _activePersonalShields = _personal;
+                    _activeDomes = _domes;
+                    _activeSubShields = _subs;
+                    _activeBreachSeals = _breachSeals;
+                    _allTracked = _all;
+                    ExplosionStack = _explosionStack;
+                    ExplosionScopePool = _explosionPool;
+                    CharacterOverflowTable = _charOverflow;
+                }
+            }
+        }
+
+        internal static IsolatedTestScope BeginIsolatedTestScope() => new IsolatedTestScope(true);
+
         internal static List<ShieldRuntimeState> SnapshotTrackedForTesting()
         {
             lock (SyncLock)
@@ -641,10 +785,19 @@ namespace AegisEnergyShields
 
         internal static void RegisterStateForTesting(Item item, ShieldRuntimeState state)
         {
+            if (item == null || state == null) { return; }
             lock (SyncLock)
             {
-                StateTable.Add(item, state);
-                RegisterInCategoryList(state);
+                bool existed = StateTable.TryGetValue(item, out var prev);
+                StateTable.AddOrUpdate(item, state);
+                if (existed && prev != null && !ReferenceEquals(prev, state))
+                {
+                    RemoveFromCategoryLists(prev);
+                }
+                if (!existed || !ReferenceEquals(prev, state))
+                {
+                    RegisterInCategoryList(state);
+                }
             }
         }
 
@@ -652,12 +805,27 @@ namespace AegisEnergyShields
         {
             lock (SyncLock)
             {
-                ResetAll();
+                _activePersonalShields.Clear();
+                _activeDomes.Clear();
+                _activeSubShields.Clear();
+                _activeBreachSeals.Clear();
+                _allTracked.Clear();
+                StateTable.Clear();
+
+                if (snapshot == null) { return; }
                 for (int i = 0; i < snapshot.Count; i++)
                 {
                     var st = snapshot[i];
                     if (st?.Item == null || st.Item.Removed) { continue; }
-                    StateTable.Add(st.Item, st);
+                    if (StateTable.TryGetValue(st.Item, out var prev) && !ReferenceEquals(prev, st))
+                    {
+                        RemoveFromCategoryLists(prev);
+                    }
+                    else if (ReferenceEquals(prev, st))
+                    {
+                        continue;
+                    }
+                    StateTable.AddOrUpdate(st.Item, st);
                     RegisterInCategoryList(st);
                 }
             }
@@ -672,26 +840,62 @@ namespace AegisEnergyShields
             Entity? damageSource,
             Character? attacker)
         {
-            var scope = new ExplosionContextScope(worldPosition, range, empStrength, damageSource, attacker);
-            ExplosionStack.Push(scope);
-            return scope;
+            lock (SyncLock)
+            {
+                ExplosionContextScope scope;
+                if (ExplosionScopePool.Count > 0)
+                {
+                    scope = ExplosionScopePool.Pop();
+                    scope.Initialize(worldPosition, range, empStrength, damageSource, attacker);
+                }
+                else
+                {
+                    scope = new ExplosionContextScope(worldPosition, range, empStrength, damageSource, attacker);
+                }
+                ExplosionStack.Push(scope);
+                return scope;
+            }
         }
 
         public static void EndExplosionScope(ExplosionContextScope? expected = null)
         {
-            if (ExplosionStack.Count == 0) { return; }
-            if (expected == null || ReferenceEquals(ExplosionStack.Peek(), expected))
+            lock (SyncLock)
             {
-                ExplosionStack.Pop();
-            }
-            else
-            {
-                // Unwind defensively if an exception skipped a nested pop
+                if (ExplosionStack.Count == 0) { return; }
+                if (expected == null || ReferenceEquals(ExplosionStack.Peek(), expected))
+                {
+                    var top = ExplosionStack.Pop();
+                    ReturnExplosionScopeToPoolLocked(top);
+                    return;
+                }
+
+                // Never wipe unrelated outer scopes if expected is stale/already removed
+                if (!ExplosionStack.Contains(expected))
+                {
+                    return;
+                }
+
+                // Unwind defensively when an exception skipped a nested pop, flushing skipped EMP lockouts
                 while (ExplosionStack.Count > 0)
                 {
                     var top = ExplosionStack.Pop();
-                    if (ReferenceEquals(top, expected)) { break; }
+                    if (ReferenceEquals(top, expected))
+                    {
+                        ReturnExplosionScopeToPoolLocked(top);
+                        break;
+                    }
+                    top.FlushPendingEmpLockouts();
+                    ReturnExplosionScopeToPoolLocked(top);
                 }
+            }
+        }
+
+        private static void ReturnExplosionScopeToPoolLocked(ExplosionContextScope scope)
+        {
+            scope.ResetForPool();
+            if (ExplosionScopePool.Count < ExplosionScopePoolCap)
+            {
+                ExplosionScopePool.Push(scope);
             }
         }
 
@@ -727,54 +931,33 @@ namespace AegisEnergyShields
         /// Locates Barotrauma's static <c>Item.Load(ContentXElement, Submarine, IdRemap, ...)</c> overload
         /// across game versions (4 parameters on v1.15.34.1 and 5 parameters on v1.15.38.1+).
         /// </summary>
-        internal static MethodInfo? FindItemLoadMethod()
-        {
-            var methods = typeof(Item).GetMethods(BindingFlags.Public | BindingFlags.Static);
-            MethodInfo? best = null;
-            for (int i = 0; i < methods.Length; i++)
-            {
-                var m = methods[i];
-                if (!string.Equals(m.Name, nameof(Item.Load), StringComparison.Ordinal)) { continue; }
-                var ps = m.GetParameters();
-                if (ps.Length < 3) { continue; }
-                if (ps[0].ParameterType == typeof(ContentXElement) &&
-                    ps[1].ParameterType == typeof(Submarine) &&
-                    ps[2].ParameterType == typeof(IdRemap))
-                {
-                    if (best == null || (ps.Length >= 4 && ps[3].ParameterType == typeof(bool)))
-                    {
-                        best = m;
-                    }
-                }
-            }
-            return best;
-        }
+        internal static MethodInfo? FindItemLoadMethod() =>
+            Patches.HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Item),
+                nameof(Item.Load),
+                new[] { typeof(ContentXElement), typeof(Submarine), typeof(IdRemap), typeof(bool) },
+                BindingFlags.Public | BindingFlags.Static) ??
+            Patches.HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Item),
+                nameof(Item.Load),
+                new[] { typeof(ContentXElement), typeof(Submarine), typeof(IdRemap) },
+                BindingFlags.Public | BindingFlags.Static);
 
         internal static void RegisterPersistencePatches(Harmony harmony)
         {
-            var saveMethod = AccessTools.Method(typeof(Item), nameof(Item.Save), new[] { typeof(XElement) });
-            if (saveMethod != null)
-            {
-                harmony.Patch(
-                    saveMethod,
-                    postfix: new HarmonyMethod(typeof(ShieldStateStore), nameof(ItemSavePostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("ShieldStateStore: Could not locate Item.Save(XElement) for shield persistence.");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(Item), nameof(Item.Save), new[] { typeof(XElement) }),
+                typeof(ShieldStateStore),
+                "ShieldStateStore: Could not locate Item.Save(XElement) for shield persistence.",
+                postfix: nameof(ItemSavePostfix));
 
-            var loadMethod = FindItemLoadMethod();
-            if (loadMethod != null)
-            {
-                harmony.Patch(
-                    loadMethod,
-                    postfix: new HarmonyMethod(typeof(ShieldStateStore), nameof(ItemLoadPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("ShieldStateStore: Could not locate Item.Load(ContentXElement, Submarine, IdRemap, ...) for shield persistence.");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindItemLoadMethod(),
+                typeof(ShieldStateStore),
+                "ShieldStateStore: Could not locate Item.Load(ContentXElement, Submarine, IdRemap, ...) for shield persistence.",
+                postfix: nameof(ItemLoadPostfix));
         }
 
         internal static void SaveStateToXml(ShieldRuntimeState state, XElement target)
@@ -980,8 +1163,7 @@ namespace AegisEnergyShields
 
             if (TryReadFloat(xel, "aegis_domeradius", out float domeRadius))
             {
-                float minR = state.ShieldDef.MinRadiusPx > 1f ? state.ShieldDef.MinRadiusPx : 100f;
-                float maxR = state.ShieldDef.MaxRadiusPx >= minR ? state.ShieldDef.MaxRadiusPx : 280f;
+                ShieldDefinitions.ResolveDomeRadiusBounds(state.ShieldDef, out float minR, out float maxR, out _);
                 state.DomeRadiusPx = Math.Clamp(domeRadius, minR, maxR);
             }
 

@@ -25,7 +25,7 @@ namespace AegisEnergyShields.Server
             ShieldDefinitions.EnsureLoaded();
 
             Net = new ShieldServerNet();
-            Net.Initialize(harmony);
+            Net.Initialize();
 
             AegisShieldsMod.LogInfo("Server systems initialized (AegisEnergyShieldsServer).");
         }

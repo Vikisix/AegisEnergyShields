@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Barotrauma.Items.Components;
 using FarseerPhysics;
 using FarseerPhysics.Dynamics;
@@ -17,14 +18,28 @@ namespace AegisEnergyShields.Patches
     public static class PersonalDamagePatches
     {
         [ThreadStatic]
-        private static int _applyAttackDepth;
+        private static Character? _applyAttackTarget;
+
+        [ThreadStatic]
+        private static MeleeWeapon? _activeBashUpdateWeapon;
+
+        private static readonly ConditionalWeakTable<MeleeWeapon, HashSet<Character>> BashSwingHitTargets =
+            new ConditionalWeakTable<MeleeWeapon, HashSet<Character>>();
 
         private struct AttackScaleState
         {
             public bool Entered;
+            public Character? PreviousTarget;
             public bool Scaled;
             public float OriginalMultiplier;
             public float OriginalStun;
+        }
+
+        internal static void ClearRuntimeCaches()
+        {
+            BashSwingHitTargets.Clear();
+            _applyAttackTarget = null;
+            _activeBashUpdateWeapon = null;
         }
 
         internal static MethodInfo? FindApplyAttackMethod() =>
@@ -103,147 +118,91 @@ namespace AegisEnergyShields.Patches
 
         public static void Register(Harmony harmony)
         {
+            var patchType = typeof(PersonalDamagePatches);
+
             // 1. Character.ApplyAttack (version-resilient prefix match across 8+ params)
-            var applyAttackMethod = FindApplyAttackMethod();
-            if (applyAttackMethod != null)
-            {
-                harmony.Patch(
-                    applyAttackMethod,
-                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(ApplyAttackPrefix)),
-                    finalizer: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(ApplyAttackFinalizer)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate Character.ApplyAttack overload.");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindApplyAttackMethod(),
+                patchType,
+                "PersonalDamagePatches: Could not locate Character.ApplyAttack overload.",
+                prefix: nameof(ApplyAttackPrefix),
+                finalizer: nameof(ApplyAttackFinalizer));
 
             // 2. Character.DamageLimb (version-resilient prefix match: supports 13-param 1.15.38.1 & 14-param 1.15.40.0+)
-            var damageLimbMethod = FindDamageLimbMethod();
-            if (damageLimbMethod != null)
-            {
-                harmony.Patch(
-                    damageLimbMethod,
-                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(DamageLimbPrefix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate Character.DamageLimb overload.");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindDamageLimbMethod(),
+                patchType,
+                "PersonalDamagePatches: Could not locate Character.DamageLimb overload.",
+                prefix: nameof(DamageLimbPrefix));
 
-            // 3. MeleeWeapon.HandleImpact (Aegis-IV Kinetic Repulse Bash charge spend)
+            // 3. MeleeWeapon.HandleImpact (Aegis-IV Kinetic Repulse Bash charge spend & Energy Blade impact)
             // Note: CustomInterface.TickBoxToggled, CustomInterface.ButtonClicked, and ConnectionPanel.ReceiveSignal
             // are patched once in SubmarineShieldManager and forwarded to HandleCustomInterfaceTickBox/Button/HandleConnectionSignal.
-            var meleeImpactMethod = AccessTools.Method(
-                typeof(MeleeWeapon),
-                "HandleImpact",
-                new[] { typeof(Fixture) });
-
-            if (meleeImpactMethod != null)
-            {
-                harmony.Patch(
-                    meleeImpactMethod,
-                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(MeleeWeaponHandleImpactPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate MeleeWeapon.HandleImpact(Fixture).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(MeleeWeapon), "HandleImpact", new[] { typeof(Fixture) }),
+                patchType,
+                "PersonalDamagePatches: Could not locate MeleeWeapon.HandleImpact(Fixture).",
+                postfix: nameof(MeleeWeaponHandleImpactPostfix));
 
             // 4. MeleeWeapon.Update (Aegis-IV cursor-aimed vertical/horizontal Holdable pose on RMB + Energy Blade swept arc anti-tunneling)
-            var meleeUpdateMethod = AccessTools.Method(
-                typeof(MeleeWeapon),
-                nameof(MeleeWeapon.Update),
-                new[] { typeof(float), typeof(Camera) });
-
-            if (meleeUpdateMethod != null)
-            {
-                harmony.Patch(
-                    meleeUpdateMethod,
-                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(MeleeWeaponUpdatePrefix)),
-                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(MeleeWeaponUpdatePostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate MeleeWeapon.Update(float, Camera).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(MeleeWeapon), nameof(MeleeWeapon.Update), new[] { typeof(float), typeof(Camera) }),
+                patchType,
+                "PersonalDamagePatches: Could not locate MeleeWeapon.Update(float, Camera).",
+                prefix: nameof(MeleeWeaponUpdatePrefix),
+                postfix: nameof(MeleeWeaponUpdatePostfix));
 
             // 5. AnimController.UpdateAnimationsAfterPhysicsStep (raise free Aegis-Link prosthetic arm toward cursor on RMB)
-            var animAfterPhysicsMethod = FindAnimUpdateAfterPhysicsMethod();
-            if (animAfterPhysicsMethod != null)
-            {
-                harmony.Patch(
-                    animAfterPhysicsMethod,
-                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(AnimControllerUpdateAfterPhysicsPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate AnimController.UpdateAnimationsAfterPhysicsStep().");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindAnimUpdateAfterPhysicsMethod(),
+                patchType,
+                "PersonalDamagePatches: Could not locate AnimController.UpdateAnimationsAfterPhysicsStep().",
+                postfix: nameof(AnimControllerUpdateAfterPhysicsPostfix));
 
             // 6. Character.ApplyMovementLimits (Heavy Bulwark anchor lock: zero voluntary walking/climbing/swimming while projecting)
-            var applyMovementLimitsMethod = FindApplyMovementLimitsMethod();
-            if (applyMovementLimitsMethod != null)
-            {
-                harmony.Patch(
-                    applyMovementLimitsMethod,
-                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(ApplyMovementLimitsPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate Character.ApplyMovementLimits(Vector2, float).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindApplyMovementLimitsMethod(),
+                patchType,
+                "PersonalDamagePatches: Could not locate Character.ApplyMovementLimits(Vector2, float).",
+                postfix: nameof(ApplyMovementLimitsPostfix));
 
             // 7. Propulsion.Use (block underwater scooter propulsion bypass while anchored by Heavy Bulwark)
-            var propulsionUseMethod = FindPropulsionUseMethod();
-            if (propulsionUseMethod != null)
-            {
-                harmony.Patch(
-                    propulsionUseMethod,
-                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(PropulsionUsePrefix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate Propulsion.Use(float, Character).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindPropulsionUseMethod(),
+                patchType,
+                "PersonalDamagePatches: Could not locate Propulsion.Use(float, Character).",
+                prefix: nameof(PropulsionUsePrefix));
 
             // 8. CharacterInventory.CanBePutInSlot (prevent installing two prosthetic shield arms simultaneously)
-            var canBePutInSlotMethod = FindCanBePutInSlotMethod();
-            if (canBePutInSlotMethod != null)
-            {
-                harmony.Patch(
-                    canBePutInSlotMethod,
-                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(CharacterInventoryCanBePutInSlotPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate CharacterInventory.CanBePutInSlot(Item, int, bool, bool).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindCanBePutInSlotMethod(),
+                patchType,
+                "PersonalDamagePatches: Could not locate CharacterInventory.CanBePutInSlot(Item, int, bool, bool).",
+                postfix: nameof(CharacterInventoryCanBePutInSlotPostfix));
 
             // 9. RangedWeapon.Use (Anti-Alien Arc Disruptor Prosthetic authoritative hitscan arc + chain-arc)
-            var rangedUseMethod = FindRangedWeaponUseMethod();
-            if (rangedUseMethod != null)
-            {
-                harmony.Patch(
-                    rangedUseMethod,
-                    postfix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(RangedWeaponUsePostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate RangedWeapon.Use(float, Character).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindRangedWeaponUseMethod(),
+                patchType,
+                "PersonalDamagePatches: Could not locate RangedWeapon.Use(float, Character).",
+                postfix: nameof(RangedWeaponUsePostfix));
 
             // 10. RangedWeapon.FindProjectile (prevent reactor fuel rods inside aegis_arc_emitter from firing nucleargunbolt)
-            var rangedFindProjectileMethod = FindRangedWeaponFindProjectileMethod();
-            if (rangedFindProjectileMethod != null)
-            {
-                harmony.Patch(
-                    rangedFindProjectileMethod,
-                    prefix: new HarmonyMethod(typeof(PersonalDamagePatches), nameof(RangedWeaponFindProjectilePrefix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("PersonalDamagePatches: Could not locate RangedWeapon.FindProjectile(bool).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindRangedWeaponFindProjectileMethod(),
+                patchType,
+                "PersonalDamagePatches: Could not locate RangedWeapon.FindProjectile(bool).",
+                prefix: nameof(RangedWeaponFindProjectilePrefix));
         }
 
         private static bool ApplyAttackPrefix(
@@ -273,8 +232,9 @@ namespace AegisEnergyShields.Patches
                 return true;
             }
 
-            _applyAttackDepth++;
             __state.Entered = true;
+            __state.PreviousTarget = _applyAttackTarget;
+            _applyAttackTarget = __instance;
             try
             {
                 bool fullyAbsorbed = mgr.TryInterceptCharacterAttack(
@@ -313,9 +273,9 @@ namespace AegisEnergyShields.Patches
 
         private static Exception? ApplyAttackFinalizer(Attack attack, AttackScaleState __state, Exception? __exception)
         {
-            if (__state.Entered && _applyAttackDepth > 0)
+            if (__state.Entered)
             {
-                _applyAttackDepth--;
+                _applyAttackTarget = __state.PreviousTarget;
             }
 
             if (__state.Scaled && attack != null)
@@ -354,8 +314,9 @@ namespace AegisEnergyShields.Patches
                 return true;
             }
 
-            // Avoid double-absorbing hits that already passed through ApplyAttack on this thread
-            if (_applyAttackDepth > 0) { return true; }
+            // Avoid double-absorbing hits that already passed through ApplyAttack for this specific target character
+            // (nested DamageLimb on a DIFFERENT Character B during Character A's ApplyAttack still hits B's shields!)
+            if (ReferenceEquals(__instance, _applyAttackTarget)) { return true; }
 
             try
             {
@@ -420,15 +381,25 @@ namespace AegisEnergyShields.Patches
                 return true;
             }
 
-            // During an active LMB kinetic repulse bash thrust, let vanilla MeleeWeapon.Update drive hitting + EndHit()
+            // During an active LMB kinetic repulse bash thrust, mark active bash update so HandleImpactPostfix
+            // knows the swing started with hitting==true (even if vanilla HandleImpact clears hitting internally)
+            // and let vanilla MeleeWeapon.Update drive impactQueue + EndHit().
             if (__instance!.hitting)
             {
+                _activeBashUpdateWeapon = __instance;
                 return true;
             }
 
+            // Not swinging: clear active bash guard, per-swing dedup set, and any stale queued impacts so passive contact never triggers bash.
+            if (ReferenceEquals(_activeBashUpdateWeapon, __instance))
+            {
+                _activeBashUpdateWeapon = null;
+            }
+            BashSwingHitTargets.Remove(__instance);
+            __instance.impactQueue?.Clear();
+
             if (item.body == null || !item.body.Enabled)
             {
-                __instance.impactQueue?.Clear();
                 return false;
             }
 
@@ -437,17 +408,8 @@ namespace AegisEnergyShields.Patches
                 (!ReferenceEquals(picker.Inventory.GetItemInLimbSlot(InvSlotType.LeftHand), item) &&
                  !ReferenceEquals(picker.Inventory.GetItemInLimbSlot(InvSlotType.RightHand), item)))
             {
-                __instance.impactQueue?.Clear();
                 __instance.IsActive = false;
                 return false;
-            }
-
-            if (__instance.impactQueue != null)
-            {
-                while (__instance.impactQueue.Count > 0)
-                {
-                    __instance.HandleImpact(__instance.impactQueue.Dequeue());
-                }
             }
 
             if (__instance.reloadTimer > 0f)
@@ -525,6 +487,15 @@ namespace AegisEnergyShields.Patches
 
         private static void MeleeWeaponUpdatePostfix(MeleeWeapon __instance)
         {
+            if (ReferenceEquals(_activeBashUpdateWeapon, __instance))
+            {
+                _activeBashUpdateWeapon = null;
+            }
+            if (__instance != null && !__instance.hitting)
+            {
+                BashSwingHitTargets.Remove(__instance);
+            }
+
             var item = __instance?.Item;
             if (!ProstheticWeaponManager.IsBladeWeapon(item))
             {
@@ -572,6 +543,13 @@ namespace AegisEnergyShields.Patches
                 return;
             }
 
+            // Gate bash charge spend strictly on active swing (HandleImpact clears hitting internally on contact,
+            // so accept either live hitting or active hitting Update captured by MeleeWeaponUpdatePrefix).
+            if (!__instance.hitting && !ReferenceEquals(_activeBashUpdateWeapon, __instance))
+            {
+                return;
+            }
+
             // Handle both normal ragdoll Limbs and SimplePhysicsEnabled Characters
             Character? hitChar = null;
             Limb? hitLimb = null;
@@ -591,6 +569,18 @@ namespace AegisEnergyShields.Patches
             }
 
             if (hitChar == null || hitChar.Removed || hitChar.IsDead || ReferenceEquals(hitChar, __instance.User))
+            {
+                return;
+            }
+
+            if (PersonalShieldManager.IsDisallowedFriendlyFireForPair(hitChar, __instance.User))
+            {
+                return;
+            }
+
+            // Deduplicate multi-limb fixture collisions within the same bash swing so charge/stun/shove fire at most once per target.
+            var hitSet = BashSwingHitTargets.GetOrCreateValue(__instance);
+            if (!hitSet.Add(hitChar))
             {
                 return;
             }
@@ -684,9 +674,15 @@ namespace AegisEnergyShields.Patches
 
         private static void ApplyMovementLimitsPostfix(Character __instance, ref Vector2 __result)
         {
-            if (__instance != null && PersonalShieldManager.ShouldImmobilizeCharacter(__instance))
+            if (__instance == null) { return; }
+            float mult = PersonalShieldManager.GetCharacterShieldMoveSpeedMultiplier(__instance);
+            if (mult <= 0f)
             {
                 __result = Vector2.Zero;
+            }
+            else if (mult < 0.999f)
+            {
+                __result *= mult;
             }
         }
 

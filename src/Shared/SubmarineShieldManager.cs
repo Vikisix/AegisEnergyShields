@@ -39,13 +39,6 @@ namespace AegisEnergyShields
                 get => FacingAngleDeg;
                 set => FacingAngleDeg = ShieldMath.NormalizeAngleDeg(value);
             }
-
-            // Internal edge-tracking so TickConsoles emits changes cleanly without overriding direct core edits or circuits
-            internal bool SignalsInitialized;
-            internal bool LastEmittedMasterEnable;
-            internal bool LastEmittedFocusMode;
-            internal bool LastEmittedOverchargeAll;
-            internal int LastEmittedAngleDeg;
         }
 
         private sealed class CapacitorBinding
@@ -91,14 +84,31 @@ namespace AegisEnergyShields
             new List<(ShieldRuntimeState, float, int)>(8);
         private static bool _interceptScratchInUse;
         private static readonly Comparison<(ShieldRuntimeState State, float Angle, int Priority)> CandidatePriorityComparison =
-            (a, b) => a.Priority.CompareTo(b.Priority);
+            (a, b) =>
+            {
+                int cmp = a.Priority.CompareTo(b.Priority);
+                return cmp != 0 ? cmp : (a.State.Item?.ID ?? 0).CompareTo(b.State.Item?.ID ?? 0);
+            };
         private static readonly Comparison<ShieldRuntimeState> ConsoleTargetComparison = CompareConsoleTargets;
+
+        private static readonly Identifier UpgradeIdentCapacity = new Identifier(ShieldDefinitions.UpgradeIdCapacity);
+        private static readonly Identifier UpgradeIdentRecharge = new Identifier(ShieldDefinitions.UpgradeIdRecharge);
+        private static readonly Identifier UpgradeIdentEfficiency = new Identifier(ShieldDefinitions.UpgradeIdEfficiency);
+        private static readonly Identifier UpgradeIdentReboot = new Identifier(ShieldDefinitions.UpgradeIdReboot);
+        private static readonly Identifier UpgradeIdentHardening = new Identifier(ShieldDefinitions.UpgradeIdHardening);
+        private static readonly Identifier UpgradeIdentCapacitorOverhaul = new Identifier(ShieldDefinitions.UpgradeIdCapacitorOverhaul);
+
+        private const float LinkedCapacitorMinCharge = 0.01f;
 
         private static readonly List<ShieldRuntimeState> _syncConsoleTargetsScratch = new List<ShieldRuntimeState>(8);
         private static bool _syncConsoleScratchInUse;
         private static readonly List<ShieldRuntimeState> _handleConsoleTargetsScratch = new List<ShieldRuntimeState>(8);
         private static bool _handleConsoleScratchInUse;
         private static readonly List<Item> _staleItemScratch = new List<Item>(8);
+        private static readonly List<Submarine> _interferenceSubsScratch = new List<Submarine>(4);
+        private static readonly List<ShieldRuntimeState> _subCoreStackScratch = new List<ShieldRuntimeState>(4);
+        private static readonly List<ShieldRuntimeState> _crushCoveringCoresScratch = new List<ShieldRuntimeState>(4);
+        private static readonly Dictionary<Submarine, double> _subCrushCollapseLockoutUntil = new Dictionary<Submarine, double>();
 
         private readonly Dictionary<Item, float> _livePowerDemandKw = new Dictionary<Item, float>();
         private readonly Dictionary<Item, CapacitorBinding> _capacitorCache = new Dictionary<Item, CapacitorBinding>();
@@ -122,16 +132,14 @@ namespace AegisEnergyShields
         private readonly List<Item> _trackedConsoles = new List<Item>();
 
         // Strict 20 Hz enemy-only kinetic rim repulsion cooldowns & VFX throttles (ALC-clean value-type maps)
-        private const float RimRepulsionStepSec = 0.05f;
-        private const double RimContactCooldownSec = 0.40;
-        private const double RimVfxCooldownSec = 0.20;
-        private const double RimPruneIntervalSec = 5.0;
-        private readonly Dictionary<uint, double> _rimContactCooldowns = new Dictionary<uint, double>();
-        private readonly Dictionary<ushort, double> _rimVfxLastTime = new Dictionary<ushort, double>();
-        private readonly List<uint> _staleRimKeysScratch = new List<uint>(16);
-        private readonly List<ushort> _staleRimVfxIdsScratch = new List<ushort>(8);
-        private float _rimRepulsionAccum;
-        private double _lastRimPruneTime = -10.0;
+        private readonly RimRepulsionTracker _rimTracker = new RimRepulsionTracker(
+            stepIntervalSec: 0.05f,
+            maxStepDtSec: 0.15f,
+            contactCooldownSec: 0.40,
+            vfxCooldownSec: 0.20,
+            pruneIntervalSec: 5.0,
+            contactStaleAgeSec: 2.0,
+            vfxStaleAgeSec: 5.0);
 
         private double _lastScanTime = -10.0;
         private double _lastSignalEmitTime = -10.0;
@@ -169,6 +177,12 @@ namespace AegisEnergyShields
         public void OnLoadCompleted()
         {
             ScanSubmarineItems();
+        }
+
+        public void OnWorldUnload()
+        {
+            ClearInstanceCaches();
+            ClearStaticCaches();
         }
 
         public void Stop()
@@ -216,9 +230,7 @@ namespace AegisEnergyShields
             if (consoleItem == null || consoleItem.Removed || !float.IsFinite(angleDeg)) { return; }
 
             var cs = _consoleStates.GetOrCreateValue(consoleItem);
-            float norm = ShieldMath.NormalizeAngleDeg(angleDeg);
-            cs.FacingAngleDeg = norm;
-            cs.LastEmittedAngleDeg = (int)Math.Round(norm);
+            cs.FacingAngleDeg = ShieldMath.NormalizeAngleDeg(angleDeg);
         }
 
         private void ClearInstanceCaches()
@@ -243,12 +255,7 @@ namespace AegisEnergyShields
             _breachAssignmentsScratch.Clear();
             _crushBufferedSubs.Clear();
             _trackedConsoles.Clear();
-            _rimContactCooldowns.Clear();
-            _rimVfxLastTime.Clear();
-            _staleRimKeysScratch.Clear();
-            _staleRimVfxIdsScratch.Clear();
-            _rimRepulsionAccum = 0f;
-            _lastRimPruneTime = -10.0;
+            _rimTracker.Clear();
 #if CLIENT
             _lastClientBreachScanTime = -10.0;
 #endif
@@ -266,12 +273,17 @@ namespace AegisEnergyShields
             _handleConsoleTargetsScratch.Clear();
             _handleConsoleScratchInUse = false;
             _staleItemScratch.Clear();
+            _interferenceSubsScratch.Clear();
+            _subCoreStackScratch.Clear();
+            _crushCoveringCoresScratch.Clear();
+            _subCrushCollapseLockoutUntil.Clear();
         }
 
         private void HandleRoundStarted()
         {
             // Preserve _consoleStates restored during Item.Load before RoundStarted; clear only transient caches
             ClearInstanceCaches();
+            _subCrushCollapseLockoutUntil.Clear();
             _lastScanTime = -10.0;
             _lastSignalEmitTime = -10.0;
             ScanSubmarineItems();
@@ -281,6 +293,7 @@ namespace AegisEnergyShields
         {
             // Preserve _consoleStates until Submarine.Unload() so campaign DoLevelTransition saves console angles
             ClearInstanceCaches();
+            _subCrushCollapseLockoutUntil.Clear();
         }
 
         // ---- Harmony Registration for Wiring, Power & Breach-Seal ----
@@ -294,129 +307,70 @@ namespace AegisEnergyShields
 
         internal static void RegisterManagerPatches(Harmony harmony)
         {
+            Type self = typeof(SubmarineShieldManager);
+
             // 1. Dynamic live kW consumption on submarine electrical grid
-            var getPowerMethod = AccessTools.Method(
-                typeof(Powered),
-                nameof(Powered.GetCurrentPowerConsumption),
-                new[] { typeof(Connection) });
-            if (getPowerMethod != null)
-            {
-                harmony.Patch(
-                    getPowerMethod,
-                    postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(PoweredGetConsumptionPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate Powered.GetCurrentPowerConsumption(Connection).");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(Powered), nameof(Powered.GetCurrentPowerConsumption), new[] { typeof(Connection) }),
+                self,
+                "SubmarineShieldManager: could not locate Powered.GetCurrentPowerConsumption(Connection).",
+                postfix: nameof(PoweredGetConsumptionPostfix));
 
             // 2. ConnectionPanel signal inputs for submarine shields & console
-            var receiveSignalMethod = AccessTools.Method(
-                typeof(ConnectionPanel),
-                nameof(ConnectionPanel.ReceiveSignal),
-                new[] { typeof(Signal), typeof(Connection) });
-            if (receiveSignalMethod != null)
-            {
-                harmony.Patch(
-                    receiveSignalMethod,
-                    postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(ConnectionPanelReceiveSignalPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate ConnectionPanel.ReceiveSignal(Signal, Connection).");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(ConnectionPanel), nameof(ConnectionPanel.ReceiveSignal), new[] { typeof(Signal), typeof(Connection) }),
+                self,
+                "SubmarineShieldManager: could not locate ConnectionPanel.ReceiveSignal(Signal, Connection).",
+                postfix: nameof(ConnectionPanelReceiveSignalPostfix));
 
-            // 3. CustomInterface signal suppression (Bug 1B) + toggles & buttons for submarine shields & console
-            var ciReceiveSignal = AccessTools.Method(
-                typeof(CustomInterface),
-                nameof(CustomInterface.ReceiveSignal),
-                new[] { typeof(Signal), typeof(Connection) });
-            if (ciReceiveSignal != null)
-            {
-                harmony.Patch(
-                    ciReceiveSignal,
-                    prefix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(CustomInterfaceReceiveSignalPrefix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate CustomInterface.ReceiveSignal(Signal, Connection).");
-            }
+            // 3. CustomInterface signal suppression (Bug 1B) + toggles & buttons for personal shields
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(CustomInterface), nameof(CustomInterface.ReceiveSignal), new[] { typeof(Signal), typeof(Connection) }),
+                self,
+                "SubmarineShieldManager: could not locate CustomInterface.ReceiveSignal(Signal, Connection).",
+                prefix: nameof(CustomInterfaceReceiveSignalPrefix));
 
-            var tickBoxMethod = AccessTools.Method(
-                typeof(CustomInterface),
-                nameof(CustomInterface.TickBoxToggled),
-                new[] { typeof(CustomInterface.CustomInterfaceElement), typeof(bool) });
-            if (tickBoxMethod != null)
-            {
-                harmony.Patch(
-                    tickBoxMethod,
-                    postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(CustomInterfaceTickBoxPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate CustomInterface.TickBoxToggled(CustomInterfaceElement, bool).");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(CustomInterface), nameof(CustomInterface.TickBoxToggled), new[] { typeof(CustomInterface.CustomInterfaceElement), typeof(bool) }),
+                self,
+                "SubmarineShieldManager: could not locate CustomInterface.TickBoxToggled(CustomInterfaceElement, bool).",
+                postfix: nameof(CustomInterfaceTickBoxPostfix));
 
-            var buttonMethod = AccessTools.Method(
-                typeof(CustomInterface),
-                nameof(CustomInterface.ButtonClicked),
-                new[] { typeof(CustomInterface.CustomInterfaceElement), typeof(Character) });
-            if (buttonMethod != null)
-            {
-                harmony.Patch(
-                    buttonMethod,
-                    postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(CustomInterfaceButtonPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate CustomInterface.ButtonClicked(CustomInterfaceElement, Character).");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(CustomInterface), nameof(CustomInterface.ButtonClicked), new[] { typeof(CustomInterface.CustomInterfaceElement), typeof(Character) }),
+                self,
+                "SubmarineShieldManager: could not locate CustomInterface.ButtonClicked(CustomInterfaceElement, Character).",
+                postfix: nameof(CustomInterfaceButtonPostfix));
 
             // 4. Hardlight Breach-Seal water ingress reduction (75% default, same-room & capped)
-            var gapFlowMethod = FindGapWaterFlowMethod();
-            if (gapFlowMethod != null)
-            {
-                harmony.Patch(
-                    gapFlowMethod,
-                    postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(GapGetWaterFlowPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate Gap.GetWaterFlowFromOutside(Hull, float, ...).");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindGapWaterFlowMethod(),
+                self,
+                "SubmarineShieldManager: could not locate Gap.GetWaterFlowFromOutside(Hull, float, ...).",
+                postfix: nameof(GapGetWaterFlowPostfix));
 
             // 5. Local 1-click Breach-Seal <Controller> switch guard (mounted-only) & authoritative state sync
-            var controllerPickMethod = AccessTools.Method(
-                typeof(Controller),
-                nameof(Controller.Pick),
-                new[] { typeof(Character) });
-            if (controllerPickMethod != null)
-            {
-                harmony.Patch(
-                    controllerPickMethod,
-                    prefix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(ControllerPickPrefix)),
-                    postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(ControllerPickPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate Controller.Pick(Character).");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(Controller), nameof(Controller.Pick), new[] { typeof(Character) }),
+                self,
+                "SubmarineShieldManager: could not locate Controller.Pick(Character).",
+                prefix: nameof(ControllerPickPrefix),
+                postfix: nameof(ControllerPickPostfix));
 
             // 6. Mirror saved/preset shield FacingAngleDeg when a submarine is horizontally flipped (PvP/pirate/shuttles)
-            var flipXMethod = AccessTools.Method(
-                typeof(Submarine),
-                nameof(Submarine.FlipX),
-                new[] { typeof(List<Submarine>) });
-            if (flipXMethod != null)
-            {
-                harmony.Patch(
-                    flipXMethod,
-                    postfix: new HarmonyMethod(typeof(SubmarineShieldManager), nameof(SubmarineFlipXPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("SubmarineShieldManager: could not locate Submarine.FlipX(List<Submarine>).");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(Submarine), nameof(Submarine.FlipX), new[] { typeof(List<Submarine>) }),
+                self,
+                "SubmarineShieldManager: could not locate Submarine.FlipX(List<Submarine>).",
+                postfix: nameof(SubmarineFlipXPostfix));
         }
 
         private static void SubmarineFlipXPostfix(Submarine __instance)
@@ -431,25 +385,33 @@ namespace AegisEnergyShields
                 {
                     if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
                     {
-                        if (!st.HasExplicitMountLimits)
+                        if (st.HasExplicitMountLimits)
                         {
-                            GetTurretMountLimits(st, out _, out _, out _, out _);
-                        }
-                        st.MountCenterDeg = ShieldMath.MirrorAngleHorizontalDeg(st.MountCenterDeg);
-                        if (!st.ShieldDef.SupportsSteering)
-                        {
-                            float fixedArc = Math.Clamp(st.ShieldDef.ArcWidthDegrees, 10f, 360f);
-                            st.MountSweepDeg = fixedArc;
-                            st.FacingAngleDeg = st.MountCenterDeg;
+                            // Mount limits were set pre-flip: mirror MountCenterDeg and FacingAngleDeg horizontally.
+                            st.MountCenterDeg = ShieldMath.MirrorAngleHorizontalDeg(st.MountCenterDeg);
+                            if (!st.ShieldDef.SupportsSteering)
+                            {
+                                float fixedArc = Math.Clamp(st.ShieldDef.ArcWidthDegrees, 10f, 360f);
+                                st.MountSweepDeg = fixedArc;
+                                st.FacingAngleDeg = st.MountCenterDeg;
+                            }
+                            else
+                            {
+                                st.FacingAngleDeg = ShieldMath.ClampTurretBearing(
+                                    ShieldMath.MirrorAngleHorizontalDeg(st.FacingAngleDeg),
+                                    st.MountCenterDeg,
+                                    st.MountSweepDeg,
+                                    st.ShieldDef.ArcWidthDegrees,
+                                    out _);
+                            }
                         }
                         else
                         {
-                            st.FacingAngleDeg = ShieldMath.ClampTurretBearing(
-                                ShieldMath.MirrorAngleHorizontalDeg(st.FacingAngleDeg),
-                                st.MountCenterDeg,
-                                st.MountSweepDeg,
-                                st.ShieldDef.ArcWidthDegrees,
-                                out _);
+                            // Uninitialized emitter: FlipX already flipped hull geometry & item position, so mirror
+                            // FacingAngleDeg first and let GetTurretMountLimits derive post-flip outward mount limits
+                            // without re-mirroring MountCenterDeg inward.
+                            st.FacingAngleDeg = ShieldMath.MirrorAngleHorizontalDeg(st.FacingAngleDeg);
+                            GetTurretMountLimits(st, out _, out _, out _, out _);
                         }
                     }
                     else
@@ -457,6 +419,17 @@ namespace AegisEnergyShields
                         st.FacingAngleDeg = ShieldMath.MirrorAngleHorizontalDeg(st.FacingAngleDeg);
                     }
                     st.MarkDirty();
+                }
+            }
+
+            foreach (var kvp in (IEnumerable<KeyValuePair<Item, ConsoleRuntimeState>>)_consoleStates)
+            {
+                Item? consoleItem = kvp.Key;
+                ConsoleRuntimeState? cs = kvp.Value;
+                if (consoleItem != null && !consoleItem.Removed && cs != null &&
+                    ReferenceEquals(consoleItem.Submarine, __instance))
+                {
+                    cs.FacingAngleDeg = ShieldMath.MirrorAngleHorizontalDeg(cs.FacingAngleDeg);
                 }
             }
         }
@@ -790,7 +763,7 @@ namespace AegisEnergyShields
             }
 
             if (item.Submarine != null &&
-                ShieldMath.TryGetSubmarineEnvelope(item.Submarine, 0f, out Vector2 envCenter, out _, out _))
+                ShieldMath.TryGetSubmarineCenter(item.Submarine, out Vector2 envCenter))
             {
                 Vector2 radial = item.WorldPosition - envCenter;
                 if (radial.LengthSquared() > 4f)
@@ -844,12 +817,12 @@ namespace AegisEnergyShields
         private static void SyncClientPoweredActive(ShieldRuntimeState? st)
         {
             if (st?.Item == null || st.Item.Removed) { return; }
-            bool mounted = st.Item.Submarine != null && IsMountedForConsoleDiscovery(st.Item);
+            bool mounted = st.Item.Submarine != null && ShieldManagerHelpers.IsItemMounted(st.Item);
             SyncAttachableAllowSwapping(st.Item, mounted);
             SyncBreachSealController(st.Item, mounted, st.IsEnabled, syncNetworkEvent: false);
             var powered = GetPrimaryPowered(st.Item);
             if (powered == null) { return; }
-            bool shouldBeActive = st.IsEnabled && st.Item.ParentInventory == null && st.Item.Condition > 0.1f;
+            bool shouldBeActive = st.IsEnabled && !st.IsInterferenceDisabled && mounted && st.Item.Condition > 0.1f;
             if (powered.IsActive != shouldBeActive)
             {
                 powered.IsActive = shouldBeActive;
@@ -878,6 +851,9 @@ namespace AegisEnergyShields
 
             // Pre-scan open breaches so Breach-Seal units have exact ActiveSealedBreachCount during TickSubShield
             ScanSealedBreachGaps();
+
+            // Enforce Submarine 360° Field Interference (max 1 active 360° Core per sub/outpost unless AllowDouble360Stacking)
+            UpdateSubmarineCoreInterference();
 
             var subShields = ShieldStateStore.ActiveSubShields;
             for (int i = 0; i < subShields.Count; i++)
@@ -929,7 +905,7 @@ namespace AegisEnergyShields
 
                 if (ShieldDefinitions.TryGet(id, out var def) && def.IsSubmarine)
                 {
-                    bool mounted = item.Submarine != null && IsMountedForConsoleDiscovery(item);
+                    bool mounted = item.Submarine != null && ShieldManagerHelpers.IsItemMounted(item);
                     SyncAttachableAllowSwapping(item, mounted);
                     var state = ShieldStateStore.GetOrCreate(item);
                     if (state != null)
@@ -949,30 +925,206 @@ namespace AegisEnergyShields
                 }
             }
 
-            // Prune stale power-demand, capacitor & telemetry caches for removed items
-            if (_capacitorCache.Count > 0)
+            // Prune stale power-demand, capacitor, pulse, trigger & telemetry caches directly against removed items
+            PruneRemovedItemKeys(_capacitorCache);
+            PruneRemovedItemKeys(_livePowerDemandKw);
+            PruneRemovedItemKeys(_lastSyncedTelemetryKw);
+            PruneRemovedItemKeys(_lastSyncedTelemetryCapPct);
+            PruneRemovedItemKeys(_lastSyncedBreachCount);
+            PruneRemovedItemKeys(_hitPulseUntil);
+            PruneRemovedItemKeys(_periscopeTriggerStates);
+        }
+
+        private static void PruneRemovedItemKeys<TValue>(Dictionary<Item, TValue> dict)
+        {
+            if (dict.Count == 0) { return; }
+            _staleItemScratch.Clear();
+            foreach (var kvp in dict)
             {
-                _staleItemScratch.Clear();
-                foreach (var kvp in _capacitorCache)
+                if (kvp.Key == null || kvp.Key.Removed)
                 {
-                    if (kvp.Key == null || kvp.Key.Removed)
+                    _staleItemScratch.Add(kvp.Key!);
+                }
+            }
+            for (int i = 0; i < _staleItemScratch.Count; i++)
+            {
+                dict.Remove(_staleItemScratch[i]);
+            }
+            _staleItemScratch.Clear();
+        }
+
+        /// <summary>
+        /// Interference priority for full-360° submarine cores:
+        /// Heavy EMP-Hardened Core (<see cref="ShieldCategory.SubmarinePhaseEmp"/>) = 2 &gt;
+        /// Base 360° Core (<see cref="ShieldCategory.Submarine360"/>) = 1; all other categories = 0 (exempt).
+        /// </summary>
+        public static int GetSubmarineCoreInterferencePriority(ShieldDefinition? def)
+        {
+            if (def == null) { return 0; }
+            if (def.Category == ShieldCategory.SubmarinePhaseEmp) { return 2; }
+            if (def.Category == ShieldCategory.Submarine360) { return 1; }
+            return 0;
+        }
+
+        /// <summary>
+        /// Pure testable helper implementing Submarine 360° Field Interference:
+        /// enforces max 1 active 360° Core per submarine/outpost when <paramref name="allowDouble360"/> is false
+        /// (Heavy Core priority 2 &gt; Base Core priority 1; equal-priority ties broken deterministically by lowest Item.ID).
+        /// </summary>
+        public static void EvaluateSubmarineCoreStacking(
+            IReadOnlyList<ShieldRuntimeState> coresOnSub,
+            bool allowDouble360,
+            out ShieldRuntimeState? disabledCore)
+        {
+            disabledCore = null;
+            if (coresOnSub == null || coresOnSub.Count == 0) { return; }
+
+            if (allowDouble360 || coresOnSub.Count == 1)
+            {
+                for (int i = 0; i < coresOnSub.Count; i++)
+                {
+                    if (coresOnSub[i] != null)
                     {
-                        _staleItemScratch.Add(kvp.Key!);
+                        coresOnSub[i].IsInterferenceDisabled = false;
                     }
                 }
-                for (int i = 0; i < _staleItemScratch.Count; i++)
-                {
-                    Item rm = _staleItemScratch[i];
-                    _capacitorCache.Remove(rm);
-                    _livePowerDemandKw.Remove(rm);
-                    _lastSyncedTelemetryKw.Remove(rm);
-                    _lastSyncedTelemetryCapPct.Remove(rm);
-                    _lastSyncedBreachCount.Remove(rm);
-                    _hitPulseUntil.Remove(rm);
-                    _periscopeTriggerStates.Remove(rm);
-                }
-                _staleItemScratch.Clear();
+                return;
             }
+
+            ShieldRuntimeState? winner = null;
+            int winnerPriority = -1;
+            ushort winnerId = ushort.MaxValue;
+
+            for (int i = 0; i < coresOnSub.Count; i++)
+            {
+                var st = coresOnSub[i];
+                if (st == null || !st.IsEnabled) { continue; }
+                int prio = GetSubmarineCoreInterferencePriority(st.ShieldDef);
+                if (prio <= 0) { continue; }
+
+                ushort id = st.Item?.ID ?? ushort.MaxValue;
+                if (winner == null || prio > winnerPriority || (prio == winnerPriority && id < winnerId))
+                {
+                    winner = st;
+                    winnerPriority = prio;
+                    winnerId = id;
+                }
+            }
+
+            for (int i = 0; i < coresOnSub.Count; i++)
+            {
+                var st = coresOnSub[i];
+                if (st == null) { continue; }
+                if (winner != null && !ReferenceEquals(st, winner) && st.IsEnabled &&
+                    GetSubmarineCoreInterferencePriority(st.ShieldDef) > 0)
+                {
+                    st.IsInterferenceDisabled = true;
+                    disabledCore = st;
+                }
+                else
+                {
+                    st.IsInterferenceDisabled = false;
+                }
+            }
+        }
+
+        private void UpdateSubmarineCoreInterference()
+        {
+            var subShields = ShieldStateStore.ActiveSubShields;
+            if (subShields.Count == 0) { return; }
+
+            _interferenceSubsScratch.Clear();
+            for (int i = 0; i < subShields.Count; i++)
+            {
+                var st = subShields[i];
+                var item = st?.Item;
+                if (st == null || item == null || item.Removed) { continue; }
+
+                if (GetSubmarineCoreInterferencePriority(st.ShieldDef) <= 0)
+                {
+                    if (st.IsInterferenceDisabled)
+                    {
+                        st.IsInterferenceDisabled = false;
+                        st.MarkDirty();
+                    }
+                    continue;
+                }
+
+                Submarine? sub = item.Submarine;
+                bool eligible = sub != null && !sub.Removed && ShieldManagerHelpers.IsItemMounted(item) && item.Condition > 0.1f;
+                if (!eligible)
+                {
+                    if (st.IsInterferenceDisabled)
+                    {
+                        st.IsInterferenceDisabled = false;
+                        st.MarkDirty();
+                    }
+                    continue;
+                }
+
+                bool seen = false;
+                for (int s = 0; s < _interferenceSubsScratch.Count; s++)
+                {
+                    if (ReferenceEquals(_interferenceSubsScratch[s], sub))
+                    {
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen)
+                {
+                    _interferenceSubsScratch.Add(sub!);
+                }
+            }
+
+            bool allowDouble360 = ShieldDefinitions.Settings.AllowDouble360Stacking;
+            for (int s = 0; s < _interferenceSubsScratch.Count; s++)
+            {
+                Submarine sub = _interferenceSubsScratch[s];
+                _subCoreStackScratch.Clear();
+
+                for (int i = 0; i < subShields.Count; i++)
+                {
+                    var st = subShields[i];
+                    var item = st?.Item;
+                    if (st == null || item == null || item.Removed || !ReferenceEquals(item.Submarine, sub)) { continue; }
+                    if (GetSubmarineCoreInterferencePriority(st.ShieldDef) <= 0) { continue; }
+                    if (!ShieldManagerHelpers.IsItemMounted(item) || item.Condition <= 0.1f) { continue; }
+                    _subCoreStackScratch.Add(st);
+                }
+
+                if (_subCoreStackScratch.Count == 0) { continue; }
+
+                // Snapshot previous flags in a 32-bit mask to detect transitions cleanly without allocations
+                uint prevMask = 0;
+                for (int i = 0; i < _subCoreStackScratch.Count && i < 32; i++)
+                {
+                    if (_subCoreStackScratch[i].IsInterferenceDisabled)
+                    {
+                        prevMask |= 1u << i;
+                    }
+                }
+
+                EvaluateSubmarineCoreStacking(_subCoreStackScratch, allowDouble360, out _);
+
+                for (int i = 0; i < _subCoreStackScratch.Count; i++)
+                {
+                    var st = _subCoreStackScratch[i];
+                    bool prevDisabled = i < 32 && (prevMask & (1u << i)) != 0;
+                    if (prevDisabled != st.IsInterferenceDisabled)
+                    {
+                        if (st.IsInterferenceDisabled && st.ShieldDef.BufferCrushDepth)
+                        {
+                            RefreshCrushBufferStatus(sub);
+                        }
+                        st.MarkDirty();
+                        ShieldEventHub.RaiseShieldStateChanged(st);
+                    }
+                }
+            }
+
+            _subCoreStackScratch.Clear();
+            _interferenceSubsScratch.Clear();
         }
 
         private void TickSubShield(ShieldRuntimeState state, float dt, double now, bool emitSignals)
@@ -995,23 +1147,18 @@ namespace AegisEnergyShields
             }
 
             // Check mount validity: if holdable & attachable, must be attached (never active while carried/in crate)
-            bool mounted = item.ParentInventory == null && item.Submarine != null;
-            var holdable = item.GetComponent<Holdable>();
-            if (holdable != null && holdable.Attachable && !holdable.Attached)
-            {
-                mounted = false;
-            }
+            bool mounted = item.Submarine != null && ShieldManagerHelpers.IsItemMounted(item);
             SyncAttachableAllowSwapping(item, mounted);
             SyncBreachSealController(item, mounted, state.IsEnabled, syncNetworkEvent: false);
 
             // Read Shipyard upgrade levels (MapEntity.GetUpgrade(Identifier))
-            int capLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdCapacity);
-            int rechargeLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdRecharge);
-            int effLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdEfficiency);
-            int hardeningLevel = GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdHardening);
+            int capLevel = GetUpgradeLevel(item, UpgradeIdentCapacity);
+            int rechargeLevel = GetUpgradeLevel(item, UpgradeIdentRecharge);
+            int effLevel = GetUpgradeLevel(item, UpgradeIdentEfficiency);
+            int hardeningLevel = GetUpgradeLevel(item, UpgradeIdentHardening);
 
-            int itemQuality = item.Quality;
-            float effectiveMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, false, capLevel, itemQuality);
+            // Submarine/outpost shields scale via Shipyard upgrades only; item Quality affects physical Condition.
+            float effectiveMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, hasFulguriumCell: false, capacityUpgradeLevel: capLevel, itemQuality: 0);
 
             if (Math.Abs(state.MaxHp - effectiveMaxHp) > 0.5f)
             {
@@ -1023,12 +1170,12 @@ namespace AegisEnergyShields
 
             state.IsUnderwater = item.CurrentHull == null || item.InWater;
 
-            // Sync primary Powered.IsActive so turned-OFF shields draw 0 kW and show no InsufficientPower warning (Bug 2C)
+            // Sync primary Powered.IsActive so turned-OFF or interference-disabled shields draw 0 kW and show no InsufficientPower warning (Bug 2C)
             bool broken = item.Condition <= 0.1f;
             var powered = GetPrimaryPowered(item);
             if (powered != null)
             {
-                powered.IsActive = state.IsEnabled && mounted && !broken;
+                powered.IsActive = state.IsEnabled && !state.IsInterferenceDisabled && mounted && !broken;
             }
 
             // Step Hybrid T3 periscope trigger_in state machine (quick tap while ON -> OFF; hold >= 0.45 s -> Overcharge)
@@ -1081,11 +1228,11 @@ namespace AegisEnergyShields
             state.LastVoltage = powered != null ? powered.Voltage : 0f;
 
             bool gridPowered = powered == null || powered.Voltage >= Math.Max(0.1f, powered.MinVoltage) || powered.HasPower;
-            bool hasLinkedBackup = linkedCap != null && linkedCap.Charge > 0.05f;
-            bool hasPower = mounted && !broken && state.IsEnabled && (gridPowered || hasLinkedBackup);
+            bool hasLinkedBackup = linkedCap != null && linkedCap.Charge > LinkedCapacitorMinCharge;
+            bool hasPower = mounted && !broken && state.IsEnabled && !state.IsInterferenceDisabled && (gridPowered || hasLinkedBackup);
             state.HasPower = hasPower;
 
-            if (!mounted || broken || !state.IsEnabled)
+            if (!mounted || broken || !state.IsEnabled || state.IsInterferenceDisabled)
             {
                 _livePowerDemandKw[item] = 0f;
                 state.LivePowerDemandKw = 0f;
@@ -1110,7 +1257,6 @@ namespace AegisEnergyShields
             float rechargeSlider = Math.Clamp(state.RechargeRatePct, 0.10f, 1.0f);
             float rechargeRate = def.RechargeRate
                 * ShieldMath.ComputeRechargeRateMultiplier(rechargeLevel, rules.UpgradeRechargeBonusPerLevel)
-                * ShieldMath.QualityMultiplier(itemQuality)
                 * rechargeSlider;
 
             bool wantsRecharge = hasPower &&
@@ -1118,6 +1264,7 @@ namespace AegisEnergyShields
                 state.RechargeDelayTimer <= dt &&
                 state.LockoutTimer <= dt &&
                 state.EmpLockoutTimer <= dt;
+            bool empDisruptedThisTick = state.EmpLockoutTimer > dt;
 
             float sustainKw = ShieldMath.ComputeSubmarinePowerDemandKw(
                 def,
@@ -1125,7 +1272,7 @@ namespace AegisEnergyShields
                 isOperational: state.IsOperational,
                 isRecharging: false,
                 isCollapsed: state.IsCollapsed,
-                isEmpDisrupted: state.IsEmpDisrupted,
+                isEmpDisrupted: empDisruptedThisTick,
                 overchargeMode: state.OverchargeMode,
                 rechargeRatePct: rechargeSlider,
                 sealedBreachCount: state.ActiveSealedBreachCount,
@@ -1133,19 +1280,21 @@ namespace AegisEnergyShields
                 efficiencyUpgradeLevel: effLevel,
                 focusMode: state.FocusMode);
 
-            float totalDemandKw = ShieldMath.ComputeSubmarinePowerDemandKw(
-                def,
-                isEnabled: state.IsEnabled,
-                isOperational: state.IsOperational,
-                isRecharging: wantsRecharge,
-                isCollapsed: state.IsCollapsed,
-                isEmpDisrupted: state.IsEmpDisrupted,
-                overchargeMode: state.OverchargeMode,
-                rechargeRatePct: rechargeSlider,
-                sealedBreachCount: state.ActiveSealedBreachCount,
-                globalPowerScale: settings.SubShieldPowerScale,
-                efficiencyUpgradeLevel: effLevel,
-                focusMode: state.FocusMode);
+            float totalDemandKw = wantsRecharge
+                ? ShieldMath.ComputeSubmarinePowerDemandKw(
+                    def,
+                    isEnabled: state.IsEnabled,
+                    isOperational: state.IsOperational,
+                    isRecharging: true,
+                    isCollapsed: state.IsCollapsed,
+                    isEmpDisrupted: empDisruptedThisTick,
+                    overchargeMode: state.OverchargeMode,
+                    rechargeRatePct: rechargeSlider,
+                    sealedBreachCount: state.ActiveSealedBreachCount,
+                    globalPowerScale: settings.SubShieldPowerScale,
+                    efficiencyUpgradeLevel: effLevel,
+                    focusMode: state.FocusMode)
+                : sustainKw;
 
             float gridKw = totalDemandKw;
             float availableEnergyHp = 0f;
@@ -1153,7 +1302,7 @@ namespace AegisEnergyShields
             if (gridPowered)
             {
                 // If a directly linked (non-inline) capacitor has charge, offload combat recharge spikes above sustainKw (Bug 2D)
-                if (linkedCap != null && linkedCap.Charge > 0.01f && totalDemandKw > sustainKw + 0.1f)
+                if (linkedCap != null && linkedCap.Charge > LinkedCapacitorMinCharge && totalDemandKw > sustainKw + 0.1f)
                 {
                     ShieldMath.ComputeCapacitorPeakAssist(
                         totalDemandKw,
@@ -1164,7 +1313,10 @@ namespace AegisEnergyShields
                         out float capDrainKwMin);
                     if (capDrainKwMin > 0f)
                     {
-                        linkedCap.Charge = Math.Max(0f, linkedCap.Charge - capDrainKwMin);
+                        using (InternalConditionMutationScope.Enter())
+                        {
+                            linkedCap.Charge = Math.Max(0f, linkedCap.Charge - capDrainKwMin);
+                        }
                     }
                 }
 
@@ -1176,14 +1328,17 @@ namespace AegisEnergyShields
                     availableEnergyHp = rechargeRate * dt * voltageScale;
                 }
             }
-            else if (linkedCap != null && linkedCap.Charge > 0.01f)
+            else if (linkedCap != null && linkedCap.Charge > LinkedCapacitorMinCharge)
             {
                 // Total grid brownout fallback: sustain shield & recharge from directly linked capacitor
                 // and drop grid load to 0 so the browning-out reactor grid can recover without double-charging.
                 float neededKwMin = totalDemandKw * (dt / 60f);
                 if (linkedCap.Charge >= neededKwMin)
                 {
-                    linkedCap.Charge = Math.Max(0f, linkedCap.Charge - neededKwMin);
+                    using (InternalConditionMutationScope.Enter())
+                    {
+                        linkedCap.Charge = Math.Max(0f, linkedCap.Charge - neededKwMin);
+                    }
                     gridKw = 0f;
                     if (wantsRecharge)
                     {
@@ -1192,7 +1347,10 @@ namespace AegisEnergyShields
                 }
                 else
                 {
-                    linkedCap.Charge = 0f;
+                    using (InternalConditionMutationScope.Enter())
+                    {
+                        linkedCap.Charge = 0f;
+                    }
                     state.HasPower = false;
                     hasPower = false;
                     availableEnergyHp = 0f;
@@ -1206,7 +1364,7 @@ namespace AegisEnergyShields
             }
 
             // Apply active thermal wear (Base Aegis-360 0.10%/s, Heavy Aegis-720 0.18%/s while ON + Overcharge 2.5%/s; 0 while OFF)
-            // Scaled by Phase-Insulated Dampeners (aegis_shield_hardening) station upgrade (-15%/lvl, floor 0.50x)
+            // Scaled by Phase-Insulated Dampeners (aegis_shield_hardening) station upgrade (-10%/lvl, floor 0.70x)
             float wearMult = ShieldMath.ComputeHardeningWearMultiplier(hardeningLevel);
             float thermalWearPct = ShieldMath.ComputeActiveThermalWear(
                 def.ActiveWearPerSec * wearMult,
@@ -1217,7 +1375,10 @@ namespace AegisEnergyShields
                 dt);
             if (thermalWearPct > 0f)
             {
-                item.Condition = Math.Max(0f, item.Condition - item.MaxCondition * (thermalWearPct * 0.01f));
+                using (InternalConditionMutationScope.Enter())
+                {
+                    item.Condition = Math.Max(0f, item.Condition - item.MaxCondition * (thermalWearPct * 0.01f));
+                }
             }
 
             var step = ShieldMath.StepRechargeState(
@@ -1255,6 +1416,121 @@ namespace AegisEnergyShields
 
         // ---- Emergency Crush-Depth Pressure Buffer ----
 
+        /// <summary>
+        /// Pure calculation of per-tick crush-depth HP drain on a full-360° shield core buffering
+        /// <paramref name="excessMeters"/> below submarine crush depth.
+        /// </summary>
+        public static float ComputeCrushDepthDrainHp(
+            ShieldDefinition? def,
+            float excessMeters,
+            float settingBufferMeters,
+            float dt)
+        {
+            if (def == null || !def.BufferCrushDepth || !float.IsFinite(excessMeters) || excessMeters <= 0f || !float.IsFinite(dt) || dt <= 0f)
+            {
+                return 0f;
+            }
+            float effectiveMeters = def.GetEffectiveCrushDepthBufferMeters(settingBufferMeters);
+            if (effectiveMeters <= 1f) { return 0f; }
+            float fraction = Math.Clamp(excessMeters / effectiveMeters, 0f, 1f);
+            float drainPerSec = MathHelper.Lerp(0.25f, 1.0f, fraction) * Math.Max(20f, def.CrushDrainPerSecAtMaxDepth);
+            return drainPerSec * dt;
+        }
+
+        /// <summary>
+        /// Pure calculation of the additional electrical load (kW) added during crush-depth buffering,
+        /// properly scaled by <see cref="ShieldModSettings.SubShieldPowerScale"/> and the
+        /// <c>aegis_shield_efficiency</c> station upgrade (floored at 0.70x).
+        /// </summary>
+        public static float ComputeCrushDepthPowerSpikeKw(
+            ShieldDefinition? def,
+            float excessMeters,
+            float settingBufferMeters,
+            float globalPowerScale,
+            int efficiencyUpgradeLevel)
+        {
+            if (def == null || !def.BufferCrushDepth || !float.IsFinite(excessMeters) || excessMeters <= 0f)
+            {
+                return 0f;
+            }
+            float effectiveMeters = def.GetEffectiveCrushDepthBufferMeters(settingBufferMeters);
+            if (effectiveMeters <= 1f) { return 0f; }
+            float fraction = Math.Clamp(excessMeters / effectiveMeters, 0f, 1f);
+            float safePowerScale = float.IsFinite(globalPowerScale) ? Math.Max(0.1f, globalPowerScale) : 1.0f;
+            float effStep = float.IsFinite(ShieldDefinitions.GlobalRules.UpgradeEfficiencyReductionPerLevel)
+                ? Math.Max(0f, ShieldDefinitions.GlobalRules.UpgradeEfficiencyReductionPerLevel)
+                : 0f;
+            float effMult = Math.Max(0.70f, 1.0f - effStep * Math.Max(0, efficiencyUpgradeLevel));
+            float maxRechKw = float.IsFinite(def.MaxRechargePowerKw) ? Math.Max(0f, def.MaxRechargePowerKw) : 0f;
+            float spikeKw = maxRechKw * (0.4f + 0.6f * fraction) * safePowerScale * effMult;
+            return float.IsFinite(spikeKw) ? Math.Max(0f, spikeKw) : 0f;
+        }
+
+        /// <summary>
+        /// Pure testable crush-depth step draining ALL operational covering cores simultaneously so multi-core
+        /// configurations (including <c>AllowDouble360Stacking=true</c>) cannot relay crush-depth protection.
+        /// Returns true if any core collapsed during the step, outputting the maximum collapse lockout duration.
+        /// </summary>
+        public static bool StepSimultaneousCrushDepthDrain(
+            IReadOnlyList<ShieldRuntimeState> coveringCores,
+            float excessMeters,
+            float settingBufferMeters,
+            float dt,
+            out float maxCollapseLockoutSec)
+        {
+            maxCollapseLockoutSec = 0f;
+            if (coveringCores == null || coveringCores.Count == 0 || !float.IsFinite(excessMeters) || excessMeters <= 0f || !float.IsFinite(dt) || dt <= 0f)
+            {
+                return false;
+            }
+
+            bool anyCollapsed = false;
+            for (int i = 0; i < coveringCores.Count; i++)
+            {
+                var core = coveringCores[i];
+                if (core?.ShieldDef == null) { continue; }
+                float drain = ComputeCrushDepthDrainHp(core.ShieldDef, excessMeters, settingBufferMeters, dt);
+                if (drain <= 0f) { continue; }
+
+                int rebootLevel = core.Item != null ? GetUpgradeLevel(core.Item, UpgradeIdentReboot) : 0;
+                float rebootMult = ShieldMath.ComputeRebootTimeMultiplier(rebootLevel);
+
+                core.CurrentHp = Math.Max(0f, core.CurrentHp - drain);
+                core.RechargeDelayTimer = Math.Max(core.RechargeDelayTimer, 1.5f * rebootMult);
+                if (core.CurrentHp <= 0.01f)
+                {
+                    float lockoutSec = core.ShieldDef.CollapseLockout * rebootMult;
+                    core.CurrentHp = 0f;
+                    core.LockoutTimer = Math.Max(core.LockoutTimer, lockoutSec);
+                    anyCollapsed = true;
+                    if (lockoutSec > maxCollapseLockoutSec)
+                    {
+                        maxCollapseLockoutSec = lockoutSec;
+                    }
+                }
+            }
+            return anyCollapsed;
+        }
+
+        internal static void RecordSubmarineCrushCollapseLockout(Submarine? sub, double now, float lockoutSec)
+        {
+            if (sub == null || sub.Removed || !float.IsFinite(lockoutSec) || lockoutSec <= 0f) { return; }
+            double until = now + lockoutSec;
+            if (!_subCrushCollapseLockoutUntil.TryGetValue(sub, out double existing) || until > existing)
+            {
+                _subCrushCollapseLockoutUntil[sub] = until;
+            }
+        }
+
+        public static bool IsSubmarineInCrushCollapseLockout(Submarine? sub, double now)
+        {
+            if (sub == null || sub.Removed) { return false; }
+            if (!_subCrushCollapseLockoutUntil.TryGetValue(sub, out double until)) { return false; }
+            if (now < until) { return true; }
+            _subCrushCollapseLockoutUntil.Remove(sub);
+            return false;
+        }
+
         private void TickCrushDepthBuffers(float dt, double now)
         {
             _crushBufferedSubs.Clear();
@@ -1267,11 +1543,15 @@ namespace AegisEnergyShields
             float settingBufferMeters = Math.Max(0f, ShieldDefinitions.Settings.CrushDepthBufferMeters);
             if (settingBufferMeters <= 1f) { return; }
 
+            float globalPowerScale = ShieldDefinitions.Settings.SubShieldPowerScale;
             var subShields = ShieldStateStore.ActiveSubShields;
             for (int s = 0; s < subs.Count; s++)
             {
                 var sub = subs[s];
                 if (sub == null || sub.Removed || !sub.AtDamageDepth) { continue; }
+
+                // Per-sub crush-collapse lockout prevents swapping or enabling a 2nd core to relay crush protection
+                if (IsSubmarineInCrushCollapseLockout(sub, now)) { continue; }
 
                 float depth = sub.RealWorldDepth;
                 float crushDepth = sub.RealWorldCrushDepth;
@@ -1279,9 +1559,8 @@ namespace AegisEnergyShields
 
                 float excessMeters = depth - crushDepth;
 
-                // Locate the highest-rated operational full-360 BufferCrushDepth core covering excessMeters (Focus Mode disables crush buffering!)
-                ShieldRuntimeState? bufferCore = null;
-                float coreBufferMeters = 0f;
+                // Collect ALL operational full-360 BufferCrushDepth cores covering excessMeters (Focus Mode disables crush buffering!)
+                _crushCoveringCoresScratch.Clear();
                 for (int i = 0; i < subShields.Count; i++)
                 {
                     var st = subShields[i];
@@ -1292,65 +1571,98 @@ namespace AegisEnergyShields
                     float effectiveMeters = st.ShieldDef.GetEffectiveCrushDepthBufferMeters(settingBufferMeters);
                     if (effectiveMeters <= 1f || excessMeters > effectiveMeters) { continue; }
 
-                    if (effectiveMeters > coreBufferMeters)
-                    {
-                        coreBufferMeters = effectiveMeters;
-                        bufferCore = st;
-                    }
+                    _crushCoveringCoresScratch.Add(st);
                 }
 
-                if (bufferCore == null || coreBufferMeters <= 1f) { continue; }
+                if (_crushCoveringCoresScratch.Count == 0) { continue; }
 
                 _crushBufferedSubs.Add(sub);
 
-                float fraction = Math.Clamp(excessMeters / coreBufferMeters, 0f, 1f);
-                float drainPerSec = MathHelper.Lerp(0.25f, 1.0f, fraction) *
-                                    Math.Max(20f, bufferCore.ShieldDef.CrushDrainPerSecAtMaxDepth);
-                float drain = drainPerSec * dt;
+                // Drain ALL operational covering cores simultaneously (blocks 2-core crush relay even under AllowDouble360Stacking)
+                bool anyCollapsed = StepSimultaneousCrushDepthDrain(
+                    _crushCoveringCoresScratch,
+                    excessMeters,
+                    settingBufferMeters,
+                    dt,
+                    out float maxCollapseLockoutSec);
 
-                // Continuous crush-pressure strain drains shield HP & spikes grid demand
-                float crushRebootMult = ShieldMath.ComputeRebootTimeMultiplier(
-                    GetUpgradeLevel(bufferCore.Item, ShieldDefinitions.UpgradeIdReboot));
-                bufferCore.CurrentHp = Math.Max(0f, bufferCore.CurrentHp - drain);
-                bufferCore.RechargeDelayTimer = Math.Max(bufferCore.RechargeDelayTimer, 1.5f * crushRebootMult);
-                if (_livePowerDemandKw.TryGetValue(bufferCore.Item, out float curKw))
+                for (int c = 0; c < _crushCoveringCoresScratch.Count; c++)
                 {
-                    float spikedKw = curKw + bufferCore.ShieldDef.MaxRechargePowerKw * (0.4f + 0.6f * fraction);
-                    _livePowerDemandKw[bufferCore.Item] = spikedKw;
-                    bufferCore.LivePowerDemandKw = Math.Max(bufferCore.LivePowerDemandKw, spikedKw);
-                }
+                    var bufferCore = _crushCoveringCoresScratch[c];
+                    float effectiveMeters = bufferCore.ShieldDef.GetEffectiveCrushDepthBufferMeters(settingBufferMeters);
+                    float fraction = Math.Clamp(excessMeters / Math.Max(1f, effectiveMeters), 0f, 1f);
 
-                // Mild wear on shield core under crush-depth strain
-                bufferCore.Item.Condition = Math.Max(0f, bufferCore.Item.Condition - (0.35f + 0.65f * fraction) * dt);
+                    int crushEffLevel = GetUpgradeLevel(bufferCore.Item, UpgradeIdentEfficiency);
+                    float crushWearMult = ShieldMath.ComputeHardeningWearMultiplier(
+                        GetUpgradeLevel(bufferCore.Item, UpgradeIdentHardening));
 
-                if (bufferCore.CurrentHp <= 0.01f)
-                {
-                    bufferCore.CurrentHp = 0f;
-                    bufferCore.LockoutTimer = Math.Max(bufferCore.LockoutTimer, bufferCore.ShieldDef.CollapseLockout * crushRebootMult);
-                    TriggerBackEmfSurge(bufferCore);
-                    ShieldEventHub.RaiseShieldBreakVfx(new ShieldBreakEventArgs
+                    if (_livePowerDemandKw.TryGetValue(bufferCore.Item, out float curKw) && curKw > 0.001f)
                     {
-                        ItemId = bufferCore.Item.ID,
-                        WorldPos = sub.WorldPosition,
-                        IsEmp = false,
-                        IsSubmarine = true,
-                        IsDome = false,
-                        ShieldColor = bufferCore.ShieldDef.CollapseColor
-                    });
+                        float spikeAddKw = ComputeCrushDepthPowerSpikeKw(
+                            bufferCore.ShieldDef,
+                            excessMeters,
+                            settingBufferMeters,
+                            globalPowerScale,
+                            crushEffLevel);
+                        float spikedKw = curKw + spikeAddKw;
+                        _livePowerDemandKw[bufferCore.Item] = spikedKw;
+                        bufferCore.LivePowerDemandKw = Math.Max(bufferCore.LivePowerDemandKw, spikedKw);
+                    }
+
+                    // Mild wear on shield core under crush-depth strain (scaled by hardening upgrade & MaxCondition)
+                    float crushWearPct = (0.35f + 0.65f * fraction) * crushWearMult * dt;
+                    using (InternalConditionMutationScope.Enter())
+                    {
+                        bufferCore.Item.Condition = Math.Max(
+                            0f,
+                            bufferCore.Item.Condition - bufferCore.Item.MaxCondition * (crushWearPct * 0.01f));
+                    }
+
+                    if (bufferCore.CurrentHp <= 0.01f)
+                    {
+                        TriggerBackEmfSurge(bufferCore);
+                        TrySendSignal(bufferCore.Item, "1", "overload_out");
+                        ShieldEventHub.RaiseShieldBreakVfx(new ShieldBreakEventArgs
+                        {
+                            ItemId = bufferCore.Item.ID,
+                            WorldPos = sub.WorldPosition,
+                            IsEmp = false,
+                            IsSubmarine = true,
+                            IsDome = false,
+                            ShieldColor = bufferCore.ShieldDef.CollapseColor
+                        });
+                        bufferCore.MarkDirty();
+                        ShieldEventHub.RaiseShieldStateChanged(bufferCore);
+                    }
+                    else
+                    {
+                        bufferCore.MarkDirty();
+                    }
                 }
 
-                bufferCore.MarkDirty();
+                if (anyCollapsed)
+                {
+                    RecordSubmarineCrushCollapseLockout(sub, now, maxCollapseLockoutSec);
+                    _crushBufferedSubs.Remove(sub);
+                }
             }
+
+            _crushCoveringCoresScratch.Clear();
         }
 
         public bool IsSubmarineCrushBuffered(Submarine? sub)
         {
-            return sub != null && _crushBufferedSubs.Contains(sub);
+            return sub != null && _crushBufferedSubs.Contains(sub) && !IsSubmarineInCrushCollapseLockout(sub, Timing.TotalTime);
         }
 
         private void RefreshCrushBufferStatus(Submarine? sub)
         {
             if (sub == null || !_crushBufferedSubs.Contains(sub)) { return; }
+            if (IsSubmarineInCrushCollapseLockout(sub, Timing.TotalTime))
+            {
+                _crushBufferedSubs.Remove(sub);
+                return;
+            }
 
             float settingBufferMeters = Math.Max(0f, ShieldDefinitions.Settings.CrushDepthBufferMeters);
             float excessMeters = Math.Max(0f, sub.RealWorldDepth - sub.RealWorldCrushDepth);
@@ -1525,14 +1837,14 @@ namespace AegisEnergyShields
                 var st = seals[i];
                 var item = st?.Item;
                 if (st == null || item == null || item.Removed || item.Submarine == null || !st.IsOperational) { continue; }
-                if (!IsMountedForConsoleDiscovery(item)) { continue; }
+                if (!ShieldManagerHelpers.IsItemMounted(item)) { continue; }
 
                 int subKey = GetOrAssignSubKey(item.Submarine);
                 float radius = st.ShieldDef.RadiusPx > 10f ? st.ShieldDef.RadiusPx : rules.BreachSealRadiusPx;
                 int maxCap = st.ShieldDef.MaxSealedBreaches > 0
                     ? st.ShieldDef.MaxSealedBreaches
                     : Math.Max(1, rules.BreachSealMaxSealedBreaches);
-                bool sameRoomOnly = st.ShieldDef.SameRoomOnly || rules.BreachSealSameRoomOnly;
+                bool sameRoomOnly = st.ShieldDef.SameRoomOnly;
 
                 int allowedStart = _breachAllowedHullKeysScratch.Count;
                 if (sameRoomOnly)
@@ -1623,19 +1935,21 @@ namespace AegisEnergyShields
             var seals = ShieldStateStore.ActiveBreachSeals;
             if (seals.Count == 0 || range <= 0f) { return; }
             float rangeSq = range * range;
+            var activeScope = scope ?? ShieldStateStore.CurrentExplosionScope;
 
             for (int i = 0; i < seals.Count; i++)
             {
                 var seal = seals[i];
                 if (seal?.Item == null || seal.Item.Removed || !seal.IsOperational) { continue; }
-                if (seal.Item.Submarine != null && scope != null && scope.IsSubmarineFullyShielded(seal.Item.Submarine)) { continue; }
+                if (seal.Item.Submarine != null && activeScope != null && activeScope.IsSubmarineFullyShielded(seal.Item.Submarine)) { continue; }
+                if (activeScope?.IsPointEmpShielded?.Invoke(seal.Item.WorldPosition) == true) { continue; }
                 if (Vector2.DistanceSquared(seal.Item.WorldPosition, worldPosition) > rangeSq) { continue; }
 
                 float sealRebootMult = ShieldMath.ComputeRebootTimeMultiplier(
-                    GetUpgradeLevel(seal.Item, ShieldDefinitions.UpgradeIdReboot));
+                    GetUpgradeLevel(seal.Item, UpgradeIdentReboot));
                 seal.EmpLockoutTimer = Math.Max(seal.EmpLockoutTimer, seal.ShieldDef.EmpLockoutDuration * sealRebootMult);
                 seal.MarkDirty();
-                seal.Item.SendSignal("1", "overload_out");
+                TrySendSignal(seal.Item, "1", "overload_out");
                 ShieldEventHub.RaiseShieldStateChanged(seal);
             }
         }
@@ -1644,6 +1958,7 @@ namespace AegisEnergyShields
         {
             double now = Timing.TotalTime;
             var seals = ShieldStateStore.ActiveBreachSeals;
+            bool anySealCollapsed = false;
             for (int i = 0; i < seals.Count; i++)
             {
                 var seal = seals[i];
@@ -1667,11 +1982,14 @@ namespace AegisEnergyShields
                 }
 
                 float sealWearMult = ShieldMath.ComputeHardeningWearMultiplier(
-                    GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdHardening));
+                    GetUpgradeLevel(item, UpgradeIdentHardening));
                 float sealRebootMult = ShieldMath.ComputeRebootTimeMultiplier(
-                    GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdReboot));
-                float condWear = (def.ConditionWearPerSecActive > 0f ? def.ConditionWearPerSecActive : 1.6f) * sealWearMult * depthFactor * dt;
-                item.Condition = Math.Max(0f, item.Condition - condWear);
+                    GetUpgradeLevel(item, UpgradeIdentReboot));
+                float condWearPct = (def.ConditionWearPerSecActive > 0f ? def.ConditionWearPerSecActive : 1.6f) * sealWearMult * depthFactor * dt;
+                using (InternalConditionMutationScope.Enter())
+                {
+                    item.Condition = Math.Max(0f, item.Condition - item.MaxCondition * (condWearPct * 0.01f));
+                }
 
                 float hpDrain = (10f + 8f * gapCount) * depthFactor * dt;
                 seal.CurrentHp = Math.Max(0f, seal.CurrentHp - hpDrain);
@@ -1681,6 +1999,9 @@ namespace AegisEnergyShields
                 {
                     seal.CurrentHp = 0f;
                     seal.LockoutTimer = Math.Max(seal.LockoutTimer, def.CollapseLockout * sealRebootMult);
+                    seal.ActiveSealedBreachCount = 0;
+                    anySealCollapsed = true;
+                    TrySendSignal(item, "1", "overload_out");
                     ShieldEventHub.RaiseShieldBreakVfx(new ShieldBreakEventArgs
                     {
                         ItemId = item.ID,
@@ -1690,12 +2011,21 @@ namespace AegisEnergyShields
                         IsDome = false,
                         ShieldColor = def.CollapseColor
                     });
+                    seal.MarkDirty();
+                    ShieldEventHub.RaiseShieldStateChanged(seal);
                 }
-
-                seal.MarkDirty();
+                else
+                {
+                    seal.MarkDirty();
+                }
             }
 
-            // Repel hostile monsters attempting to pass through hardlight-sealed exterior breaches
+            if (anySealCollapsed)
+            {
+                ScanSealedBreachGaps();
+            }
+
+            // Repel hostile monsters, pirates, and husked humans attempting to pass through hardlight-sealed exterior breaches
             var chars = Character.CharacterList;
             if (chars != null && _sealedGaps.Count > 0)
             {
@@ -1704,28 +2034,39 @@ namespace AegisEnergyShields
                     var gap = kvp.Key;
                     if (gap.Submarine == null) { continue; }
                     CharacterTeamType subTeam = gap.Submarine.TeamID;
+                    Vector2 subVel = gap.Submarine.Velocity;
                     Vector2 gapPos = gap.WorldPosition;
-                    Vector2 subCenter = ShieldMath.TryGetSubmarineEnvelope(gap.Submarine, 0f, out Vector2 envCenter, out _, out _)
+                    Vector2 subCenter = ShieldMath.TryGetSubmarineCenter(gap.Submarine, out Vector2 envCenter)
                         ? envCenter
                         : gap.Submarine.WorldPosition;
 
                     for (int c = 0; c < chars.Count; c++)
                     {
                         var ch = chars[c];
-                        if (ch == null || ch.Removed || ch.IsDead || ch.IsHuman || ch.TeamID == subTeam) { continue; }
+                        if (!ShieldManagerHelpers.IsCharacterHostileToTeam(ch, subTeam)) { continue; }
 
-                        float distSq = Vector2.DistanceSquared(ch.WorldPosition, gapPos);
+                        float distSq = Vector2.DistanceSquared(ch!.WorldPosition, gapPos);
                         if (distSq > 95f * 95f) { continue; }
 
                         var collider = ch.AnimController?.Collider;
-                        if (collider == null) { continue; }
+                        if (collider == null || collider.Removed || !collider.Enabled) { continue; }
 
                         Vector2 outward = ch.WorldPosition - subCenter;
                         if (outward.LengthSquared() < 1f) { outward = Vector2.UnitY; }
                         else { outward.Normalize(); }
 
-                        collider.ApplyLinearImpulse(outward * 18f * dt * 8f, 8f);
-                        collider.LinearVelocity *= Math.Clamp(1f - 3.0f * dt, 0.25f, 1f);
+                        Vector2 relVel = collider.LinearVelocity - subVel;
+                        float outwardSpeed = Vector2.Dot(relVel, outward);
+                        float inwardSpeed = Math.Max(0f, -outwardSpeed);
+                        float pushSpeed = inwardSpeed * Math.Clamp(3.0f * dt, 0.05f, 0.5f);
+                        if (outwardSpeed < 4.5f)
+                        {
+                            pushSpeed += Math.Clamp(12f * dt, 0.1f, 2.0f);
+                        }
+                        if (pushSpeed > 1e-3f)
+                        {
+                            ApplyUniformRagdollImpulse(ch, outward * pushSpeed, subVel, maxSpeedPad: 4f);
+                        }
                     }
                 }
             }
@@ -1740,25 +2081,7 @@ namespace AegisEnergyShields
         /// </summary>
         public static bool IsHostileToTeam(Character? character, CharacterTeamType shieldTeam)
         {
-            if (character == null || character.Removed || character.IsDead)
-            {
-                return false;
-            }
-            if (character.CharacterHealth != null && (character.IsUnconscious || character.IsIncapacitated))
-            {
-                return false;
-            }
-            if (character.TeamID == shieldTeam)
-            {
-                return false;
-            }
-            if (shieldTeam != CharacterTeamType.None &&
-                Character.IsOnFriendlyTeam(character.TeamID, shieldTeam) &&
-                !character.IsFriendlyNPCTurnedHostile)
-            {
-                return false;
-            }
-            return true;
+            return ShieldManagerHelpers.IsCharacterHostileToTeam(character, shieldTeam);
         }
 
         /// <summary>
@@ -1809,42 +2132,7 @@ namespace AegisEnergyShields
 
         private void TickSubmarineRimRepulsion(float dt, double now)
         {
-            _rimRepulsionAccum += dt;
-            if (_rimRepulsionAccum < RimRepulsionStepSec) { return; }
-            float stepDt = Math.Min(_rimRepulsionAccum, 0.15f);
-            _rimRepulsionAccum = 0f;
-
-            // Lazy 5-second stale cooldown pruning (zero per-tick allocations)
-            if (now - _lastRimPruneTime >= RimPruneIntervalSec)
-            {
-                _lastRimPruneTime = now;
-                if (_rimContactCooldowns.Count > 0)
-                {
-                    _staleRimKeysScratch.Clear();
-                    foreach (var kvp in _rimContactCooldowns)
-                    {
-                        if (now > kvp.Value + 2.0) { _staleRimKeysScratch.Add(kvp.Key); }
-                    }
-                    for (int i = 0; i < _staleRimKeysScratch.Count; i++)
-                    {
-                        _rimContactCooldowns.Remove(_staleRimKeysScratch[i]);
-                    }
-                    _staleRimKeysScratch.Clear();
-                }
-                if (_rimVfxLastTime.Count > 0)
-                {
-                    _staleRimVfxIdsScratch.Clear();
-                    foreach (var kvp in _rimVfxLastTime)
-                    {
-                        if (now > kvp.Value + 5.0) { _staleRimVfxIdsScratch.Add(kvp.Key); }
-                    }
-                    for (int i = 0; i < _staleRimVfxIdsScratch.Count; i++)
-                    {
-                        _rimVfxLastTime.Remove(_staleRimVfxIdsScratch[i]);
-                    }
-                    _staleRimVfxIdsScratch.Clear();
-                }
-            }
+            if (!_rimTracker.TryAdvanceStep(dt, now, out float stepDt)) { return; }
 
             var chars = Character.CharacterList;
             var shields = ShieldStateStore.ActiveSubShields;
@@ -1878,7 +2166,7 @@ namespace AegisEnergyShields
                     for (int cIdx = 0; cIdx < chars.Count; cIdx++)
                     {
                         var c = chars[cIdx];
-                        if (c == null || c.CurrentHull != null || !IsHostileToTeam(c, subTeam)) { continue; }
+                        if (c == null || c.CurrentHull != null || !ShieldManagerHelpers.IsCharacterHostileToTeam(c, subTeam)) { continue; }
 
                         Vector2 cPos = c.WorldPosition;
                         float dx = cPos.X - turretPos.X;
@@ -1909,13 +2197,14 @@ namespace AegisEnergyShields
                 if (!ShieldMath.TryGetSubmarineRoundedBox(sub, padding, out var env)) { continue; }
                 float maxAabbX = env.HalfW + 170f;
                 float maxAabbY = env.HalfH + 170f;
+                float innerSdfFloor = -Math.Min(120f, env.CornerR);
                 bool focused = st.FocusMode && st.ShieldDef.SupportsFocusMode;
                 float focusArc = focused ? ShieldMath.ComputeEffectiveArcWidthDeg(st.ShieldDef, true) : 360f;
 
                 for (int cIdx = 0; cIdx < chars.Count; cIdx++)
                 {
                     var c = chars[cIdx];
-                    if (c == null || c.CurrentHull != null || !IsHostileToTeam(c, subTeam)) { continue; }
+                    if (c == null || c.CurrentHull != null || !ShieldManagerHelpers.IsCharacterHostileToTeam(c, subTeam)) { continue; }
 
                     Vector2 cPos = c.WorldPosition;
                     if (Math.Abs(cPos.X - env.Center.X) > maxAabbX || Math.Abs(cPos.Y - env.Center.Y) > maxAabbY) { continue; }
@@ -1925,7 +2214,7 @@ namespace AegisEnergyShields
 
                     float rChar = Math.Clamp(ConvertUnits.ToDisplayUnits(collider.Radius), 18f, 140f);
                     float sdf = ShieldMath.EvaluateRoundedBoxSdf(cPos, in env, out Vector2 contactPoint, out Vector2 outNormal);
-                    if (sdf > rChar + 16f) { continue; }
+                    if (sdf > rChar + 16f || sdf < innerSdfFloor) { continue; }
 
                     float bearing = ShieldMath.VectorToAngleDeg(contactPoint - env.Center);
                     if (focused && !ShieldMath.IsAngleInArc(bearing, st.FacingAngleDeg, focusArc)) { continue; }
@@ -1958,16 +2247,11 @@ namespace AegisEnergyShields
                 maxOutwardSpeedCap: 13.5f,
                 out float inwardRelSpeed);
 
-            uint pairKey = ((uint)st.Item.ID << 16) | enemy.ID;
-            bool cooldownElapsed = !_rimContactCooldowns.TryGetValue(pairKey, out double nextAllowed) || now >= nextAllowed;
-
-            if (cooldownElapsed)
+            if (_rimTracker.TryConsumeContactCooldown(st.Item.ID, enemy.ID, now))
             {
-                _rimContactCooldowns[pairKey] = now + RimContactCooldownSec;
-
                 // Strict anti-cheese: ALWAYS drain contact HP & reset Recharge Delay (even on slow rim grind)
                 float contactDrain = ShieldMath.ComputeRimContactDrain(mass, inwardRelSpeed);
-                bool allowVfx = !_rimVfxLastTime.TryGetValue(st.Item.ID, out double lastVfx) || (now - lastVfx) >= RimVfxCooldownSec;
+                bool allowVfx = _rimTracker.CanEmitVfx(st.Item.ID, now);
                 float rimIntensity = mass < 80f
                     ? Math.Clamp(0.34f + Math.Min(inwardRelSpeed, 6f) * 0.015f, 0.34f, 0.43f)
                     : Math.Clamp(0.55f + MathF.Log10(Math.Max(80f, mass) / 80f) * 0.22f + Math.Min(inwardRelSpeed, 8f) * 0.015f, 0.55f, 0.95f);
@@ -1980,11 +2264,12 @@ namespace AegisEnergyShields
                     contactPoint,
                     impactAngleDeg,
                     emitHitVfx: allowVfx,
-                    vfxIntensityOverride: rimIntensity);
+                    vfxIntensityOverride: rimIntensity,
+                    bypassFocusAndOvercharge: true);
 
                 if (allowVfx && (res.Absorbed > 0f || res.Broke))
                 {
-                    _rimVfxLastTime[st.Item.ID] = now;
+                    _rimTracker.MarkVfxEmitted(st.Item.ID, now);
                 }
 
                 // If contact shattered the shield, skip the bounce impulse so the monster breaks straight through!
@@ -1998,7 +2283,7 @@ namespace AegisEnergyShields
             else if (bounceDeltaV.LengthSquared() > 1e-4f)
             {
                 // Continuous anti-creep drag between 0.40 s bounce/drain ticks while shield remains operational
-                float dragScale = Math.Clamp(0.25f * stepDt * 15f, 0.12f, 0.40f);
+                float dragScale = RimRepulsionTracker.ComputeAntiCreepScale(stepDt);
                 ApplyUniformRagdollImpulse(enemy, bounceDeltaV * dragScale, subVel);
             }
         }
@@ -2106,7 +2391,7 @@ namespace AegisEnergyShields
             }
 
             Vector2 origin;
-            if (sub == null || !ShieldMath.TryGetSubmarineEnvelope(sub, 0f, out origin, out _, out _))
+            if (sub == null || !ShieldMath.TryGetSubmarineCenter(sub, out origin))
             {
                 origin = sub != null ? sub.WorldPosition : (state.Item?.WorldPosition ?? Vector2.Zero);
             }
@@ -2150,6 +2435,12 @@ namespace AegisEnergyShields
             overflowRatio = 1.0f;
 
             if (sub == null || sub.Removed || rawDamage <= 0f)
+            {
+                return false;
+            }
+
+            bool isFriendlyAttacker = attacker != null && ShieldManagerHelpers.IsCharacterFriendlyToTeam(attacker, sub.TeamID);
+            if (ShouldIgnoreFriendlyExteriorEmp(isEmp, isFriendlyAttacker))
             {
                 return false;
             }
@@ -2236,7 +2527,7 @@ namespace AegisEnergyShields
                     var (st, angle, _) = candidates[i];
                     float sliceDamage = rawDamage * remainingRatio;
 
-                    var res = ApplySubmarineShieldDamage(st, sliceDamage, isEmp, isEnergy, hitWorldPos, angle);
+                    var res = ApplySubmarineShieldDamage(st, sliceDamage, isEmp, isEnergy, hitWorldPos, angle, isFriendlyAttacker: isFriendlyAttacker);
                     if (res.Absorbed > 0f || res.Broke)
                     {
                         anyAbsorbed = true;
@@ -2283,9 +2574,31 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
+        /// Pure predicate suppressing friendly-attacker exterior EMP hits (e.g., crew tossing EMP grenades outside
+        /// their own hull) from interacting with submarine shields or harvesting free capacitor charge.
+        /// </summary>
+        public static bool ShouldIgnoreFriendlyExteriorEmp(bool isEmp, bool isFriendlyAttacker) =>
+            isEmp && isFriendlyAttacker;
+
+        /// <summary>
+        /// Pure calculation of linked/inline capacitor charge harvested (kW-min) from a hostile EMP impact
+        /// on an EMP-hardened core (<c>subshield_phase_emp</c>). Never restores direct shield HP.
+        /// </summary>
+        public static float ComputeEmpCapacitorHarvestKwMin(float rawEmpDamage, float empChargeConversionRatio)
+        {
+            if (!float.IsFinite(rawEmpDamage) || rawEmpDamage <= 0f ||
+                !float.IsFinite(empChargeConversionRatio) || empChargeConversionRatio <= 0f)
+            {
+                return 0f;
+            }
+            return (rawEmpDamage * empChargeConversionRatio) / 40f;
+        }
+
+        /// <summary>
         /// Applies damage to a single submarine shield, honoring Overcharge absorption bonus (+35%),
-        /// Phase-Null EMP/Energy resistance (&lt;1.0x) + EMP-to-charge conversion, condition wear,
-        /// back-EMF collapse surges, wiring pulse outputs, and VFX events.
+        /// Focus Mode scaling (0.50x), combined DR floors (0.25x kinetic / 0.15x energy/EMP),
+        /// rim-contact Focus/Overcharge exemption, Phase-Null hostile EMP capacitor harvesting (zero direct HP heal),
+        /// MaxCondition-scaled wear, back-EMF collapse surges, wiring pulse outputs, and VFX events.
         /// </summary>
         public AbsorptionResult ApplySubmarineShieldDamage(
             ShieldRuntimeState state,
@@ -2295,44 +2608,58 @@ namespace AegisEnergyShields
             Vector2 hitWorldPos,
             float impactAngleDeg,
             bool emitHitVfx = true,
-            float? vfxIntensityOverride = null)
+            float? vfxIntensityOverride = null,
+            bool bypassFocusAndOvercharge = false,
+            bool isFriendlyAttacker = false)
         {
             var def = state.ShieldDef;
             var rules = ShieldDefinitions.GlobalRules;
 
-            int hardeningLevel = GetUpgradeLevel(state.Item, ShieldDefinitions.UpgradeIdHardening);
+            int hardeningLevel = GetUpgradeLevel(state.Item, UpgradeIdentHardening);
             float hardeningDamageMult = ShieldMath.ComputeHardeningDamageMultiplier(hardeningLevel);
-            int rebootLevel = GetUpgradeLevel(state.Item, ShieldDefinitions.UpgradeIdReboot);
+            int rebootLevel = GetUpgradeLevel(state.Item, UpgradeIdentReboot);
             float rebootMult = ShieldMath.ComputeRebootTimeMultiplier(rebootLevel);
 
             float scaleMult = 1.0f;
             float empMult = ShieldDefinitions.GetEffectiveEmpMultiplier(def) * hardeningDamageMult;
             float energyMult = def.EnergyMultiplier * hardeningDamageMult;
 
-            // Focus Directional Mode concentrates 360-deg cores into a reinforced 30-deg sector (0.35x drain)
-            float focusMult = ShieldMath.ComputeFocusDamageMultiplier(def, state.FocusMode);
-            if (focusMult != 1.0f)
+            if (!bypassFocusAndOvercharge)
             {
-                scaleMult *= focusMult;
+                // Focus Directional Mode concentrates 360-deg cores into a reinforced 30-deg sector (0.50x drain)
+                float focusMult = ShieldMath.ComputeFocusDamageMultiplier(def, state.FocusMode);
+                if (focusMult != 1.0f)
+                {
+                    scaleMult *= focusMult;
+                }
+
+                // Overcharge reduces effective shield drain (+35% absorption efficiency)
+                if (state.OverchargeMode && def.SupportsOvercharge)
+                {
+                    scaleMult /= (1f + rules.OverchargeAbsorptionBonus);
+                }
             }
 
-            // Overcharge reduces effective shield drain (+35% absorption efficiency)
-            if (state.OverchargeMode && def.SupportsOvercharge)
-            {
-                scaleMult /= (1f + rules.OverchargeAbsorptionBonus);
-            }
-
+            // Enforce combined submarine DR floors (0.25x kinetic, 0.15x energy/EMP) before absorption.
             // Submarine shields operate underwater by design; pass isUnderwater=false so submarine HP values
             // match ShieldDefinitions.xml directly without stacking personal-suit underwater penalties.
-            var res = ShieldMath.ComputeAbsorption(
-                state.CurrentHp,
-                rawDamage,
+            float combinedMult = ShieldMath.ComputeSubmarineCombinedDamageMultiplier(
+                scaleMult,
                 isEmp,
                 isEnergy,
                 empMult,
-                energyMult,
+                energyMult);
+            var res = ShieldMath.ComputeAbsorption(
+                state.CurrentHp,
+                rawDamage,
+                isEmp: false,
+                isEnergy: false,
+                empMult: 1.0f,
+                energyMult: 1.0f,
                 isUnderwater: false,
-                frontBoostMult: Math.Max(0.1f, scaleMult));
+                frontBoostMult: combinedMult,
+                underwaterEmpMult: rules.UnderwaterEmpMultiplier,
+                underwaterEnergyMult: rules.UnderwaterEnergyMultiplier);
 
             if (res.Absorbed <= 0f && !res.Broke)
             {
@@ -2345,18 +2672,18 @@ namespace AegisEnergyShields
             state.LastHitWorldPos = hitWorldPos;
             _hitPulseUntil[state.Item] = state.LastHitTime + 0.45;
 
-            // Phase-Null EMP-to-charge conversion (absorbs EMP pulses into shield & capacitor energy!)
-            if (isEmp && def.EmpChargeConversionRatio > 0.01f && !res.Broke)
+            // Phase-Null hostile EMP-to-capacitor harvesting: converts a fraction of hostile EMP impulse
+            // exclusively into linked/inline capacitor charge (never heals CurrentHp; friendly EMP yields 0).
+            if (isEmp && !isFriendlyAttacker && def.EmpChargeConversionRatio > 0.01f && !res.Broke)
             {
-                float gainedHp = Math.Min(state.MaxHp - state.CurrentHp, rawDamage * def.EmpChargeConversionRatio);
-                if (gainedHp > 0f)
-                {
-                    state.CurrentHp = Math.Min(state.MaxHp, state.CurrentHp + gainedHp);
-                }
+                float capGain = ComputeEmpCapacitorHarvestKwMin(rawDamage, def.EmpChargeConversionRatio);
                 var cap = GetCachedCapacitorBinding(state.Item).BestDisplayCap;
-                if (cap != null)
+                if (cap != null && capGain > 0f)
                 {
-                    cap.Charge = Math.Min(cap.Capacity, cap.Charge + (rawDamage * def.EmpChargeConversionRatio) / 40f);
+                    using (InternalConditionMutationScope.Enter())
+                    {
+                        cap.Charge = Math.Min(cap.Capacity, cap.Charge + capGain);
+                    }
                 }
             }
 
@@ -2376,11 +2703,15 @@ namespace AegisEnergyShields
                 state.EmpLockoutTimer = Math.Max(state.EmpLockoutTimer, def.EmpLockoutDuration * rebootMult);
             }
 
-            // Condition deterioration proportional to absorbed damage
+            // Condition deterioration proportional to absorbed damage, scaled by MaxCondition / 100
             if (def.ConditionWearPer100Dmg > 0f && state.Item != null && !state.Item.Removed)
             {
-                float condLoss = (res.Absorbed / 100f) * def.ConditionWearPer100Dmg;
-                state.Item.Condition = Math.Max(0f, state.Item.Condition - condLoss);
+                float condScale = state.Item.MaxCondition > 0f ? (state.Item.MaxCondition / 100f) : 1f;
+                float condLoss = (res.Absorbed / 100f) * def.ConditionWearPer100Dmg * condScale;
+                using (InternalConditionMutationScope.Enter())
+                {
+                    state.Item.Condition = Math.Max(0f, state.Item.Condition - condLoss);
+                }
             }
 
             state.MarkDirty();
@@ -2389,7 +2720,7 @@ namespace AegisEnergyShields
             if (state.Item != null && !state.Item.Removed)
             {
                 state.Item.SendSignal("1", "hit_detected_out");
-                state.Item.SendSignal(((int)Math.Round(state.LastImpactAngleDeg)).ToString(CultureInfo.InvariantCulture), "impact_angle_out");
+                state.Item.SendSignal(ShieldManagerHelpers.FormatAngleIntString(state.LastImpactAngleDeg), "impact_angle_out");
                 if (res.Broke || triggerEmpLockout)
                 {
                     state.Item.SendSignal("1", "overload_out");
@@ -2440,28 +2771,31 @@ namespace AegisEnergyShields
 
             try
             {
-                // Apply mild back-EMF surge wear (-5% condition) ONLY to directly wired upstream junction boxes
-                var powered = GetPrimaryPowered(item);
-                var recipients = powered?.powerIn?.Recipients;
-                if (recipients != null)
+                using (InternalConditionMutationScope.Enter())
                 {
-                    for (int i = 0; i < recipients.Count; i++)
+                    // Apply mild back-EMF surge wear (-5% condition) ONLY to directly wired upstream junction boxes
+                    var powered = GetPrimaryPowered(item);
+                    var recipients = powered?.powerIn?.Recipients;
+                    if (recipients != null)
                     {
-                        var conn = recipients[i];
-                        if (conn?.Item == null || conn.Item.Removed || ReferenceEquals(conn.Item, item)) { continue; }
-                        var pt = conn.Item.GetComponent<PowerTransfer>();
-                        if (pt != null && conn.Item.Condition > 10f)
+                        for (int i = 0; i < recipients.Count; i++)
                         {
-                            conn.Item.Condition = Math.Max(10f, conn.Item.Condition - conn.Item.MaxCondition * 0.05f);
+                            var conn = recipients[i];
+                            if (conn?.Item == null || conn.Item.Removed || ReferenceEquals(conn.Item, item)) { continue; }
+                            var pt = conn.Item.GetComponent<PowerTransfer>();
+                            if (pt != null && conn.Item.Condition > 10f)
+                            {
+                                conn.Item.Condition = Math.Max(10f, conn.Item.Condition - conn.Item.MaxCondition * 0.05f);
+                            }
                         }
                     }
-                }
 
-                // Slightly dip connected shield capacitor charge on collapse
-                var cap = GetCachedCapacitorBinding(item).BestDisplayCap;
-                if (cap != null && cap.Charge > 0.1f)
-                {
-                    cap.Charge = Math.Max(0f, cap.Charge - cap.Capacity * 0.10f);
+                    // Slightly dip connected shield capacitor charge on collapse
+                    var cap = GetCachedCapacitorBinding(item).BestDisplayCap;
+                    if (cap != null && cap.Charge > 0.1f)
+                    {
+                        cap.Charge = Math.Max(0f, cap.Charge - cap.Capacity * 0.10f);
+                    }
                 }
             }
             catch
@@ -2478,7 +2812,7 @@ namespace AegisEnergyShields
             if (item == null || item.Removed) { return; }
 
             int hpPct = (int)Math.Round(state.NormalizedCharge * 100f);
-            item.SendSignal(hpPct.ToString(CultureInfo.InvariantCulture), "shield_hp_out");
+            item.SendSignal(ShieldManagerHelpers.FormatPctIntString(hpPct), "shield_hp_out");
             bool stateOutActive = state.ShieldDef.Category == ShieldCategory.SubmarineBreachSeal
                 ? (state.IsOperational && state.ActiveSealedBreachCount > 0)
                 : state.IsOperational;
@@ -2494,16 +2828,17 @@ namespace AegisEnergyShields
 
             if (state.ShieldDef.Category != ShieldCategory.SubmarineBreachSeal)
             {
-                int capPct = cap != null ? (int)Math.Round(cap.ChargePercentage) : hpPct;
-                item.SendSignal(capPct.ToString(CultureInfo.InvariantCulture), "capacitor_charge_out");
-                item.SendSignal(((int)Math.Round(state.LastImpactAngleDeg)).ToString(CultureInfo.InvariantCulture), "impact_angle_out");
+                string capStr = cap != null
+                    ? ShieldManagerHelpers.FormatPctIntString(cap.ChargePercentage)
+                    : ShieldManagerHelpers.FormatPctIntString(hpPct);
+                item.SendSignal(capStr, "capacitor_charge_out");
+                item.SendSignal(ShieldManagerHelpers.FormatAngleIntString(state.LastImpactAngleDeg), "impact_angle_out");
             }
 
             bool overloaded = state.IsCollapsed || state.IsEmpDisrupted;
             item.SendSignal(overloaded ? "1" : "0", "overload_out");
 
-            int condPct = (int)Math.Round(item.ConditionPercentage);
-            item.SendSignal(condPct.ToString(CultureInfo.InvariantCulture), "condition_out");
+            item.SendSignal(ShieldManagerHelpers.FormatPctIntString(item.ConditionPercentage), "condition_out");
         }
 
         private void TickConsoles()
@@ -2519,16 +2854,7 @@ namespace AegisEnergyShields
                 bool hasPower = console.Condition > 0.1f && (powered == null || powered.Voltage >= powered.MinVoltage || powered.HasPower);
                 if (!hasPower) { continue; }
 
-                console.SendSignal(((int)Math.Round(console.ConditionPercentage)).ToString(CultureInfo.InvariantCulture), "condition_out");
-
-                // Note: console control outputs (set_state_out, focus_mode_out, overcharge_out, angle_out)
-                // are emitted directly inside HandleConsoleControl on explicit operator commands —
-                // never re-emitted here from passively synced shield state, so flipping an unrelated
-                // emitter never forcibly toggles a wired Shield Core.
-                if (!cs.SignalsInitialized)
-                {
-                    InitializeConsoleSignalTracking(cs);
-                }
+                console.SendSignal(ShieldManagerHelpers.FormatPctIntString(console.ConditionPercentage), "condition_out");
             }
         }
 
@@ -2558,7 +2884,7 @@ namespace AegisEnergyShields
 
             if (pin.Equals("toggle", StringComparison.OrdinalIgnoreCase))
             {
-                if (IsTruthySignal(val))
+                if (ShieldManagerHelpers.IsTruthySignal(val))
                 {
                     state.IsEnabled = !state.IsEnabled;
                     if (!state.IsEnabled)
@@ -2566,13 +2892,13 @@ namespace AegisEnergyShields
                         if (state.OverchargeMode) { state.OverchargeMode = false; }
                         if (def.BufferCrushDepth) { RefreshCrushBufferStatus(item.Submarine); }
                     }
-                    SyncBreachSealController(item, item.Submarine != null && IsMountedForConsoleDiscovery(item), state.IsEnabled, syncNetworkEvent: true);
+                    SyncBreachSealController(item, item.Submarine != null && ShieldManagerHelpers.IsItemMounted(item), state.IsEnabled, syncNetworkEvent: true);
                     dirty = true;
                 }
             }
             else if (pin.Equals("set_state", StringComparison.OrdinalIgnoreCase))
             {
-                bool next = IsTruthySignal(val);
+                bool next = ShieldManagerHelpers.IsTruthySignal(val);
                 if (state.IsEnabled != next)
                 {
                     state.IsEnabled = next;
@@ -2581,7 +2907,7 @@ namespace AegisEnergyShields
                         if (state.OverchargeMode) { state.OverchargeMode = false; }
                         if (def.BufferCrushDepth) { RefreshCrushBufferStatus(item.Submarine); }
                     }
-                    SyncBreachSealController(item, item.Submarine != null && IsMountedForConsoleDiscovery(item), state.IsEnabled, syncNetworkEvent: true);
+                    SyncBreachSealController(item, item.Submarine != null && ShieldManagerHelpers.IsItemMounted(item), state.IsEnabled, syncNetworkEvent: true);
                     dirty = true;
                 }
             }
@@ -2589,7 +2915,7 @@ namespace AegisEnergyShields
             {
                 if (def.SupportsFocusMode)
                 {
-                    bool next = IsTruthySignal(val);
+                    bool next = ShieldManagerHelpers.IsTruthySignal(val);
                     bool prevFocus = state.FocusMode;
                     ShieldControlDispatcher.ApplyFocusMode(state, next);
                     if (state.FocusMode != prevFocus)
@@ -2605,7 +2931,8 @@ namespace AegisEnergyShields
                 // Periscope aiming pin: Barotrauma's Controller.SecondaryUse negates Y before VectorToAngle
                 // (emitting CW degrees: 90° = ventral/down, 270° = dorsal/up), so negate to convert to world CCW bearing.
                 if (def.SupportsSteering && !state.FixedMode &&
-                    float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out float angleDeg))
+                    float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out float angleDeg) &&
+                    float.IsFinite(angleDeg))
                 {
                     float norm = ClampFacingForShield(state, ConvertPeriscopeAngleToWorldDeg(angleDeg));
                     if (Math.Abs(ShieldMath.DeltaAngleDeg(norm, state.FacingAngleDeg)) > 0.25f)
@@ -2626,7 +2953,7 @@ namespace AegisEnergyShields
                 bool overcharge = state.OverchargeMode;
                 bool trigChanged = StepPeriscopeTriggerSignal(
                     ref trigState,
-                    IsTruthySignal(val),
+                    ShieldManagerHelpers.IsTruthySignal(val),
                     Timing.TotalTime,
                     def.SupportsOvercharge,
                     ref isEnabled,
@@ -2656,7 +2983,8 @@ namespace AegisEnergyShields
             {
                 // Explicit angle input (0-360°): works on directional emitters (even in Fixed Mode) AND Focus-capable cores!
                 if ((def.SupportsSteering || def.SupportsFocusMode) &&
-                    float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out float angleDeg))
+                    float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out float angleDeg) &&
+                    float.IsFinite(angleDeg))
                 {
                     float norm = ClampFacingForShield(state, angleDeg);
                     if (Math.Abs(ShieldMath.DeltaAngleDeg(norm, state.FacingAngleDeg)) > 0.25f)
@@ -2668,7 +2996,8 @@ namespace AegisEnergyShields
             }
             else if (pin.Equals("set_recharge_rate", StringComparison.OrdinalIgnoreCase))
             {
-                if (float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out float pct))
+                if (float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out float pct) &&
+                    float.IsFinite(pct))
                 {
                     float normPct = pct > 1.0f ? pct * 0.01f : pct;
                     normPct = Math.Clamp(normPct, 0.10f, 1.0f);
@@ -2683,7 +3012,7 @@ namespace AegisEnergyShields
             {
                 if (def.SupportsOvercharge)
                 {
-                    bool next = IsTruthySignal(val);
+                    bool next = ShieldManagerHelpers.IsTruthySignal(val) && state.IsEnabled;
                     if (state.OverchargeMode != next)
                     {
                         state.OverchargeMode = next;
@@ -2743,11 +3072,6 @@ namespace AegisEnergyShields
             }
 
             var cs = _consoleStates.GetOrCreateValue(console);
-            if (!cs.SignalsInitialized)
-            {
-                SyncConsoleStateFromTargets(console, cs);
-                InitializeConsoleSignalTracking(cs);
-            }
             bool useScratch = !_handleConsoleScratchInUse;
             List<ShieldRuntimeState> targets;
             if (useScratch)
@@ -2792,7 +3116,6 @@ namespace AegisEnergyShields
                 target.MarkDirty();
                 ShieldEventHub.RaiseShieldStateChanged(target);
                 SyncConsoleStateFromTargets(console, cs);
-                SyncConsoleCustomInterfaceStates(console, cs);
                 SyncConsolesOnSubmarine(target.Item?.Submarine);
                 return true;
             }
@@ -2808,6 +3131,8 @@ namespace AegisEnergyShields
 
         private bool ApplySingleTargetConsoleOp(ShieldRuntimeState target, ShieldControlOp op, float value)
         {
+            if (!float.IsFinite(value)) { return false; }
+
             var def = target.ShieldDef;
             switch (op)
             {
@@ -2835,7 +3160,9 @@ namespace AegisEnergyShields
                 case ShieldControlOp.SetOvercharge:
                 {
                     if (!def.SupportsOvercharge) { return false; }
-                    target.OverchargeMode = value >= 0.5f;
+                    bool enableOvercharge = value >= 0.5f;
+                    if (enableOvercharge && !target.IsEnabled) { return false; }
+                    target.OverchargeMode = enableOvercharge;
                     return true;
                 }
 
@@ -2871,58 +3198,6 @@ namespace AegisEnergyShields
             item.SendSignal(value, connectionName);
         }
 
-        private void HandleCustomInterfaceToggle(Item item, CustomInterface.CustomInterfaceElement element, bool newState, int elementIndex)
-        {
-            if (item == null || element == null) { return; }
-
-            string id = item.Prefab?.Identifier.Value ?? string.Empty;
-            if (!id.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            string key = $"{element.Signal} {element.Label}".ToLowerInvariant();
-            HandleConsoleToggle(item, key, newState, elementIndex);
-        }
-
-        private void HandleCustomInterfaceButton(Item item, CustomInterface.CustomInterfaceElement element, Character? user, int elementIndex)
-        {
-            if (item == null || element == null) { return; }
-
-            string id = item.Prefab?.Identifier.Value ?? string.Empty;
-            if (!id.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            string key = $"{element.Signal} {element.Label}".ToLowerInvariant();
-            HandleConsoleButton(item, key, elementIndex);
-        }
-
-        private void HandleConsoleToggle(Item console, string key, bool newState, int elementIndex)
-        {
-            if (key.Contains("focus"))
-            {
-                HandleConsoleControl(console, ShieldControlOp.SetFocusMode, newState ? 1f : 0f);
-            }
-            else if (key.Contains("overcharge") || elementIndex == 1)
-            {
-                HandleConsoleControl(console, ShieldControlOp.SetOvercharge, newState ? 1f : 0f);
-            }
-            else
-            {
-                HandleConsoleControl(console, ShieldControlOp.SetEnabled, newState ? 1f : 0f);
-            }
-        }
-
-        private void HandleConsoleButton(Item console, string key, int elementIndex)
-        {
-            var cs = _consoleStates.GetOrCreateValue(console);
-            float delta = (key.Contains("minus") || key.Contains("-15") || elementIndex == 2) ? -15f : 15f;
-            float nextAngle = ShieldMath.NormalizeAngleDeg(cs.FacingAngleDeg + delta);
-            HandleConsoleControl(console, ShieldControlOp.SetFacingAngle, nextAngle);
-        }
-
         private static int GetConsoleTargetSortOrder(ShieldCategory category)
         {
             switch (category)
@@ -2951,6 +3226,11 @@ namespace AegisEnergyShields
             return idA.CompareTo(idB);
         }
 
+        public const int HeavyCoreSwapMinSubTier = 3;
+        public const float HeavyCoreSwapMinDifficulty = 50f;
+        public const int LargeRetrofitSwapMinSubTier = 2;
+        public const float LargeRetrofitSwapMinDifficulty = 35f;
+
         /// <summary>
         /// Pure mounted-gating predicate for attachable swappable shields (<c>subshield_core_360</c>,
         /// <c>subshield_phase_emp</c>, <c>subshield_retrofit_small</c>, <c>subshield_retrofit_large</c>):
@@ -2963,6 +3243,144 @@ namespace AegisEnergyShields
             return hasSwappablePrefab && isAttachable && isMounted;
         }
 
+        /// <summary>
+        /// Campaign progression gate for in-place Shipyard swaps on attachable lower-tier shields:
+        /// blocks early-campaign upgrades from <c>subshield_core_360</c> -&gt; <c>subshield_phase_emp</c>
+        /// (requires unlocked Heavy Core recipe OR Tier 3 sub at Biome 4 difficulty &gt;= 50) and
+        /// <c>subshield_retrofit_small</c> -&gt; <c>subshield_retrofit_large</c>
+        /// (requires unlocked Large Retrofit recipe OR Tier 2+ sub at Biome 3 difficulty &gt;= 35).
+        /// Always permits swaps in non-Campaign modes (Sandbox / Sub Editor), when a <c>PendingItemSwap</c>
+        /// is already queued, or for downgrades/re-swaps from higher-tier units.
+        /// </summary>
+        internal static bool ComputeAttachableAllowSwapping(
+            bool hasSwappablePrefab,
+            bool isAttachable,
+            bool isMounted,
+            string? itemIdentifier,
+            bool isCampaign,
+            int subTier,
+            float campaignDifficulty,
+            bool hasTargetUpgradeRecipe,
+            bool hasPendingSwap = false)
+        {
+            if (!ComputeAttachableAllowSwapping(hasSwappablePrefab, isAttachable, isMounted))
+            {
+                return false;
+            }
+            if (!isCampaign || hasPendingSwap || string.IsNullOrWhiteSpace(itemIdentifier))
+            {
+                return true;
+            }
+
+            float safeDiff = float.IsFinite(campaignDifficulty) ? campaignDifficulty : 0f;
+            if (itemIdentifier.Equals(ShieldDefinitions.IdSubCore360, StringComparison.OrdinalIgnoreCase))
+            {
+                return hasTargetUpgradeRecipe ||
+                       (subTier >= HeavyCoreSwapMinSubTier && safeDiff >= HeavyCoreSwapMinDifficulty);
+            }
+            if (itemIdentifier.Equals(ShieldDefinitions.IdSubRetrofitSmall, StringComparison.OrdinalIgnoreCase))
+            {
+                return hasTargetUpgradeRecipe ||
+                       (subTier >= LargeRetrofitSwapMinSubTier && safeDiff >= LargeRetrofitSwapMinDifficulty);
+            }
+
+            return true;
+        }
+
+        internal static string? GetSwapTargetUpgradeIdentifier(string? itemIdentifier)
+        {
+            if (string.IsNullOrWhiteSpace(itemIdentifier)) { return null; }
+            if (itemIdentifier.Equals(ShieldDefinitions.IdSubCore360, StringComparison.OrdinalIgnoreCase))
+            {
+                return ShieldDefinitions.IdSubPhaseEmp;
+            }
+            if (itemIdentifier.Equals(ShieldDefinitions.IdSubRetrofitSmall, StringComparison.OrdinalIgnoreCase))
+            {
+                return ShieldDefinitions.IdSubRetrofitLarge;
+            }
+            return null;
+        }
+
+        private static float ResolveCampaignDifficulty(CampaignMode campaign)
+        {
+            float diff = 0f;
+            if (Level.Loaded != null)
+            {
+                if (float.IsFinite(Level.Loaded.Difficulty)) { diff = Math.Max(diff, Level.Loaded.Difficulty); }
+                if (Level.Loaded.LevelData != null && float.IsFinite(Level.Loaded.LevelData.Difficulty))
+                {
+                    diff = Math.Max(diff, Level.Loaded.LevelData.Difficulty);
+                }
+            }
+
+            Location? loc = campaign.CurrentLocation ?? campaign.Map?.CurrentLocation;
+            if (loc != null)
+            {
+                if (loc.LevelData != null && float.IsFinite(loc.LevelData.Difficulty))
+                {
+                    diff = Math.Max(diff, loc.LevelData.Difficulty);
+                }
+                if (loc.Biome != null && float.IsFinite(loc.Biome.MinDifficulty))
+                {
+                    diff = Math.Max(diff, loc.Biome.MinDifficulty);
+                }
+            }
+            return diff;
+        }
+
+        private static bool IsRecipeUnlockedForTeam(GameSession session, CharacterTeamType team, string itemIdentifier)
+        {
+            if (session?.UnlockedRecipes == null || string.IsNullOrWhiteSpace(itemIdentifier)) { return false; }
+            CharacterTeamType effectiveTeam = team == CharacterTeamType.None ? CharacterTeamType.Team1 : team;
+            Identifier targetId = new Identifier(itemIdentifier);
+            foreach (var entry in session.UnlockedRecipes)
+            {
+                if (entry.Item1 == effectiveTeam && entry.Item2 == targetId)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void TryReadLiveCampaignSwapContext(
+            Item item,
+            string? itemId,
+            out bool isCampaign,
+            out int subTier,
+            out float campaignDifficulty,
+            out bool hasTargetRecipe)
+        {
+            isCampaign = false;
+            subTier = 0;
+            campaignDifficulty = 0f;
+            hasTargetRecipe = false;
+
+            try
+            {
+                var session = GameMain.GameSession;
+                if (session?.GameMode is CampaignMode campaign)
+                {
+                    isCampaign = true;
+                    subTier = item.Submarine?.Info?.Tier ?? 0;
+                    campaignDifficulty = ResolveCampaignDifficulty(campaign);
+                    string? targetUpgradeId = GetSwapTargetUpgradeIdentifier(itemId);
+                    if (!string.IsNullOrEmpty(targetUpgradeId))
+                    {
+                        hasTargetRecipe = IsRecipeUnlockedForTeam(
+                            session,
+                            item.Submarine?.TeamID ?? CharacterTeamType.Team1,
+                            targetUpgradeId);
+                    }
+                }
+            }
+            catch
+            {
+                isCampaign = false;
+            }
+        }
+
         internal static void SyncAttachableAllowSwapping(Item? item, bool mounted)
         {
             if (item == null || item.Removed) { return; }
@@ -2970,7 +3388,37 @@ namespace AegisEnergyShields
             var holdable = item.GetComponent<Holdable>();
             if (holdable == null || !holdable.Attachable) { return; }
 
-            bool desired = ComputeAttachableAllowSwapping(true, holdable.Attachable, mounted);
+            string? itemId = item.Prefab?.Identifier.Value;
+            bool hasPendingSwap = item.PendingItemSwap != null;
+            bool isCampaign = false;
+            int subTier = 0;
+            float campaignDifficulty = 0f;
+            bool hasTargetRecipe = false;
+
+            // Avoid touching GameMain.GameSession in headless CoreCLR SelfTests / ALC UnloadGate
+            // where GameMain has not booted (a thrown GameMain..cctor TypeInitializationException
+            // caches our collectible ALC stack frame on GameMain's MethodTable).
+            if (AegisShieldsMod.Instance != null)
+            {
+                TryReadLiveCampaignSwapContext(
+                    item,
+                    itemId,
+                    out isCampaign,
+                    out subTier,
+                    out campaignDifficulty,
+                    out hasTargetRecipe);
+            }
+
+            bool desired = ComputeAttachableAllowSwapping(
+                hasSwappablePrefab: true,
+                isAttachable: holdable.Attachable,
+                isMounted: mounted,
+                itemIdentifier: itemId,
+                isCampaign: isCampaign,
+                subTier: subTier,
+                campaignDifficulty: campaignDifficulty,
+                hasTargetUpgradeRecipe: hasTargetRecipe,
+                hasPendingSwap: hasPendingSwap);
             if (item.AllowSwapping != desired)
             {
                 item.AllowSwapping = desired;
@@ -3172,14 +3620,7 @@ namespace AegisEnergyShields
         /// </summary>
         internal static bool IsMountedForConsoleDiscovery(Item? item)
         {
-            if (item == null || item.Removed) { return false; }
-            if (item.ParentInventory != null) { return false; }
-            var holdable = item.GetComponent<Holdable>();
-            if (holdable != null && holdable.Attachable && !holdable.Attached)
-            {
-                return false;
-            }
-            return true;
+            return ShieldManagerHelpers.IsItemMounted(item);
         }
 
         public static void GetConsoleTargetShields(Item console, List<ShieldRuntimeState> results)
@@ -3415,7 +3856,6 @@ namespace AegisEnergyShields
                     cs.FacingAngleDeg = hasPreferredAngle ? preferredAngle : singleAimAngle;
                 }
                 if (rechargeCount > 0) { cs.RechargeRatePct = Math.Clamp(sumRecharge / rechargeCount, 0.10f, 1.0f); }
-                InitializeConsoleSignalTracking(cs);
             }
             finally
             {
@@ -3436,32 +3876,6 @@ namespace AegisEnergyShields
                 if (console == null || console.Removed || !ReferenceEquals(console.Submarine, sub)) { continue; }
                 var cs = _consoleStates.GetOrCreateValue(console);
                 SyncConsoleStateFromTargets(console, cs);
-                SyncConsoleCustomInterfaceStates(console, cs);
-            }
-        }
-
-        private static void InitializeConsoleSignalTracking(ConsoleRuntimeState cs)
-        {
-            cs.LastEmittedMasterEnable = cs.MasterEnable;
-            cs.LastEmittedFocusMode = cs.FocusMode;
-            cs.LastEmittedOverchargeAll = cs.OverchargeAll;
-            cs.LastEmittedAngleDeg = (int)Math.Round(ShieldMath.NormalizeAngleDeg(cs.FacingAngleDeg));
-            cs.SignalsInitialized = true;
-        }
-
-        private static void SyncConsoleCustomInterfaceStates(Item console, ConsoleRuntimeState cs)
-        {
-            var ci = console.GetComponent<CustomInterface>();
-            if (ci?.customInterfaceElementList == null) { return; }
-
-            for (int i = 0; i < ci.customInterfaceElementList.Count; i++)
-            {
-                var elem = ci.customInterfaceElementList[i];
-                if (elem == null) { continue; }
-                string key = $"{elem.Signal} {elem.Label}".ToLowerInvariant();
-                if (key.Contains("focus")) { elem.State = cs.FocusMode; }
-                else if (key.Contains("overcharge")) { elem.State = cs.OverchargeAll; }
-                else if (i == 0 || key.Contains("master") || key.Contains("enable")) { elem.State = cs.MasterEnable; }
             }
         }
 
@@ -3471,23 +3885,54 @@ namespace AegisEnergyShields
             if (cs.UiInitialized) { return; }
             cs.UiInitialized = true;
             SyncConsoleStateFromTargets(console, cs);
-            SyncConsoleCustomInterfaceStates(console, cs);
         }
 
         // ---- Utility Helpers ----
 
-        public static int GetUpgradeLevel(Item? item, string upgradeId)
+        internal static int GetUpgradeLevel(Item? item, Identifier upgradeId)
         {
-            if (item == null || item.Removed || string.IsNullOrEmpty(upgradeId)) { return 0; }
+            if (item == null || item.Removed || upgradeId.IsEmpty) { return 0; }
             try
             {
-                var upg = item.GetUpgrade(new Identifier(upgradeId));
+                var upg = item.GetUpgrade(upgradeId);
                 return upg != null ? Math.Max(0, upg.Level) : 0;
             }
             catch
             {
                 return 0;
             }
+        }
+
+        public static int GetUpgradeLevel(Item? item, string upgradeId)
+        {
+            if (item == null || item.Removed || string.IsNullOrEmpty(upgradeId)) { return 0; }
+
+            if (string.Equals(upgradeId, ShieldDefinitions.UpgradeIdCapacity, StringComparison.OrdinalIgnoreCase))
+            {
+                return GetUpgradeLevel(item, UpgradeIdentCapacity);
+            }
+            if (string.Equals(upgradeId, ShieldDefinitions.UpgradeIdRecharge, StringComparison.OrdinalIgnoreCase))
+            {
+                return GetUpgradeLevel(item, UpgradeIdentRecharge);
+            }
+            if (string.Equals(upgradeId, ShieldDefinitions.UpgradeIdEfficiency, StringComparison.OrdinalIgnoreCase))
+            {
+                return GetUpgradeLevel(item, UpgradeIdentEfficiency);
+            }
+            if (string.Equals(upgradeId, ShieldDefinitions.UpgradeIdReboot, StringComparison.OrdinalIgnoreCase))
+            {
+                return GetUpgradeLevel(item, UpgradeIdentReboot);
+            }
+            if (string.Equals(upgradeId, ShieldDefinitions.UpgradeIdHardening, StringComparison.OrdinalIgnoreCase))
+            {
+                return GetUpgradeLevel(item, UpgradeIdentHardening);
+            }
+            if (string.Equals(upgradeId, ShieldDefinitions.UpgradeIdCapacitorOverhaul, StringComparison.OrdinalIgnoreCase))
+            {
+                return GetUpgradeLevel(item, UpgradeIdentCapacitorOverhaul);
+            }
+
+            return GetUpgradeLevel(item, new Identifier(upgradeId));
         }
 
         public static bool TryGetConsoleState(Item? console, out ConsoleRuntimeState? state)
@@ -3634,8 +4079,10 @@ namespace AegisEnergyShields
                     var pc = conn.Item.GetComponent<PowerContainer>();
                     if (!IsUsableCapacitor(pc)) { continue; }
 
-                    // Prefer power_out pins and higher charge
+                    // Require an output or bidirectional "power" pin (never bind power_in -> power_in miswiring)
                     bool isPowerOut = conn.Name != null && conn.Name.Equals("power_out", StringComparison.OrdinalIgnoreCase);
+                    bool isPowerBidirectional = conn.Name != null && conn.Name.Equals("power", StringComparison.OrdinalIgnoreCase);
+                    if (!isPowerOut && !conn.IsOutput && !isPowerBidirectional) { continue; }
                     float score = (isPowerOut ? 100000f : 0f) + pc!.Charge;
                     if (score > bestInlineScore)
                     {
@@ -3663,20 +4110,6 @@ namespace AegisEnergyShields
                     }
                 }
             }
-        }
-
-        private static bool IsTruthySignal(string val)
-        {
-            if (string.IsNullOrWhiteSpace(val)) { return false; }
-            if (val.Equals("0", StringComparison.Ordinal) || val.Equals("false", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-            if (float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out float num))
-            {
-                return Math.Abs(num) > 0.001f;
-            }
-            return true;
         }
 
         // ---- Harmony Callbacks ----
@@ -3711,7 +4144,7 @@ namespace AegisEnergyShields
                 }
                 else if (!AegisShieldsMod.IsAuthoritative && state.ShieldDef.IsSubmarine)
                 {
-                    __result = (state.IsEnabled && __instance.Item.ParentInventory == null && __instance.Item.Condition > 0.1f)
+                    __result = (state.IsEnabled && ShieldManagerHelpers.IsItemMounted(__instance.Item) && __instance.Item.Condition > 0.1f)
                         ? Math.Max(0f, state.LivePowerDemandKw)
                         : 0f;
                 }
@@ -3742,8 +4175,6 @@ namespace AegisEnergyShields
             bool state)
         {
             if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || tickBoxElement == null) { return; }
-            int idx = __instance.customInterfaceElementList?.IndexOf(tickBoxElement) ?? -1;
-            Instance?.HandleCustomInterfaceToggle(__instance.Item, tickBoxElement, state, idx);
             Patches.PersonalDamagePatches.HandleCustomInterfaceTickBox(__instance, tickBoxElement, state);
         }
 
@@ -3753,8 +4184,6 @@ namespace AegisEnergyShields
             Character user)
         {
             if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || btnElement == null) { return; }
-            int idx = __instance.customInterfaceElementList?.IndexOf(btnElement) ?? -1;
-            Instance?.HandleCustomInterfaceButton(__instance.Item, btnElement, user, idx);
             Patches.PersonalDamagePatches.HandleCustomInterfaceButton(__instance, btnElement, user);
         }
 

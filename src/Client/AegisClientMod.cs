@@ -43,8 +43,7 @@ namespace AegisEnergyShields.Client
             Net = new ShieldClientNet();
             Net.Initialize();
 
-            string mode = GameMain.NetworkMember == null ? "Singleplayer" : "Multiplayer Client";
-            AegisShieldsMod.LogInfo($"Client systems initialized (AegisEnergyShieldsClient, {mode}).");
+            AegisShieldsMod.LogInfo("Client systems initialized (AegisEnergyShieldsClient).");
         }
 
         internal static void OnContentLoaded()
@@ -58,6 +57,9 @@ namespace AegisEnergyShields.Client
 
         internal static void Stop()
         {
+            ShieldInterfaceHud.ClearScratchLists();
+            ClientShieldDrawUtils.ResetLogThrottle();
+
             if (!_initialized) { return; }
             _initialized = false;
 

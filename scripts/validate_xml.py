@@ -16,6 +16,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable
 
+from baro_paths import check_game_version_parity, path_exists_exact_case, resolve_baro_paths
+
 FORBIDDEN_CUSTOM_COMPONENTS = {
     "PersonalEnergyShieldComponent",
     "SubmarineShieldComponent",
@@ -182,46 +184,269 @@ REQUIRED_TUTORIAL_KEYS = {
     "aegis.nav.togglephase",
 }
 
-def resolve_baro_paths() -> tuple[Path, Path]:
-    env_baro = os.environ.get("BARO_DIR")
-    if env_baro:
-        baro_root = Path(env_baro)
-    elif sys.platform == "darwin":
-        baro_root = Path.home() / "Library/Application Support/Steam/steamapps/common/Barotrauma/Barotrauma.app/Contents/MacOS"
-    elif sys.platform == "win32":
-        baro_root = Path("C:/Program Files (x86)/Steam/steamapps/common/Barotrauma")
-    else:
-        baro_root = Path.home() / ".local/share/Steam/steamapps/common/Barotrauma"
-
-    env_dlc = os.environ.get("BARO_DLC_DIR")
-    if env_dlc:
-        dlc_root = Path(env_dlc)
-    elif baro_root.name == "MacOS" and baro_root.parent.name == "Contents":
-        dlc_root = baro_root.parent.parent.parent / "DLC/Home & Harbor"
-    else:
-        dlc_root = baro_root / "DLC/Home & Harbor"
-
-    return baro_root, dlc_root
-
-
 BARO_ROOT, DLC_ROOT = resolve_baro_paths()
 
 
 def case_sensitive_exists(base: Path, rel_path: str) -> bool:
     """Verify a relative path exists with exact case on case-insensitive macOS APFS."""
-    current = base
-    parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
-    for part in parts:
-        if not current.is_dir():
-            return False
+    return path_exists_exact_case(base, rel_path)
+
+
+def validate_breachseal_balance(
+    el: ET.Element,
+    label: str,
+    attr_specs: tuple[tuple[str, float, float], ...],
+    same_room_attr: str,
+    err: Callable[[str], None],
+) -> None:
+    """Unified Breach-Seal balance & capping range validator shared by <GlobalRules> and subshield_breachseal."""
+    for attr_name, lo, hi in attr_specs:
+        raw_v = el.attrib.get(attr_name)
+        if raw_v is None:
+            err(f"Breach-Seal balance regression: ShieldDefinitions.xml {label} missing '{attr_name}'")
+        else:
+            try:
+                val = float(raw_v)
+                if not (lo <= val <= hi):
+                    err(
+                        f"Breach-Seal balance regression: ShieldDefinitions.xml {label} "
+                        f"{attr_name}={val} out of balanced range ({lo}..{hi})"
+                    )
+            except ValueError as exc:
+                err(f"Breach-Seal balance regression: ShieldDefinitions.xml {label} invalid {attr_name}: {exc}")
+    if el.attrib.get(same_room_attr, "").lower() != "true":
+        err(f"Breach-Seal balance regression: ShieldDefinitions.xml {label} must set {same_room_attr}='true'")
+
+
+def _parse_csharp_id_constants(shield_defs_cs: Path) -> dict[str, str]:
+    constants: dict[str, str] = {}
+    if not shield_defs_cs.is_file():
+        return constants
+    text = shield_defs_cs.read_text(encoding="utf-8")
+    for m in re.finditer(r'public\s+const\s+string\s+(Id\w+)\s*=\s*"([^"]+)"\s*;', text):
+        constants[f"ShieldDefinitions.{m.group(1)}"] = m.group(2)
+    return constants
+
+
+def validate_sound_fallback_parity(
+    sdef_root: ET.Element,
+    repo_root: Path,
+    err: Callable[[str], None],
+) -> None:
+    """Verify 1:1 parity between mod/Content/ShieldDefinitions.xml <Sounds> and C# RegisterBuiltInSounds()."""
+    cs_path = repo_root / "src" / "Shared" / "ShieldDefinitions.cs"
+    if not cs_path.is_file():
+        return
+    sounds_grp = sdef_root.find("Sounds")
+    if sounds_grp is None:
+        err("ShieldDefinitions.xml missing <Sounds> section")
+        return
+
+    xml_sounds: dict[str, tuple[list[str], list[str], float, float, bool]] = {}
+    for snd in sounds_grp.findall("Sound"):
+        ev = snd.attrib.get("event", "").strip()
+        if not ev:
+            err("ShieldDefinitions.xml <Sound> missing event attribute")
+            continue
+        vanilla = [p.strip() for p in snd.attrib.get("vanilla", "").split(";") if p.strip()]
+        dlc = [p.strip() for p in snd.attrib.get("dlc", "").split(";") if p.strip()]
         try:
-            entries = os.listdir(current)
-        except OSError:
-            return False
-        if part not in entries:
-            return False
-        current = current / part
-    return current.exists()
+            gain = float(snd.attrib.get("gain", "0.8"))
+            rng = float(snd.attrib.get("range", "800"))
+        except ValueError as exc:
+            err(f"ShieldDefinitions.xml <Sound event='{ev}'> invalid gain/range: {exc}")
+            continue
+        loop = snd.attrib.get("loop", "false").strip().lower() == "true"
+        xml_sounds[ev] = (vanilla, dlc, gain, rng, loop)
+
+    cs_text = cs_path.read_text(encoding="utf-8")
+    cs_sounds: dict[str, tuple[list[str], list[str], float, float, bool]] = {}
+    add_sound_re = re.compile(
+        r'AddSound\(\s*"([^"]+)"\s*,\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*'
+        r'([0-9.]+)f?\s*,\s*([0-9.]+)f?\s*,\s*(true|false)\s*\)\s*;'
+    )
+    for m in add_sound_re.finditer(cs_text):
+        ev = m.group(1).strip()
+        vanilla = [p.strip() for p in m.group(2).split(";") if p.strip()]
+        dlc = [p.strip() for p in m.group(3).split(";") if p.strip()]
+        gain = float(m.group(4))
+        rng = float(m.group(5))
+        loop = m.group(6) == "true"
+        cs_sounds[ev] = (vanilla, dlc, gain, rng, loop)
+
+    if not cs_sounds:
+        err("Sound parity check: failed to parse any AddSound(...) entries from src/Shared/ShieldDefinitions.cs")
+        return
+
+    missing_in_cs = sorted(set(xml_sounds) - set(cs_sounds))
+    extra_in_cs = sorted(set(cs_sounds) - set(xml_sounds))
+    if missing_in_cs:
+        err(f"Sound fallback drift: events in ShieldDefinitions.xml missing from ShieldDefinitions.cs: {missing_in_cs}")
+    if extra_in_cs:
+        err(f"Sound fallback drift: events in ShieldDefinitions.cs missing from ShieldDefinitions.xml: {extra_in_cs}")
+
+    for ev in sorted(set(xml_sounds) & set(cs_sounds)):
+        xv, xd, xg, xr, xl = xml_sounds[ev]
+        cv, cd, cg, cr, cl = cs_sounds[ev]
+        if xv != cv:
+            err(f"Sound fallback drift for '{ev}': vanilla paths XML={xv} != C#={cv}")
+        if xd != cd:
+            err(f"Sound fallback drift for '{ev}': dlc paths XML={xd} != C#={cd}")
+        if abs(xg - cg) > 1e-4 or abs(xr - cr) > 1e-2 or xl != cl:
+            err(
+                f"Sound fallback drift for '{ev}': XML(gain={xg}, range={xr}, loop={xl}) "
+                f"!= C#(gain={cg}, range={cr}, loop={cl})"
+            )
+
+
+def validate_dlc_technology_unlock_parity(
+    parsed: dict[Path, ET.Element],
+    mod_dir: Path,
+    repo_root: Path,
+    item_ids: set[str],
+    swappable_item_ids: set[str],
+    recipe_required_item_ids: set[str],
+    err: Callable[[str], None],
+) -> None:
+    """
+    Verify ShieldTechnologies.xml <Unlock> entries match 1:1 against:
+      - ShieldRecipeUnlocks.xml (technologyunlock.recipe) + requiresrecipe='true'
+      - ShieldOutpostSwappables.xml (technologyunlock.swappableitem) + <SwappableItem>
+      - DlcInteropPatches.DeviceCatalogEntries & ShieldCatalogBlueprints.xml (technologyunlock.catalogitem)
+      - DlcInteropPatches.TechTreeInjections tier alignment
+    """
+    tech_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldTechnologies.xml"
+    ru_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldRecipeUnlocks.xml"
+    osw_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldOutpostSwappables.xml"
+    bp_path = mod_dir / "Content/DLC_HomeAndHarbor/ShieldCatalogBlueprints.xml"
+    if tech_path not in parsed:
+        return
+
+    tech_recipe_unlocks: dict[str, set[str]] = {}
+    tech_swappable_unlocks: dict[str, set[str]] = {}
+    tech_catalog_unlocks: dict[str, set[str]] = {}
+    tech_tiers: dict[str, str] = {}
+
+    for t in parsed[tech_path].findall("Technology"):
+        tid = t.attrib.get("identifier", "").strip()
+        if not tid:
+            continue
+        tech_tiers[tid] = t.attrib.get("tier", "").strip().lower()
+        tech_recipe_unlocks.setdefault(tid, set())
+        tech_swappable_unlocks.setdefault(tid, set())
+        tech_catalog_unlocks.setdefault(tid, set())
+
+        for u in t.findall("Unlock"):
+            utag = u.attrib.get("tag", "").strip().lower()
+            rep = u.find("Replace")
+            raw_val = rep.attrib.get("value", "").strip() if rep is not None else ""
+            if not raw_val.startswith("entityname."):
+                err(f"ShieldTechnologies.xml ({tid}): <Unlock tag='{utag}'> Replace value '{raw_val}' must start with 'entityname.'")
+                continue
+            iid = raw_val[len("entityname."):]
+            if iid not in item_ids:
+                err(f"ShieldTechnologies.xml ({tid}): <Unlock tag='{utag}'> references unknown item '{iid}'")
+                continue
+            if utag == "technologyunlock.recipe":
+                if iid not in recipe_required_item_ids:
+                    err(
+                        f"ShieldTechnologies.xml ({tid}): advertises technologyunlock.recipe for '{iid}', "
+                        "but item does not set requiresrecipe='true'"
+                    )
+                tech_recipe_unlocks[tid].add(iid)
+            elif utag == "technologyunlock.swappableitem":
+                if iid not in swappable_item_ids:
+                    err(
+                        f"ShieldTechnologies.xml ({tid}): advertises technologyunlock.swappableitem for '{iid}', "
+                        "but item has no <SwappableItem>"
+                    )
+                tech_swappable_unlocks[tid].add(iid)
+            elif utag == "technologyunlock.catalogitem":
+                tech_catalog_unlocks[tid].add(iid)
+
+    # Compare recipe unlocks vs ShieldRecipeUnlocks.xml
+    if ru_path in parsed:
+        expected_recipes: dict[str, set[str]] = {tid: set() for tid in tech_tiers}
+        for ru in parsed[ru_path].findall("TechnologyRecipeUnlock"):
+            tp = ru.attrib.get("technologyprefab", "").strip()
+            for uitem in [x.strip() for x in ru.attrib.get("unlockitemidentifiers", "").split(",") if x.strip()]:
+                expected_recipes.setdefault(tp, set()).add(uitem)
+        for tid in sorted(tech_tiers):
+            actual = tech_recipe_unlocks.get(tid, set())
+            expected = expected_recipes.get(tid, set())
+            if actual != expected:
+                err(
+                    f"ShieldTechnologies.xml ({tid}) recipe unlock mismatch vs ShieldRecipeUnlocks.xml: "
+                    f"ShieldTechnologies={sorted(actual)}, ShieldRecipeUnlocks={sorted(expected)}"
+                )
+
+    # Compare swappable unlocks vs ShieldOutpostSwappables.xml
+    if osw_path in parsed:
+        expected_swappables: dict[str, set[str]] = {tid: set() for tid in tech_tiers}
+        for osw in parsed[osw_path].findall("OutpostSwappableInfo"):
+            sw_item = osw.attrib.get("SwappableItem", "").strip()
+            req_tech = osw.attrib.get("RequiredTechnology", "").strip()
+            if sw_item and req_tech:
+                expected_swappables.setdefault(req_tech, set()).add(sw_item)
+        for tid in sorted(tech_tiers):
+            actual = tech_swappable_unlocks.get(tid, set())
+            expected = expected_swappables.get(tid, set())
+            if actual != expected:
+                err(
+                    f"ShieldTechnologies.xml ({tid}) swappable unlock mismatch vs ShieldOutpostSwappables.xml: "
+                    f"ShieldTechnologies={sorted(actual)}, ShieldOutpostSwappables={sorted(expected)}"
+                )
+
+    # Compare catalogitem unlocks vs ShieldCatalogBlueprints.xml & DlcInteropPatches.cs DeviceCatalogEntries
+    if bp_path in parsed:
+        catalog_bp_targets = {
+            bp.attrib.get("ItemToPlaceIdentifier", "").strip()
+            for bp in parsed[bp_path].iter("ItemCatalogBlueprint")
+            if bp.attrib.get("ItemToPlaceIdentifier", "").strip()
+        }
+        all_tech_catalog_items = set().union(*tech_catalog_unlocks.values()) if tech_catalog_unlocks else set()
+        if all_tech_catalog_items != catalog_bp_targets:
+            err(
+                f"ShieldTechnologies.xml catalogitem set {sorted(all_tech_catalog_items)} "
+                f"does not match ShieldCatalogBlueprints.xml targets {sorted(catalog_bp_targets)}"
+            )
+
+    dlc_cs = repo_root / "src" / "Shared" / "Patches" / "DlcInteropPatches.cs"
+    if dlc_cs.is_file():
+        id_consts = _parse_csharp_id_constants(repo_root / "src" / "Shared" / "ShieldDefinitions.cs")
+        cs_text = dlc_cs.read_text(encoding="utf-8")
+
+        # 1) TechTreeInjections tier parity
+        for m in re.finditer(r'\(\s*"([^"]+)"\s*,\s*(\d+)\s*,\s*"([^"]+)"\s*\)', cs_text):
+            inj_tier, _, inj_tech = m.group(1).strip().lower(), int(m.group(2)), m.group(3).strip()
+            if inj_tech in tech_tiers and tech_tiers[inj_tech] != inj_tier:
+                err(
+                    f"DLC TechTree tier drift for '{inj_tech}': ShieldTechnologies.xml tier='{tech_tiers[inj_tech]}' "
+                    f"!= DlcInteropPatches.TechTreeInjections tier='{inj_tier}'"
+                )
+
+        # 2) DeviceCatalogEntries requiredResearch parity
+        expected_catalog: dict[str, set[str]] = {tid: set() for tid in tech_tiers}
+        entry_re = re.compile(
+            r'new\s+CatalogEntrySpec\(\s*"[^"]+"\s*,\s*(ShieldDefinitions\.Id\w+|"[^"]+")\s*,\s*"[^"]+"\s*,\s*\d+\s*,\s*"([^"]+)"',
+            re.MULTILINE,
+        )
+        matched_entries = 0
+        for m in entry_re.finditer(cs_text):
+            matched_entries += 1
+            raw_item = m.group(1).strip()
+            req_tech = m.group(2).strip()
+            resolved_item = raw_item.strip('"') if raw_item.startswith('"') else id_consts.get(raw_item, raw_item)
+            expected_catalog.setdefault(req_tech, set()).add(resolved_item)
+        if matched_entries > 0:
+            for tid in sorted(tech_tiers):
+                actual = tech_catalog_unlocks.get(tid, set())
+                expected = expected_catalog.get(tid, set())
+                if actual != expected:
+                    err(
+                        f"ShieldTechnologies.xml ({tid}) catalogitem mismatch vs DlcInteropPatches.DeviceCatalogEntries: "
+                        f"ShieldTechnologies={sorted(actual)}, DlcInteropPatches={sorted(expected)}"
+                    )
 
 
 # Canonical Barotrauma HumanDefaultRagdoll.xml arm kinematics (LimbScale=0.5, JointScale=0.5)
@@ -1123,8 +1348,12 @@ def main() -> int:
                         if "focus_mode_out" not in out_pins:
                             err(f"Focus Mode regression in {ipath.name} ({iid}): missing <output name='focus_mode_out' />")
                     elif iid == "subshield_console":
-                        if "focus_mode_out" not in out_pins:
-                            err(f"Focus Mode regression in {ipath.name} ({iid}): missing <output name='focus_mode_out' />")
+                        for dead_pin in ("shield_hp_in", "hit_detected_in"):
+                            if dead_pin in in_pins:
+                                err(f"Dead console pin regression in {ipath.name} ({iid}): unexpected removed <input name='{dead_pin}' />")
+                        for dead_pin in ("set_state_out", "focus_mode_out", "overcharge_out", "angle_out"):
+                            if dead_pin in out_pins:
+                                err(f"Dead console pin regression in {ipath.name} ({iid}): unexpected removed <output name='{dead_pin}' />")
 
             # Playtest Bug #2, #4, #6 regression checks on PersonalShields.xml
             if iid == "helios_personal_shield":
@@ -1528,15 +1757,22 @@ def main() -> int:
         err("Console-only regression: subshield_console item definition not found in SubmarineShields.xml")
 
     repo_root = mod_dir.parent
-    hud_cs_path = repo_root / "src/Client/ShieldInterfaceHud.cs"
-    if not hud_cs_path.is_file():
-        hud_cs_path = Path(__file__).resolve().parent.parent / "src/Client/ShieldInterfaceHud.cs"
-    if hud_cs_path.is_file():
+    if not (repo_root / "BuildData.props").is_file():
+        repo_root = Path(__file__).resolve().parent.parent
+
+    # GAME_VERSION parity check across BuildData.props, mod/filelist.xml, build_tutorial_sub.py, build_and_test.sh
+    _, gv_errors = check_game_version_parity(repo_root, mod_dir=mod_dir)
+    for gve in gv_errors:
+        err(gve)
+
+    hud_cs_files = sorted((repo_root / "src/Client").glob("ShieldInterfaceHud*.cs"))
+    for hud_cs_path in hud_cs_files:
         hud_cs_text = hud_cs_path.read_text(encoding="utf-8")
+        hud_rel = hud_cs_path.relative_to(repo_root)
         digital_font_count = hud_cs_text.count("GUIStyle.DigitalFont")
         if digital_font_count > 0:
             err(
-                f"UI typography regression in src/Client/ShieldInterfaceHud.cs: found {digital_font_count} "
+                f"UI typography regression in {hud_rel}: found {digital_font_count} "
                 "occurrence(s) of 'GUIStyle.DigitalFont' (must be 0; use SubHeadingFont/Font/SmallFont)"
             )
         for forbidden_hud_tok in (
@@ -1547,12 +1783,12 @@ def main() -> int:
         ):
             if forbidden_hud_tok in hud_cs_text:
                 err(
-                    f"Removed All-Grid console regression in src/Client/ShieldInterfaceHud.cs: "
+                    f"Removed All-Grid console regression in {hud_rel}: "
                     f"forbidden token '{forbidden_hud_tok}' must not appear"
                 )
         if re.search(r"\ball[\s-]+grid\b", hud_cs_text, re.IGNORECASE):
             err(
-                "Removed All-Grid console regression in src/Client/ShieldInterfaceHud.cs: "
+                f"Removed All-Grid console regression in {hud_rel}: "
                 "found forbidden 'All Grid' reference (console must operate strictly per-unit)"
             )
 
@@ -1582,10 +1818,10 @@ def main() -> int:
                 recharge_upgrade_tooltip = mod.attrib.get("increaseontooltip", "").strip()
             if mid == "aegis_shield_efficiency":
                 inc_tip = mod.attrib.get("increaseontooltip", "").strip()
-                if inc_tip != "-10":
+                if inc_tip != "-6":
                     err(
                         f"Upgrade tooltip sign regression in ShieldUpgradeModules.xml ({mid}): "
-                        f"increaseontooltip='{inc_tip}' must be '-10'"
+                        f"increaseontooltip='{inc_tip}' must be '-6'"
                     )
             elif mid in ("aegis_shield_reboot", "aegis_shield_hardening"):
                 inc_tip = mod.attrib.get("increaseontooltip", "").strip()
@@ -1642,29 +1878,17 @@ def main() -> int:
         gr_el = sdef_root.find("GlobalRules")
         if gr_el is not None:
             # Breach-Seal balance & capping regression guards on <GlobalRules>
-            for attr_name, lo, hi in (
-                ("BreachSealRadiusPx", 120.0, 320.0),
-                ("BreachSealFloodReduction", 0.30, 0.80),
-                ("BreachSealMaxSealedBreaches", 1.0, 4.0),
-            ):
-                raw_v = gr_el.attrib.get(attr_name)
-                if raw_v is None:
-                    err(f"Breach-Seal balance regression: ShieldDefinitions.xml <GlobalRules> missing '{attr_name}'")
-                else:
-                    try:
-                        val = float(raw_v)
-                        if not (lo <= val <= hi):
-                            err(
-                                f"Breach-Seal balance regression: ShieldDefinitions.xml <GlobalRules> "
-                                f"{attr_name}={val} out of balanced range ({lo}..{hi})"
-                            )
-                    except ValueError as exc:
-                        err(f"Breach-Seal balance regression: ShieldDefinitions.xml <GlobalRules> invalid {attr_name}: {exc}")
-            if gr_el.attrib.get("BreachSealSameRoomOnly", "").lower() != "true":
-                err(
-                    "Breach-Seal balance regression: ShieldDefinitions.xml <GlobalRules> must set "
-                    "BreachSealSameRoomOnly='true'"
-                )
+            validate_breachseal_balance(
+                gr_el,
+                "<GlobalRules>",
+                (
+                    ("BreachSealRadiusPx", 120.0, 320.0),
+                    ("BreachSealFloodReduction", 0.30, 0.80),
+                    ("BreachSealMaxSealedBreaches", 1.0, 4.0),
+                ),
+                "BreachSealSameRoomOnly",
+                err,
+            )
         if gr_el is not None and recharge_upgrade_tooltip is not None:
             raw_bonus = gr_el.attrib.get("UpgradeRechargeBonusPerLevel", "").strip()
             try:
@@ -1728,7 +1952,7 @@ def main() -> int:
                     if sid in ("aegis_combat_divingsuit", "aegis_abyss_divingsuit"):
                         if sh.attrib.get("underwaterSealed", "").lower() != "true":
                             err(f"Diving suit regression: ShieldDefinitions.xml '{sid}' must set underwaterSealed='true'")
-                        expected_depth = 10000.0 if sid == "aegis_abyss_divingsuit" else 6000.0
+                        expected_depth = 7000.0 if sid == "aegis_abyss_divingsuit" else 6000.0
                         try:
                             actual_depth = float(sh.attrib.get("emergencyPressureDepthMeters", "0"))
                             if abs(actual_depth - expected_depth) > 1.0:
@@ -1738,26 +1962,17 @@ def main() -> int:
                 if group_tag == "SubmarineShields" and "activeWearPerSec" not in sh.attrib:
                     err(f"ShieldDefinitions.xml <SubmarineShields> '{sid}' missing activeWearPerSec attribute")
                 if group_tag == "SubmarineShields" and sid == "subshield_breachseal":
-                    for attr_name, lo, hi in (
-                        ("sealRadiusPx", 120.0, 320.0),
-                        ("floodReduction", 0.30, 0.80),
-                        ("maxSealedBreaches", 1.0, 4.0),
-                    ):
-                        raw_v = sh.attrib.get(attr_name)
-                        if raw_v is None:
-                            err(f"Breach-Seal balance regression: ShieldDefinitions.xml '{sid}' missing '{attr_name}'")
-                        else:
-                            try:
-                                val = float(raw_v)
-                                if not (lo <= val <= hi):
-                                    err(
-                                        f"Breach-Seal balance regression: ShieldDefinitions.xml '{sid}' "
-                                        f"{attr_name}={val} out of balanced range ({lo}..{hi})"
-                                    )
-                            except ValueError as exc:
-                                err(f"Breach-Seal balance regression: ShieldDefinitions.xml '{sid}' invalid {attr_name}: {exc}")
-                    if sh.attrib.get("sameRoomOnly", "").lower() != "true":
-                        err(f"Breach-Seal balance regression: ShieldDefinitions.xml '{sid}' must set sameRoomOnly='true'")
+                    validate_breachseal_balance(
+                        sh,
+                        f"'{sid}'",
+                        (
+                            ("sealRadiusPx", 120.0, 320.0),
+                            ("floodReduction", 0.30, 0.80),
+                            ("maxSealedBreaches", 1.0, 4.0),
+                        ),
+                        "sameRoomOnly",
+                        err,
+                    )
                 if group_tag == "SubmarineShields" and sid in ("subshield_core_360", "subshield_phase_emp"):
                     if sh.attrib.get("bufferCrushDepth", "").lower() != "true":
                         err(f"Two-tier core regression: ShieldDefinitions.xml '{sid}' must set bufferCrushDepth='true'")
@@ -1790,6 +2005,9 @@ def main() -> int:
                                         err(f"ShieldDefinitions.xml '{sid}' focusKnockbackBonus out of range: {val}")
                                 except ValueError as exc:
                                     err(f"ShieldDefinitions.xml '{sid}' invalid float for {req_focus}: {exc}")
+
+        # Verify sound fallback parity between ShieldDefinitions.xml and ShieldDefinitions.cs
+        validate_sound_fallback_parity(sdef_root, repo_root, err)
 
         # Verify sound file paths if Barotrauma installation exists locally
         sounds_grp = sdef_root.find("Sounds")
@@ -1848,6 +2066,11 @@ def main() -> int:
             target_id = bp.attrib.get("ItemToPlaceIdentifier", "")
             if target_id not in item_ids:
                 err(f"ItemCatalogBlueprint references unknown target item '{target_id}'")
+
+    # Verify ShieldTechnologies.xml <Unlock> parity against ShieldRecipeUnlocks, ShieldOutpostSwappables & DlcInteropPatches
+    validate_dlc_technology_unlock_parity(
+        parsed, mod_dir, repo_root, item_ids, swappable_item_ids, recipe_required_item_ids, err
+    )
 
     # 9. Cross-reference Base Recipe Schematics (ShieldBlueprints.xml) & DLC Data Blueprints
     base_bp_path = mod_dir / "Content/Items/ShieldBlueprints.xml"

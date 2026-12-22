@@ -163,7 +163,11 @@ int main(int argc, char **argv) {
     const char *repo_root = argv[5];
 
     char libcoreclr_path[PATH_MAX];
-    snprintf(libcoreclr_path, sizeof(libcoreclr_path), "%s/libcoreclr.dylib", baro_dir);
+    int path_len = snprintf(libcoreclr_path, sizeof(libcoreclr_path), "%s/libcoreclr.dylib", baro_dir);
+    if (path_len < 0 || (size_t)path_len >= sizeof(libcoreclr_path)) {
+        fprintf(stderr, "[host] ERROR: libcoreclr.dylib path exceeds PATH_MAX.\n");
+        return 1;
+    }
 
     void *coreclr = dlopen(libcoreclr_path, RTLD_NOW | RTLD_LOCAL);
     if (!coreclr) {
@@ -200,10 +204,22 @@ int main(int argc, char **argv) {
     }
 
     char app_paths[PATH_MAX * 2 + 4];
-    snprintf(app_paths, sizeof(app_paths), "%s:%s", baro_dir, runner_dir);
+    int app_paths_len = snprintf(app_paths, sizeof(app_paths), "%s:%s", baro_dir, runner_dir);
+    if (app_paths_len < 0 || (size_t)app_paths_len >= sizeof(app_paths)) {
+        fprintf(stderr, "[host] ERROR: APP_PATHS exceeds buffer size.\n");
+        free(tpa.data);
+        dlclose(coreclr);
+        return 1;
+    }
 
     char base_dir[PATH_MAX + 2];
-    snprintf(base_dir, sizeof(base_dir), "%s/", baro_dir);
+    int base_dir_len = snprintf(base_dir, sizeof(base_dir), "%s/", baro_dir);
+    if (base_dir_len < 0 || (size_t)base_dir_len >= sizeof(base_dir)) {
+        fprintf(stderr, "[host] ERROR: APP_CONTEXT_BASE_DIRECTORY exceeds buffer size.\n");
+        free(tpa.data);
+        dlclose(coreclr);
+        return 1;
+    }
 
     const char *prop_keys[] = {
         "TRUSTED_PLATFORM_ASSEMBLIES",
@@ -220,8 +236,15 @@ int main(int argc, char **argv) {
         base_dir
     };
 
+    const char *host_exe_name = (strcasecmp(mode, "server") == 0) ? "DedicatedServer" : "Barotrauma";
     char exe_path[PATH_MAX];
-    snprintf(exe_path, sizeof(exe_path), "%s/Barotrauma", baro_dir);
+    int exe_path_len = snprintf(exe_path, sizeof(exe_path), "%s/%s", baro_dir, host_exe_name);
+    if (exe_path_len < 0 || (size_t)exe_path_len >= sizeof(exe_path)) {
+        fprintf(stderr, "[host] ERROR: exe_path exceeds PATH_MAX.\n");
+        free(tpa.data);
+        dlclose(coreclr);
+        return 1;
+    }
 
     void *host_handle = NULL;
     unsigned int domain_id = 0;
@@ -263,8 +286,17 @@ int main(int argc, char **argv) {
     int rc = entry_fn(mode, plugin_dll, repo_root, baro_dir);
 
     int latched_exit = 0;
-    shutdown_fn(host_handle, domain_id, &latched_exit);
+    int shut_hr = shutdown_fn(host_handle, domain_id, &latched_exit);
     dlclose(coreclr);
+
+    if (shut_hr < 0) {
+        fprintf(stderr, "[host] ERROR: coreclr_shutdown_2 failed (hr=0x%08x, latched_exit=%d)\n", (unsigned int)shut_hr, latched_exit);
+        return rc != 0 ? rc : 1;
+    }
+    if (rc == 0 && latched_exit != 0) {
+        fprintf(stderr, "[host] ERROR: CoreCLR shutdown latched non-zero exit code: %d\n", latched_exit);
+        return latched_exit;
+    }
 
     return rc;
 }

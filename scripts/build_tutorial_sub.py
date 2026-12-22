@@ -3,7 +3,8 @@
 Aegis Energy Shields — Parametric Tutorial & Testing Submarine Generator.
 
 Builds ``mod/Content/Submarines/AegisProvingGround.sub`` ("AEV-01 Aegis Proving Ground"),
-a 100% DLC-free, watertight 2-deck Tier 1 (1,000 mk) submarine featuring ALL 19 base
+a 100% DLC-free, watertight 2-deck Tier 1 tutorial/testing submarine (``tags="HideInMenus"``,
+openable in Submarine Editor -> Test Mode) featuring ALL 19 base
 Aegis Energy Shields items organized into 4 numbered guided tutorial stations, strict
 <= 5 wires per ConnectionPanel pin, zero overlapping machines, and a pure-stdlib
 640x368 PNG blueprint preview image.
@@ -946,7 +947,7 @@ class SubBuilder:
                 "type": "Player",
                 "ismanuallyoutfitted": "true",
                 "class": "Scout",
-                "tags": "0",
+                "tags": "HideInMenus",
                 "outposttags": "",
                 "triggeroutpostmissionevents": "",
                 "gameversion": "1.15.40.0",
@@ -1271,12 +1272,6 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         ],
         pins=[
             ("in", "power_in"),
-            ("in", "shield_hp_in"),
-            ("in", "hit_detected_in"),
-            ("out", "set_state_out"),
-            ("out", "focus_mode_out"),
-            ("out", "overcharge_out"),
-            ("out", "angle_out"),
             ("out", "condition_out"),
         ],
         marker_color=(126, 242, 255),
@@ -1394,7 +1389,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         tags="shieldcapacitor,aegis_shield_capacitor",
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
-            ET.Element("PowerContainer", {"Capacity": "1800", "Charge": "450", "MaxOutput": "4500", "MaxRechargeSpeed": "1200", "RechargeSpeed": "600", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
+            ET.Element("PowerContainer", {"Capacity": "900", "Charge": "225", "MaxOutput": "2800", "MaxRechargeSpeed": "800", "RechargeSpeed": "400", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
         ],
         pins=[
             ("out", "power_out"),
@@ -1421,7 +1416,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         depth="0.78",
         tags="turretammosource,shieldcapacitor,aegis_shield_capacitor",
         components=[
-            ET.Element("PowerContainer", {"Capacity": "900", "Charge": "225", "MaxOutput": "2800", "MaxRechargeSpeed": "900", "RechargeSpeed": "450", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
+            ET.Element("PowerContainer", {"Capacity": "500", "Charge": "125", "MaxOutput": "2200", "MaxRechargeSpeed": "700", "RechargeSpeed": "350", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
         ],
         pins=[("in", "power_in"), ("out", "power_out"), ("out", "charge_%"), ("in", "set_rate"), ("out", "condition_out")],
     )
@@ -1439,7 +1434,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         depth="0.78",
         tags="turretammosource,shieldcapacitor,aegis_shield_capacitor",
         components=[
-            ET.Element("PowerContainer", {"Capacity": "900", "Charge": "225", "MaxOutput": "2800", "MaxRechargeSpeed": "900", "RechargeSpeed": "450", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
+            ET.Element("PowerContainer", {"Capacity": "500", "Charge": "125", "MaxOutput": "2200", "MaxRechargeSpeed": "700", "RechargeSpeed": "350", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
         ],
         pins=[("in", "power_in"), ("out", "power_out"), ("out", "charge_%"), ("in", "set_rate"), ("out", "condition_out")],
     )
@@ -1538,7 +1533,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         tags="shieldcapacitor,aegis_shield_capacitor",
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
-            ET.Element("PowerContainer", {"Capacity": "1800", "Charge": "450", "MaxOutput": "4500", "MaxRechargeSpeed": "1200", "RechargeSpeed": "600", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
+            ET.Element("PowerContainer", {"Capacity": "900", "Charge": "225", "MaxOutput": "2800", "MaxRechargeSpeed": "800", "RechargeSpeed": "400", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
         ],
         pins=[
             ("out", "power_out"),
@@ -2086,10 +2081,10 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         depth="0.01",
         tags="shieldemitter,smallshieldemitter,aegis_sub_shield,aegis_directional,aegis_exterior_mountable",
         allow_swapping=True,
-        extra_attrs={"aegis_angle": "90.0", "aegis_mount_center": "90.0", "aegis_mount_sweep": "110.0", "aegis_enabled": "false"},
+        extra_attrs={"aegis_angle": "90.0", "aegis_mount_center": "90.0", "aegis_mount_sweep": "90.0", "aegis_enabled": "false"},
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
-            ET.Element("Powered", {"PowerConsumption": "500", "MinVoltage": "0.4", "IsActive": "False", "VulnerableToEMP": "True"}),
+            ET.Element("Powered", {"PowerConsumption": "550", "MinVoltage": "0.4", "IsActive": "False", "VulnerableToEMP": "True"}),
         ],
         pins=[
             ("in", "power_in"),
@@ -2213,13 +2208,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     sb.add_wire(periscope_coilgun, "position_out", coilgun, "position_in", color_id="bluewire")
     sb.add_wire(periscope_coilgun, "trigger_out", coilgun, "trigger_in", color_id="bluewire")
 
-    # Bridge Console <-> Shield Cores Control & Telemetry (Blue wires)
-    sb.add_wire(shield_console, "set_state_out", core_360, "set_state", color_id="bluewire")
-    sb.add_wire(shield_console, "focus_mode_out", core_360, "focus_mode_in", color_id="bluewire")
-    sb.add_wire(shield_console, "overcharge_out", core_360, "overcharge_in", color_id="bluewire")
-    sb.add_wire(shield_console, "angle_out", core_360, "set_angle", color_id="bluewire")
-    sb.add_wire(core_360, "shield_hp_out", shield_console, "shield_hp_in", color_id="bluewire")
-    sb.add_wire(core_360, "hit_detected_out", shield_console, "hit_detected_in", color_id="bluewire")
+    # Bridge Console operates all submarine shields directly via CustomInterface / ShieldControlDispatcher (power_in only).
 
     # Live Telemetry TextDisplays (Blue wires)
     sb.add_wire(core_360, "shield_hp_out", bridge_hp_display, "set_text", color_id="bluewire")
@@ -2356,7 +2345,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         sb.link_waypoints(ext_ring[i], ext_ring[(i + 1) % len(ext_ring)])
 
     desc = (
-        "AEV-01 Aegis Proving Ground — Official Tutorial & Testing Vessel for Aegis Energy Shields. "
+        "AEV-01 Aegis Proving Ground — Official Tutorial & Testing Vessel for Aegis Energy Shields (open in Submarine Editor -> Test Mode). "
         "Features 4 guided interactive stations covering all 19 base mod items: Bridge Shield Console & Periscopes "
         "(Station 1), Capacitor-Buffered Aegis-360 Base & Aegis-720 Heavy Shield Cores + Auto-Track Demo (Station 2), Personal Shields Armory "
         "(Station 3), and Breach-Seal, Wired Sanctuary Dome & EVA Exterior Retrofit Airlock (Station 4)."

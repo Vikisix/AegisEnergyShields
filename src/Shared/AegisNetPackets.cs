@@ -293,6 +293,26 @@ namespace AegisEnergyShields
     }
 
     /// <summary>
+    /// Shared packet geometry and encoding utilities used by both <c>ShieldServerNet</c> and <c>ShieldClientNet</c>.
+    /// </summary>
+    public static class AegisNetPackets
+    {
+        public static Vector2 ComputeHitAnchor(Item? item, bool isSubmarine)
+        {
+            if (item == null) { return Vector2.Zero; }
+            if (isSubmarine && item.Submarine != null)
+            {
+                return item.Submarine.WorldPosition;
+            }
+            if (item.ParentInventory?.Owner is Entity owner && !owner.Removed)
+            {
+                return owner.WorldPosition;
+            }
+            return item.WorldPosition;
+        }
+    }
+
+    /// <summary>
     /// Unload hygiene helper: Barotrauma's <c>NetSerializableProperties.TryFindBehavior</c> caches
     /// custom <see cref="INetSerializableStruct"/> and array <see cref="Type"/> keys in a static
     /// <c>TypeBehaviors</c> dictionary that <c>NetSerializableProperties.PurgeCache()</c> does not clear.

@@ -40,18 +40,20 @@ namespace AegisEnergyShields
         private static readonly Identifier AffIdElectricShock = new Identifier("electricshock");
         private static readonly Identifier AffIdInternalDamage = new Identifier("internaldamage");
         private static readonly Identifier AffIdEmp = new Identifier("emp");
+        private static readonly Identifier IdQualityLevel = new Identifier("QualityLevel");
+        private static readonly Func<Item?, bool> IsFuelRodFilter = IsFuelRod;
 
         // Energy Blade balance & anti-tunneling sweep geometry constants
-        public const float BladeBatteryCostStd = 2.5f;
-        public const float BladeBatteryCostFulgurium = 1.95f; // BladeBatteryCostStd * 0.78f (Fulgurium fuel rod)
-        public const float BladeBaseBurn = 24f;
-        public const float BladeBaseLacerations = 12f;
+        public const float BladeBatteryCostStd = 4.5f;
+        public const float BladeBatteryCostFulgurium = 3.51f; // BladeBatteryCostStd * 0.78f (Fulgurium fuel rod)
+        public const float BladeBaseBurn = 14f;
+        public const float BladeBaseLacerations = 6f;
         public const float BladeEmpStd = 16f;
         public const float BladeEmpFulgurium = 22f;
-        public const float BladePenetrationStd = 0.35f;
-        public const float BladePenetrationFulgurium = 0.50f;
-        public const float BladeItemBonusStd = 28f;
-        public const float BladeItemBonusFulgurium = 35f;
+        public const float BladePenetrationStd = 0.20f;
+        public const float BladePenetrationFulgurium = 0.35f;
+        public const float BladeItemBonusStd = 14f;
+        public const float BladeItemBonusFulgurium = 20f;
         public const float BladeFulguriumDamageMult = 1.25f;
 
         public const float BladeSweepHiltOffsetPx = -28f;
@@ -59,8 +61,8 @@ namespace AegisEnergyShields
         public const float BladeSweepEdgeRadiusPx = 16f;
 
         // Arc Disruptor balance constants
-        public const float ArcBatteryCostStd = 5.5f;
-        public const float ArcBatteryCostFulgurium = 4.29f; // ArcBatteryCostStd * 0.78f (Fulgurium fuel rod)
+        public const float ArcBatteryCostStd = 10.0f;
+        public const float ArcBatteryCostFulgurium = 7.80f; // ArcBatteryCostStd * 0.78f (Fulgurium fuel rod)
         public const float ArcMaxRangePx = 650f;
         public const float ArcChainRangePx = 220f;
         public const int ArcMaxChainHops = 2;
@@ -69,10 +71,13 @@ namespace AegisEnergyShields
 
         public const float ArcBaseShock = 14f;
         public const float ArcBaseBurn = 14f;
-        public const float ArcBaseStun = 0.6f;
+        public const float ArcBaseStun = 0.35f;
         public const float ArcBaseEmp = 15f;
         public const float ArcFulguriumDamageMult = 1.25f;
 
+        public const float ArcPartialOverloadMult = 1.50f;
+        public const float ArcPartialOverloadInternalScale = 0.50f;
+        public const float ArcPartialOverloadEmpScale = 0.50f;
         public const float ArcOverloadMultStd = 2.35f;
         public const float ArcOverloadMultFulgurium = 2.50f;
         public const float ArcOverloadInternalStd = 22f;
@@ -80,8 +85,9 @@ namespace AegisEnergyShields
         public const float ArcOverloadEmpStd = 45f;
         public const float ArcOverloadEmpFulgurium = 55f;
 
-        public const float ArcDeviceDamagePrimary = 65f;
-        public const float ArcDeviceDamageChain = 45f;
+        public const float ArcDeviceDamagePrimary = 40f;
+        public const float ArcDeviceDamageChain = 25f;
+        public const float ArcAlienGeneratorChargeDrainFraction = 0.35f;
         public const float ArcShieldHitRawStd = 44f;
         public const float ArcShieldHitRawFulgurium = 56f;
 
@@ -107,6 +113,18 @@ namespace AegisEnergyShields
             Fulgurium = 3,
             VolatileFulgurium = 4,
             Generic = 5
+        }
+
+        /// <summary>
+        /// Anti-Alien Arc Disruptor overload tier classification:
+        /// restricts full 2.35–2.65x overload to true machines/ancient aliens while granting a partial
+        /// 1.50x overload to biological EMP-vulnerable targets (e.g. Home &amp; Harbor DLC Cyborgs).
+        /// </summary>
+        public enum ArcTargetOverloadKind : byte
+        {
+            None = 0,
+            PartialEmpVulnerable = 1,
+            FullAlienOrMachine = 2
         }
 
         /// <summary>
@@ -242,8 +260,8 @@ namespace AegisEnergyShields
             damageMult: 1.00f,
             drainMult: 1.00f,
             bladeEmp: 16f,
-            bladePenetration: 0.35f,
-            bladeItemBonus: 28f,
+            bladePenetration: 0.20f,
+            bladeItemBonus: 14f,
             arcOverloadMult: 2.35f,
             arcOverloadInternal: 22f,
             arcOverloadEmp: 45f,
@@ -262,8 +280,8 @@ namespace AegisEnergyShields
             damageMult: 1.12f,
             drainMult: 0.85f,
             bladeEmp: 18f,
-            bladePenetration: 0.40f,
-            bladeItemBonus: 30f,
+            bladePenetration: 0.25f,
+            bladeItemBonus: 16f,
             arcOverloadMult: 2.42f,
             arcOverloadInternal: 24f,
             arcOverloadEmp: 48f,
@@ -282,8 +300,8 @@ namespace AegisEnergyShields
             damageMult: 1.25f,
             drainMult: 0.78f,
             bladeEmp: 22f,
-            bladePenetration: 0.50f,
-            bladeItemBonus: 35f,
+            bladePenetration: 0.35f,
+            bladeItemBonus: 20f,
             arcOverloadMult: 2.50f,
             arcOverloadInternal: 28f,
             arcOverloadEmp: 55f,
@@ -302,8 +320,8 @@ namespace AegisEnergyShields
             damageMult: 1.38f,
             drainMult: 0.72f,
             bladeEmp: 28f,
-            bladePenetration: 0.60f,
-            bladeItemBonus: 42f,
+            bladePenetration: 0.40f,
+            bladeItemBonus: 24f,
             arcOverloadMult: 2.65f,
             arcOverloadInternal: 34f,
             arcOverloadEmp: 65f,
@@ -322,8 +340,8 @@ namespace AegisEnergyShields
             damageMult: 1.00f,
             drainMult: 1.00f,
             bladeEmp: 16f,
-            bladePenetration: 0.35f,
-            bladeItemBonus: 28f,
+            bladePenetration: 0.20f,
+            bladeItemBonus: 14f,
             arcOverloadMult: 2.35f,
             arcOverloadInternal: 22f,
             arcOverloadEmp: 45f,
@@ -450,7 +468,16 @@ namespace AegisEnergyShields
         private readonly Dictionary<uint, Character> _scratchCharLookup = new Dictionary<uint, Character>(32);
         private readonly Dictionary<uint, Item> _scratchItemLookup = new Dictionary<uint, Item>(32);
         private readonly Dictionary<ushort, BladeSwingPrevState> _prevBladeSwingByItemId = new Dictionary<ushort, BladeSwingPrevState>(8);
+        private readonly Func<Fixture, Vector2, Vector2, float, float> _arcRayCallback;
+        private Item? _activeRayEmitter;
+        private Character? _activeRayUser;
+        private Submarine? _activeRaySub;
         private float _qualitySyncAccum;
+
+        public ProstheticWeaponManager()
+        {
+            _arcRayCallback = OnArcRayHit;
+        }
 
         public void Initialize(Harmony harmony)
         {
@@ -465,6 +492,11 @@ namespace AegisEnergyShields
         {
         }
 
+        public void OnWorldUnload()
+        {
+            ClearScratchBuffers();
+        }
+
         public void Stop()
         {
             ShieldEventHub.OnRoundStarted -= ClearScratchBuffers;
@@ -477,8 +509,15 @@ namespace AegisEnergyShields
             }
         }
 
+        internal static void ClearRuntimeCaches()
+        {
+            Instance?.ClearScratchBuffers();
+        }
+
         private void OnServerTick(float dt)
         {
+            if (!AegisShieldsMod.IsAuthoritative || !float.IsFinite(dt) || dt <= 0f) { return; }
+
             _qualitySyncAccum += dt;
             if (_qualitySyncAccum < 0.5f) { return; }
             _qualitySyncAccum = 0f;
@@ -489,7 +528,7 @@ namespace AegisEnergyShields
             for (int i = 0; i < chars.Count; i++)
             {
                 Character? c = chars[i];
-                if (c == null || c.Removed || c.IsDead || c.Inventory == null) { continue; }
+                if (c == null || c.Removed || c.IsDead || !c.IsHuman || c.Inventory == null) { continue; }
 
                 Item? leftArm = c.Inventory.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic);
                 if (IsBladeArm(leftArm) || IsArcArm(leftArm))
@@ -515,6 +554,9 @@ namespace AegisEnergyShields
             _scratchCharLookup.Clear();
             _scratchItemLookup.Clear();
             _prevBladeSwingByItemId.Clear();
+            _activeRayEmitter = null;
+            _activeRayUser = null;
+            _activeRaySub = null;
         }
 
         // ---- Locked Public Static Helpers (consumed by ShieldWorldRenderer & tests) ----
@@ -642,7 +684,23 @@ namespace AegisEnergyShields
                 isDeployed = true;
             }
 
-            Item? childWeapon = null;
+            Item? childWeapon = FindChildWeaponForArm(armItem, isBlade, isArc, out bool deployedInHand);
+            if (deployedInHand)
+            {
+                isDeployed = true;
+            }
+
+            if (childWeapon != null)
+            {
+                TryGetWeaponFuelState(childWeapon, out hasPower, out profile, out _);
+            }
+
+            return true;
+        }
+
+        private static Item? FindChildWeaponForArm(Item armItem, bool isBlade, bool isArc, out bool deployedInHand)
+        {
+            deployedInHand = false;
 
             // Mode 0 (retracted): child weapon sits inside armItem.OwnInventory
             var ownInv = armItem.OwnInventory;
@@ -654,14 +712,13 @@ namespace AegisEnergyShields
                     Item? cand = ownInv.GetItemAt(i);
                     if (cand != null && !cand.Removed && ((isBlade && IsBladeWeapon(cand)) || (isArc && IsArcEmitter(cand))))
                     {
-                        childWeapon = cand;
-                        break;
+                        return cand;
                     }
                 }
             }
 
             // Mode 1 (deployed): child weapon sits in wearer's matching hand slot
-            if (childWeapon == null && armItem.ParentInventory is CharacterInventory charInv)
+            if (armItem.ParentInventory is CharacterInventory charInv)
             {
                 Item? handItem = null;
                 if (charInv.IsInLimbSlot(armItem, InvSlotType.LeftHandProsthetic))
@@ -675,17 +732,12 @@ namespace AegisEnergyShields
 
                 if (handItem != null && !handItem.Removed && ((isBlade && IsBladeWeapon(handItem)) || (isArc && IsArcEmitter(handItem))))
                 {
-                    childWeapon = handItem;
-                    isDeployed = true;
+                    deployedInHand = true;
+                    return handItem;
                 }
             }
 
-            if (childWeapon != null)
-            {
-                TryGetWeaponFuelState(childWeapon, out hasPower, out profile, out _);
-            }
-
-            return true;
+            return null;
         }
 
         public static bool TryGetWeaponBatteryState(
@@ -777,6 +829,31 @@ namespace AegisEnergyShields
             return null;
         }
 
+        private static void SetItemQualityAndSync(Item item, int quality)
+        {
+            if (item.Quality == quality) { return; }
+            item.Quality = quality;
+
+            var net = GameMain.NetworkMember;
+            if (net is { IsServer: true })
+            {
+                try
+                {
+                    var qualityComp = item.GetComponent<Quality>();
+                    if (qualityComp?.SerializableProperties != null &&
+                        qualityComp.SerializableProperties.TryGetValue(IdQualityLevel, out SerializableProperty? prop) &&
+                        prop != null)
+                    {
+                        net.CreateEntityEvent(item, new Item.ChangePropertyEventData(prop, qualityComp));
+                    }
+                }
+                catch
+                {
+                    // Defensive fallback in headless test environments
+                }
+            }
+        }
+
         /// <summary>
         /// Propagates the parent prosthetic arm's crafted <see cref="Item.Quality"/> onto its spawned child weapon
         /// (<c>aegis_energy_blade</c> or <c>aegis_arc_emitter</c>) and returns the effective clamped quality [0..3].
@@ -789,10 +866,7 @@ namespace AegisEnergyShields
             if (parentArm != null)
             {
                 int armQuality = Math.Clamp(parentArm.Quality, 0, 3);
-                if (weaponItem.Quality != armQuality)
-                {
-                    weaponItem.Quality = armQuality;
-                }
+                SetItemQualityAndSync(weaponItem, armQuality);
                 return Math.Max(armQuality, Math.Clamp(weaponItem.Quality, 0, 3));
             }
 
@@ -812,44 +886,10 @@ namespace AegisEnergyShields
             if (!isBlade && !isArc) { return; }
 
             int armQuality = Math.Clamp(armItem.Quality, 0, 3);
-            Item? childWeapon = null;
-
-            var ownInv = armItem.OwnInventory;
-            if (ownInv != null)
+            Item? childWeapon = FindChildWeaponForArm(armItem, isBlade, isArc, out _);
+            if (childWeapon != null)
             {
-                int cap = ownInv.Capacity;
-                for (int i = 0; i < cap; i++)
-                {
-                    Item? cand = ownInv.GetItemAt(i);
-                    if (cand != null && !cand.Removed && ((isBlade && IsBladeWeapon(cand)) || (isArc && IsArcEmitter(cand))))
-                    {
-                        childWeapon = cand;
-                        break;
-                    }
-                }
-            }
-
-            if (childWeapon == null && armItem.ParentInventory is CharacterInventory charInv)
-            {
-                Item? handItem = null;
-                if (charInv.IsInLimbSlot(armItem, InvSlotType.LeftHandProsthetic))
-                {
-                    handItem = charInv.GetItemInLimbSlot(InvSlotType.LeftHand);
-                }
-                else if (charInv.IsInLimbSlot(armItem, InvSlotType.RightHandProsthetic))
-                {
-                    handItem = charInv.GetItemInLimbSlot(InvSlotType.RightHand);
-                }
-
-                if (handItem != null && !handItem.Removed && ((isBlade && IsBladeWeapon(handItem)) || (isArc && IsArcEmitter(handItem))))
-                {
-                    childWeapon = handItem;
-                }
-            }
-
-            if (childWeapon != null && childWeapon.Quality != armQuality)
-            {
-                childWeapon.Quality = armQuality;
+                SetItemQualityAndSync(childWeapon, armQuality);
             }
         }
 
@@ -1014,25 +1054,41 @@ namespace AegisEnergyShields
             return ComputeBladeStrikeParams(profile, meleeSkillMult, qualityMult);
         }
 
-        public static bool IsAlienOrMachineTarget(bool isMachine, float empVulnerability, string? group)
+        public static ArcTargetOverloadKind ClassifyArcTargetOverload(bool isMachine, float empVulnerability, string? group)
         {
-            if (isMachine) { return true; }
-            if (float.IsFinite(empVulnerability) && empVulnerability > 0f) { return true; }
-            return !string.IsNullOrEmpty(group) &&
-                   group.Equals("ancientalien", StringComparison.OrdinalIgnoreCase);
+            if (isMachine ||
+                (!string.IsNullOrEmpty(group) && group.Equals("ancientalien", StringComparison.OrdinalIgnoreCase)))
+            {
+                return ArcTargetOverloadKind.FullAlienOrMachine;
+            }
+            if (float.IsFinite(empVulnerability) && empVulnerability > 0f)
+            {
+                return ArcTargetOverloadKind.PartialEmpVulnerable;
+            }
+            return ArcTargetOverloadKind.None;
         }
 
-        public static bool IsAlienOrMachineTarget(Character? character)
+        public static ArcTargetOverloadKind ClassifyArcTargetOverload(Character? character)
         {
-            if (character == null || character.Removed) { return false; }
-            return IsAlienOrMachineTarget(
+            if (character == null || character.Removed) { return ArcTargetOverloadKind.None; }
+            return ClassifyArcTargetOverload(
                 character.IsMachine,
                 character.EmpVulnerability,
                 character.Group.Value);
         }
 
+        public static bool IsAlienOrMachineTarget(bool isMachine, float empVulnerability, string? group)
+        {
+            return ClassifyArcTargetOverload(isMachine, empVulnerability, group) == ArcTargetOverloadKind.FullAlienOrMachine;
+        }
+
+        public static bool IsAlienOrMachineTarget(Character? character)
+        {
+            return ClassifyArcTargetOverload(character) == ArcTargetOverloadKind.FullAlienOrMachine;
+        }
+
         public static ArcDamageParams ComputeArcDamageParams(
-            bool isAlienOrMachine,
+            ArcTargetOverloadKind overloadKind,
             FuelRodProfile profile,
             float hopMultiplier = 1.0f,
             float rangedScaleMult = 1.0f,
@@ -1044,7 +1100,7 @@ namespace AegisEnergyShields
             float fuelCost = profile.IsPowered ? (ArcBatteryCostStd * profile.DrainMult) : 0f;
             float deviceBase = isPrimary ? ArcDeviceDamagePrimary : ArcDeviceDamageChain;
 
-            if (isAlienOrMachine)
+            if (overloadKind == ArcTargetOverloadKind.FullAlienOrMachine)
             {
                 float overloadMult = profile.IsPowered ? profile.ArcOverloadMult : ArcOverloadMultStd;
                 float overloadInternal = profile.IsPowered ? profile.ArcOverloadInternal : ArcOverloadInternalStd;
@@ -1055,6 +1111,22 @@ namespace AegisEnergyShields
                     overloadMultiplier: overloadMult,
                     electricShock: ArcBaseShock * overloadMult * scale,
                     burn: ArcBaseBurn * overloadMult * scale,
+                    internalDamage: overloadInternal * scale,
+                    stun: ArcBaseStun * safeHop,
+                    emp: overloadEmp * safeHop,
+                    deviceDamage: deviceBase * dmgMult);
+            }
+
+            if (overloadKind == ArcTargetOverloadKind.PartialEmpVulnerable)
+            {
+                float overloadInternal = (profile.IsPowered ? profile.ArcOverloadInternal : ArcOverloadInternalStd) * ArcPartialOverloadInternalScale;
+                float overloadEmp = (profile.IsPowered ? profile.ArcOverloadEmp : ArcOverloadEmpStd) * ArcPartialOverloadEmpScale;
+                float scale = safeRanged * safeHop;
+                return new ArcDamageParams(
+                    batteryCost: fuelCost,
+                    overloadMultiplier: ArcPartialOverloadMult,
+                    electricShock: ArcBaseShock * ArcPartialOverloadMult * scale,
+                    burn: ArcBaseBurn * ArcPartialOverloadMult * scale,
                     internalDamage: overloadInternal * scale,
                     stun: ArcBaseStun * safeHop,
                     emp: overloadEmp * safeHop,
@@ -1075,6 +1147,21 @@ namespace AegisEnergyShields
 
         public static ArcDamageParams ComputeArcDamageParams(
             bool isAlienOrMachine,
+            FuelRodProfile profile,
+            float hopMultiplier = 1.0f,
+            float rangedScaleMult = 1.0f,
+            bool isPrimary = true)
+        {
+            return ComputeArcDamageParams(
+                isAlienOrMachine ? ArcTargetOverloadKind.FullAlienOrMachine : ArcTargetOverloadKind.None,
+                profile,
+                hopMultiplier,
+                rangedScaleMult,
+                isPrimary);
+        }
+
+        public static ArcDamageParams ComputeArcDamageParams(
+            bool isAlienOrMachine,
             bool isFulgurium,
             float hopMultiplier = 1.0f,
             float rangedScaleMult = 1.0f,
@@ -1084,32 +1171,34 @@ namespace AegisEnergyShields
             return ComputeArcDamageParams(isAlienOrMachine, profile, hopMultiplier, rangedScaleMult, isPrimary);
         }
 
+        /// <summary>
+        /// Pure alien-generator charge drain helper: caps PowerContainer charge drain at
+        /// <see cref="ArcAlienGeneratorChargeDrainFraction"/> (35% of max capacity) per Arc Disruptor hit.
+        /// </summary>
+        public static float ComputePostArcGeneratorCharge(float currentCharge, float maxCapacity)
+        {
+            if (!float.IsFinite(currentCharge) || currentCharge <= 0f) { return 0f; }
+            float refCap = (float.IsFinite(maxCapacity) && maxCapacity > 0f) ? maxCapacity : currentCharge;
+            float drain = refCap * ArcAlienGeneratorChargeDrainFraction;
+            return Math.Max(0f, currentCharge - drain);
+        }
+
         public static bool IsFriendlyTeamPair(CharacterTeamType userTeam, CharacterTeamType targetTeam)
         {
-            if (userTeam == CharacterTeamType.None || targetTeam == CharacterTeamType.None)
-            {
-                return false;
-            }
-            if (userTeam == targetTeam)
-            {
-                return true;
-            }
-            return (userTeam == CharacterTeamType.Team1 && targetTeam == CharacterTeamType.FriendlyNPC) ||
-                   (userTeam == CharacterTeamType.FriendlyNPC && targetTeam == CharacterTeamType.Team1);
+            return ShieldManagerHelpers.IsTeamFriendlyToTeam(userTeam, targetTeam);
         }
 
         public static bool IsFriendlyToUser(Character? user, Character? target)
         {
-            if (user == null || target == null) { return false; }
-            if (ReferenceEquals(user, target)) { return true; }
-            return IsFriendlyTeamPair(user.TeamID, target.TeamID);
+            return ShieldManagerHelpers.IsCharacterFriendlyToBearer(user, target);
         }
 
         public static bool IsFriendlySub(Submarine? sub, Character? user)
         {
-            if (sub == null || user == null) { return false; }
+            if (sub == null || sub.Removed || user == null) { return false; }
             if (sub.Info != null && sub.Info.IsRuin) { return false; }
-            return IsFriendlyTeamPair(user.TeamID, sub.TeamID);
+            if (user.IsFriendlyNPCTurnedHostile) { return false; }
+            return ShieldManagerHelpers.IsTeamFriendlyToTeam(user.TeamID, sub.TeamID);
         }
 
         public static bool IsHostileAlienDeviceMeta(
@@ -1140,6 +1229,14 @@ namespace AegisEnergyShields
             bool isArtifact = item.HasTag(TagAlienArtifact) || item.HasTag(TagSmallAlienArtifact);
             bool subIsRuin = item.Submarine?.Info?.IsRuin ?? false;
             bool subIsFriendly = IsFriendlySub(item.Submarine, user);
+
+            // Protect dropped portable alien loot (alienpistol, alienpowercell, aliencircuitry):
+            // only target fixed or attached alien machinery.
+            var pickable = item.GetComponent<Pickable>();
+            if (pickable != null && !pickable.IsAttached)
+            {
+                return false;
+            }
 
             return IsHostileAlienDeviceMeta(
                 hasAlienTag: true,
@@ -1231,7 +1328,7 @@ namespace AegisEnergyShields
         /// </summary>
         public void UpdateBladeSwingSweep(MeleeWeapon melee)
         {
-            if (!AegisShieldsMod.IsAuthoritative || melee?.Item == null || melee.Item.Removed)
+            if (!AegisShieldsMod.IsAuthoritative || melee?.Item == null)
             {
                 return;
             }
@@ -1240,14 +1337,14 @@ namespace AegisEnergyShields
             if (!IsBladeWeapon(bladeItem)) { return; }
 
             ushort itemId = bladeItem.ID;
-            if (!melee.hitting)
+            if (bladeItem.Removed || !melee.hitting)
             {
                 _prevBladeSwingByItemId.Remove(itemId);
                 return;
             }
 
             Character? user = melee.User;
-            if (user == null || user.Removed || bladeItem.body == null || !bladeItem.body.Enabled)
+            if (user == null || user.Removed || user.IsDead || bladeItem.body == null || !bladeItem.body.Enabled)
             {
                 _prevBladeSwingByItemId.Remove(itemId);
                 return;
@@ -1301,6 +1398,7 @@ namespace AegisEnergyShields
                 if (c == null || c.Removed || c.IsDead ||
                     ReferenceEquals(c, user) || ReferenceEquals(c, melee.picker) ||
                     c.IgnoreMeleeWeapons ||
+                    PersonalShieldManager.IsDisallowedFriendlyFireForPair(c, user) ||
                     ShouldSkipAiFriendlyMeleeTarget(user, c))
                 {
                     continue;
@@ -1492,8 +1590,10 @@ namespace AegisEnergyShields
                 }
             }
 
-            // Ignore self-hits, dead targets, non-damageable props, or indestructible/removed structures BEFORE spending charge
-            if (hitChar != null && (hitChar.Removed || hitChar.IsDead || ReferenceEquals(hitChar, user) || hitLimb == null || hitLimb.Removed))
+            // Ignore self-hits, dead targets, disallowed friendly fire, non-damageable props, or indestructible/removed structures BEFORE spending charge
+            if (hitChar != null &&
+                (hitChar.Removed || hitChar.IsDead || ReferenceEquals(hitChar, user) || hitLimb == null || hitLimb.Removed ||
+                 PersonalShieldManager.IsDisallowedFriendlyFireForPair(hitChar, user)))
             {
                 return;
             }
@@ -1550,27 +1650,34 @@ namespace AegisEnergyShields
                                   PersonalShieldManager.GetActive360ShieldReadOnly(hitChar) != null;
 
                 _scratchAfflictions.Clear();
-                TryAddAffliction(_scratchAfflictions, AffIdBurn, strike.BurnDamage, user);
-                TryAddAffliction(_scratchAfflictions, AffIdLacerations, strike.LacerationDamage, user);
-                TryAddAffliction(_scratchAfflictions, AffIdEmp, strike.EmpDamage, user);
-
-                if (_scratchAfflictions.Count > 0)
+                try
                 {
-                    Vector2 dir = hitWorldPos - (user != null ? user.WorldPosition : bladeItem.WorldPosition);
-                    Vector2 impulse = dir.LengthSquared() > 1f ? Vector2.Normalize(dir) * 4f : Vector2.Zero;
+                    TryAddAffliction(_scratchAfflictions, AffIdBurn, strike.BurnDamage, user);
+                    TryAddAffliction(_scratchAfflictions, AffIdLacerations, strike.LacerationDamage, user);
+                    TryAddAffliction(_scratchAfflictions, AffIdEmp, strike.EmpDamage, user);
 
-                    // Flows cleanly through PersonalDamagePatches.DamageLimbPrefix because _applyAttackDepth == 0
-                    hitChar.DamageLimb(
-                        worldPosition: hitWorldPos,
-                        hitLimb: hitLimb,
-                        afflictions: _scratchAfflictions,
-                        stun: 0f,
-                        playSound: false,
-                        attackImpulse: impulse,
-                        attacker: user,
-                        damageMultiplier: 1.0f,
-                        allowStacking: true,
-                        penetration: strike.Penetration);
+                    if (_scratchAfflictions.Count > 0)
+                    {
+                        Vector2 dir = hitWorldPos - (user != null ? user.WorldPosition : bladeItem.WorldPosition);
+                        Vector2 impulse = dir.LengthSquared() > 1f ? Vector2.Normalize(dir) * 4f : Vector2.Zero;
+
+                        // Flows cleanly through PersonalDamagePatches.DamageLimbPrefix because _applyAttackDepth == 0
+                        hitChar.DamageLimb(
+                            worldPosition: hitWorldPos,
+                            hitLimb: hitLimb,
+                            afflictions: _scratchAfflictions,
+                            stun: 0f,
+                            playSound: false,
+                            attackImpulse: impulse,
+                            attacker: user,
+                            damageMultiplier: 1.0f,
+                            allowStacking: true,
+                            penetration: strike.Penetration);
+                    }
+                }
+                finally
+                {
+                    _scratchAfflictions.Clear();
                 }
             }
             else if (hitItem != null)
@@ -1664,143 +1771,187 @@ namespace AegisEnergyShields
                 emitterItem.body.ApplyLinearImpulse(-unitDir * Math.Max(0.5f, emitterItem.body.Mass) * 18f, 32f);
             }
 
-            // Collect bodies to ignore (shooter's own limbs & held shield pushers)
+            // Collect bodies to ignore (shooter's own limbs & held shield pushers, zero enumerator allocations)
             _scratchIgnoredBodies.Clear();
-            if (user?.AnimController != null)
+            try
             {
-                foreach (Body b in user.AnimController.GetAllPhysicsBodies())
+                var anim = user?.AnimController;
+                if (anim != null)
                 {
-                    if (b != null) { _scratchIgnoredBodies.Add(b); }
-                }
-                if (user.HeldItems != null)
-                {
-                    foreach (Item held in user.HeldItems)
+                    if (anim.Collider?.FarseerBody != null)
                     {
-                        var pusher = held?.GetComponent<Holdable>()?.Pusher?.FarseerBody;
-                        if (pusher != null) { _scratchIgnoredBodies.Add(pusher); }
+                        _scratchIgnoredBodies.Add(anim.Collider.FarseerBody);
+                    }
+                    Limb[]? limbs = anim.Limbs;
+                    if (limbs != null)
+                    {
+                        for (int i = 0; i < limbs.Length; i++)
+                        {
+                            var fb = limbs[i]?.body?.FarseerBody;
+                            if (fb != null) { _scratchIgnoredBodies.Add(fb); }
+                        }
                     }
                 }
-            }
-
-            // 1. Multi-submarine physical hitscan raycast (origin sub, open water, other loaded subs)
-            PerformMultiSubArcRaycast(emitterItem, user, startWorld, maxEndWorld, out RayHitRecord primaryRayHit, out bool hasPhysicalHit);
-
-            Vector2 endWorld = hasPhysicalHit ? primaryRayHit.WorldPos : maxEndWorld;
-            float physicalDistPx = hasPhysicalHit
-                ? Vector2.Distance(startWorld, primaryRayHit.WorldPos)
-                : ArcMaxRangePx;
-
-            // 2. Hostile shield interception along [startWorld, endWorld] (with outward friendly passthrough!)
-            int effectiveQuality = SyncChildWeaponQuality(emitterItem, user);
-            float qualityMult = ComputeWeaponQualityMultiplier(
-                emitterItem.GetQualityModifier(Quality.StatType.FirepowerMultiplier),
-                effectiveQuality);
-            float rangedScaleMult = (qualityMult + (user?.GetStatValue(StatTypes.RangedAttackMultiplier) ?? 0f)) *
-                                    Math.Max(0.1f, weapon.WeaponDamageModifier);
-
-            bool hitShieldBlocked = TryInterceptHostileShieldAlongRay(
-                startWorld,
-                unitDir,
-                physicalDistPx,
-                user,
-                emitterItem.Submarine,
-                profile,
-                qualityMult,
-                out Vector2 shieldHitPos,
-                out bool shieldAbsorbedFully);
-
-            bool anyOverload = false;
-            Vector2 chain1World = Vector2.Zero;
-            Vector2 chain2World = Vector2.Zero;
-            byte chainCount = 0;
-
-            if (hitShieldBlocked)
-            {
-                anyOverload = true;
-                if (shieldAbsorbedFully)
+                var userInv = user?.Inventory;
+                if (userInv != null)
                 {
-                    endWorld = shieldHitPos;
-                    EmitArcVfx(emitterItem, startWorld, endWorld, 0, Vector2.Zero, Vector2.Zero, anyOverload, profile);
-                    return;
-                }
-            }
-
-            // 3. Apply primary hit damage & resolve chain-arc anchor
-            uint primaryEntityKey = 0u;
-            bool allowChainArc = false;
-
-            if (hasPhysicalHit && primaryRayHit.Fixture?.Body != null)
-            {
-                object? ud = primaryRayHit.Fixture.Body.UserData;
-                Character? hitChar = null;
-                Limb? hitLimb = null;
-                Item? hitItem = null;
-
-                if (ud is Limb limb && limb.character != null)
-                {
-                    hitLimb = limb;
-                    hitChar = limb.character;
-                }
-                else if (ud is Character ch)
-                {
-                    hitChar = ch;
-                    hitLimb = ch.AnimController?.MainLimb;
-                }
-                else
-                {
-                    hitItem = (ud as Item) ?? TriggerComponent.GetTriggerComponentItem(primaryRayHit.Fixture);
+                    AddHeldItemPusherToIgnored(userInv.GetItemInLimbSlot(InvSlotType.LeftHand));
+                    AddHeldItemPusherToIgnored(userInv.GetItemInLimbSlot(InvSlotType.RightHand));
                 }
 
-                if (hitChar != null && !hitChar.Removed && !hitChar.IsDead && !ReferenceEquals(hitChar, user))
-                {
-                    bool isAlienOrMachine = IsAlienOrMachineTarget(hitChar);
-                    if (isAlienOrMachine) { anyOverload = true; }
+                // 1. Multi-submarine physical hitscan raycast (origin sub, open water, other loaded subs)
+                PerformMultiSubArcRaycast(emitterItem, user, startWorld, maxEndWorld, out RayHitRecord primaryRayHit, out bool hasPhysicalHit);
 
-                    ArcDamageParams dmg = ComputeArcDamageParams(
-                        isAlienOrMachine: isAlienOrMachine,
-                        profile: profile,
-                        hopMultiplier: 1.0f,
-                        rangedScaleMult: rangedScaleMult,
-                        isPrimary: true);
+                Vector2 endWorld = hasPhysicalHit ? primaryRayHit.WorldPos : maxEndWorld;
+                float physicalDistPx = hasPhysicalHit
+                    ? Vector2.Distance(startWorld, primaryRayHit.WorldPos)
+                    : ArcMaxRangePx;
 
-                    ApplyArcCharacterDamage(hitChar, hitLimb, endWorld, unitDir, user, dmg, isAlienOrMachine);
+                // 2. Hostile shield interception along [startWorld, endWorld] (with outward friendly passthrough!)
+                int effectiveQuality = SyncChildWeaponQuality(emitterItem, user);
+                float qualityMult = ComputeWeaponQualityMultiplier(
+                    emitterItem.GetQualityModifier(Quality.StatType.FirepowerMultiplier),
+                    effectiveQuality);
+                float rangedScaleMult = (qualityMult + (user?.GetStatValue(StatTypes.RangedAttackMultiplier) ?? 0f)) *
+                                        Math.Max(0.1f, weapon.WeaponDamageModifier);
 
-                    primaryEntityKey = EncodeCharacterKey(hitChar.ID);
-                    allowChainArc = !IsFriendlyToUser(user, hitChar);
-                }
-                else if (hitItem != null && IsHostileAlienDevice(hitItem, user))
+                bool hitShieldBlocked = TryInterceptHostileShieldAlongRay(
+                    startWorld,
+                    unitDir,
+                    physicalDistPx,
+                    user,
+                    emitterItem.Submarine,
+                    profile,
+                    qualityMult,
+                    out Vector2 shieldHitPos,
+                    out bool shieldAbsorbedFully,
+                    out float shieldOverflowRatio);
+
+                bool anyOverload = false;
+                Vector2 chain1World = Vector2.Zero;
+                Vector2 chain2World = Vector2.Zero;
+                byte chainCount = 0;
+
+                if (hitShieldBlocked)
                 {
                     anyOverload = true;
-                    ArcDamageParams dmg = ComputeArcDamageParams(
-                        isAlienOrMachine: true,
-                        profile: profile,
-                        hopMultiplier: 1.0f,
-                        rangedScaleMult: rangedScaleMult,
-                        isPrimary: true);
-
-                    ApplyArcAlienDeviceDamage(hitItem, dmg.DeviceDamage);
-
-                    primaryEntityKey = EncodeItemKey(hitItem.ID);
-                    allowChainArc = true;
+                    if (shieldAbsorbedFully)
+                    {
+                        endWorld = shieldHitPos;
+                        EmitArcVfx(emitterItem, startWorld, endWorld, 0, Vector2.Zero, Vector2.Zero, anyOverload, profile);
+                        return;
+                    }
                 }
-            }
 
-            // 4. Team-safe 2-hop chain-arc (220 px radius, 0.65x / 0.45x falloff)
-            if (allowChainArc)
+                float postShieldScale = hitShieldBlocked ? Math.Clamp(shieldOverflowRatio, 0f, 1f) : 1.0f;
+
+                // 3. Apply primary hit damage & resolve chain-arc anchor
+                uint primaryEntityKey = 0u;
+                Submarine? primaryAnchorSub = emitterItem.Submarine;
+                bool allowChainArc = false;
+
+                if (hasPhysicalHit && primaryRayHit.Fixture?.Body != null && postShieldScale > 0.001f)
+                {
+                    object? ud = primaryRayHit.Fixture.Body.UserData;
+                    Character? hitChar = null;
+                    Limb? hitLimb = null;
+                    Item? hitItem = null;
+
+                    if (ud is Limb limb && limb.character != null)
+                    {
+                        hitLimb = limb;
+                        hitChar = limb.character;
+                    }
+                    else if (ud is Character ch)
+                    {
+                        hitChar = ch;
+                        hitLimb = ch.AnimController?.MainLimb;
+                    }
+                    else
+                    {
+                        hitItem = (ud as Item) ?? TriggerComponent.GetTriggerComponentItem(primaryRayHit.Fixture);
+                    }
+
+                    if (hitChar != null && !hitChar.Removed && !hitChar.IsDead && !ReferenceEquals(hitChar, user))
+                    {
+                        if (!PersonalShieldManager.IsDisallowedFriendlyFireForPair(hitChar, user))
+                        {
+                            ArcTargetOverloadKind overloadKind = ClassifyArcTargetOverload(hitChar);
+                            if (overloadKind != ArcTargetOverloadKind.None) { anyOverload = true; }
+
+                            ArcDamageParams dmg = ComputeArcDamageParams(
+                                overloadKind: overloadKind,
+                                profile: profile,
+                                hopMultiplier: postShieldScale,
+                                rangedScaleMult: rangedScaleMult,
+                                isPrimary: true);
+
+                            ApplyArcCharacterDamage(hitChar, hitLimb, endWorld, unitDir, user, dmg, overloadKind);
+
+                            primaryEntityKey = EncodeCharacterKey(hitChar.ID);
+                            primaryAnchorSub = hitChar.Submarine;
+                            allowChainArc = !IsFriendlyToUser(user, hitChar);
+                        }
+                    }
+                    else if (hitItem != null && IsHostileAlienDevice(hitItem, user))
+                    {
+                        anyOverload = true;
+                        ArcDamageParams dmg = ComputeArcDamageParams(
+                            isAlienOrMachine: true,
+                            profile: profile,
+                            hopMultiplier: postShieldScale,
+                            rangedScaleMult: rangedScaleMult,
+                            isPrimary: true);
+
+                        ApplyArcAlienDeviceDamage(hitItem, dmg.DeviceDamage * postShieldScale);
+
+                        primaryEntityKey = EncodeItemKey(hitItem.ID);
+                        primaryAnchorSub = hitItem.Submarine;
+                        allowChainArc = true;
+                    }
+                }
+
+                // 4. Team-safe 2-hop chain-arc (220 px radius, 0.65x / 0.45x falloff, scaled by postShieldScale)
+                if (allowChainArc && postShieldScale > 0.001f)
+                {
+                    ExecuteTeamSafeChainArc(
+                        primaryAnchorWorld: endWorld,
+                        primaryAnchorSub: primaryAnchorSub,
+                        primaryEntityKey: primaryEntityKey,
+                        user: user,
+                        profile: profile,
+                        rangedScaleMult: rangedScaleMult,
+                        damageScale: postShieldScale,
+                        ref anyOverload,
+                        out chainCount,
+                        out chain1World,
+                        out chain2World);
+                }
+
+                EmitArcVfx(emitterItem, startWorld, endWorld, chainCount, chain1World, chain2World, anyOverload, profile);
+            }
+            finally
             {
-                ExecuteTeamSafeChainArc(
-                    primaryAnchorWorld: endWorld,
-                    primaryEntityKey: primaryEntityKey,
-                    user: user,
-                    profile: profile,
-                    rangedScaleMult: rangedScaleMult,
-                    ref anyOverload,
-                    out chainCount,
-                    out chain1World,
-                    out chain2World);
+                _scratchIgnoredBodies.Clear();
+                _scratchRayHits.Clear();
+                _scratchCandidates.Clear();
+                _scratchSelectedHops.Clear();
+                _scratchCharLookup.Clear();
+                _scratchItemLookup.Clear();
+                _scratchAfflictions.Clear();
+                _activeRayEmitter = null;
+                _activeRayUser = null;
+                _activeRaySub = null;
             }
+        }
 
-            EmitArcVfx(emitterItem, startWorld, endWorld, chainCount, chain1World, chain2World, anyOverload, profile);
+        private void AddHeldItemPusherToIgnored(Item? held)
+        {
+            var pusher = held?.GetComponent<Holdable>()?.Pusher?.FarseerBody;
+            if (pusher != null)
+            {
+                _scratchIgnoredBodies.Add(pusher);
+            }
         }
 
         private void PerformMultiSubArcRaycast(
@@ -1835,16 +1986,35 @@ namespace AegisEnergyShields
             // 2. Open world space (exterior hulls, open-water creatures, level Voronoi walls)
             CastArcRayInSpace(emitterItem, user, startSimWorld, endSimWorld, null);
 
-            // 3. Other loaded submarines / ruins whose bounds could intersect the ray
+            // 3. Other loaded submarines / ruins whose world AABB intersects the ray AABB
             var loadedSubs = Submarine.Loaded;
-            if (loadedSubs != null)
+            if (loadedSubs != null && loadedSubs.Count > 0)
             {
+                float rayMinX = Math.Min(startWorld.X, endWorld.X) - 64f;
+                float rayMaxX = Math.Max(startWorld.X, endWorld.X) + 64f;
+                float rayMinY = Math.Min(startWorld.Y, endWorld.Y) - 64f;
+                float rayMaxY = Math.Max(startWorld.Y, endWorld.Y) + 64f;
+
                 for (int i = 0; i < loadedSubs.Count; i++)
                 {
                     Submarine? otherSub = loadedSubs[i];
                     if (otherSub == null || otherSub.Removed || ReferenceEquals(otherSub, originSub))
                     {
                         continue;
+                    }
+
+                    Rectangle borders = otherSub.Borders;
+                    if (borders.Width > 0 && borders.Height > 0)
+                    {
+                        Vector2 subPos = otherSub.WorldPosition;
+                        float subMinX = subPos.X + borders.X;
+                        float subMaxX = subMinX + borders.Width;
+                        float subMaxY = subPos.Y + borders.Y;
+                        float subMinY = subMaxY - borders.Height;
+                        if (rayMaxX < subMinX || rayMinX > subMaxX || rayMaxY < subMinY || rayMinY > subMaxY)
+                        {
+                            continue;
+                        }
                     }
 
                     CastArcRayInSpace(
@@ -1885,78 +2055,96 @@ namespace AegisEnergyShields
         {
             if (Vector2.DistanceSquared(rayStartSim, rayEndSim) < 1e-6f) { return; }
 
-            GameMain.World.RayCast((Fixture fixture, Vector2 point, Vector2 normal, float fraction) =>
+            _activeRayEmitter = emitterItem;
+            _activeRayUser = user;
+            _activeRaySub = sub;
+            try
             {
-                if (fixture?.Body == null || fixture.IsSensor) { return -1f; }
-                if (_scratchIgnoredBodies.Contains(fixture.Body)) { return -1f; }
+                GameMain.World.RayCast(_arcRayCallback, rayStartSim, rayEndSim, ArcRayCollisionCategories);
+            }
+            finally
+            {
+                _activeRayEmitter = null;
+                _activeRayUser = null;
+                _activeRaySub = null;
+            }
+        }
 
-                object? ud = fixture.Body.UserData;
-                if (ud is LevelObject levelObj && (levelObj.Prefab == null || !levelObj.Prefab.TakeLevelWallDamage)) { return -1f; }
-                if (ud is VineTile || ud is Gap || ud is Hull || fixture.UserData is Hull || ud as string == "ruinroom")
+        private float OnArcRayHit(Fixture fixture, Vector2 point, Vector2 normal, float fraction)
+        {
+            if (fixture?.Body == null || fixture.IsSensor) { return -1f; }
+            if (_scratchIgnoredBodies.Contains(fixture.Body)) { return -1f; }
+
+            object? ud = fixture.Body.UserData;
+            if (ud is LevelObject levelObj && (levelObj.Prefab == null || !levelObj.Prefab.TakeLevelWallDamage)) { return -1f; }
+            if (ud is VineTile || ud is Gap || ud is Hull || fixture.UserData is Hull || ud as string == "ruinroom")
+            {
+                return -1f;
+            }
+            if (ud is Holdable { CanPush: false }) { return -1f; }
+
+            if (fixture.CollidesWith == Category.None && fixture.CollisionCategories != Category.Cat10)
+            {
+                return -1f;
+            }
+
+            Submarine? sub = _activeRaySub;
+            // Submarine coordinate space filtering (prevents ghost hits across sub/world boundaries)
+            if (sub != null)
+            {
+                if (ud is Voronoi2.VoronoiCell) { return -1f; }
+                if (ud is Entity ent && ent.Submarine != sub) { return -1f; }
+                if (ud is Limb { character: var limbChar } && limbChar?.Submarine != sub) { return -1f; }
+                if (fixture.Body == Level.Loaded?.TopBarrier || fixture.Body == Level.Loaded?.BottomBarrier)
                 {
                     return -1f;
                 }
-                if (ud is Holdable { CanPush: false }) { return -1f; }
+            }
+            else
+            {
+                if (ud is Entity ent && ent.Submarine != null) { return -1f; }
+                if (ud is Limb { character: var limbChar } && limbChar?.Submarine != null) { return -1f; }
+            }
 
-                if (fixture.CollidesWith == Category.None && fixture.CollisionCategories != Category.Cat10)
+            Item? emitterItem = _activeRayEmitter;
+            Character? user = _activeRayUser;
+
+            Item? hitItem = (ud as Item) ?? TriggerComponent.GetTriggerComponentItem(fixture);
+            if (hitItem != null)
+            {
+                if (ReferenceEquals(hitItem, emitterItem) || hitItem.Removed || hitItem.Condition <= 0f)
                 {
                     return -1f;
                 }
-
-                // Submarine coordinate space filtering (prevents ghost hits across sub/world boundaries)
-                if (sub != null)
-                {
-                    if (ud is Voronoi2.VoronoiCell) { return -1f; }
-                    if (ud is Entity ent && ent.Submarine != sub) { return -1f; }
-                    if (ud is Limb { character: var limbChar } && limbChar?.Submarine != sub) { return -1f; }
-                    if (fixture.Body == Level.Loaded?.TopBarrier || fixture.Body == Level.Loaded?.BottomBarrier)
-                    {
-                        return -1f;
-                    }
-                }
-                else
-                {
-                    if (ud is Entity ent && ent.Submarine != null) { return -1f; }
-                    if (ud is Limb { character: var limbChar } && limbChar?.Submarine != null) { return -1f; }
-                }
-
-                Item? hitItem = (ud as Item) ?? TriggerComponent.GetTriggerComponentItem(fixture);
-                if (hitItem != null)
-                {
-                    if (ReferenceEquals(hitItem, emitterItem) || hitItem.Removed || hitItem.Condition <= 0f)
-                    {
-                        return -1f;
-                    }
-                    bool damageable = (hitItem.Prefab != null && hitItem.Prefab.DamagedByProjectiles) ||
-                                      hitItem.GetComponent<Door>() != null ||
-                                      IsHostileAlienDevice(hitItem, user);
-                    if (!damageable)
-                    {
-                        return -1f;
-                    }
-                }
-
-                if (ud is Limb { character: var ch } && (ch == null || ch.Removed || ch.IsDead || ReferenceEquals(ch, user)))
+                bool damageable = (hitItem.Prefab != null && hitItem.Prefab.DamagedByProjectiles) ||
+                                  hitItem.GetComponent<Door>() != null ||
+                                  IsHostileAlienDevice(hitItem, user);
+                if (!damageable)
                 {
                     return -1f;
                 }
-                if (ud is Character directCh && (directCh.Removed || directCh.IsDead || ReferenceEquals(directCh, user)))
-                {
-                    return -1f;
-                }
+            }
 
-                Vector2 worldPos = ConvertUnits.ToDisplayUnits(sub != null ? (point + sub.SimPosition) : point);
-                if (!float.IsFinite(worldPos.X) || !float.IsFinite(worldPos.Y)) { return -1f; }
+            if (ud is Limb { character: var ch } && (ch == null || ch.Removed || ch.IsDead || ReferenceEquals(ch, user)))
+            {
+                return -1f;
+            }
+            if (ud is Character directCh && (directCh.Removed || directCh.IsDead || ReferenceEquals(directCh, user)))
+            {
+                return -1f;
+            }
 
-                _scratchRayHits.Add(new RayHitRecord
-                {
-                    Fixture = fixture,
-                    WorldPos = worldPos,
-                    Fraction = Math.Clamp(fraction, 0f, 1f)
-                });
+            Vector2 worldPos = ConvertUnits.ToDisplayUnits(sub != null ? (point + sub.SimPosition) : point);
+            if (!float.IsFinite(worldPos.X) || !float.IsFinite(worldPos.Y)) { return -1f; }
 
-                return 1f;
-            }, rayStartSim, rayEndSim, ArcRayCollisionCategories);
+            _scratchRayHits.Add(new RayHitRecord
+            {
+                Fixture = fixture,
+                WorldPos = worldPos,
+                Fraction = Math.Clamp(fraction, 0f, 1f)
+            });
+
+            return 1f;
         }
 
         private static bool TryInterceptHostileShieldAlongRay(
@@ -1968,10 +2156,12 @@ namespace AegisEnergyShields
             FuelRodProfile profile,
             float qualityMult,
             out Vector2 bestHitPos,
-            out bool absorbedFully)
+            out bool absorbedFully,
+            out float overflowRatio)
         {
             bestHitPos = startWorld + unitDir * maxDistPx;
             absorbedFully = false;
+            overflowRatio = 1.0f;
 
             if (ShieldStateStore.ActiveSubShields.Count == 0 &&
                 ShieldStateStore.ActiveDomes.Count == 0 &&
@@ -2078,14 +2268,8 @@ namespace AegisEnergyShields
                 if (distPx >= bestT) { continue; }
 
                 CharacterTeamType domeTeam = PersonalShieldManager.ResolveDomeOwnerTeam(dome);
-                bool isFriendly = (attacker != null && IsFriendlyTeamPair(attacker.TeamID, domeTeam)) ||
-                                  (launchSub != null && IsFriendlyTeamPair(launchSub.TeamID, domeTeam));
-                bool originInside = ShieldMath.IsPointInsideCircle(startWorld, center, radius);
-                if (dome.ShieldDef.OneWayFriendlyFire &&
-                    ShieldMath.IsOutwardFriendlyShot(startWorld, hitPos, unitDir, center, radius, radius, originInside, isFriendly))
-                {
-                    continue;
-                }
+                bool isFriendly = ShieldManagerHelpers.IsCharacterFriendlyToTeam(attacker, domeTeam) ||
+                                  (attacker == null && launchSub != null && ShieldManagerHelpers.IsTeamFriendlyToTeam(launchSub.TeamID, domeTeam));
                 if (isFriendly) { continue; }
 
                 bestT = distPx;
@@ -2170,19 +2354,18 @@ namespace AegisEnergyShields
 
             if (bestCoreSub != null && SubmarineShieldManager.Instance != null)
             {
-                for (int i = 0; i < subShields.Count; i++)
-                {
-                    var st = subShields[i];
-                    if (st?.Item == null || st.Item.Removed || !st.IsOperational) { continue; }
-                    if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional) { continue; }
-                    if (!ReferenceEquals(st.Item.Submarine, bestCoreSub)) { continue; }
-                    if (!SubmarineShieldManager.DoesShieldCoverPoint(st, bestCoreSub, bestHitPos, out float ang)) { continue; }
-
-                    var res = SubmarineShieldManager.Instance.ApplySubmarineShieldDamage(
-                        st, shieldRawDmg, isEmp: true, isEnergy: true, bestHitPos, ang);
-                    overflow = res.OverflowRatio;
-                    break;
-                }
+                // Delegate to SubmarineShieldManager so Phase-Null EMP/Energy priority and stacked core cascading apply!
+                SubmarineShieldManager.Instance.TryInterceptSubmarineAttack(
+                    bestCoreSub,
+                    bestHitPos,
+                    startWorld,
+                    shieldRawDmg,
+                    isEmp: true,
+                    isEnergy: true,
+                    isCrushDepth: false,
+                    attacker: attacker,
+                    out _,
+                    out overflow);
             }
             else if (bestSubTurret != null && SubmarineShieldManager.Instance != null)
             {
@@ -2204,16 +2387,29 @@ namespace AegisEnergyShields
                 overflow = res.OverflowRatio;
             }
 
-            absorbedFully = overflow <= 0.001f;
+            overflowRatio = Math.Clamp(overflow, 0f, 1f);
+            absorbedFully = overflowRatio <= 0.001f;
             return true;
+        }
+
+        private static bool HasClearChainLos(Vector2 fromWorld, Vector2 toWorld, Submarine? sub)
+        {
+            if (GameMain.World == null) { return true; }
+            Vector2 subSim = sub != null && !sub.Removed ? sub.SimPosition : Vector2.Zero;
+            Vector2 fromSim = ConvertUnits.ToSimUnits(fromWorld) - subSim;
+            Vector2 toSim = ConvertUnits.ToSimUnits(toWorld) - subSim;
+            if (Vector2.DistanceSquared(fromSim, toSim) < 1e-4f) { return true; }
+            return Submarine.PickBody(fromSim, toSim, null, CollisionWallOrLevel, ignoreSensors: true) == null;
         }
 
         private void ExecuteTeamSafeChainArc(
             Vector2 primaryAnchorWorld,
+            Submarine? primaryAnchorSub,
             uint primaryEntityKey,
             Character? user,
             FuelRodProfile profile,
             float rangedScaleMult,
+            float damageScale,
             ref bool anyOverload,
             out byte chainCount,
             out Vector2 chain1World,
@@ -2228,109 +2424,142 @@ namespace AegisEnergyShields
             _scratchCharLookup.Clear();
             _scratchItemLookup.Clear();
 
-            // Pre-cull radius = ArcMaxChainHops * ArcChainRangePx (440 px) around primary hit
-            float maxSearchDist = ArcChainRangePx * ArcMaxChainHops + 32f;
-            float maxSearchSq = maxSearchDist * maxSearchDist;
-
-            // 1. Gather hostile characters (strictly skipping user, same team, Team1 <-> FriendlyNPC, dead/removed)
-            var chars = Character.CharacterList;
-            if (chars != null)
+            try
             {
-                for (int i = 0; i < chars.Count; i++)
+                // Pre-cull radius = ArcMaxChainHops * ArcChainRangePx (440 px) around primary hit
+                float maxSearchDist = ArcChainRangePx * ArcMaxChainHops + 32f;
+                float maxSearchSq = maxSearchDist * maxSearchDist;
+                float firstHopRangeSq = ArcChainRangePx * ArcChainRangePx;
+
+                // 1. Gather hostile characters on the same submarine/open-water space (strictly skipping allies & wall-occluded 1st-hop targets)
+                var chars = Character.CharacterList;
+                if (chars != null)
                 {
-                    var ch = chars[i];
-                    if (ch == null || ch.Removed || ch.IsDead) { continue; }
-                    if (IsFriendlyToUser(user, ch)) { continue; }
+                    for (int i = 0; i < chars.Count; i++)
+                    {
+                        var ch = chars[i];
+                        if (ch == null || ch.Removed || ch.IsDead) { continue; }
+                        if (!ReferenceEquals(ch.Submarine, primaryAnchorSub)) { continue; }
+                        if (IsFriendlyToUser(user, ch)) { continue; }
 
-                    Vector2 pos = ch.WorldPosition;
-                    if (Vector2.DistanceSquared(primaryAnchorWorld, pos) > maxSearchSq) { continue; }
+                        Vector2 pos = ch.WorldPosition;
+                        float distSq = Vector2.DistanceSquared(primaryAnchorWorld, pos);
+                        if (distSq > maxSearchSq) { continue; }
 
-                    uint key = EncodeCharacterKey(ch.ID);
-                    if (key == primaryEntityKey) { continue; }
+                        uint key = EncodeCharacterKey(ch.ID);
+                        if (key == primaryEntityKey) { continue; }
 
-                    int priority = IsAlienOrMachineTarget(ch) ? 0 : 2;
-                    _scratchCandidates.Add(new ArcChainCandidate(key, pos, priority));
-                    _scratchCharLookup[key] = ch;
+                        if (distSq <= firstHopRangeSq && !HasClearChainLos(primaryAnchorWorld, pos, primaryAnchorSub))
+                        {
+                            continue;
+                        }
+
+                        int priority = IsAlienOrMachineTarget(ch) ? 0 : 2;
+                        _scratchCandidates.Add(new ArcChainCandidate(key, pos, priority));
+                        _scratchCharLookup[key] = ch;
+                    }
+                }
+
+                // 2. Gather hostile alien ruin devices ONLY inside ruins or when primary hit was a hostile alien device
+                // (avoids scanning 2000-5000+ global Item.ItemList entries on normal non-ruin shots)
+                bool scanAlienDevices = (primaryAnchorSub?.Info?.IsRuin ?? false) || (primaryEntityKey & 0x20000000u) != 0u;
+                var items = scanAlienDevices ? Item.ItemList : null;
+                if (items != null)
+                {
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        var it = items[i];
+                        if (it == null || it.Removed || !ReferenceEquals(it.Submarine, primaryAnchorSub)) { continue; }
+                        if (!IsHostileAlienDevice(it, user)) { continue; }
+
+                        Vector2 pos = it.WorldPosition;
+                        float distSq = Vector2.DistanceSquared(primaryAnchorWorld, pos);
+                        if (distSq > maxSearchSq) { continue; }
+
+                        uint key = EncodeItemKey(it.ID);
+                        if (key == primaryEntityKey) { continue; }
+
+                        if (distSq <= firstHopRangeSq && !HasClearChainLos(primaryAnchorWorld, pos, primaryAnchorSub))
+                        {
+                            continue;
+                        }
+
+                        _scratchCandidates.Add(new ArcChainCandidate(key, pos, priority: 1));
+                        _scratchItemLookup[key] = it;
+                    }
+                }
+
+                if (_scratchCandidates.Count == 0) { return; }
+
+                SelectArcChainHops(
+                    primaryAnchorWorld,
+                    primaryEntityKey,
+                    _scratchCandidates,
+                    ArcMaxChainHops,
+                    ArcChainRangePx,
+                    _scratchSelectedHops);
+
+                Vector2 prevPos = primaryAnchorWorld;
+                for (int i = 0; i < _scratchSelectedHops.Count; i++)
+                {
+                    var hop = _scratchSelectedHops[i];
+                    if (!HasClearChainLos(prevPos, hop.WorldPos, primaryAnchorSub))
+                    {
+                        break;
+                    }
+
+                    Vector2 hopDir = hop.WorldPos - prevPos;
+                    Vector2 unitHopDir = hopDir.LengthSquared() > 1f ? Vector2.Normalize(hopDir) : Vector2.UnitX;
+                    float effectiveHopScale = hop.FalloffMultiplier * damageScale;
+
+                    if (_scratchCharLookup.TryGetValue(hop.EntityKey, out Character? targetChar) &&
+                        targetChar != null && !targetChar.Removed && !targetChar.IsDead)
+                    {
+                        ArcTargetOverloadKind overloadKind = ClassifyArcTargetOverload(targetChar);
+                        if (overloadKind != ArcTargetOverloadKind.None) { anyOverload = true; }
+
+                        ArcDamageParams dmg = ComputeArcDamageParams(
+                            overloadKind: overloadKind,
+                            profile: profile,
+                            hopMultiplier: effectiveHopScale,
+                            rangedScaleMult: rangedScaleMult,
+                            isPrimary: false);
+
+                        ApplyArcCharacterDamage(
+                            targetChar,
+                            targetChar.AnimController?.MainLimb,
+                            hop.WorldPos,
+                            unitHopDir,
+                            user,
+                            dmg,
+                            overloadKind);
+                    }
+                    else if (_scratchItemLookup.TryGetValue(hop.EntityKey, out Item? targetItem) &&
+                             targetItem != null && !targetItem.Removed && targetItem.Condition > 0f)
+                    {
+                        anyOverload = true;
+                        ArcDamageParams dmg = ComputeArcDamageParams(
+                            overloadKind: ArcTargetOverloadKind.FullAlienOrMachine,
+                            profile: profile,
+                            hopMultiplier: effectiveHopScale,
+                            rangedScaleMult: rangedScaleMult,
+                            isPrimary: false);
+
+                        ApplyArcAlienDeviceDamage(targetItem, dmg.DeviceDamage * effectiveHopScale);
+                    }
+
+                    if (chainCount == 0) { chain1World = hop.WorldPos; }
+                    else if (chainCount == 1) { chain2World = hop.WorldPos; }
+                    chainCount++;
+                    prevPos = hop.WorldPos;
                 }
             }
-
-            // 2. Gather hostile alien ruin devices (strictly sparing friendly sub electronics & lootable artifacts)
-            var items = Item.ItemList;
-            if (items != null)
+            finally
             {
-                for (int i = 0; i < items.Count; i++)
-                {
-                    var it = items[i];
-                    if (it == null || !IsHostileAlienDevice(it, user)) { continue; }
-
-                    Vector2 pos = it.WorldPosition;
-                    if (Vector2.DistanceSquared(primaryAnchorWorld, pos) > maxSearchSq) { continue; }
-
-                    uint key = EncodeItemKey(it.ID);
-                    if (key == primaryEntityKey) { continue; }
-
-                    _scratchCandidates.Add(new ArcChainCandidate(key, pos, priority: 1));
-                    _scratchItemLookup[key] = it;
-                }
-            }
-
-            if (_scratchCandidates.Count == 0) { return; }
-
-            SelectArcChainHops(
-                primaryAnchorWorld,
-                primaryEntityKey,
-                _scratchCandidates,
-                ArcMaxChainHops,
-                ArcChainRangePx,
-                _scratchSelectedHops);
-
-            Vector2 prevPos = primaryAnchorWorld;
-            for (int i = 0; i < _scratchSelectedHops.Count; i++)
-            {
-                var hop = _scratchSelectedHops[i];
-                Vector2 hopDir = hop.WorldPos - prevPos;
-                Vector2 unitHopDir = hopDir.LengthSquared() > 1f ? Vector2.Normalize(hopDir) : Vector2.UnitX;
-
-                if (_scratchCharLookup.TryGetValue(hop.EntityKey, out Character? targetChar) &&
-                    targetChar != null && !targetChar.Removed && !targetChar.IsDead)
-                {
-                    bool isAlienOrMachine = IsAlienOrMachineTarget(targetChar);
-                    if (isAlienOrMachine) { anyOverload = true; }
-
-                    ArcDamageParams dmg = ComputeArcDamageParams(
-                        isAlienOrMachine: isAlienOrMachine,
-                        profile: profile,
-                        hopMultiplier: hop.FalloffMultiplier,
-                        rangedScaleMult: rangedScaleMult,
-                        isPrimary: false);
-
-                    ApplyArcCharacterDamage(
-                        targetChar,
-                        targetChar.AnimController?.MainLimb,
-                        hop.WorldPos,
-                        unitHopDir,
-                        user,
-                        dmg,
-                        isAlienOrMachine);
-                }
-                else if (_scratchItemLookup.TryGetValue(hop.EntityKey, out Item? targetItem) &&
-                         targetItem != null && !targetItem.Removed && targetItem.Condition > 0f)
-                {
-                    anyOverload = true;
-                    ArcDamageParams dmg = ComputeArcDamageParams(
-                        isAlienOrMachine: true,
-                        profile: profile,
-                        hopMultiplier: hop.FalloffMultiplier,
-                        rangedScaleMult: rangedScaleMult,
-                        isPrimary: false);
-
-                    ApplyArcAlienDeviceDamage(targetItem, dmg.DeviceDamage);
-                }
-
-                if (i == 0) { chain1World = hop.WorldPos; }
-                else if (i == 1) { chain2World = hop.WorldPos; }
-                chainCount++;
-                prevPos = hop.WorldPos;
+                _scratchCandidates.Clear();
+                _scratchSelectedHops.Clear();
+                _scratchCharLookup.Clear();
+                _scratchItemLookup.Clear();
             }
         }
 
@@ -2341,39 +2570,50 @@ namespace AegisEnergyShields
             Vector2 unitDir,
             Character? attacker,
             ArcDamageParams dmg,
-            bool isAlienOrMachine)
+            ArcTargetOverloadKind overloadKind)
         {
+            if (PersonalShieldManager.IsDisallowedFriendlyFireForPair(target, attacker)) { return; }
+
             Limb? limb = (targetLimb != null && !targetLimb.Removed)
                 ? targetLimb
                 : target.AnimController?.MainLimb;
             if (limb == null || limb.Removed) { return; }
 
             _scratchAfflictions.Clear();
-            TryAddAffliction(_scratchAfflictions, AffIdElectricShock, dmg.ElectricShock, attacker);
-            TryAddAffliction(_scratchAfflictions, AffIdBurn, dmg.Burn, attacker);
-            if (dmg.InternalDamage > 0.01f)
+            try
             {
-                TryAddAffliction(_scratchAfflictions, AffIdInternalDamage, dmg.InternalDamage, attacker);
+                TryAddAffliction(_scratchAfflictions, AffIdElectricShock, dmg.ElectricShock, attacker);
+                TryAddAffliction(_scratchAfflictions, AffIdBurn, dmg.Burn, attacker);
+                if (dmg.InternalDamage > 0.01f)
+                {
+                    TryAddAffliction(_scratchAfflictions, AffIdInternalDamage, dmg.InternalDamage, attacker);
+                }
+                if (dmg.Emp > 0.01f)
+                {
+                    TryAddAffliction(_scratchAfflictions, AffIdEmp, dmg.Emp, attacker);
+                }
+
+                if (_scratchAfflictions.Count == 0) { return; }
+
+                float penetration = overloadKind == ArcTargetOverloadKind.FullAlienOrMachine
+                    ? 0.50f
+                    : (overloadKind == ArcTargetOverloadKind.PartialEmpVulnerable ? 0.35f : 0.20f);
+                target.DamageLimb(
+                    worldPosition: hitWorldPos,
+                    hitLimb: limb,
+                    afflictions: _scratchAfflictions,
+                    stun: dmg.Stun,
+                    playSound: false,
+                    attackImpulse: unitDir * 3.5f,
+                    attacker: attacker,
+                    damageMultiplier: 1.0f,
+                    allowStacking: true,
+                    penetration: penetration);
             }
-            if (dmg.Emp > 0.01f)
+            finally
             {
-                TryAddAffliction(_scratchAfflictions, AffIdEmp, dmg.Emp, attacker);
+                _scratchAfflictions.Clear();
             }
-
-            if (_scratchAfflictions.Count == 0) { return; }
-
-            float penetration = isAlienOrMachine ? 0.50f : 0.20f;
-            target.DamageLimb(
-                worldPosition: hitWorldPos,
-                hitLimb: limb,
-                afflictions: _scratchAfflictions,
-                stun: dmg.Stun,
-                playSound: false,
-                attackImpulse: unitDir * 3.5f,
-                attacker: attacker,
-                damageMultiplier: 1.0f,
-                allowStacking: true,
-                penetration: penetration);
         }
 
         private static void ApplyArcAlienDeviceDamage(Item alienDevice, float damage)
@@ -2385,11 +2625,11 @@ namespace AegisEnergyShields
 
             alienDevice.Condition = Math.Max(0f, alienDevice.Condition - damage);
 
-            // Instantly drain stored energy on alien generators (e.g. aliengenerator_new PowerContainer)
+            // Cap stored energy drain on alien generators (e.g. aliengenerator_new PowerContainer) to 35% of max capacity per shot
             var powerContainer = alienDevice.GetComponent<PowerContainer>();
             if (powerContainer != null && powerContainer.Charge > 0f)
             {
-                powerContainer.Charge = 0f;
+                powerContainer.Charge = ComputePostArcGeneratorCharge(powerContainer.Charge, powerContainer.Capacity);
             }
         }
 
@@ -2430,31 +2670,11 @@ namespace AegisEnergyShields
 
         private static float ConsumeContainedFuelRodCondition(Item weaponItem, float amount)
         {
-            var ownInv = weaponItem?.OwnInventory;
-            if (ownInv == null) { return 0f; }
-
-            float remaining = Math.Max(0f, amount);
-            float totalLeft = 0f;
-            int cap = ownInv.Capacity;
-            for (int i = 0; i < cap; i++)
-            {
-                Item? contained = ownInv.GetItemAt(i);
-                if (!IsFuelRod(contained) || contained!.Condition <= 0f) { continue; }
-
-                if (remaining > 0f)
-                {
-                    float current = contained.Condition;
-                    float take = Math.Min(current, remaining);
-                    contained.Condition = PersonalShieldManager.ComputePostDrainBatteryCondition(current, take);
-                    remaining = Math.Max(0f, remaining - take);
-                }
-
-                if (contained.Condition > 0f)
-                {
-                    totalLeft += contained.Condition;
-                }
-            }
-            return totalLeft;
+            return ShieldManagerHelpers.ConsumeContainedItemCondition(
+                weaponItem,
+                amount,
+                IsFuelRodFilter,
+                PersonalShieldManager.BatterySnapZeroThreshold);
         }
 
         private static void TryAddAffliction(List<Affliction> list, Identifier id, float strength, Character? source)

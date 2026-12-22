@@ -40,16 +40,32 @@ namespace AegisBuildTool
                         return PublicizeAssemblies(args[1], args[2]);
 
                     case "retarget-client":
-                        if (args.Length == 4)
+                    {
+                        var positional = new List<string>();
+                        var refDirs = new List<string>();
+                        for (int i = 1; i < args.Length; i++)
                         {
-                            return RetargetClientAssembly(args[1], macOutDll: null, winOutDll: args[2], linOutDll: args[3]);
+                            if (args[i] == "--ref-dir" && i + 1 < args.Length)
+                            {
+                                refDirs.Add(args[++i]);
+                            }
+                            else
+                            {
+                                positional.Add(args[i]);
+                            }
                         }
-                        if (args.Length == 5)
+
+                        if (positional.Count == 3)
                         {
-                            return RetargetClientAssembly(args[1], macOutDll: args[2], winOutDll: args[3], linOutDll: args[4]);
+                            return RetargetClientAssembly(positional[0], macOutDll: null, winOutDll: positional[1], linOutDll: positional[2], refDirs);
                         }
-                        Console.Error.WriteLine("Usage: AegisBuildTool retarget-client <SrcClientDll> [<MacOutDll>] <WinOutDll> <LinOutDll>");
+                        if (positional.Count == 4)
+                        {
+                            return RetargetClientAssembly(positional[0], macOutDll: positional[1], winOutDll: positional[2], linOutDll: positional[3], refDirs);
+                        }
+                        Console.Error.WriteLine("Usage: AegisBuildTool retarget-client <SrcClientDll> [<MacOutDll>] <WinOutDll> <LinOutDll> [--ref-dir <Dir>]...");
                         return 2;
+                    }
 
                     case "verify-dlls":
                         if (args.Length != 3)
@@ -58,6 +74,14 @@ namespace AegisBuildTool
                             return 2;
                         }
                         return VerifyModDlls(args[1], args[2]);
+
+                    case "assembly-version":
+                        if (args.Length != 2)
+                        {
+                            Console.Error.WriteLine("Usage: AegisBuildTool assembly-version <DllPath>");
+                            return 2;
+                        }
+                        return PrintAssemblyVersion(args[1]);
 
                     default:
                         Console.Error.WriteLine($"Unknown subcommand: {args[0]}");
@@ -76,9 +100,35 @@ namespace AegisBuildTool
         private static void PrintUsage()
         {
             Console.Error.WriteLine("AegisBuildTool — Mono.Cecil build utility for Aegis Energy Shields v2.0");
+            Console.Error.WriteLine("  assembly-version <DllPath>");
             Console.Error.WriteLine("  publicize <BaroDir> <OutDir>");
             Console.Error.WriteLine("  retarget-client <SrcClientDll> [<MacOutDll>] <WinOutDll> <LinOutDll>");
             Console.Error.WriteLine("  verify-dlls <ModBinDir> <ExpectedGameVersion>");
+        }
+
+        // ---- 0. assembly-version <DllPath> ----
+
+        private static int PrintAssemblyVersion(string dllPath)
+        {
+            if (!File.Exists(dllPath))
+            {
+                Console.Error.WriteLine($"[assembly-version] ERROR: Assembly not found: {dllPath}");
+                return 1;
+            }
+
+            using var asm = AssemblyDefinition.ReadAssembly(
+                dllPath,
+                new ReaderParameters { InMemory = true, ReadSymbols = false });
+
+            Version? ver = asm.Name.Version;
+            if (ver == null)
+            {
+                Console.Error.WriteLine($"[assembly-version] ERROR: Assembly has no Version metadata: {dllPath}");
+                return 1;
+            }
+
+            Console.WriteLine(ver.ToString());
+            return 0;
         }
 
         // ---- 1. publicize <BaroDir> <OutDir> ----
@@ -256,7 +306,12 @@ namespace AegisBuildTool
             MonoGameLin
         };
 
-        private static int RetargetClientAssembly(string srcClientDll, string? macOutDll, string winOutDll, string linOutDll)
+        private static int RetargetClientAssembly(
+            string srcClientDll,
+            string? macOutDll,
+            string winOutDll,
+            string linOutDll,
+            IReadOnlyList<string>? refDirs = null)
         {
             if (!File.Exists(srcClientDll))
             {
@@ -264,21 +319,123 @@ namespace AegisBuildTool
                 return 1;
             }
 
+            VerifyClientAssemblyOsAgnostic(srcClientDll);
+
             if (!string.IsNullOrWhiteSpace(macOutDll))
             {
-                RetargetSingleClient(srcClientDll, macOutDll, MonoGameMac);
+                RetargetSingleClient(srcClientDll, macOutDll, MonoGameMac, refDirs);
             }
-            RetargetSingleClient(srcClientDll, winOutDll, MonoGameWin);
-            RetargetSingleClient(srcClientDll, linOutDll, MonoGameLin);
+            RetargetSingleClient(srcClientDll, winOutDll, MonoGameWin, refDirs);
+            RetargetSingleClient(srcClientDll, linOutDll, MonoGameLin, refDirs);
             return 0;
         }
 
-        private static void RetargetSingleClient(string srcDll, string dstDll, string targetMonoGameName)
+        /// <summary>
+        /// Ensures the single-compiled Client DLL contains no OS-specific P/Invoke imports or
+        /// platform-specific assembly references (other than MonoGame.Framework.*.NetStandard,
+        /// which is retargeted per OS) so Mac/Windows/Linux binaries remain 100% portable IL.
+        /// </summary>
+        private static void VerifyClientAssemblyOsAgnostic(string srcDll)
         {
+            using var asm = AssemblyDefinition.ReadAssembly(
+                srcDll,
+                new ReaderParameters { InMemory = true, ReadSymbols = false });
+
+            var violations = new List<string>();
+            foreach (var module in asm.Modules)
+            {
+                if (module.HasModuleReferences)
+                {
+                    foreach (var modRef in module.ModuleReferences)
+                    {
+                        if (!string.IsNullOrWhiteSpace(modRef.Name))
+                        {
+                            violations.Add($"Native P/Invoke module reference '{modRef.Name}' in {module.Name}");
+                        }
+                    }
+                }
+
+                foreach (var asmRef in module.AssemblyReferences)
+                {
+                    if (AllMonoGameNames.Contains(asmRef.Name, StringComparer.Ordinal))
+                    {
+                        continue;
+                    }
+                    if (asmRef.Name.IndexOf("Windows", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        asmRef.Name.IndexOf("MacOS", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        asmRef.Name.IndexOf("OSX", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        asmRef.Name.IndexOf("Linux", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        asmRef.Name.StartsWith("ObjCRuntime", StringComparison.OrdinalIgnoreCase) ||
+                        asmRef.Name.StartsWith("AppKit", StringComparison.OrdinalIgnoreCase))
+                    {
+                        violations.Add($"OS-specific assembly reference '{asmRef.Name}' in {module.Name}");
+                    }
+                }
+
+                foreach (var type in module.Types)
+                {
+                    ScanTypeForPInvokes(type, violations);
+                }
+            }
+
+            if (violations.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"Client DLL {srcDll} is not OS-agnostic (cannot safely retarget across Mac/Windows/Linux):\n  - " +
+                    string.Join("\n  - ", violations));
+            }
+        }
+
+        private static void ScanTypeForPInvokes(TypeDefinition type, List<string> violations)
+        {
+            if (type.HasMethods)
+            {
+                foreach (var method in type.Methods)
+                {
+                    if (method.IsPInvokeImpl || method.PInvokeInfo != null)
+                    {
+                        string mod = method.PInvokeInfo?.Module?.Name ?? "<unknown>";
+                        violations.Add($"P/Invoke method {type.FullName}.{method.Name} -> '{mod}'");
+                    }
+                }
+            }
+            if (type.HasNestedTypes)
+            {
+                foreach (var nested in type.NestedTypes)
+                {
+                    ScanTypeForPInvokes(nested, violations);
+                }
+            }
+        }
+
+        private static void RetargetSingleClient(
+            string srcDll,
+            string dstDll,
+            string targetMonoGameName,
+            IReadOnlyList<string>? refDirs)
+        {
+            using var resolver = new DefaultAssemblyResolver();
+            string? srcDir = Path.GetDirectoryName(Path.GetFullPath(srcDll));
+            if (!string.IsNullOrEmpty(srcDir) && Directory.Exists(srcDir))
+            {
+                resolver.AddSearchDirectory(srcDir);
+            }
+            if (refDirs != null)
+            {
+                foreach (string dir in refDirs)
+                {
+                    if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                    {
+                        resolver.AddSearchDirectory(dir);
+                    }
+                }
+            }
+
             var readerParams = new ReaderParameters
             {
                 InMemory = true,
-                ReadSymbols = false
+                ReadSymbols = false,
+                AssemblyResolver = resolver
             };
 
             using var asm = AssemblyDefinition.ReadAssembly(srcDll, readerParams);

@@ -21,6 +21,12 @@ namespace AegisEnergyShields
         void OnLoadCompleted();
 
         /// <summary>
+        /// Called during <c>Submarine.Unload()</c> after campaign saves complete so modules can release
+        /// per-round entity caches and scratch buffers without waiting for full plugin <see cref="Stop"/>.
+        /// </summary>
+        void OnWorldUnload() { }
+
+        /// <summary>
         /// Called during <see cref="AegisShieldsMod.Stop"/> before Harmony unpatching.
         /// Unsubscribe events and release static references here.
         /// </summary>

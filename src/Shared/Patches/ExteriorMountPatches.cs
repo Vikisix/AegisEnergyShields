@@ -25,6 +25,8 @@ namespace AegisEnergyShields.Patches
         public const float MountEmbedPx = 4.0f;
         public const float DefaultSmallPodHalfHeightPx = 24.0f;
         public const float DefaultLargePodHalfHeightPx = 28.0f;
+        public const int MaxAttachedCoresPerSub = 1;
+        public const int MaxAttachedRetrofitsPerSub = 2;
 
         public enum ExteriorMountBlockReason
         {
@@ -69,6 +71,25 @@ namespace AegisEnergyShields.Patches
         [ThreadStatic]
         private static FreshAttachContext _freshAttachContext;
 
+        // Lightweight per-frame 1-entry placement cache shared by ShieldWorldRenderer & ShieldInterfaceHud
+        private static double _placementCacheTime = double.NaN;
+        private static Item? _placementCacheItem;
+        private static Character? _placementCacheUser;
+        private static Vector2 _placementCacheAttachPos;
+        private static Vector2 _placementCacheUserPos;
+        private static ExteriorMountPlacement _placementCacheResult;
+
+        internal static void ClearRuntimeCaches()
+        {
+            _placementCacheTime = double.NaN;
+            _placementCacheItem = null;
+            _placementCacheUser = null;
+            _placementCacheAttachPos = Vector2.Zero;
+            _placementCacheUserPos = Vector2.Zero;
+            _placementCacheResult = default;
+            _freshAttachContext = default;
+        }
+
         internal static MethodInfo? FindCanBeAttachedDirectMethod() =>
             HarmonyTargetResolver.FindMethodByPrefix(
                 typeof(Holdable),
@@ -108,109 +129,67 @@ namespace AegisEnergyShields.Patches
 
         public static void Register(Harmony harmony)
         {
+            var patchType = typeof(ExteriorMountPatches);
+
             // 1a. Holdable.CanBeAttached(Character, bool, ...)
-            var canAttach1 = FindCanBeAttachedDirectMethod();
-            if (canAttach1 != null)
-            {
-                harmony.Patch(
-                    canAttach1,
-                    postfix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(CanBeAttachedPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("ExteriorMountPatches: failed to locate Holdable.CanBeAttached(Character, bool, ...).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindCanBeAttachedDirectMethod(),
+                patchType,
+                "ExteriorMountPatches: failed to locate Holdable.CanBeAttached(Character, bool, ...).",
+                postfix: nameof(CanBeAttachedPostfix));
 
             // 1b. Holdable.CanBeAttached(Character, ref IEnumerable<Item>, ...)
-            var canAttach2 = FindCanBeAttachedOverlapMethod();
-            if (canAttach2 != null)
-            {
-                harmony.Patch(
-                    canAttach2,
-                    postfix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(CanBeAttachedPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("ExteriorMountPatches: failed to locate Holdable.CanBeAttached(Character, ref IEnumerable<Item>, ...).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindCanBeAttachedOverlapMethod(),
+                patchType,
+                "ExteriorMountPatches: failed to locate Holdable.CanBeAttached(Character, ref IEnumerable<Item>, ...).",
+                postfix: nameof(CanBeAttachedPostfix));
 
             // 2. Holdable.CanBeDeattached() Postfix — allows wrenching bolted exterior retrofit kits off solid outer hulls
-            var canDetach = AccessTools.Method(
-                typeof(Holdable),
-                nameof(Holdable.CanBeDeattached),
-                Type.EmptyTypes);
-            if (canDetach != null)
-            {
-                harmony.Patch(
-                    canDetach,
-                    postfix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(CanBeDeattachedPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("ExteriorMountPatches: failed to locate Holdable.CanBeDeattached().");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(Holdable), nameof(Holdable.CanBeDeattached), Type.EmptyTypes),
+                patchType,
+                "ExteriorMountPatches: failed to locate Holdable.CanBeDeattached().",
+                postfix: nameof(CanBeDeattachedPostfix));
 
-            // 3. Holdable.AttachToWall() Prefix + Postfix — uses fresh-attach thread context (captured before callers run Drop()),
-            //    skips clobbering saved aim/mode on OnMapLoaded/re-attach, snaps flush onto outer hull & updates originalBody/lights,
-            //    and assigns Item.Rotation so wall alignment renders accurately in SP & MP.
-            var attachToWall = AccessTools.Method(
-                typeof(Holdable),
-                nameof(Holdable.AttachToWall),
-                Type.EmptyTypes);
-            if (attachToWall != null)
-            {
-                harmony.Patch(
-                    attachToWall,
-                    prefix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(AttachToWallPrefix)),
-                    postfix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(AttachToWallPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("ExteriorMountPatches: failed to locate Holdable.AttachToWall().");
-            }
+            // 3. Holdable.AttachToWall() Prefix + Postfix — uses fresh-attach thread context, snaps flush onto outer hull
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(Holdable), nameof(Holdable.AttachToWall), Type.EmptyTypes),
+                patchType,
+                "ExteriorMountPatches: failed to locate Holdable.AttachToWall().",
+                prefix: nameof(AttachToWallPrefix),
+                postfix: nameof(AttachToWallPostfix));
 
             // 4. Holdable.Use(float, Character) Prefix + Finalizer — captures live attacher team & physical EVA position
-            //    BEFORE Holdable.Use calls item.Drop(character) (which clears Picker prior to AttachToWall()).
-            var holdableUse = FindHoldableUseMethod();
-            if (holdableUse != null)
-            {
-                harmony.Patch(
-                    holdableUse,
-                    prefix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(HoldableUsePrefix)),
-                    finalizer: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(HoldableUseFinalizer)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("ExteriorMountPatches: failed to locate Holdable.Use(float, Character).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindHoldableUseMethod(),
+                patchType,
+                "ExteriorMountPatches: failed to locate Holdable.Use(float, Character).",
+                prefix: nameof(HoldableUsePrefix),
+                finalizer: nameof(HoldableUseFinalizer));
 
-            // 5. Network sync attach hooks — prevent false isReload=true when Drop() clears Picker and forceSubmarine sets Item.Submarine
+            // 5. Network sync attach hooks — prevent false isReload=true when Drop() clears Picker
 #if CLIENT
-            var clientEventRead = FindClientEventReadMethod();
-            if (clientEventRead != null)
-            {
-                harmony.Patch(
-                    clientEventRead,
-                    prefix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(ClientEventReadPrefix)),
-                    finalizer: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(ClientEventReadFinalizer)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("ExteriorMountPatches: failed to locate Holdable.ClientEventRead(IReadMessage, float).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindClientEventReadMethod(),
+                patchType,
+                "ExteriorMountPatches: failed to locate Holdable.ClientEventRead(IReadMessage, float).",
+                prefix: nameof(ClientEventReadPrefix),
+                finalizer: nameof(ClientEventReadFinalizer));
 #elif SERVER
-            var serverEventRead = FindServerEventReadMethod();
-            if (serverEventRead != null)
-            {
-                harmony.Patch(
-                    serverEventRead,
-                    prefix: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(ServerEventReadPrefix)),
-                    finalizer: new HarmonyMethod(typeof(ExteriorMountPatches), nameof(ServerEventReadFinalizer)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("ExteriorMountPatches: failed to locate Holdable.ServerEventRead(IReadMessage, Client).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindServerEventReadMethod(),
+                patchType,
+                "ExteriorMountPatches: failed to locate Holdable.ServerEventRead(IReadMessage, Client).",
+                prefix: nameof(ServerEventReadPrefix),
+                finalizer: nameof(ServerEventReadFinalizer));
 #endif
         }
 
@@ -367,21 +346,55 @@ namespace AegisEnergyShields.Patches
                 return new ExteriorMountPlacement { Reason = ExteriorMountBlockReason.InvalidTarget };
             }
 
+            double now = Timing.TotalTime;
+            Vector2 userPos = user.WorldPosition;
+            if (now > 0.0 &&
+                now == _placementCacheTime &&
+                ReferenceEquals(_placementCacheItem, item) &&
+                ReferenceEquals(_placementCacheUser, user) &&
+                Vector2.DistanceSquared(_placementCacheAttachPos, attachWorldPos) <= 0.25f &&
+                Vector2.DistanceSquared(_placementCacheUserPos, userPos) <= 0.25f)
+            {
+                return _placementCacheResult;
+            }
+
+            ExteriorMountPlacement result = EvaluateExteriorMountPlacementUncached(item, user, attachWorldPos, userPos);
+
+            if (now > 0.0)
+            {
+                _placementCacheTime = now;
+                _placementCacheItem = item;
+                _placementCacheUser = user;
+                _placementCacheAttachPos = attachWorldPos;
+                _placementCacheUserPos = userPos;
+                _placementCacheResult = result;
+            }
+
+            return result;
+        }
+
+        private static ExteriorMountPlacement EvaluateExteriorMountPlacementUncached(
+            Item item,
+            Character user,
+            Vector2 attachWorldPos,
+            Vector2 userPos)
+        {
             var holdable = item.GetComponent<Holdable>();
             if (holdable == null || !holdable.Attachable || !holdable.Reattachable)
             {
                 return new ExteriorMountPlacement { Reason = ExteriorMountBlockReason.InvalidTarget };
             }
 
-            bool isPhysicallyInside = IsPhysicallyInsideAnyHull(user.WorldPosition);
-            if (isPhysicallyInside)
+            if (IsPhysicallyInsideAnyHull(userPos))
             {
                 return new ExteriorMountPlacement { Reason = ExteriorMountBlockReason.InsideSubmarine };
             }
 
-            Vector2 probePos = attachWorldPos == Vector2.Zero ? user.WorldPosition : attachWorldPos;
+            Vector2 probePos = attachWorldPos == Vector2.Zero ? userPos : attachWorldPos;
             float podHalfH = GetPodHalfHeightPx(item);
-            if (TryFindNearestOuterHullStructure(
+
+            // Single-pass scan over Structure.WallList resolves both compatible nearest hull AND hostile-only presence
+            if (TryFindNearestOuterHullStructureCore(
                 probePos,
                 user.TeamID,
                 MaxExteriorAttachDistancePx,
@@ -389,7 +402,8 @@ namespace AegisEnergyShields.Patches
                 out Structure? targetWall,
                 out Vector2 hullFaceWorldPos,
                 out Vector2 snapWorldPos,
-                out Vector2 outwardNormal) &&
+                out Vector2 outwardNormal,
+                out bool foundHostileOuterWall) &&
                 targetWall != null)
             {
                 float facingDeg = ShieldMath.VectorToAngleDeg(outwardNormal);
@@ -406,24 +420,213 @@ namespace AegisEnergyShields.Patches
                 };
             }
 
-            // Probe without team filter to distinguish HostileTeam vs NoOuterHullInRange
-            bool hasAnyOuterWall = TryFindNearestOuterHullStructure(
-                probePos,
-                requiredTeam: null,
-                MaxExteriorAttachDistancePx,
-                podHalfH,
-                out _,
-                out _,
-                out _,
-                out _);
-
             return new ExteriorMountPlacement
             {
                 Reason = ResolveExteriorMountBlockReason(
                     isPhysicallyInsideHull: false,
                     hasCompatibleWallInRange: false,
-                    hasHostileWallOnly: hasAnyOuterWall)
+                    hasHostileWallOnly: foundHostileOuterWall)
             };
+        }
+
+        /// <summary>
+        /// Resolves the shared per-submarine attachment cap group for Aegis attachable submarine shields:
+        /// <c>subshield_core_360</c> + <c>subshield_phase_emp</c> share group <c>"shieldcore"</c> (cap 1);
+        /// <c>subshield_retrofit_small</c> + <c>subshield_retrofit_large</c> share group <c>"shieldretrofit"</c> (cap 2).
+        /// </summary>
+        public static bool TryGetSharedMountLimitGroup(string? itemIdentifier, out string groupKey, out int sharedCap)
+        {
+            if (string.IsNullOrWhiteSpace(itemIdentifier))
+            {
+                groupKey = string.Empty;
+                sharedCap = 0;
+                return false;
+            }
+            if (itemIdentifier.Equals(ShieldDefinitions.IdSubCore360, StringComparison.OrdinalIgnoreCase) ||
+                itemIdentifier.Equals(ShieldDefinitions.IdSubPhaseEmp, StringComparison.OrdinalIgnoreCase))
+            {
+                groupKey = ShieldDefinitions.SwapIdShieldCore;
+                sharedCap = MaxAttachedCoresPerSub;
+                return true;
+            }
+            if (itemIdentifier.Equals(ShieldDefinitions.IdSubRetrofitSmall, StringComparison.OrdinalIgnoreCase) ||
+                itemIdentifier.Equals(ShieldDefinitions.IdSubRetrofitLarge, StringComparison.OrdinalIgnoreCase))
+            {
+                groupKey = ShieldDefinitions.SwapIdShieldRetrofit;
+                sharedCap = MaxAttachedRetrofitsPerSub;
+                return true;
+            }
+
+            groupKey = string.Empty;
+            sharedCap = 0;
+            return false;
+        }
+
+        /// <summary>
+        /// Pure predicate evaluating whether attaching an item would exceed its shared per-submarine group cap
+        /// (or stricter prefab <c>MaxAttachedPerSub</c>).
+        /// </summary>
+        public static bool IsSharedMountLimitReached(string? itemIdentifier, int currentlyAttachedInGroup, int itemMaxPerSub = 0)
+        {
+            int effectiveCap = itemMaxPerSub > 0 ? itemMaxPerSub : int.MaxValue;
+            if (TryGetSharedMountLimitGroup(itemIdentifier, out _, out int sharedCap) && sharedCap > 0)
+            {
+                effectiveCap = Math.Min(effectiveCap, sharedCap);
+            }
+            if (effectiveCap == int.MaxValue) { return false; }
+            return currentlyAttachedInGroup >= effectiveCap;
+        }
+
+        internal static int CountAttachedInSharedMountGroup(Submarine? targetSub, string groupKey, Item? excludeItem = null)
+        {
+            if (targetSub == null || targetSub.Removed || string.IsNullOrEmpty(groupKey)) { return 0; }
+            var items = Item.ItemList;
+            if (items == null || items.Count == 0) { return 0; }
+
+            int count = 0;
+            for (int i = 0; i < items.Count; i++)
+            {
+                Item other = items[i];
+                if (other == null || other.Removed || ReferenceEquals(other, excludeItem) || other.ParentInventory != null)
+                {
+                    continue;
+                }
+                if (!ReferenceEquals(other.Submarine, targetSub)) { continue; }
+                string? otherId = other.Prefab?.Identifier.Value;
+                if (!TryGetSharedMountLimitGroup(otherId, out string otherGroup, out _) ||
+                    !otherGroup.Equals(groupKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var otherHoldable = other.GetComponent<Holdable>();
+                if (otherHoldable == null || !otherHoldable.Attachable || otherHoldable.Attached)
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private static bool HasBlockingExteriorMountOverlapOrLimit(
+            Holdable holdable,
+            Item item,
+            in ExteriorMountPlacement placement)
+        {
+            var items = Item.ItemList;
+            if (items == null || items.Count == 0) { return false; }
+
+            Submarine? targetSub = placement.Wall?.Submarine;
+            int maxPerSub = holdable.MaxAttachedPerSub;
+            int attachedSamePrefabCount = 0;
+            int attachedSharedGroupCount = 0;
+            Identifier ownPrefabId = item.Prefab?.Identifier ?? Identifier.Empty;
+            bool hasSharedGroup = TryGetSharedMountLimitGroup(ownPrefabId.Value, out string sharedGroupKey, out int sharedCap);
+            int effectiveSharedCap = hasSharedGroup
+                ? (maxPerSub > 0 ? Math.Min(maxPerSub, sharedCap) : sharedCap)
+                : 0;
+
+            Vector2 snapPos = placement.SnapWorldPos;
+            Vector2 hullFacePos = placement.HullFaceWorldPos;
+            float thisHalfH = GetPodHalfHeightPx(item);
+            float thisSpan = Math.Max(40f, Math.Max(item.Rect.Width, item.Rect.Height) * 0.5f);
+            float fixturePadSq = Math.Max(14f, thisHalfH * 0.6f);
+            fixturePadSq *= fixturePadSq;
+            const float facePadSq = 8f * 8f;
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                Item other = items[i];
+                if (other == null || other.Removed || ReferenceEquals(other, item) || other.ParentInventory != null)
+                {
+                    continue;
+                }
+
+                // Honor shared per-submarine retrofit/core group cap (e.g., max 2 retrofits total across Small + Large)
+                if (hasSharedGroup &&
+                    targetSub != null &&
+                    ReferenceEquals(other.Submarine, targetSub) &&
+                    other.Prefab != null &&
+                    TryGetSharedMountLimitGroup(other.Prefab.Identifier.Value, out string otherGroup, out _) &&
+                    otherGroup.Equals(sharedGroupKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    var otherHoldable = other.GetComponent<Holdable>();
+                    if (otherHoldable == null || !otherHoldable.Attachable || otherHoldable.Attached)
+                    {
+                        attachedSharedGroupCount++;
+                        if (attachedSharedGroupCount >= effectiveSharedCap)
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                // Honor vanilla Holdable.MaxAttachedPerSub when configured (> 0)
+                if (maxPerSub > 0 &&
+                    targetSub != null &&
+                    ReferenceEquals(other.Submarine, targetSub) &&
+                    !ownPrefabId.IsEmpty &&
+                    other.Prefab != null &&
+                    other.Prefab.Identifier == ownPrefabId)
+                {
+                    var otherHoldable = other.GetComponent<Holdable>();
+                    if (otherHoldable != null && otherHoldable.Attached)
+                    {
+                        attachedSamePrefabCount++;
+                        if (attachedSamePrefabCount >= maxPerSub)
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                if (Vector2.DistanceSquared(other.WorldPosition, snapPos) > 220f * 220f)
+                {
+                    continue;
+                }
+
+                // Reject stacking directly over another attached exterior-mountable pod
+                if (other.HasTag(ExteriorMountableTag))
+                {
+                    var otherHoldable = other.GetComponent<Holdable>();
+                    if (otherHoldable != null && otherHoldable.Attached)
+                    {
+                        float otherSpan = Math.Max(40f, Math.Max(other.Rect.Width, other.Rect.Height) * 0.5f);
+                        float minDist = (thisSpan + otherSpan) * 0.75f;
+                        if (Vector2.DistanceSquared(other.WorldPosition, snapPos) < minDist * minDist)
+                        {
+                            return true;
+                        }
+                    }
+                    continue;
+                }
+
+                // Reject bolting over exterior turrets or hatches/doors
+                if (other.GetComponent<Turret>() != null || other.GetComponent<Door>() != null)
+                {
+                    Rectangle or = other.WorldRect;
+                    float minX = or.X;
+                    float maxX = or.X + or.Width;
+                    float maxY = or.Y;
+                    float minY = or.Y - or.Height;
+
+                    float cx = Math.Clamp(snapPos.X, minX, maxX);
+                    float cy = Math.Clamp(snapPos.Y, minY, maxY);
+                    if (Vector2.DistanceSquared(snapPos, new Vector2(cx, cy)) < fixturePadSq)
+                    {
+                        return true;
+                    }
+
+                    float fx = Math.Clamp(hullFacePos.X, minX, maxX);
+                    float fy = Math.Clamp(hullFacePos.Y, minY, maxY);
+                    if (Vector2.DistanceSquared(hullFacePos, new Vector2(fx, fy)) < facePadSq)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static void PushFreshAttachContext(
@@ -502,13 +705,34 @@ namespace AegisEnergyShields.Patches
 
         private static void CanBeAttachedPostfix(Holdable __instance, Character user, ref bool __result)
         {
-            if (__instance?.Item == null || !__instance.Attachable || !__instance.Reattachable || user == null) { return; }
-            if (!__instance.Item.HasTag(ExteriorMountableTag)) { return; }
+            if (__instance?.Item == null || !__instance.Attachable || user == null) { return; }
 
 #if CLIENT
             // Keep Submarine Editor free placement completely untouched
             if (Screen.Selected == GameMain.SubEditorScreen) { return; }
 #endif
+
+            // Enforce shared per-submarine cap on interior attachable shield cores (Base 360° + Heavy EMP share cap = 1)
+            if (!__instance.Item.HasTag(ExteriorMountableTag))
+            {
+                if (!__result) { return; }
+                string? itemId = __instance.Item.Prefab?.Identifier.Value;
+                if (TryGetSharedMountLimitGroup(itemId, out string groupKey, out _))
+                {
+                    Submarine? targetSub = user.Submarine ?? __instance.Item.Submarine;
+                    if (targetSub != null)
+                    {
+                        int existingCount = CountAttachedInSharedMountGroup(targetSub, groupKey, excludeItem: __instance.Item);
+                        if (IsSharedMountLimitReached(itemId, existingCount, __instance.MaxAttachedPerSub))
+                        {
+                            __result = false;
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (!__instance.Reattachable) { return; }
 
             Vector2 attachPos = __instance.GetAttachPosition(user, useWorldCoordinates: true);
             if (attachPos == Vector2.Zero)
@@ -517,7 +741,7 @@ namespace AegisEnergyShields.Patches
             }
 
             ExteriorMountPlacement placement = EvaluateExteriorMountPlacement(__instance.Item, user, attachPos);
-            __result = placement.IsReady;
+            __result = placement.IsReady && !HasBlockingExteriorMountOverlapOrLimit(__instance, __instance.Item, in placement);
         }
 
         private static void CanBeDeattachedPostfix(Holdable __instance, ref bool __result)
@@ -693,11 +917,16 @@ namespace AegisEnergyShields.Patches
                 state.MountCenterDeg = outwardAngleDeg;
                 state.MountSweepDeg = sweep;
                 state.HasExplicitMountLimits = true;
-                state.FacingAngleDeg = outwardAngleDeg;
-                state.FixedMode = state.ShieldDef.SupportsFixedMode;
-                if (state.ShieldDef.DefaultEnabled)
+
+                // Never clobber already-synced aim/enabled state on mid-round MP client Holdable.ClientEventRead
+                if (AegisShieldsMod.IsAuthoritative || state.LastSyncTime <= 0.0)
                 {
-                    state.IsEnabled = true;
+                    state.FacingAngleDeg = outwardAngleDeg;
+                    state.FixedMode = state.ShieldDef.SupportsFixedMode;
+                    if (state.ShieldDef.DefaultEnabled)
+                    {
+                        state.IsEnabled = true;
+                    }
                 }
                 if (AegisShieldsMod.IsAuthoritative)
                 {
@@ -720,7 +949,7 @@ namespace AegisEnergyShields.Patches
             out Vector2 bestSnapWorldPos,
             out Vector2 bestOutwardNormal)
         {
-            return TryFindNearestOuterHullStructure(
+            return TryFindNearestOuterHullStructureCore(
                 worldPos,
                 requiredTeam,
                 maxDistancePx,
@@ -728,7 +957,8 @@ namespace AegisEnergyShields.Patches
                 out bestStructure,
                 out _,
                 out bestSnapWorldPos,
-                out bestOutwardNormal);
+                out bestOutwardNormal,
+                out _);
         }
 
         /// <summary>
@@ -748,15 +978,40 @@ namespace AegisEnergyShields.Patches
             out Vector2 bestSnapWorldPos,
             out Vector2 bestOutwardNormal)
         {
+            return TryFindNearestOuterHullStructureCore(
+                worldPos,
+                requiredTeam,
+                maxDistancePx,
+                podHalfHeightPx,
+                out bestStructure,
+                out bestHullFaceWorldPos,
+                out bestSnapWorldPos,
+                out bestOutwardNormal,
+                out _);
+        }
+
+        private static bool TryFindNearestOuterHullStructureCore(
+            Vector2 worldPos,
+            CharacterTeamType? requiredTeam,
+            float maxDistancePx,
+            float podHalfHeightPx,
+            out Structure? bestStructure,
+            out Vector2 bestHullFaceWorldPos,
+            out Vector2 bestSnapWorldPos,
+            out Vector2 bestOutwardNormal,
+            out bool foundHostileOuterWall)
+        {
             bestStructure = null;
             bestHullFaceWorldPos = worldPos;
             bestSnapWorldPos = worldPos;
             bestOutwardNormal = Vector2.UnitY;
+            foundHostileOuterWall = false;
 
             var walls = Structure.WallList;
             if (walls == null || walls.Count == 0) { return false; }
 
-            float bestDistSq = maxDistancePx * maxDistancePx;
+            float maxDistSq = maxDistancePx * maxDistancePx;
+            float bestDistSq = maxDistSq;
             float coarseMaxDistSq = (maxDistancePx + 48f) * (maxDistancePx + 48f);
 
             for (int i = 0; i < walls.Count; i++)
@@ -767,7 +1022,8 @@ namespace AegisEnergyShields.Patches
                     continue;
                 }
 
-                if (!IsCompatibleMountTeam(wall.Submarine.TeamID, requiredTeam))
+                bool teamCompatible = IsCompatibleMountTeam(wall.Submarine.TeamID, requiredTeam);
+                if (!teamCompatible && (bestStructure != null || foundHostileOuterWall))
                 {
                     continue;
                 }
@@ -793,10 +1049,9 @@ namespace AegisEnergyShields.Patches
                     continue;
                 }
 
-                Vector2 subCenter = wall.Submarine.WorldPosition;
-                if (ShieldMath.TryGetSubmarineEnvelope(wall.Submarine, 0f, out Vector2 envCenter, out _, out _))
+                if (!ShieldMath.TryGetSubmarineCenter(wall.Submarine, out Vector2 subCenter))
                 {
-                    subCenter = envCenter;
+                    subCenter = wall.Submarine.WorldPosition;
                 }
 
                 // Match Structure.CreateRectBody: solid physics body sits at WorldPosition + BodyOffset * Scale
@@ -866,6 +1121,15 @@ namespace AegisEnergyShields.Patches
                 }
 
                 float faceDistSq = Vector2.DistanceSquared(worldPos, hullFacePt);
+                if (!teamCompatible)
+                {
+                    if (faceDistSq <= maxDistSq)
+                    {
+                        foundHostileOuterWall = true;
+                    }
+                    continue;
+                }
+
                 if (faceDistSq > bestDistSq) { continue; }
 
                 bestDistSq = faceDistSq;

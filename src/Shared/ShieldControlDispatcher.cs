@@ -29,26 +29,53 @@ namespace AegisEnergyShields
     {
         private static readonly object EventLock = new object();
 
+        // NOTE: SelfTests reflects these exact private static field names — do not rename.
         private static Func<Item, ShieldControlOp, float, Character?, ushort, bool>? _onSubmarineControlRequested;
-        private static Func<Item, ShieldControlOp, float, Character?, ushort, bool>[] _subControlCache =
+        private static volatile Func<Item, ShieldControlOp, float, Character?, ushort, bool>[] _subControlCache =
             Array.Empty<Func<Item, ShieldControlOp, float, Character?, ushort, bool>>();
+        private static double _subControlErrTime = -999.0;
+        private static int _subControlErrSuppressed;
 
         private static Func<Item, ShieldControlOp, float, Character?, bool>? _onPersonalControlRequested;
-        private static Func<Item, ShieldControlOp, float, Character?, bool>[] _personalControlCache =
+        private static volatile Func<Item, ShieldControlOp, float, Character?, bool>[] _personalControlCache =
             Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
+        private static double _personalControlErrTime = -999.0;
+        private static int _personalControlErrSuppressed;
 
         /// <summary>Subscribed by <c>SubmarineShieldManager</c> for <c>subshield_console</c> (individual per-unit control).</summary>
         public static event Func<Item, ShieldControlOp, float, Character?, ushort, bool>? OnSubmarineControlRequested
         {
-            add { Subscribe(ref _onSubmarineControlRequested, ref _subControlCache, value); }
-            remove { Unsubscribe(ref _onSubmarineControlRequested, ref _subControlCache, value); }
+            add { if (value != null) { lock (EventLock) { _subControlCache = ShieldEventHub.CombineAndSnapshot(ref _onSubmarineControlRequested, value); } } }
+            remove { if (value != null) { lock (EventLock) { _subControlCache = ShieldEventHub.RemoveAndSnapshot(ref _onSubmarineControlRequested, value); } } }
         }
 
-        /// <summary>Subscribed by <see cref="PersonalShieldManager"/> for all 5 personal shields and deployed Sanctuary Dome.</summary>
+        /// <summary>Subscribed by <see cref="PersonalShieldManager"/> for all 7 personal shields and deployed Sanctuary Dome.</summary>
         public static event Func<Item, ShieldControlOp, float, Character?, bool>? OnPersonalControlRequested
         {
-            add { Subscribe(ref _onPersonalControlRequested, ref _personalControlCache, value); }
-            remove { Unsubscribe(ref _onPersonalControlRequested, ref _personalControlCache, value); }
+            add { if (value != null) { lock (EventLock) { _personalControlCache = ShieldEventHub.CombineAndSnapshot(ref _onPersonalControlRequested, value); } } }
+            remove { if (value != null) { lock (EventLock) { _personalControlCache = ShieldEventHub.RemoveAndSnapshot(ref _onPersonalControlRequested, value); } } }
+        }
+
+        /// <summary>
+        /// Returns <c>true</c> only for active, non-reserved <see cref="ShieldControlOp"/> opcodes
+        /// (rejecting reserved opcodes <c>3</c>, <c>5</c>, and any out-of-range values &gt; <c>SetDomeRadius</c>).
+        /// </summary>
+        public static bool IsValidControlOp(ShieldControlOp op)
+        {
+            switch (op)
+            {
+                case ShieldControlOp.SetEnabled:
+                case ShieldControlOp.SetFocusMode:
+                case ShieldControlOp.SetOvercharge:
+                case ShieldControlOp.SetFixedMode:
+                case ShieldControlOp.SetFacingAngle:
+                case ShieldControlOp.SetRechargeRate:
+                case ShieldControlOp.TriggerPhaseDischarge:
+                case ShieldControlOp.SetDomeRadius:
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         /// <summary>
@@ -60,16 +87,7 @@ namespace AegisEnergyShields
         {
             if (op == ShieldControlOp.SetDomeRadius)
             {
-                ShieldDefinition? domeDef = def;
-                if (domeDef == null)
-                {
-                    ShieldDefinitions.TryGet(ShieldDefinitions.IdSanctuaryDome, out domeDef);
-                }
-                float minR = domeDef != null && domeDef.MinRadiusPx > 1f ? domeDef.MinRadiusPx : 100f;
-                float maxR = domeDef != null && domeDef.MaxRadiusPx >= minR ? domeDef.MaxRadiusPx : 280f;
-                float defaultR = domeDef != null && domeDef.RadiusPx > 1f
-                    ? Math.Clamp(domeDef.RadiusPx, minR, maxR)
-                    : Math.Clamp(ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx, minR, maxR);
+                ShieldDefinitions.ResolveDomeRadiusBounds(def, out float minR, out float maxR, out float defaultR);
                 return float.IsFinite(value) ? Math.Clamp(value, minR, maxR) : defaultR;
             }
 
@@ -201,6 +219,11 @@ namespace AegisEnergyShields
             Character? actor = null,
             ushort targetItemId = 0)
         {
+            if (!IsValidControlOp(op))
+            {
+                return false;
+            }
+
             if (!AegisShieldsMod.IsAuthoritative || item == null || item.Removed || item.Prefab == null)
             {
                 return false;
@@ -239,6 +262,54 @@ namespace AegisEnergyShields
             return handled;
         }
 
+        internal readonly struct IsolatedTestScope : IDisposable
+        {
+            private readonly bool _active;
+            private readonly Func<Item, ShieldControlOp, float, Character?, ushort, bool>? _sub;
+            private readonly Func<Item, ShieldControlOp, float, Character?, ushort, bool>[] _subCache;
+            private readonly Func<Item, ShieldControlOp, float, Character?, bool>? _personal;
+            private readonly Func<Item, ShieldControlOp, float, Character?, bool>[] _personalCache;
+
+            internal IsolatedTestScope(bool active)
+            {
+                _active = active;
+                lock (EventLock)
+                {
+                    _sub = _onSubmarineControlRequested;
+                    _subCache = _subControlCache;
+                    _personal = _onPersonalControlRequested;
+                    _personalCache = _personalControlCache;
+
+                    _onSubmarineControlRequested = null;
+                    _subControlCache = Array.Empty<Func<Item, ShieldControlOp, float, Character?, ushort, bool>>();
+                    _onPersonalControlRequested = null;
+                    _personalControlCache = Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
+                    _subControlErrTime = -999.0;
+                    _subControlErrSuppressed = 0;
+                    _personalControlErrTime = -999.0;
+                    _personalControlErrSuppressed = 0;
+                }
+            }
+
+            public void Dispose()
+            {
+                if (!_active) { return; }
+                lock (EventLock)
+                {
+                    _onSubmarineControlRequested = _sub;
+                    _subControlCache = _subCache;
+                    _onPersonalControlRequested = _personal;
+                    _personalControlCache = _personalCache;
+                    _subControlErrTime = -999.0;
+                    _subControlErrSuppressed = 0;
+                    _personalControlErrTime = -999.0;
+                    _personalControlErrSuppressed = 0;
+                }
+            }
+        }
+
+        internal static IsolatedTestScope BeginIsolatedTestScope() => new IsolatedTestScope(true);
+
         public static void ClearSubscribers()
         {
             lock (EventLock)
@@ -247,45 +318,11 @@ namespace AegisEnergyShields
                 _subControlCache = Array.Empty<Func<Item, ShieldControlOp, float, Character?, ushort, bool>>();
                 _onPersonalControlRequested = null;
                 _personalControlCache = Array.Empty<Func<Item, ShieldControlOp, float, Character?, bool>>();
+                _subControlErrTime = -999.0;
+                _subControlErrSuppressed = 0;
+                _personalControlErrTime = -999.0;
+                _personalControlErrSuppressed = 0;
             }
-        }
-
-        private static void Subscribe<TDelegate>(
-            ref TDelegate? multicast,
-            ref TDelegate[] cache,
-            TDelegate? handler) where TDelegate : Delegate
-        {
-            if (handler == null) { return; }
-            lock (EventLock)
-            {
-                multicast = (TDelegate?)Delegate.Combine(multicast, handler);
-                cache = BuildSnapshot(multicast);
-            }
-        }
-
-        private static void Unsubscribe<TDelegate>(
-            ref TDelegate? multicast,
-            ref TDelegate[] cache,
-            TDelegate? handler) where TDelegate : Delegate
-        {
-            if (handler == null) { return; }
-            lock (EventLock)
-            {
-                multicast = (TDelegate?)Delegate.Remove(multicast, handler);
-                cache = BuildSnapshot(multicast);
-            }
-        }
-
-        private static TDelegate[] BuildSnapshot<TDelegate>(TDelegate? multicast) where TDelegate : Delegate
-        {
-            if (multicast == null) { return Array.Empty<TDelegate>(); }
-            Delegate[] raw = multicast.GetInvocationList();
-            var arr = new TDelegate[raw.Length];
-            for (int i = 0; i < raw.Length; i++)
-            {
-                arr[i] = (TDelegate)raw[i];
-            }
-            return arr;
         }
 
         private static bool InvokeSubHandlers(
@@ -309,7 +346,11 @@ namespace AegisEnergyShields
                 }
                 catch (Exception ex)
                 {
-                    AegisShieldsMod.LogError($"ShieldControlDispatcher handler error ({op}): {ex.Message}");
+                    ShieldEventHub.LogThrottledHandlerError(
+                        $"ShieldControlDispatcher({op})",
+                        ex,
+                        ref _subControlErrTime,
+                        ref _subControlErrSuppressed);
                 }
             }
             return anyHandled;
@@ -335,7 +376,11 @@ namespace AegisEnergyShields
                 }
                 catch (Exception ex)
                 {
-                    AegisShieldsMod.LogError($"ShieldControlDispatcher handler error ({op}): {ex.Message}");
+                    ShieldEventHub.LogThrottledHandlerError(
+                        $"ShieldControlDispatcher({op})",
+                        ex,
+                        ref _personalControlErrTime,
+                        ref _personalControlErrSuppressed);
                 }
             }
             return anyHandled;

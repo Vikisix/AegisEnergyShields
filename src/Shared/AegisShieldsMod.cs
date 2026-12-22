@@ -38,36 +38,11 @@ namespace AegisEnergyShields
             }
         }
 
-        // Convenience forwarding events mirroring ShieldEventHub so Client/Server subsystems
-        // can subscribe via either AegisShieldsMod.* or ShieldEventHub.*
-        public static event Action<float>? OnServerTick
-        {
-            add => ShieldEventHub.OnServerTick += value;
-            remove => ShieldEventHub.OnServerTick -= value;
-        }
-
-        public static event Action<ShieldHitEventArgs>? OnShieldHitVfx
-        {
-            add => ShieldEventHub.OnShieldHitVfx += value;
-            remove => ShieldEventHub.OnShieldHitVfx -= value;
-        }
-
-        public static event Action<ShieldBreakEventArgs>? OnShieldBreakVfx
-        {
-            add => ShieldEventHub.OnShieldBreakVfx += value;
-            remove => ShieldEventHub.OnShieldBreakVfx -= value;
-        }
-
-        public static event Action<ShieldRuntimeState>? OnShieldStateChanged
-        {
-            add => ShieldEventHub.OnShieldStateChanged += value;
-            remove => ShieldEventHub.OnShieldStateChanged -= value;
-        }
-
         private readonly List<IAegisSharedModule> _modules = new List<IAegisSharedModule>();
         private double _lastPruneTime;
         private bool _postFinalizeSettingsRefreshed;
         private bool _commandRegistered;
+        private bool _initialized;
         private bool _stopped;
 
         [ThreadStatic]
@@ -85,7 +60,10 @@ namespace AegisEnergyShields
 
         public void Init()
         {
+            if (_initialized && !_stopped) { return; }
+            _initialized = true;
             _stopped = false;
+            _lastPruneTime = 0.0;
             _postFinalizeSettingsRefreshed = false;
             Instance = this;
 
@@ -132,7 +110,6 @@ namespace AegisEnergyShields
 
             ShieldDefinitions.InvalidateDlcCache();
             ShieldDefinitions.Load(OwnPackage);
-            ShieldDefinitions.RefreshSettings(OwnPackage);
 
             for (int i = 0; i < _modules.Count; i++)
             {
@@ -161,7 +138,15 @@ namespace AegisEnergyShields
         public void Stop()
         {
             if (_stopped) { return; }
+            // Never allow a secondary/uninitialized instance to tear down the active singleton.
+            if (Instance != null && !ReferenceEquals(Instance, this))
+            {
+                _stopped = true;
+                return;
+            }
             _stopped = true;
+            _initialized = false;
+            _lastPruneTime = 0.0;
 
 #if CLIENT
             try
@@ -210,6 +195,8 @@ namespace AegisEnergyShields
 
             Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
             SubmarineShieldManager.ClearRuntimeCaches();
+            PersonalShieldManager.ClearRuntimeCaches();
+            ProstheticWeaponManager.ClearRuntimeCaches();
             ShieldStateStore.ResetAll();
             ShieldDefinitions.Reset();
             ShieldEventHub.ClearAllSubscribers();
@@ -282,30 +269,20 @@ namespace AegisEnergyShields
 
         internal static void RegisterLifecyclePatches(Harmony harmony)
         {
-            var updateMethod = AccessTools.Method(typeof(GameSession), nameof(GameSession.Update), new[] { typeof(float) });
-            if (updateMethod != null)
-            {
-                harmony.Patch(
-                    updateMethod,
-                    postfix: new HarmonyMethod(typeof(AegisShieldsMod), nameof(GameSessionUpdatePostfix)));
-            }
-            else
-            {
-                LogPatchLookupMiss("AegisShieldsMod: Failed to locate GameSession.Update(float).");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(GameSession), nameof(GameSession.Update), new[] { typeof(float) }),
+                typeof(AegisShieldsMod),
+                "AegisShieldsMod: Failed to locate GameSession.Update(float).",
+                postfix: nameof(GameSessionUpdatePostfix));
 
             // Patch only StartRound(LevelData, bool, ...) because StartRound(string, ...) delegates to it
-            var startRoundMethod = FindStartRoundMethod();
-            if (startRoundMethod != null)
-            {
-                harmony.Patch(
-                    startRoundMethod,
-                    postfix: new HarmonyMethod(typeof(AegisShieldsMod), nameof(GameSessionStartRoundPostfix)));
-            }
-            else
-            {
-                LogPatchLookupMiss("AegisShieldsMod: Failed to locate GameSession.StartRound(LevelData, bool, ...).");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindStartRoundMethod(),
+                typeof(AegisShieldsMod),
+                "AegisShieldsMod: Failed to locate GameSession.StartRound(LevelData, bool, ...).",
+                postfix: nameof(GameSessionStartRoundPostfix));
 
             int endRoundPatched = 0;
             var endRoundMethods = Patches.HarmonyTargetResolver.FindAllDeclaredMethods(
@@ -325,17 +302,12 @@ namespace AegisEnergyShields
             }
 
             // Reset shield state only when Submarine.Unload runs (after campaign DoLevelTransition saves!)
-            var unloadSubMethod = AccessTools.Method(typeof(Submarine), nameof(Submarine.Unload), Type.EmptyTypes);
-            if (unloadSubMethod != null)
-            {
-                harmony.Patch(
-                    unloadSubMethod,
-                    postfix: new HarmonyMethod(typeof(AegisShieldsMod), nameof(SubmarineUnloadPostfix)));
-            }
-            else
-            {
-                LogPatchLookupMiss("AegisShieldsMod: Failed to locate Submarine.Unload() for post-save state reset.");
-            }
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(Submarine), nameof(Submarine.Unload), Type.EmptyTypes),
+                typeof(AegisShieldsMod),
+                "AegisShieldsMod: Failed to locate Submarine.Unload() for post-save state reset.",
+                postfix: nameof(SubmarineUnloadPostfix));
         }
 
         /// <summary>
@@ -411,7 +383,7 @@ namespace AegisEnergyShields
 
         private static void GameSessionUpdatePostfix(float deltaTime)
         {
-            if (deltaTime <= 0f || deltaTime > 1.0f) { return; }
+            if (!float.IsFinite(deltaTime) || deltaTime <= 0f || deltaTime > 1.0f) { return; }
 
             var inst = Instance;
             if (inst != null)
@@ -465,6 +437,23 @@ namespace AegisEnergyShields
         {
             Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
             SubmarineShieldManager.ClearRuntimeCaches();
+            PersonalShieldManager.ClearRuntimeCaches();
+            ProstheticWeaponManager.ClearRuntimeCaches();
+            var inst = Instance;
+            if (inst != null)
+            {
+                for (int i = 0; i < inst._modules.Count; i++)
+                {
+                    try
+                    {
+                        inst._modules[i].OnWorldUnload();
+                    }
+                    catch (Exception ex)
+                    {
+                        LogError($"Module {inst._modules[i].GetType().Name}.OnWorldUnload() failed: {ex}");
+                    }
+                }
+            }
             ShieldStateStore.ResetAll();
         }
 
@@ -510,50 +499,37 @@ namespace AegisEnergyShields
             }
         }
 
-        public static void LogInfo(string message)
-        {
-            string line = $"[AegisEnergyShields] {message}";
-            try
-            {
-                var console = AegisServices.DebugConsole;
-                if (console != null)
-                {
-                    console.NewMessage(line, Color.Cyan);
-                    return;
-                }
-                DebugConsole.NewMessage(line, Color.Cyan);
-            }
-            catch { }
-        }
+        private enum ConsoleLogKind { Info, Warning, Error }
 
-        public static void LogWarning(string message)
-        {
-            string line = $"[AegisEnergyShields] WARN: {message}";
-            try
-            {
-                var console = AegisServices.DebugConsole;
-                if (console != null)
-                {
-                    console.AddWarning(line);
-                    return;
-                }
-                DebugConsole.AddWarning(line);
-            }
-            catch { }
-        }
+        public static void LogInfo(string message) =>
+            WriteConsole($"[AegisEnergyShields] {message}", ConsoleLogKind.Info);
 
-        public static void LogError(string message)
+        public static void LogWarning(string message) =>
+            WriteConsole($"[AegisEnergyShields] WARN: {message}", ConsoleLogKind.Warning);
+
+        public static void LogError(string message) =>
+            WriteConsole($"[AegisEnergyShields] ERROR: {message}", ConsoleLogKind.Error);
+
+        private static void WriteConsole(string line, ConsoleLogKind kind)
         {
-            string line = $"[AegisEnergyShields] ERROR: {message}";
             try
             {
                 var console = AegisServices.DebugConsole;
-                if (console != null)
+                switch (kind)
                 {
-                    console.ThrowError(line);
-                    return;
+                    case ConsoleLogKind.Info:
+                        if (console != null) { console.NewMessage(line, Color.Cyan); }
+                        else { DebugConsole.NewMessage(line, Color.Cyan); }
+                        break;
+                    case ConsoleLogKind.Warning:
+                        if (console != null) { console.AddWarning(line); }
+                        else { DebugConsole.AddWarning(line); }
+                        break;
+                    case ConsoleLogKind.Error:
+                        if (console != null) { console.ThrowError(line); }
+                        else { DebugConsole.ThrowError(line); }
+                        break;
                 }
-                DebugConsole.ThrowError(line);
             }
             catch { }
         }

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using Barotrauma.Networking;
 using Barotrauma.Plugins;
-using HarmonyLib;
 using Microsoft.Xna.Framework;
 using NetClient = Barotrauma.Networking.Client;
 
@@ -24,11 +23,11 @@ namespace AegisEnergyShields.Server
     {
         private const float DeltaSyncIntervalSec = 0.125f; // 8 Hz continuous telemetry cap
         private const float NewClientSyncDelaySec = 0.75f;
-        private const int MaxShieldsPerPacket = 64;
         private const int MaxHitsPerSecPerBucket = 15;
         private const int MaxCyberVfxPerSecPerItem = 20;
         private const int MaxControlPacketsPerSecPerClient = 30;
         private const double SyncRequestCooldownSec = 2.0;
+        private const double EntityPruneIntervalSec = 10.0;
 
         private struct BroadcastSnapshot
         {
@@ -56,12 +55,17 @@ namespace AegisEnergyShields.Server
         private readonly HashSet<byte> _syncedClientSessions = new HashSet<byte>();
         private readonly HashSet<byte> _activeSessionScratch = new HashSet<byte>();
         private readonly List<byte> _expiredPendingScratch = new List<byte>();
+        private readonly List<ushort> _staleItemIdScratch = new List<ushort>();
+        private readonly List<int> _staleIntBucketScratch = new List<int>();
+        private readonly AegisShieldStateRecord[]?[] _chunkBufferCache = new AegisShieldStateRecord[AegisStateBatchPacket.MaxEntries + 1][];
 
         private float _deltaAccum;
+        private double _lastEntityPruneTime;
+        private bool _hasDiscreteDirty;
         private bool _initialized;
         private bool _receiversRegistered;
 
-        public void Initialize(Harmony harmony)
+        public void Initialize()
         {
             if (_initialized) { return; }
             _initialized = true;
@@ -103,6 +107,7 @@ namespace AegisEnergyShields.Server
             ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
 
             ResetTracking();
+            Array.Clear(_chunkBufferCache, 0, _chunkBufferCache.Length);
         }
 
 #if SERVER
@@ -126,7 +131,7 @@ namespace AegisEnergyShields.Server
 
         private void HandleClientRequestSync(AegisRequestSyncPacket packet, NetClient sender)
         {
-            if (!_initialized || sender?.Connection == null) { return; }
+            if (!_initialized || sender?.Connection == null || !sender.InGame) { return; }
 
             double now = Timing.TotalTime;
             if (_lastSyncRequestByClient.TryGetValue(sender.SessionId, out double lastReq) &&
@@ -137,11 +142,8 @@ namespace AegisEnergyShields.Server
             _lastSyncRequestByClient[sender.SessionId] = now;
 
             SendFullSnapshotToClient(sender);
-            if (sender.InGame)
-            {
-                _syncedClientSessions.Add(sender.SessionId);
-                _pendingClientFullSync.Remove(sender.SessionId);
-            }
+            _syncedClientSessions.Add(sender.SessionId);
+            _pendingClientFullSync.Remove(sender.SessionId);
         }
 
         private void HandleClientControl(AegisControlPacket packet, NetClient sender)
@@ -154,14 +156,14 @@ namespace AegisEnergyShields.Server
             try
             {
                 ushort itemId = packet.ItemId;
-                byte rawOp = packet.OpCode;
+                var op = (ShieldControlOp)packet.OpCode;
                 float rawValue = packet.Value;
                 ushort targetItemId = packet.TargetItemId;
 
-                if (rawOp > (byte)ShieldControlOp.SetDomeRadius) { return; }
+                if (!ShieldControlDispatcher.IsValidControlOp(op)) { return; }
                 if (!float.IsFinite(rawValue)) { return; }
 
-                if (!TryConsumeControlRateSlot(sender.SessionId, Timing.TotalTime))
+                if (!TryConsumeRateSlot(_ctrlTimestampsByClient, sender.SessionId, MaxControlPacketsPerSecPerClient, Timing.TotalTime))
                 {
                     return;
                 }
@@ -176,11 +178,10 @@ namespace AegisEnergyShields.Server
                     return;
                 }
 
-                var op = (ShieldControlOp)rawOp;
                 bool handled = ShieldControlDispatcher.ApplyControl(item, op, rawValue, actor, targetItemId);
                 if (!handled) { return; }
 
-                // Mark affected shields dirty so delta broadcast catches console fleet or per-unit commands immediately
+                // Mark affected shield dirty so delta broadcast catches per-unit console & direct commands immediately
                 string? prefabId = item.Prefab?.Identifier.Value;
                 if (!string.IsNullOrEmpty(prefabId) &&
                     prefabId.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase))
@@ -191,20 +192,19 @@ namespace AegisEnergyShields.Server
                         targetState?.MarkDirty();
                         _dirtyItemIds.Add(targetItemId);
                     }
-                    else if (item.Submarine != null)
-                    {
-                        MarkSubmarineShieldsDirty(item.Submarine);
-                    }
                 }
                 else
                 {
                     _dirtyItemIds.Add(item.ID);
                 }
 
-                // Bump delta timer for discrete toggles/triggers so clients see LED/mode updates immediately
-                if (op != ShieldControlOp.SetFacingAngle &&
-                    op != ShieldControlOp.SetRechargeRate &&
-                    op != ShieldControlOp.SetDomeRadius)
+                // Discrete toggles/mode/recharge/radius flush immediately via _hasDiscreteDirty without breaking the 8 Hz continuous cap;
+                // only TriggerPhaseDischarge needs an immediate continuous flush for its PhaseCharge reset.
+                if (op != ShieldControlOp.SetFacingAngle)
+                {
+                    _hasDiscreteDirty = true;
+                }
+                if (op == ShieldControlOp.TriggerPhaseDischarge)
                 {
                     _deltaAccum = DeltaSyncIntervalSec;
                 }
@@ -212,31 +212,6 @@ namespace AegisEnergyShields.Server
             catch (Exception ex)
             {
                 AegisShieldsMod.LogWarning($"ShieldServerNet Control handle error: {ex.Message}");
-            }
-        }
-
-        private void MarkSubmarineShieldsDirty(Submarine sub)
-        {
-            var subs = ShieldStateStore.ActiveSubShields;
-            for (int i = 0; i < subs.Count; i++)
-            {
-                var st = subs[i];
-                if (st?.Item != null && !st.Item.Removed && st.Item.Submarine == sub)
-                {
-                    st.MarkDirty();
-                    _dirtyItemIds.Add(st.Item.ID);
-                }
-            }
-
-            var seals = ShieldStateStore.ActiveBreachSeals;
-            for (int i = 0; i < seals.Count; i++)
-            {
-                var st = seals[i];
-                if (st?.Item != null && !st.Item.Removed && st.Item.Submarine == sub)
-                {
-                    st.MarkDirty();
-                    _dirtyItemIds.Add(st.Item.ID);
-                }
             }
         }
 #endif
@@ -265,6 +240,14 @@ namespace AegisEnergyShields.Server
             ResetTracking();
         }
 
+        private void ClearClientSessionMaps()
+        {
+            if (_syncedClientSessions.Count > 0) { _syncedClientSessions.Clear(); }
+            if (_pendingClientFullSync.Count > 0) { _pendingClientFullSync.Clear(); }
+            if (_ctrlTimestampsByClient.Count > 0) { _ctrlTimestampsByClient.Clear(); }
+            if (_lastSyncRequestByClient.Count > 0) { _lastSyncRequestByClient.Clear(); }
+        }
+
         private void ResetTracking()
         {
             _lastSent.Clear();
@@ -273,19 +256,37 @@ namespace AegisEnergyShields.Server
             _scratchFlushList.Clear();
             _hitTimestampsByBucket.Clear();
             _cyberVfxTimestampsByItem.Clear();
-            _ctrlTimestampsByClient.Clear();
-            _lastSyncRequestByClient.Clear();
-            _pendingClientFullSync.Clear();
-            _syncedClientSessions.Clear();
+            ClearClientSessionMaps();
             _activeSessionScratch.Clear();
             _expiredPendingScratch.Clear();
+            _staleItemIdScratch.Clear();
+            _staleIntBucketScratch.Clear();
             _deltaAccum = 0f;
+            _lastEntityPruneTime = 0.0;
+            _hasDiscreteDirty = false;
         }
 
         private void HandleShieldStateChanged(ShieldRuntimeState state)
         {
             if (state?.Item == null || state.Item.Removed) { return; }
-            _dirtyItemIds.Add(state.Item.ID);
+            ushort id = state.Item.ID;
+            _dirtyItemIds.Add(id);
+
+            if (!_hasDiscreteDirty)
+            {
+                if (!_lastSent.TryGetValue(id, out var prev))
+                {
+                    _hasDiscreteDirty = true;
+                }
+                else
+                {
+                    var cur = BuildSnapshot(state);
+                    if (IsDiscreteChange(prev, cur, state.ShieldDef.Category))
+                    {
+                        _hasDiscreteDirty = true;
+                    }
+                }
+            }
         }
 
         private void HandleServerTick(float deltaTime)
@@ -296,10 +297,16 @@ namespace AegisEnergyShields.Server
             if (server == null || server.ServerPeer == null || net == null) { return; }
 
             var clients = server.ConnectedClients;
-            if (clients == null || clients.Count == 0) { return; }
+            if (clients == null || clients.Count == 0)
+            {
+                // Always clear session maps when empty so recycled SessionIds get automatic snapshots and fresh rate limits
+                ClearClientSessionMaps();
+                return;
+            }
 
             double now = Timing.TotalTime;
             CheckNewAndPendingClients(clients, now);
+            PruneStaleEntityTrackingIfDue(now);
 
             _deltaAccum += deltaTime;
             bool flushContinuous = _deltaAccum >= DeltaSyncIntervalSec;
@@ -308,16 +315,35 @@ namespace AegisEnergyShields.Server
                 _deltaAccum = 0f;
             }
 
-            // Native IGameNetwork sends reliably: flush discrete state changes immediately while
-            // throttling continuous HP/angle/power telemetry to ~8 Hz.
-            if (flushContinuous || _dirtyItemIds.Count > 0)
+            // Flush discrete state changes immediately while strictly capping continuous HP/angle/power scans to ~8 Hz
+            if (flushContinuous || _hasDiscreteDirty)
             {
+                _hasDiscreteDirty = false;
                 BroadcastDirtyStates(net, clients, flushContinuous);
             }
 #endif
         }
 
 #if SERVER
+        private static bool TryGetBroadcastContext(
+            out IGameNetwork net,
+            out IReadOnlyList<NetClient> clients)
+        {
+            var server = GameMain.Server;
+            var gnet = AegisServices.GameNetwork;
+            if (server != null && server.ServerPeer != null && gnet != null &&
+                server.ConnectedClients != null && server.ConnectedClients.Count > 0)
+            {
+                net = gnet;
+                clients = server.ConnectedClients;
+                return true;
+            }
+
+            net = null!;
+            clients = null!;
+            return false;
+        }
+
         private void CheckNewAndPendingClients(IReadOnlyList<NetClient> clients, double now)
         {
             _activeSessionScratch.Clear();
@@ -333,52 +359,10 @@ namespace AegisEnergyShields.Server
                 }
             }
 
-            // Prune disconnected clients from tracking sets unconditionally (handles 1-out/1-in session swaps too)
-            if (_syncedClientSessions.Count > 0)
-            {
-                _expiredPendingScratch.Clear();
-                foreach (byte sid in _syncedClientSessions)
-                {
-                    if (!_activeSessionScratch.Contains(sid))
-                    {
-                        _expiredPendingScratch.Add(sid);
-                    }
-                }
-                for (int i = 0; i < _expiredPendingScratch.Count; i++)
-                {
-                    _syncedClientSessions.Remove(_expiredPendingScratch[i]);
-                }
-            }
-            if (_ctrlTimestampsByClient.Count > 0)
-            {
-                _expiredPendingScratch.Clear();
-                foreach (byte sid in _ctrlTimestampsByClient.Keys)
-                {
-                    if (!_activeSessionScratch.Contains(sid))
-                    {
-                        _expiredPendingScratch.Add(sid);
-                    }
-                }
-                for (int i = 0; i < _expiredPendingScratch.Count; i++)
-                {
-                    _ctrlTimestampsByClient.Remove(_expiredPendingScratch[i]);
-                }
-            }
-            if (_lastSyncRequestByClient.Count > 0)
-            {
-                _expiredPendingScratch.Clear();
-                foreach (byte sid in _lastSyncRequestByClient.Keys)
-                {
-                    if (!_activeSessionScratch.Contains(sid))
-                    {
-                        _expiredPendingScratch.Add(sid);
-                    }
-                }
-                for (int i = 0; i < _expiredPendingScratch.Count; i++)
-                {
-                    _lastSyncRequestByClient.Remove(_expiredPendingScratch[i]);
-                }
-            }
+            // Prune disconnected clients from all session tracking maps unconditionally (handles 1-out/1-in session swaps)
+            PruneInactiveSessions(_syncedClientSessions);
+            PruneInactiveSessions(_ctrlTimestampsByClient);
+            PruneInactiveSessions(_lastSyncRequestByClient);
 
             if (_pendingClientFullSync.Count == 0) { return; }
 
@@ -403,6 +387,95 @@ namespace AegisEnergyShields.Server
                     SendFullSnapshotToClient(target);
                     _syncedClientSessions.Add(sid);
                 }
+            }
+        }
+
+        private void PruneInactiveSessions(HashSet<byte> sessions)
+        {
+            if (sessions.Count == 0) { return; }
+            _expiredPendingScratch.Clear();
+            foreach (byte sid in sessions)
+            {
+                if (!_activeSessionScratch.Contains(sid))
+                {
+                    _expiredPendingScratch.Add(sid);
+                }
+            }
+            for (int i = 0; i < _expiredPendingScratch.Count; i++)
+            {
+                sessions.Remove(_expiredPendingScratch[i]);
+            }
+        }
+
+        private void PruneInactiveSessions<TValue>(Dictionary<byte, TValue> map)
+        {
+            if (map.Count == 0) { return; }
+            _expiredPendingScratch.Clear();
+            foreach (byte sid in map.Keys)
+            {
+                if (!_activeSessionScratch.Contains(sid))
+                {
+                    _expiredPendingScratch.Add(sid);
+                }
+            }
+            for (int i = 0; i < _expiredPendingScratch.Count; i++)
+            {
+                map.Remove(_expiredPendingScratch[i]);
+            }
+        }
+
+        private void PruneStaleEntityTrackingIfDue(double now)
+        {
+            if (now >= _lastEntityPruneTime && (now - _lastEntityPruneTime) < EntityPruneIntervalSec)
+            {
+                return;
+            }
+            _lastEntityPruneTime = now;
+
+            if (_lastSent.Count > 0)
+            {
+                _staleItemIdScratch.Clear();
+                foreach (ushort id in _lastSent.Keys)
+                {
+                    if (ShieldStateStore.FindByItemId(id) == null)
+                    {
+                        _staleItemIdScratch.Add(id);
+                    }
+                }
+                for (int i = 0; i < _staleItemIdScratch.Count; i++)
+                {
+                    ushort id = _staleItemIdScratch[i];
+                    _lastSent.Remove(id);
+                    _dirtyItemIds.Remove(id);
+                }
+            }
+
+            PruneStaleRateBuckets(_hitTimestampsByBucket, _staleIntBucketScratch, now);
+            PruneStaleRateBuckets(_cyberVfxTimestampsByItem, _staleItemIdScratch, now);
+        }
+
+        private static void PruneStaleRateBuckets<TKey>(
+            Dictionary<TKey, Queue<double>> map,
+            List<TKey> staleScratch,
+            double now) where TKey : notnull
+        {
+            if (map.Count == 0) { return; }
+            staleScratch.Clear();
+            foreach (var kv in map)
+            {
+                var q = kv.Value;
+                while (q.Count > 0 && now - q.Peek() >= 1.0)
+                {
+                    q.Dequeue();
+                }
+                if (q.Count == 0)
+                {
+                    staleScratch.Add(kv.Key);
+                }
+            }
+            for (int i = 0; i < staleScratch.Count; i++)
+            {
+                map.Remove(staleScratch[i]);
             }
         }
 
@@ -439,36 +512,22 @@ namespace AegisEnergyShields.Server
                     _lastSent[id] = snap;
                     st.DirtyFlag = false;
                 }
-                else
+                else if (IsDiscreteChange(prev, snap, st.ShieldDef.Category))
                 {
-                    bool isDiscrete = ShieldStateStore.RequiresReliableStateSync(
-                        prev.Flags,
-                        snap.Flags,
-                        prev.RechargePctQuant,
-                        snap.RechargePctQuant,
-                        prev.AngleQuant,
-                        snap.AngleQuant,
-                        st.ShieldDef.Category) ||
-                        prev.MountCenterQuant != snap.MountCenterQuant ||
-                        prev.MountSweepQuant != snap.MountSweepQuant;
-
-                    if (isDiscrete)
-                    {
-                        _scratchFlushList.Add((id, snap));
-                        _lastSent[id] = snap;
-                        st.DirtyFlag = false;
-                    }
-                    else if (flushContinuous &&
-                             (HasMaterialChange(prev, snap) || (markedDirty && HasAnyChange(prev, snap))))
-                    {
-                        _scratchFlushList.Add((id, snap));
-                        _lastSent[id] = snap;
-                        st.DirtyFlag = false;
-                    }
-                    else if (flushContinuous)
-                    {
-                        st.DirtyFlag = false;
-                    }
+                    _scratchFlushList.Add((id, snap));
+                    _lastSent[id] = snap;
+                    st.DirtyFlag = false;
+                }
+                else if (flushContinuous &&
+                         (HasMaterialChange(prev, snap) || (markedDirty && HasAnyChange(prev, snap))))
+                {
+                    _scratchFlushList.Add((id, snap));
+                    _lastSent[id] = snap;
+                    st.DirtyFlag = false;
+                }
+                else if (flushContinuous)
+                {
+                    st.DirtyFlag = false;
                 }
             }
 
@@ -511,7 +570,7 @@ namespace AegisEnergyShields.Server
             SendStateChunks(net, null, client, _scratchDirtyList);
         }
 
-        private static void SendStateChunks(
+        private void SendStateChunks(
             IGameNetwork net,
             IReadOnlyList<NetClient>? broadcastClients,
             NetClient? singleTarget,
@@ -520,8 +579,8 @@ namespace AegisEnergyShields.Server
             int offset = 0;
             while (offset < list.Count)
             {
-                int batchCount = Math.Min(MaxShieldsPerPacket, list.Count - offset);
-                var entries = new AegisShieldStateRecord[batchCount];
+                int batchCount = Math.Min(AegisStateBatchPacket.MaxEntries, list.Count - offset);
+                var entries = _chunkBufferCache[batchCount] ??= new AegisShieldStateRecord[batchCount];
 
                 for (int i = 0; i < batchCount; i++)
                 {
@@ -564,12 +623,8 @@ namespace AegisEnergyShields.Server
         private void HandleShieldHit(ShieldHitEventArgs args)
         {
 #if SERVER
-            var server = GameMain.Server;
-            var net = AegisServices.GameNetwork;
-            if (server == null || server.ServerPeer == null || net == null) { return; }
-
-            var clients = server.ConnectedClients;
-            if (clients == null || clients.Count == 0) { return; }
+            if (!TryGetBroadcastContext(out var net, out var clients)) { return; }
+            if (!float.IsFinite(args.HitWorldPos.X) || !float.IsFinite(args.HitWorldPos.Y)) { return; }
 
             var state = ShieldStateStore.FindByItemId(args.ItemId);
             Item? item = state?.Item ?? Entity.FindEntityByID(args.ItemId) as Item;
@@ -579,17 +634,21 @@ namespace AegisEnergyShields.Server
             int bucketKey = (args.IsSubmarine && item.Submarine != null)
                 ? (int)item.Submarine.ID
                 : (0x100000 | item.ID);
-            if (!TryConsumeHitRateSlot(bucketKey, Timing.TotalTime))
+            if (!TryConsumeRateSlot(_hitTimestampsByBucket, bucketKey, MaxHitsPerSecPerBucket, Timing.TotalTime))
             {
                 return;
             }
 
-            Vector2 anchor = ComputeHitAnchor(item, args.IsSubmarine);
+            Vector2 anchor = AegisNetPackets.ComputeHitAnchor(item, args.IsSubmarine);
+            if (!float.IsFinite(anchor.X) || !float.IsFinite(anchor.Y)) { return; }
+
             short relX = (short)Math.Clamp((int)Math.Round(args.HitWorldPos.X - anchor.X), short.MinValue, short.MaxValue);
             short relY = (short)Math.Clamp((int)Math.Round(args.HitWorldPos.Y - anchor.Y), short.MinValue, short.MaxValue);
-            byte intensityQuant = (byte)Math.Clamp((int)Math.Round(Math.Clamp(args.Intensity, 0f, 2f) * 127.5f), 0, 255);
+            float safeIntensity = float.IsFinite(args.Intensity) ? Math.Clamp(args.Intensity, 0f, 2f) : 1f;
+            byte intensityQuant = (byte)Math.Clamp((int)Math.Round(safeIntensity * 127.5f), 0, 255);
+            float safeAngle = float.IsFinite(args.ImpactAngleDeg) ? args.ImpactAngleDeg : 0f;
 
-            int sector = (int)Math.Floor(ShieldMath.NormalizeAngleDeg(args.ImpactAngleDeg) / 22.5f) & 0x0F;
+            int sector = (int)Math.Floor(ShieldMath.NormalizeAngleDeg(safeAngle) / 22.5f) & 0x0F;
             byte hitFlags = (byte)(sector << 4);
             if (args.IsEmp) { hitFlags |= 1 << 0; }
             if (args.Broke) { hitFlags |= 1 << 1; }
@@ -612,12 +671,8 @@ namespace AegisEnergyShields.Server
         private void HandleShieldBreak(ShieldBreakEventArgs args)
         {
 #if SERVER
-            var server = GameMain.Server;
-            var net = AegisServices.GameNetwork;
-            if (server == null || server.ServerPeer == null || net == null) { return; }
-
-            var clients = server.ConnectedClients;
-            if (clients == null || clients.Count == 0) { return; }
+            if (!TryGetBroadcastContext(out var net, out var clients)) { return; }
+            if (!float.IsFinite(args.WorldPos.X) || !float.IsFinite(args.WorldPos.Y)) { return; }
 
             byte breakFlags = 0;
             if (args.IsEmp) { breakFlags |= 1 << 0; }
@@ -640,14 +695,11 @@ namespace AegisEnergyShields.Server
         private void HandleShieldDischarge(ShieldDischargeEventArgs args)
         {
 #if SERVER
-            var server = GameMain.Server;
-            var net = AegisServices.GameNetwork;
-            if (server == null || server.ServerPeer == null || net == null) { return; }
+            if (!TryGetBroadcastContext(out var net, out var clients)) { return; }
+            if (!float.IsFinite(args.WorldPos.X) || !float.IsFinite(args.WorldPos.Y) || !float.IsFinite(args.RadiusPx)) { return; }
 
-            var clients = server.ConnectedClients;
-            if (clients == null || clients.Count == 0) { return; }
-
-            byte intensityQuant = (byte)Math.Clamp((int)Math.Round(Math.Clamp(args.Intensity, 0f, 2f) * 127.5f), 0, 255);
+            float safeIntensity = float.IsFinite(args.Intensity) ? Math.Clamp(args.Intensity, 0f, 2f) : 1f;
+            byte intensityQuant = (byte)Math.Clamp((int)Math.Round(safeIntensity * 127.5f), 0, 255);
 
             var packet = new AegisDischargePacket
             {
@@ -666,14 +718,9 @@ namespace AegisEnergyShields.Server
         private void HandleCyberWeaponVfx(CyberWeaponVfxEventArgs args)
         {
 #if SERVER
-            var server = GameMain.Server;
-            var net = AegisServices.GameNetwork;
-            if (server == null || server.ServerPeer == null || net == null) { return; }
+            if (!TryGetBroadcastContext(out var net, out var clients)) { return; }
 
-            var clients = server.ConnectedClients;
-            if (clients == null || clients.Count == 0) { return; }
-
-            if (!TryConsumeCyberVfxRateSlot(args.ItemId, Timing.TotalTime))
+            if (!TryConsumeRateSlot(_cyberVfxTimestampsByItem, args.ItemId, MaxCyberVfxPerSecPerItem, Timing.TotalTime))
             {
                 return;
             }
@@ -699,12 +746,16 @@ namespace AegisEnergyShields.Server
 #endif
         }
 
-        private bool TryConsumeCyberVfxRateSlot(ushort itemId, double now)
+        private static bool TryConsumeRateSlot<TKey>(
+            Dictionary<TKey, Queue<double>> buckets,
+            TKey key,
+            int maxPerSecond,
+            double now) where TKey : notnull
         {
-            if (!_cyberVfxTimestampsByItem.TryGetValue(itemId, out var queue))
+            if (!buckets.TryGetValue(key, out var queue))
             {
-                queue = new Queue<double>(MaxCyberVfxPerSecPerItem + 1);
-                _cyberVfxTimestampsByItem[itemId] = queue;
+                queue = new Queue<double>(maxPerSecond + 1);
+                buckets[key] = queue;
             }
 
             while (queue.Count > 0 && now - queue.Peek() >= 1.0)
@@ -712,51 +763,7 @@ namespace AegisEnergyShields.Server
                 queue.Dequeue();
             }
 
-            if (queue.Count >= MaxCyberVfxPerSecPerItem)
-            {
-                return false;
-            }
-
-            queue.Enqueue(now);
-            return true;
-        }
-
-        private bool TryConsumeHitRateSlot(int bucketKey, double now)
-        {
-            if (!_hitTimestampsByBucket.TryGetValue(bucketKey, out var queue))
-            {
-                queue = new Queue<double>(MaxHitsPerSecPerBucket + 1);
-                _hitTimestampsByBucket[bucketKey] = queue;
-            }
-
-            while (queue.Count > 0 && now - queue.Peek() >= 1.0)
-            {
-                queue.Dequeue();
-            }
-
-            if (queue.Count >= MaxHitsPerSecPerBucket)
-            {
-                return false;
-            }
-
-            queue.Enqueue(now);
-            return true;
-        }
-
-        private bool TryConsumeControlRateSlot(byte sessionId, double now)
-        {
-            if (!_ctrlTimestampsByClient.TryGetValue(sessionId, out var queue))
-            {
-                queue = new Queue<double>(MaxControlPacketsPerSecPerClient + 1);
-                _ctrlTimestampsByClient[sessionId] = queue;
-            }
-
-            while (queue.Count > 0 && now - queue.Peek() >= 1.0)
-            {
-                queue.Dequeue();
-            }
-
-            if (queue.Count >= MaxControlPacketsPerSecPerClient)
+            if (queue.Count >= maxPerSecond)
             {
                 return false;
             }
@@ -783,18 +790,33 @@ namespace AegisEnergyShields.Server
         }
 #endif
 
-        private static byte QuantizeCapPctWire(float pct)
+        private static bool IsDiscreteChange(in BroadcastSnapshot prev, in BroadcastSnapshot cur, ShieldCategory category)
         {
-            if (!float.IsFinite(pct) || pct < 0f) { return 255; }
-            return (byte)Math.Clamp((int)Math.Round(pct), 0, 100);
+            return ShieldStateStore.RequiresReliableStateSync(
+                prev.Flags,
+                cur.Flags,
+                prev.RechargePctQuant,
+                cur.RechargePctQuant,
+                prev.AngleQuant,
+                cur.AngleQuant,
+                category) ||
+                prev.MountCenterQuant != cur.MountCenterQuant ||
+                prev.MountSweepQuant != cur.MountSweepQuant;
         }
 
         private static BroadcastSnapshot BuildSnapshot(ShieldRuntimeState state)
         {
             float maxPhase = Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold);
-            byte angleQuant = state.ShieldDef.Category == ShieldCategory.DeployableDome
-                ? ShieldRuntimeState.QuantizeDomeRadius(state.DomeRadiusPx, state.ShieldDef.MinRadiusPx, state.ShieldDef.MaxRadiusPx)
-                : (byte)Math.Clamp((int)Math.Round(ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg) / 360f * 255f), 0, 255);
+            byte angleQuant;
+            if (state.ShieldDef.Category == ShieldCategory.DeployableDome)
+            {
+                ShieldDefinitions.ResolveDomeRadiusBounds(state.ShieldDef, out float minR, out float maxR, out _);
+                angleQuant = ShieldRuntimeState.QuantizeDomeRadius(state.DomeRadiusPx, minR, maxR);
+            }
+            else
+            {
+                angleQuant = (byte)Math.Clamp((int)Math.Round(ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg) / 360f * 255f), 0, 255);
+            }
             byte phaseQuant = (byte)Math.Clamp((int)Math.Round(Math.Clamp(state.PhaseCharge, 0f, maxPhase) / maxPhase * 255f), 0, 255);
 
             byte mountCenterQuant = 0;
@@ -819,7 +841,7 @@ namespace AegisEnergyShields.Server
                 AngleQuant = angleQuant,
                 PhaseQuant = phaseQuant,
                 PowerKwQuant = ShieldRuntimeState.QuantizePowerKw(state.LivePowerDemandKw),
-                CapPctQuant = QuantizeCapPctWire(state.LinkedCapacitorChargePct),
+                CapPctQuant = AegisShieldStateRecord.EncodeCapacitorPct(state.LinkedCapacitorChargePct),
                 RechargePctQuant = ShieldRuntimeState.QuantizeRechargePct(state.RechargeRatePct),
                 MountCenterQuant = mountCenterQuant,
                 MountSweepQuant = mountSweepQuant
@@ -828,8 +850,8 @@ namespace AegisEnergyShields.Server
 
         private static bool HasMaterialChange(BroadcastSnapshot prev, BroadcastSnapshot cur)
         {
-            bool prevNone = prev.CapPctQuant == 255;
-            bool curNone = cur.CapPctQuant == 255;
+            bool prevNone = prev.CapPctQuant == AegisShieldStateRecord.NoCapacitorByte;
+            bool curNone = cur.CapPctQuant == AegisShieldStateRecord.NoCapacitorByte;
             bool capChanged = (prevNone != curNone) ||
                               (!prevNone && Math.Abs((int)prev.CapPctQuant - (int)cur.CapPctQuant) >= 2);
 
@@ -857,19 +879,6 @@ namespace AegisEnergyShields.Server
                    prev.RechargePctQuant != cur.RechargePctQuant ||
                    prev.MountCenterQuant != cur.MountCenterQuant ||
                    prev.MountSweepQuant != cur.MountSweepQuant;
-        }
-
-        private static Vector2 ComputeHitAnchor(Item item, bool isSubmarine)
-        {
-            if (isSubmarine && item.Submarine != null)
-            {
-                return item.Submarine.WorldPosition;
-            }
-            if (item.ParentInventory?.Owner is Entity owner && !owner.Removed)
-            {
-                return owner.WorldPosition;
-            }
-            return item.WorldPosition;
         }
     }
 }

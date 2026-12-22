@@ -6,7 +6,7 @@
         scale="0.5" isshootable="true" damagedbyexplosions="true" explosiondamagemultiplier="0.2"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
-    <Price baseprice="5400" sold="true" minleveldifficulty="20">
+    <Price baseprice="3600" canbespecial="false" sold="true" minleveldifficulty="20">
       <Price storeidentifier="merchantoutpost" sold="false" />
       <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="1" />
       <Price storeidentifier="merchantengineering" multiplier="1.0" minavailable="1" maxavailable="2" />
@@ -16,17 +16,17 @@
       <Price storeidentifier="merchantoutpostdescendants" multiplier="0.9" minavailable="1" maxavailable="1" />
     </Price>
     <Deconstruct time="30">
-      <Item identifier="titaniumaluminiumalloy" amount="2" />
-      <Item identifier="physicorium" amount="2" />
-      <Item identifier="fulgurium" amount="2" />
+      <Item identifier="titaniumaluminiumalloy" amount="3" />
+      <Item identifier="fulguriumbatterycell" amount="1" />
+      <Item identifier="ballisticfiber" amount="1" />
       <Item identifier="fpgacircuit" amount="2" />
     </Deconstruct>
     <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="45" requiresrecipe="true">
-      <RequiredSkill identifier="mechanical" level="60" />
       <RequiredSkill identifier="electrical" level="55" />
-      <RequiredItem identifier="titaniumaluminiumalloy" amount="4" />
-      <RequiredItem identifier="physicorium" amount="3" />
-      <RequiredItem identifier="fulgurium" amount="3" />
+      <RequiredSkill identifier="mechanical" level="35" />
+      <RequiredItem identifier="titaniumaluminiumalloy" amount="6" />
+      <RequiredItem identifier="fulguriumbatterycell" amount="3" />
+      <RequiredItem identifier="ballisticfiber" amount="3" />
       <RequiredItem identifier="fpgacircuit" amount="3" />
       <RequiredItem identifier="copper" amount="4" />
     </Fabricate>
@@ -44,7 +44,7 @@
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.799" sourcerect="512,0,256,256" origin="0.5,0.5" maxcondition="0" />
     <Body width="120" height="120" density="35" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-25,0" handle2="25,0"
-              attachable="true" reattachable="true" PickingTime="10.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect">
+              attachable="true" reattachable="true" maxattachedpersub="1" PickingTime="10.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="1200" minvoltage="0.5" isactive="false" vulnerabletoemp="true" />
@@ -141,7 +141,7 @@
     <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.01" sourcerect="0,256,448,384" canflipy="false" origin="0.5,0.5" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.009" sourcerect="256,640,448,384" canflipy="false" origin="0.5,0.5" maxcondition="50" fadein="true" />
     <MinimapIcon name="Command_Aegis_EmitterLarge" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
-    <SwappableItem price="9800" replacementonuninstall="largeturrethardpoint" origin="224,371" swapidentifier="largeturret">
+    <SwappableItem price="7500" replacementonuninstall="largeturrethardpoint" origin="224,371" swapidentifier="largeturret">
       <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="256,0,256,389" />
       <SwapConnectedItem tag="periscope" swapto="periscope" />
       <SwapConnectedItem tag="turretammosource" swapto="subshield_capacitor_loader" />
@@ -185,7 +185,7 @@
         scale="0.5" isshootable="true" damagedbyexplosions="true" explosiondamagemultiplier="0.25"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor">
-    <Price baseprice="2000" sold="true" minleveldifficulty="15">
+    <Price baseprice="1500" canbespecial="false" sold="true" minleveldifficulty="15">
       <Price storeidentifier="merchantoutpost" sold="false" />
       <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantengineering" multiplier="0.95" minavailable="1" maxavailable="2" />
@@ -194,16 +194,15 @@
       <Price storeidentifier="merchantoutpostdescendants" multiplier="0.9" minavailable="1" maxavailable="2" />
     </Price>
     <Deconstruct time="20">
-      <Item identifier="titaniumaluminiumalloy" amount="1" />
-      <Item identifier="physicorium" amount="1" />
+      <Item identifier="titaniumaluminiumalloy" amount="2" />
       <Item identifier="fpgacircuit" amount="1" />
+      <Item identifier="copper" amount="1" />
     </Deconstruct>
     <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="30" requiresrecipe="true">
-      <RequiredSkill identifier="mechanical" level="50" />
       <RequiredSkill identifier="electrical" level="45" />
-      <RequiredItem identifier="titaniumaluminiumalloy" amount="2" />
-      <RequiredItem identifier="physicorium" amount="2" />
-      <RequiredItem identifier="fpgacircuit" amount="2" />
+      <RequiredItem identifier="titaniumaluminiumalloy" amount="3" />
+      <RequiredItem identifier="fulguriumbatterycell" amount="1" />
+      <RequiredItem identifier="fpgacircuit" amount="3" />
       <RequiredItem identifier="copper" amount="2" />
     </Fabricate>
     <Quality>
@@ -252,7 +251,7 @@
         scale="0.5" isshootable="true" damagedbyexplosions="true" explosiondamagemultiplier="0.15"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
-    <Price baseprice="8800" sold="false">
+    <Price baseprice="3600" canbespecial="false" sold="false">
       <Price storeidentifier="merchantoutpost" sold="false" />
       <Price storeidentifier="merchantcity" multiplier="1.15" sold="false" />
       <Price storeidentifier="merchantengineering" multiplier="1.05" sold="false" />
@@ -268,8 +267,8 @@
       <Item identifier="fpgacircuit" amount="2" />
     </Deconstruct>
     <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="55" requiresrecipe="true">
-      <RequiredSkill identifier="mechanical" level="75" />
       <RequiredSkill identifier="electrical" level="70" />
+      <RequiredSkill identifier="mechanical" level="40" />
       <RequiredItem identifier="dementonite" amount="4" />
       <RequiredItem identifier="physicorium" amount="3" />
       <RequiredItem identifier="fulgurium" amount="4" />
@@ -290,7 +289,7 @@
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.799" sourcerect="512,256,256,256" origin="0.5,0.5" maxcondition="0" />
     <Body width="120" height="120" density="35" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-25,0" handle2="25,0"
-              attachable="true" reattachable="true" PickingTime="10.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect">
+              attachable="true" reattachable="true" maxattachedpersub="1" PickingTime="10.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="2400" minvoltage="0.5" isactive="false" vulnerabletoemp="false" />
@@ -332,7 +331,7 @@
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldgenerator,shieldemitter,aegis_sub_shield"
         GrabWhenSelected="true">
-    <Price baseprice="1400" sold="true" minleveldifficulty="0">
+    <Price baseprice="2200" canbespecial="false" sold="true" minleveldifficulty="15">
       <Price storeidentifier="merchantoutpost" multiplier="1.2" minavailable="0" maxavailable="1" />
       <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantengineering" multiplier="0.95" minavailable="1" maxavailable="3" />
@@ -341,17 +340,16 @@
       <Price storeidentifier="merchantengineeringdescendants" multiplier="0.85" minavailable="1" maxavailable="3" />
     </Price>
     <Deconstruct time="20">
-      <Item identifier="fulgurium" amount="1" />
-      <Item identifier="titaniumaluminiumalloy" amount="1" />
-      <Item identifier="copper" amount="2" />
+      <Item identifier="titaniumaluminiumalloy" amount="2" />
+      <Item identifier="fulguriumbatterycell" amount="1" />
+      <Item identifier="fpgacircuit" amount="1" />
     </Deconstruct>
     <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="25">
-      <RequiredSkill identifier="electrical" level="45" />
-      <RequiredSkill identifier="mechanical" level="40" />
-      <RequiredItem identifier="titaniumaluminiumalloy" amount="2" />
-      <RequiredItem identifier="fulgurium" amount="2" />
+      <RequiredSkill identifier="electrical" level="40" />
+      <RequiredItem identifier="titaniumaluminiumalloy" amount="4" />
+      <RequiredItem identifier="fulguriumbatterycell" amount="2" />
+      <RequiredItem identifier="fpgacircuit" amount="3" />
       <RequiredItem identifier="copper" amount="4" />
-      <RequiredItem identifier="fpgacircuit" amount="1" />
     </Fabricate>
     <Quality>
       <QualityStat stattype="Condition" value="0.1" />
@@ -366,7 +364,7 @@
               attachable="true" reattachable="true" PickingTime="8.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
-    <PowerContainer capacity="1800.0" charge="450.0" maxoutput="4500.0" maxrechargespeed="1200.0" rechargespeed="600.0"
+    <PowerContainer capacity="900.0" charge="225.0" maxoutput="2800.0" maxrechargespeed="800.0" rechargespeed="400.0"
                     exponentialrechargespeed="false" efficiency="0.80"
                     rechargewarningindicatorlow="0.5" rechargewarningindicatorhigh="0.75"
                     canbeselected="true" indicatorposition="35,8" indicatorsize="60,8" ishorizontal="true" msg="ItemMsgInteractSelect">
@@ -374,6 +372,14 @@
     </PowerContainer>
     <LightComponent range="120" lightcolor="126,242,255,120" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="384,512,128,160" origin="0.5,0.5" alpha="1.0" />
+    </LightComponent>
+    <LightComponent range="140" lightcolor="255,95,40,160" alphablend="true" pulsefrequency="0.5" pulseamount="0.45" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+      <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.785" sourcerect="384,512,128,160" origin="0.5,0.5" alpha="0.9" />
+      <IsActive targetitemcomponent="PowerContainer" rechargeratio="gt 0.75" />
+      <IsActive targetitemcomponent="PowerContainer" currpowerconsumption="gt 400" />
+      <StatusEffect type="OnActive" target="This" Condition="-1.0">
+        <ParticleEmitter particle="fleshsmoke" particlespersecond="2" scalemin="1" scalemax="2" angle="270" distance="30" />
+      </StatusEffect>
     </LightComponent>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.2,0.32" minsize="400,350" maxsize="480,420" anchor="Center" style="ConnectionPanel" />
@@ -409,7 +415,7 @@
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.78" sourcerect="0,512,128,160" origin="0.5,0.5" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.77" sourcerect="128,512,128,160" origin="0.5,0.5" maxcondition="80" fadein="true" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.77" sourcerect="256,512,128,160" origin="0.5,0.5" maxcondition="0" />
-    <PowerContainer capacity="900.0" charge="225.0" maxoutput="2800.0" maxrechargespeed="900.0" rechargespeed="450.0"
+    <PowerContainer capacity="500.0" charge="125.0" maxoutput="2200.0" maxrechargespeed="700.0" rechargespeed="350.0"
                     exponentialrechargespeed="false" efficiency="0.80"
                     rechargewarningindicatorlow="0.5" rechargewarningindicatorhigh="0.75"
                     canbeselected="true" indicatorposition="35,8" indicatorsize="60,8" ishorizontal="true" msg="ItemMsgInteractSelect">
@@ -417,6 +423,14 @@
     </PowerContainer>
     <LightComponent range="100" lightcolor="126,242,255,110" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.76" sourcerect="384,512,128,160" origin="0.5,0.5" alpha="1.0" />
+    </LightComponent>
+    <LightComponent range="120" lightcolor="255,95,40,150" alphablend="true" pulsefrequency="0.5" pulseamount="0.45" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+      <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.755" sourcerect="384,512,128,160" origin="0.5,0.5" alpha="0.9" />
+      <IsActive targetitemcomponent="PowerContainer" rechargeratio="gt 0.75" />
+      <IsActive targetitemcomponent="PowerContainer" currpowerconsumption="gt 350" />
+      <StatusEffect type="OnActive" target="This" Condition="-1.0">
+        <ParticleEmitter particle="fleshsmoke" particlespersecond="2" scalemin="1" scalemax="2" angle="270" distance="30" />
+      </StatusEffect>
     </LightComponent>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.2,0.32" minsize="400,350" maxsize="480,420" anchor="Center" style="ConnectionPanel" />
@@ -442,7 +456,7 @@
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_light"
         linkable="true" allowedlinks="shieldgenerator,shieldemitter,aegis_sub_shield,navterminal"
         GrabWhenSelected="true">
-    <Price baseprice="1100" sold="true" minleveldifficulty="0">
+    <Price baseprice="1100" canbespecial="false" sold="true" minleveldifficulty="0">
       <Price storeidentifier="merchantoutpost" multiplier="1.2" minavailable="0" maxavailable="1" />
       <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="2" />
       <Price storeidentifier="merchantengineering" multiplier="1.0" minavailable="1" maxavailable="2" />
@@ -452,16 +466,15 @@
     </Price>
     <Deconstruct time="15">
       <Item identifier="fpgacircuit" amount="2" />
-      <Item identifier="titaniumaluminiumalloy" amount="1" />
-      <Item identifier="plastic" amount="1" />
+      <Item identifier="steel" amount="2" />
+      <Item identifier="plastic" amount="2" />
     </Deconstruct>
     <Fabricate suitablefabricators="fabricator,descendantfabricator" requiredtime="20">
-      <RequiredSkill identifier="electrical" level="40" />
-      <RequiredSkill identifier="mechanical" level="30" />
-      <RequiredItem identifier="fpgacircuit" amount="3" />
-      <RequiredItem identifier="titaniumaluminiumalloy" amount="2" />
-      <RequiredItem identifier="plastic" amount="2" />
-      <RequiredItem identifier="copper" amount="2" />
+      <RequiredSkill identifier="electrical" level="35" />
+      <RequiredItem identifier="fpgacircuit" amount="4" />
+      <RequiredItem identifier="steel" amount="5" />
+      <RequiredItem identifier="plastic" amount="4" />
+      <RequiredItem identifier="copper" amount="4" />
     </Fabricate>
     <Quality>
       <QualityStat stattype="Condition" value="0.1" />
@@ -496,15 +509,9 @@
       </Button>
     </CustomInterface>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
-      <GuiFrame relativesize="0.22,0.38" minsize="420,400" maxsize="500,480" anchor="Center" style="ConnectionPanel" />
+      <GuiFrame relativesize="0.22,0.30" minsize="400,320" maxsize="480,400" anchor="Center" style="ConnectionPanel" />
       <RequiredItem items="screwdriver" type="Equipped" />
       <input name="power_in" displayname="connection.powerin" />
-      <input name="shield_hp_in" displayname="connection.shieldhpin" />
-      <input name="hit_detected_in" displayname="connection.shieldhitin" />
-      <output name="set_state_out" displayname="connection.shieldsetstateout" />
-      <output name="focus_mode_out" displayname="connection.shieldfocusmodeout" />
-      <output name="overcharge_out" displayname="connection.shieldoverchargeout" />
-      <output name="angle_out" displayname="connection.shieldangleout" />
       <output name="condition_out" displayname="connection.conditionout" />
     </ConnectionPanel>
     <Repairable selectkey="Action" header="electricalrepairsheader" deteriorationspeed="0.1" mindeteriorationdelay="120" maxdeteriorationdelay="300" mindeteriorationcondition="0" RepairThreshold="80" fixDurationHighSkill="5" fixDurationLowSkill="20" msg="ItemMsgRepairScrewdriver" hudpriority="10">

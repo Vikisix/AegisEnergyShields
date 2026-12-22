@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using AegisEnergyShields.Patches;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
@@ -19,23 +20,18 @@ namespace AegisEnergyShields.Client
 
         internal static void Register(Harmony harmony)
         {
-            MethodInfo? target = FindItemPrefabGetTooltipMethod();
-            if (target != null)
-            {
-                harmony.Patch(
-                    target,
-                    postfix: new HarmonyMethod(typeof(BlueprintShopTooltipPatch), nameof(ItemPrefabGetTooltipPostfix)));
-            }
-            else
-            {
-                AegisShieldsMod.LogPatchLookupMiss("BlueprintShopTooltipPatch: failed to locate ItemPrefab.GetTooltip(Character).");
-            }
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindItemPrefabGetTooltipMethod(),
+                typeof(BlueprintShopTooltipPatch),
+                "BlueprintShopTooltipPatch: failed to locate ItemPrefab.GetTooltip(Character).",
+                postfix: nameof(ItemPrefabGetTooltipPostfix));
         }
 
         /// <summary>
         /// Pure helper returning true when every non-empty recipe identifier in <paramref name="recipeIds"/>
-        /// is already known by <paramref name="character"/> (or Team1 in <paramref name="session"/> when no
-        /// character is controlled).
+        /// is already known by <paramref name="character"/> (or the local client's team / Team1 in
+        /// <paramref name="session"/> when no live character is controlled).
         /// </summary>
         internal static bool AreAllRecipesUnlocked(
             IReadOnlyList<Identifier>? recipeIds,
@@ -48,6 +44,21 @@ namespace AegisEnergyShields.Client
             }
 
             Character? effectiveChar = character ?? Character.Controlled;
+            if (effectiveChar != null && effectiveChar.Removed)
+            {
+                effectiveChar = null;
+            }
+
+            CharacterTeamType fallbackTeam = CharacterTeamType.Team1;
+            if (effectiveChar == null)
+            {
+                CharacterTeamType? clientTeam = GameMain.Client?.MyClient?.TeamID;
+                if (clientTeam.HasValue && clientTeam.Value != CharacterTeamType.None)
+                {
+                    fallbackTeam = clientTeam.Value;
+                }
+            }
+
             bool sawAnyValidId = false;
 
             for (int i = 0; i < recipeIds.Count; i++)
@@ -65,7 +76,7 @@ namespace AegisEnergyShields.Client
                 {
                     foreach (var entry in session.UnlockedRecipes)
                     {
-                        if (entry.Item1 == CharacterTeamType.Team1 && entry.Item2 == id)
+                        if (entry.Item1 == fallbackTeam && entry.Item2 == id)
                         {
                             unlocked = true;
                             break;
@@ -95,7 +106,8 @@ namespace AegisEnergyShields.Client
         }
 
         /// <summary>
-        /// Pure idempotent tooltip combiner preventing duplicate learned/unlearned lines.
+        /// Pure idempotent tooltip combiner preventing duplicate learned/unlearned lines and avoiding
+        /// a stray leading newline when <paramref name="existingTooltip"/> is empty.
         /// </summary>
         internal static string CombineTooltipWithBlueprintStatus(
             string existingTooltip,
@@ -113,7 +125,14 @@ namespace AegisEnergyShields.Client
 
             string? chosenText = allUnlocked ? learnedText : unlearnedText;
             string suffix = FormatBlueprintStatusSuffix(chosenText, colorHex);
-            return string.IsNullOrEmpty(suffix) ? existing : existing + suffix;
+            if (string.IsNullOrEmpty(suffix))
+            {
+                return existing;
+            }
+
+            return existing.Length == 0
+                ? suffix.TrimStart('\n')
+                : existing + suffix;
         }
 
         private static void ItemPrefabGetTooltipPostfix(ItemPrefab __instance, Character character, ref LocalizedString __result)
@@ -132,21 +151,18 @@ namespace AegisEnergyShields.Client
                 string unlearnedText = TextManager.Get("unlockedrecipe.false").Value;
                 string existing = __result?.Value ?? string.Empty;
 
-                if ((!string.IsNullOrEmpty(learnedText) && existing.Contains(learnedText, StringComparison.Ordinal)) ||
-                    (!string.IsNullOrEmpty(unlearnedText) && existing.Contains(unlearnedText, StringComparison.Ordinal)))
-                {
-                    return;
-                }
-
                 bool allUnlocked = AreAllRecipesUnlocked(recipeIds, session, character);
-                string statusText = allUnlocked ? learnedText : unlearnedText;
-                if (string.IsNullOrEmpty(statusText)) { return; }
-
                 Color statusColor = allUnlocked ? (Color)GUIStyle.Green : (Color)GUIStyle.Yellow;
-                string suffix = FormatBlueprintStatusSuffix(statusText, statusColor.ToStringHex());
-                if (!string.IsNullOrEmpty(suffix))
+                string combined = CombineTooltipWithBlueprintStatus(
+                    existing,
+                    learnedText,
+                    unlearnedText,
+                    allUnlocked,
+                    statusColor.ToStringHex());
+
+                if (!ReferenceEquals(combined, existing) && !string.Equals(combined, existing, StringComparison.Ordinal))
                 {
-                    __result = (__result ?? (LocalizedString)string.Empty) + (LocalizedString)suffix;
+                    __result = (LocalizedString)combined;
                 }
             }
             catch

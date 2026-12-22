@@ -99,7 +99,6 @@ struct RGBAImage {
         return RGBAImage.fromCGImage(cg)
     }
 
-    @discardableResult
     func savePNG(to path: String) -> Bool {
         // Save as standard 8-bit RGBA PNG (color_type=6) via ImageIO
         guard let cg = toCGImage() else { return false }
@@ -109,6 +108,13 @@ struct RGBAImage {
         }
         CGImageDestinationAddImage(dest, cg, nil)
         return CGImageDestinationFinalize(dest)
+    }
+
+    func savePNGOrExit(to path: String) {
+        if !savePNG(to: path) {
+            fputs("ERROR: Failed to write PNG atlas: \(path)\n", stderr)
+            exit(1)
+        }
     }
 }
 
@@ -2521,7 +2527,7 @@ blit(pArcRetract, into: &personalAtlas, x: 900, y: 192); record("PersonalShields
 blit(pArcWeapon,  into: &personalAtlas, x: 768, y: 288); record("PersonalShields.png", "arc_weapon_extended", 768, 288, 120, 36)
 blit(pArcWepGlow, into: &personalAtlas, x: 896, y: 288); record("PersonalShields.png", "arc_weapon_emissive", 896, 288, 120, 36)
 
-personalAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("PersonalShields.png"))
+personalAtlas.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("PersonalShields.png"))
 
 // -----------------------------------------------------------------------------
 // 2. SubShieldDevices.png (1024x1024)
@@ -2567,7 +2573,7 @@ let rLgGlow   = makeEmissiveGlow(rLgIntact, accentHex: Palette.cyan)
 blit(rLgIntact, into: &devAtlas, x: 512, y: 832); record("SubShieldDevices.png", "subshield_retrofit_large_intact",   512, 832, 320, 112)
 blit(rLgGlow,   into: &devAtlas, x: 640, y: 688); record("SubShieldDevices.png", "subshield_retrofit_large_emissive", 640, 688, 320, 112)
 
-devAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("SubShieldDevices.png"))
+devAtlas.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("SubShieldDevices.png"))
 
 // -----------------------------------------------------------------------------
 // 3. SubShieldTurrets.png (1024x1024)
@@ -2613,7 +2619,7 @@ blit(tLgBarrel,  into: &turAtlas, x: 704, y: 256); record("SubShieldTurrets.png"
 blit(tLgGlow,    into: &turAtlas, x: 0,   y: 640); record("SubShieldTurrets.png", "emitter_large_emissive", 0,   640, 256, 384)
 blit(tLgBaseDmg, into: &turAtlas, x: 256, y: 640); record("SubShieldTurrets.png", "emitter_large_damaged",  256, 640, 448, 384)
 
-turAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("SubShieldTurrets.png"))
+turAtlas.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("SubShieldTurrets.png"))
 
 // -----------------------------------------------------------------------------
 // 4. AegisIconsAtlas.png (512x512, 64x64 grid — Rows 0..3 hardware/DLC blueprints; Rows 4..5 recipe schematics)
@@ -2662,7 +2668,7 @@ let iconSpecs: [(Int, Int, String, RGBAImage, UInt32, Bool)] = [
     (3, 2, "blueprint_subshield_phase_emp",   sPhaseEmp,   Palette.violet,  true),
     (4, 2, "blueprint_subshield_capacitor",   sCapacitor,  Palette.cyan,    true),
     (5, 2, "blueprint_subshield_console",     sConsole,    Palette.cyan,    true),
-    (6, 2, "blueprint_sanctuary_dome",        sSanctuary,  Palette.emerald, true),
+    (6, 2, "blueprint_sanctuary_dome_projector", sSanctuary, Palette.emerald, true),
     (7, 2, "aegis_data_blueprint",            sDataDrive,  Palette.cyan,    false),
     // Row 3 (Deployed Prosthetic Weapon Hotbar Icons + Diving Suit Bust Icons — (4,3)..(7,3) reserved for future prosthetics)
     (0, 3, "aegis_energy_blade",              sEnergyBlade, Palette.cyan,   false),
@@ -2694,7 +2700,7 @@ blit(combatIcon64, into: &iconsAtlas, x: 2 * 64, y: 3 * 64)
 record("AegisIconsAtlas.png", "aegis_combat_divingsuit", 2 * 64, 3 * 64, 64, 64)
 blit(abyssIcon64,  into: &iconsAtlas, x: 3 * 64, y: 3 * 64)
 record("AegisIconsAtlas.png", "aegis_abyss_divingsuit",  3 * 64, 3 * 64, 64, 64)
-iconsAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("AegisIconsAtlas.png"))
+iconsAtlas.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("AegisIconsAtlas.png"))
 
 // -----------------------------------------------------------------------------
 // 5. AegisSchematics.png (1024x512, 4x 256x389 holographic cards)
@@ -2704,13 +2710,13 @@ blit(makeSchematicCard(from: sEmitSmPreview, label: "BASTION-S"), into: &schemAt
 blit(makeSchematicCard(from: sEmitLgPreview, label: "BASTION-H"), into: &schemAtlas, x: 256, y: 0); record("AegisSchematics.png", "schematic_emitter_large", 256, 0, 256, 389)
 blit(makeSchematicCard(from: sCore360,       label: "AEGIS-360"), into: &schemAtlas, x: 512, y: 0); record("AegisSchematics.png", "schematic_core_360",      512, 0, 256, 389)
 blit(makeSchematicCard(from: sPhaseEmp,      label: "PHASE-NULL"),into: &schemAtlas, x: 768, y: 0); record("AegisSchematics.png", "schematic_phase_emp",     768, 0, 256, 389)
-schemAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("AegisSchematics.png"))
+schemAtlas.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("AegisSchematics.png"))
 
 // -----------------------------------------------------------------------------
 // 6. AegisUIAtlas.png (512x512)
 // -----------------------------------------------------------------------------
 let uiAtlas = generateUIAtlas()
-uiAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("AegisUIAtlas.png"))
+uiAtlas.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("AegisUIAtlas.png"))
 record("AegisUIAtlas.png", "affliction_energyshield_active",        0,   0, 128, 128)
 record("AegisUIAtlas.png", "affliction_energyshield_emp_disrupted", 128, 0, 128, 128)
 record("AegisUIAtlas.png", "minimap_shield_360",                    256, 0, 128, 128)
@@ -2727,7 +2733,7 @@ record("AegisUIAtlas.png", "weapon_indicator_hud",                  320, 256, 64
 // 7. hex_grid.png (256x256 seamless tileable)
 // -----------------------------------------------------------------------------
 let hexGrid = generateHexGrid()
-hexGrid.savePNG(to: (outDir as NSString).appendingPathComponent("hex_grid.png"))
+hexGrid.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("hex_grid.png"))
 record("hex_grid.png", "hex_grid_tile", 0, 0, 256, 256)
 
 // -----------------------------------------------------------------------------
@@ -2815,7 +2821,7 @@ func packDivingSuitLimbSheet(
     _ = placeLimb(footSrc,    name: "RightFoot",    cx: 272, cy: 208, cw: 64,  ch: 48,  box: layout.foot)
     _ = placeLimb(footSrc,    name: "LeftFoot",     cx: 336, cy: 208, cw: 64,  ch: 48,  box: layout.foot,    shaded: true)
 
-    sheet.savePNG(to: (outDir as NSString).appendingPathComponent(atlasName))
+    sheet.savePNGOrExit(to: (outDir as NSString).appendingPathComponent(atlasName))
     return torsoCell
 }
 
@@ -2951,13 +2957,17 @@ packDivingSuitRow(
     tintHex: 0xB892F0,
     seed: 709
 )
-suitAtlas.savePNG(to: (outDir as NSString).appendingPathComponent("ShieldDivingSuits.png"))
+suitAtlas.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("ShieldDivingSuits.png"))
 
 // Write manifest JSON for automated verification (stored in art_raw/, never inside mod/)
-if let jsonData = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys]) {
-    try? FileManager.default.createDirectory(atPath: artRawDir, withIntermediateDirectories: true)
+do {
+    let jsonData = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+    try FileManager.default.createDirectory(atPath: artRawDir, withIntermediateDirectories: true)
     let manifestPath = (artRawDir as NSString).appendingPathComponent("sprite_manifest.json")
-    try? jsonData.write(to: URL(fileURLWithPath: manifestPath))
+    try jsonData.write(to: URL(fileURLWithPath: manifestPath))
+} catch {
+    fputs("ERROR: Failed to write sprite_manifest.json: \(error)\n", stderr)
+    exit(1)
 }
 
 print("DONE: Packed 10 atlases (raw ingested=\(rawCount), procedural fallback=\(fallbackCount)).")

@@ -2,12 +2,16 @@
 <Items>
   <!-- Home & Harbor Outpost / Submarine Placeable Blueprints (ItemCatalogBlueprint) -->
   <Item name="" description="" identifier="blueprint_subshield_core_360" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="5400" canbespecial="false" sold="false">
+    <Price baseprice="2800" canbespecial="false" minleveldifficulty="20" sold="false">
       <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="1">
         <Reputation faction="descendants" min="25" />
       </Price>
-      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="1" />
-      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="1" />
+      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="1">
+        <Reputation faction="descendants" min="25" />
+      </Price>
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="1">
+        <Reputation faction="descendants" min="25" />
+      </Price>
     </Price>
     <Deconstruct time="0.5" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="1,2" origin="0.5,0.5" />
@@ -18,10 +22,16 @@
   </Item>
 
   <Item name="" description="" identifier="blueprint_subshield_breachseal" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="2000" canbespecial="false" sold="false">
-      <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="2" />
-      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2" />
-      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="2" />
+    <Price baseprice="1100" canbespecial="false" minleveldifficulty="15" sold="false">
+      <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="2">
+        <Reputation faction="descendants" min="15" />
+      </Price>
+      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2">
+        <Reputation faction="descendants" min="15" />
+      </Price>
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="2">
+        <Reputation faction="descendants" min="15" />
+      </Price>
     </Price>
     <Deconstruct time="0.5" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="2,2" origin="0.5,0.5" />
@@ -32,14 +42,16 @@
   </Item>
 
   <Item name="" description="" identifier="blueprint_subshield_phase_emp" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="8800" canbespecial="false" sold="false">
+    <Price baseprice="4500" canbespecial="false" minleveldifficulty="50" sold="false">
       <Price storeidentifier="merchantresearchdescendants" sold="true" maxavailable="1">
         <Reputation faction="descendants" min="40" />
       </Price>
       <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="1">
         <Reputation faction="descendants" min="40" />
       </Price>
-      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="1" />
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="1">
+        <Reputation faction="descendants" min="40" />
+      </Price>
     </Price>
     <Deconstruct time="0.5" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="3,2" origin="0.5,0.5" />
@@ -50,10 +62,16 @@
   </Item>
 
   <Item name="" description="" identifier="blueprint_subshield_capacitor" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="1400" canbespecial="false" sold="false">
-      <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="3" />
-      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2" />
-      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="3" />
+    <Price baseprice="800" canbespecial="false" minleveldifficulty="15" sold="false">
+      <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="3">
+        <Reputation faction="descendants" min="15" />
+      </Price>
+      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2">
+        <Reputation faction="descendants" min="15" />
+      </Price>
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="3">
+        <Reputation faction="descendants" min="15" />
+      </Price>
     </Price>
     <Deconstruct time="0.5" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="4,2" origin="0.5,0.5" />
@@ -64,10 +82,16 @@
   </Item>
 
   <Item name="" description="" identifier="blueprint_subshield_console" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="1100" canbespecial="false" sold="false">
-      <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="2" />
-      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2" />
-      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="2" />
+    <Price baseprice="600" canbespecial="false" minleveldifficulty="0" sold="false">
+      <Price storeidentifier="merchantengineeringdescendants" sold="true" maxavailable="2">
+        <Reputation faction="descendants" min="10" />
+      </Price>
+      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2">
+        <Reputation faction="descendants" min="10" />
+      </Price>
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="2">
+        <Reputation faction="descendants" min="10" />
+      </Price>
     </Price>
     <Deconstruct time="0.5" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="5,2" origin="0.5,0.5" />
@@ -78,10 +102,16 @@
   </Item>
 
   <Item name="" description="" identifier="blueprint_sanctuary_dome_projector" category="Electrical" tags="smallitem,tool" isshootable="true" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="1250" canbespecial="false" sold="false">
-      <Price storeidentifier="merchantarmorydescendants" sold="true" maxavailable="2" />
-      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2" />
-      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="2" />
+    <Price baseprice="750" canbespecial="false" minleveldifficulty="20" sold="false">
+      <Price storeidentifier="merchantarmorydescendants" sold="true" maxavailable="2">
+        <Reputation faction="descendants" min="15" />
+      </Price>
+      <Price storeidentifier="merchantoutpostdescendants" sold="true" maxavailable="2">
+        <Reputation faction="descendants" min="15" />
+      </Price>
+      <Price storeidentifier="merchantplayeroutpost" requiredfaction="descendants" sold="true" maxavailable="2">
+        <Reputation faction="descendants" min="15" />
+      </Price>
     </Price>
     <Deconstruct time="0.5" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="6,2" origin="0.5,0.5" />
@@ -95,7 +125,7 @@
   <Item name="" description="" identifier="aegis_data_blueprint" category="Misc" tags="smallitem,blueprint"
         UnlockedRecipeInToolTip="aegis_directional_shield;helios_personal_shield;sanctuary_dome_projector;aegis_prosthetic_arm;aegis_blade_arm;aegis_combat_divingsuit"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
-    <Price baseprice="4200" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
+    <Price baseprice="4200" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
       <Price storeidentifier="merchantarmorydescendants" sold="true">
         <Reputation faction="descendants" min="40" />
       </Price>
@@ -107,7 +137,7 @@
       </Price>
     </Price>
     <PreferredContainer primary="engcab" secondary="locker" />
-    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" mindifficulty="40" spawnprobability="0.015" />
+    <PreferredContainer secondary="abandonedengcab,pirateengcab,wreckengcab" amount="1" minleveldifficulty="40" spawnprobability="0.005" />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="7,2" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="0,400,112,48" depth="0.6" origin="0.5,0.5" />
     <Body width="110" height="44" density="8" />

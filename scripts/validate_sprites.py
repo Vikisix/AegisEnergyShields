@@ -13,6 +13,8 @@ import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
 
+from baro_paths import path_exists_exact_case
+
 
 EXPECTED_ATLASES = {
     "AegisIconsAtlas.png": (512, 512),
@@ -714,8 +716,8 @@ def main() -> int:
     # 1. Verify all expected PNG atlases
     for fname, (exp_w, exp_h) in EXPECTED_ATLASES.items():
         fpath = tex_dir / fname
-        if not fpath.is_file():
-            errors.append(f"Missing expected texture atlas: {fpath}")
+        if not path_exists_exact_case(tex_dir, fname) or not fpath.is_file():
+            errors.append(f"Missing (or wrong-case) expected texture atlas: {fpath}")
             continue
         try:
             meta, pixels = decode_png_rgba(fpath)
@@ -842,7 +844,7 @@ def main() -> int:
             try:
                 tree = ET.parse(xfile)
             except ET.ParseError as exc:
-                warnings.append(f"XML parse warning in {xfile.relative_to(mod_dir)}: {exc}")
+                errors.append(f"XML parse error in {xfile.relative_to(mod_dir)}: {exc}")
                 continue
             root = tree.getroot()
             for elem in root.iter():
@@ -856,8 +858,8 @@ def main() -> int:
                 rel = tex.split("%ModDir%/", 1)[-1].split("%moddir%/", 1)[-1]
                 resolved = mod_dir / rel
                 xml_refs_checked += 1
-                if not resolved.is_file():
-                    errors.append(f"{xfile.relative_to(mod_dir)} <{elem.tag}> missing texture: {tex}")
+                if not path_exists_exact_case(mod_dir, rel) or not resolved.is_file():
+                    errors.append(f"{xfile.relative_to(mod_dir)} <{elem.tag}> missing (or wrong-case) texture: {tex}")
                     continue
                 fname = resolved.name
                 if fname not in loaded_pngs:
@@ -885,8 +887,21 @@ def main() -> int:
                                 f"{xfile.relative_to(mod_dir)} <{elem.tag}> sourcerect {rx},{ry},{rw},{rh} in {fname} is BLANK"
                             )
                 elif "sheetelementsize" in attrs and "sheetindex" in attrs:
-                    ew, eh = [int(v.strip()) for v in attrs["sheetelementsize"].split(",")]
-                    ix, iy = [int(v.strip()) for v in attrs["sheetindex"].split(",")]
+                    try:
+                        se_parts = [int(v.strip()) for v in attrs["sheetelementsize"].split(",")]
+                        si_parts = [int(v.strip()) for v in attrs["sheetindex"].split(",")]
+                        if len(se_parts) != 2 or len(si_parts) != 2:
+                            raise ValueError("expected 2 comma-separated integers")
+                        ew, eh = se_parts
+                        ix, iy = si_parts
+                        if ew <= 0 or eh <= 0 or ix < 0 or iy < 0:
+                            raise ValueError(f"non-positive size or negative index ({ew}x{eh} @ {ix},{iy})")
+                    except ValueError as exc:
+                        errors.append(
+                            f"{xfile.relative_to(mod_dir)} <{elem.tag}> invalid sheetelementsize='{attrs['sheetelementsize']}' "
+                            f"/ sheetindex='{attrs['sheetindex']}': {exc}"
+                        )
+                        continue
                     rx, ry = ix * ew, iy * eh
                     if rx < 0 or ry < 0 or rx + ew > w or ry + eh > h:
                         errors.append(
