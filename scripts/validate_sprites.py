@@ -27,6 +27,7 @@ EXPECTED_ATLASES = {
     "AegisSchematics.png": (1024, 512),
     "AegisUIAtlas.png": (512, 512),
     "hex_grid.png": (256, 256),
+    "hardlight_field.png": (256, 256),
 }
 
 # Canonical HumanDefaultRagdoll.xml body limb SourceRects for inheritsourcerect="true" wearables

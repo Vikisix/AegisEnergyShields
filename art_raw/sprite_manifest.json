@@ -304,7 +304,7 @@
       64,
       64
     ],
-    "blueprint_sanctuary_dome" : [
+    "blueprint_sanctuary_dome_projector" : [
       384,
       128,
       64,
@@ -511,6 +511,14 @@
       256,
       64,
       36
+    ]
+  },
+  "hardlight_field.png" : {
+    "hardlight_field_tile" : [
+      0,
+      0,
+      256,
+      256
     ]
   },
   "hex_grid.png" : {

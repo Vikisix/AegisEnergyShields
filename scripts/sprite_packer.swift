@@ -1622,6 +1622,148 @@ func generateHexGrid() -> RGBAImage {
     }
 }
 
+func generateHardlightField() -> RGBAImage {
+    // 256x256 100% seamlessly tileable (periodic in X & Y for LinearWrap UV scrolling)
+    // painterly Barotrauma-native hardlight plasma texture (white-on-transparent for runtime tinting):
+    //   - Domain-warped multi-octave periodic marbled plasma clouds (LaserLargeGreen.png aesthetic)
+    //   - Organic ridged plasma filaments & subtle weathered scan-striations (DescendantsDecorativeItems.png)
+    //   - Faint, plasma-refracted, noise-eroded 6x6 hex micro-etching (subtle Aegis architectural hint)
+    //   - Fine industrial grain; natural tonal range alpha ~25..215, mean ~75..100 for lush additive depth
+    let w = 256, h = 256
+    var out = RGBAImage(width: w, height: h)
+
+    @inline(__always)
+    func periodicSmoothNoise(_ u: Double, _ v: Double, periodX: Int, periodY: Int, seed: UInt32) -> Double {
+        let fx = u * Double(periodX)
+        let fy = v * Double(periodY)
+        let xi = Int(floor(fx))
+        let yi = Int(floor(fy))
+        let xf = fx - Double(xi)
+        let yf = fy - Double(yi)
+        // Quintic C2 smoothstep eliminates bilinear axis creases
+        let su = xf * xf * xf * (xf * (xf * 6.0 - 15.0) + 10.0)
+        let sv = yf * yf * yf * (yf * (yf * 6.0 - 15.0) + 10.0)
+        let x0 = ((xi % periodX) + periodX) % periodX
+        let x1 = (x0 + 1) % periodX
+        let y0 = ((yi % periodY) + periodY) % periodY
+        let y1 = (y0 + 1) % periodY
+        let a = hash2D(x0, y0, seed)
+        let b = hash2D(x1, y0, seed)
+        let c = hash2D(x0, y1, seed)
+        let d = hash2D(x1, y1, seed)
+        return (a * (1.0 - su) + b * su) * (1.0 - sv) + (c * (1.0 - su) + d * su) * sv
+    }
+
+    @inline(__always)
+    func periodicFbm(_ u: Double, _ v: Double, baseX: Int, baseY: Int, seed: UInt32) -> Double {
+        let n1 = periodicSmoothNoise(u, v, periodX: baseX,     periodY: baseY,     seed: seed)
+        let n2 = periodicSmoothNoise(u, v, periodX: baseX * 2, periodY: baseY * 2, seed: seed &+ 31)
+        let n3 = periodicSmoothNoise(u, v, periodX: baseX * 4, periodY: baseY * 4, seed: seed &+ 97)
+        let n4 = periodicSmoothNoise(u, v, periodX: baseX * 8, periodY: baseY * 8, seed: seed &+ 193)
+        return 0.46 * n1 + 0.28 * n2 + 0.16 * n3 + 0.10 * n4
+    }
+
+    @inline(__always)
+    func smoothstep(_ e0: Double, _ e1: Double, _ x: Double) -> Double {
+        let t = max(0.0, min(1.0, (x - e0) / (e1 - e0)))
+        return t * t * (3.0 - 2.0 * t)
+    }
+
+    let hexCols = 6 // even integer -> staggered flat-top hex grid wraps seamlessly on [0,1)^2
+    let hexRows = 6
+
+    for y in 0..<h {
+        let v = Double(y) / Double(h)
+        for x in 0..<w {
+            let u = Double(x) / Double(w)
+
+            // 1. Domain warp for organic marbled plasma swirls (inspired by DLC LaserLargeGreen.png)
+            let warpU = (periodicFbm(u, v, baseX: 3, baseY: 3, seed: 4101) - 0.5) * 0.16
+            let warpV = (periodicFbm(u, v, baseX: 3, baseY: 3, seed: 4219) - 0.5) * 0.16
+            let wu = u + warpU
+            let wv = v + warpV
+
+            // 2. Layered marbled plasma clouds (slightly stretched along directional energy flow)
+            let plasmaCloud = periodicFbm(wu, wv, baseX: 4, baseY: 3, seed: 4337)
+            let plasmaDetail = periodicFbm(wu * 2.0 + 0.17, wv * 2.0 + 0.41, baseX: 6, baseY: 6, seed: 4451)
+
+            // 3. Soft ridged plasma filaments (sinuous incandescent wisps inside the vapor)
+            let rRaw1 = periodicSmoothNoise(wu, wv, periodX: 5, periodY: 4, seed: 4583)
+            let rRaw2 = periodicSmoothNoise(wu + 0.31, wv - 0.19, periodX: 10, periodY: 8, seed: 4691)
+            let ridge1 = pow(max(0.0, 1.0 - abs(2.0 * rRaw1 - 1.0)), 2.6)
+            let ridge2 = pow(max(0.0, 1.0 - abs(2.0 * rRaw2 - 1.0)), 3.2)
+            let filaments = 0.65 * ridge1 + 0.35 * ridge2
+
+            // 4. Subtle directional atmospheric scan-striations (modulated by noise so never digital/rigid)
+            let striationNoise = periodicSmoothNoise(u, v, periodX: 4, periodY: 16, seed: 4799)
+            let scanA = 0.5 + 0.5 * sin((u * 12.0 + warpU * 3.0) * Double.pi * 2.0)
+            let scanB = 0.5 + 0.5 * sin((v * 18.0 + warpV * 2.5) * Double.pi * 2.0)
+            let striations = (0.60 * scanA + 0.40 * scanB) * (0.45 + 0.55 * striationNoise)
+
+            // 5. Faint, plasma-refracted, weathered 6x6 periodic hex micro-etching
+            let hWarpU = (periodicSmoothNoise(u, v, periodX: 6, periodY: 6, seed: 4903) - 0.5) * 0.012
+            let hWarpV = (periodicSmoothNoise(u, v, periodX: 6, periodY: 6, seed: 5011) - 0.5) * 0.012
+            let px = (u + hWarpU) * Double(hexCols)
+            let py = (v + hWarpV) * Double(hexRows)
+            let c0 = Int(floor(px))
+            let r0 = Int(floor(py))
+
+            var minHexDist = 10.0
+            var bestCellC = 0
+            var bestCellR = 0
+            for dc in -1...1 {
+                let c = c0 + dc
+                let shiftY = ((c & 1) != 0) ? 0.5 : 0.0
+                for dr in -1...1 {
+                    let r = r0 + dr
+                    let cx = Double(c)
+                    let cy = Double(r) + shiftY
+                    let ax = abs(px - cx)
+                    let ay = abs(py - cy)
+                    let d = max(ay * 2.0, 1.5 * ax + ay)
+                    if d < minHexDist {
+                        minHexDist = d
+                        bestCellC = ((c % hexCols) + hexCols) % hexCols
+                        bestCellR = ((r % hexRows) + hexRows) % hexRows
+                    }
+                }
+            }
+            // Soft etched edge + wide hazy bevel, weathered by periodic erosion mask so plasma washes through it
+            let edgeDist = max(0.0, 1.0 - minHexDist)
+            let hexSharp = 1.0 - smoothstep(0.018, 0.075, edgeDist)
+            let hexGlow  = 1.0 - smoothstep(0.04, 0.24, edgeDist)
+            let hexErosion = smoothstep(0.22, 0.78, periodicFbm(u + 0.13, v + 0.27, baseX: 4, baseY: 4, seed: 5119))
+            let hexGrit = 0.55 + 0.45 * periodicSmoothNoise(u, v, periodX: 32, periodY: 32, seed: 5231)
+            let cellTone = (hash2D(bestCellC, bestCellR, 5347) - 0.5) * 0.055
+            let weatheredHex = (hexSharp * 0.62 + hexGlow * 0.38) * (0.18 + 0.82 * hexErosion) * hexGrit
+
+            // 6. Fine painterly surface grit (subtle Barotrauma weathered texture noise)
+            let fineGrain = (periodicSmoothNoise(u, v, periodX: 64, periodY: 64, seed: 5471) - 0.5) * 0.09
+                          + (periodicSmoothNoise(u, v, periodX: 128, periodY: 128, seed: 5581) - 0.5) * 0.05
+
+            // Combine layers into lush volumetric density [~0.10 .. ~0.84], mean ~0.34 (alpha ~25..215, mean ~88)
+            let baseVapor = 0.14 + 0.34 * smoothstep(0.18, 0.85, plasmaCloud) + 0.12 * (plasmaDetail - 0.5)
+            let density = baseVapor
+                        + 0.22 * filaments
+                        + 0.075 * (striations - 0.45)
+                        + 0.21 * weatheredHex
+                        + cellTone
+                        + fineGrain
+
+            let clamped = max(0.10, min(0.85, density))
+            let alpha = UInt8(max(24, min(218, Int((clamped * 255.0).rounded()))))
+
+            let idx = out.idx(x, y)
+            out.data[idx]     = 255
+            out.data[idx + 1] = 255
+            out.data[idx + 2] = 255
+            out.data[idx + 3] = alpha
+        }
+    }
+
+    return out
+}
+
 func generateUIAtlas() -> RGBAImage {
     // 512x512 crisp monochrome HUD/UI/FX atlas
     return renderTopLeft(width: 512, height: 512) { ctx in
@@ -2737,6 +2879,13 @@ hexGrid.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("hex_grid.
 record("hex_grid.png", "hex_grid_tile", 0, 0, 256, 256)
 
 // -----------------------------------------------------------------------------
+// 7b. hardlight_field.png (256x256 seamless painterly plasma + weathered hex)
+// -----------------------------------------------------------------------------
+let hardlightField = generateHardlightField()
+hardlightField.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("hardlight_field.png"))
+record("hardlight_field.png", "hardlight_field_tile", 0, 0, 256, 256)
+
+// -----------------------------------------------------------------------------
 // 8 & 9. Full-Body 512x256 Barotrauma-Native Limb Spritesheets
 //        (AegisCombatSuitLimbs.png & AegisAbyssSuitLimbs.png)
 //        Exact HumanDefaultRagdoll.xml 14-limb layout + vanilla opaque sub-boxes
@@ -2970,4 +3119,4 @@ do {
     exit(1)
 }
 
-print("DONE: Packed 10 atlases (raw ingested=\(rawCount), procedural fallback=\(fallbackCount)).")
+print("DONE: Packed 11 atlases (raw ingested=\(rawCount), procedural fallback=\(fallbackCount)).")

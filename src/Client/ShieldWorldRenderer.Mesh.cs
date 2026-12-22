@@ -707,84 +707,269 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        private void DrawStraightBarrierQuadStrip(
-            SpriteBatch sb,
-            Texture2D tex,
-            Vector2 faceCenter,
-            Vector2 forwardDraw,
-            Vector2 edgeAxisDraw,
-            float shieldHalfH,
-            float barrierHalfH,
-            float backOffset,
-            float frontOffset,
-            Color tint,
-            float peakAlpha,
-            bool useLocalUv,
-            float uvScroll,
-            float layerDepth)
+        /// <summary>
+        /// Emits a quad into <see cref="_meshVerts"/> with an optional CW-winding guard in draw space
+        /// (+X right, +Y down) so quads rendered under MonoGame's default <c>CullCounterClockwise</c>
+        /// rasterizer never backface-cull regardless of item flip direction (<c>Dir = +1 / -1</c>).
+        /// </summary>
+        private void EmitQuadUv(
+            int quadIdx,
+            Vector2 out0,
+            Vector2 out1,
+            Vector2 in0,
+            Vector2 in1,
+            Color outCol0,
+            Color outCol1,
+            Color inCol0,
+            Color inCol1,
+            Vector2 uvOut0,
+            Vector2 uvOut1,
+            Vector2 uvIn0,
+            Vector2 uvIn1,
+            bool ensureCwWinding)
         {
-            // 5 longitudinal stations along edgeAxisDraw x 2 transverse fade bands = 8 quads (zero allocation)
-            Span<float> stations = stackalloc float[5] { -barrierHalfH, -shieldHalfH, 0f, shieldHalfH, barrierHalfH };
-            Span<float> weights = stackalloc float[5] { 0f, 1.0f, 0.90f, 1.0f, 0f };
-            const float invTile = 1f / 64f;
-            Color zeroCol = WithAdditiveAlpha(tint, 0f);
-
-            int quadIdx = 0;
-            for (int i = 0; i < 4; i++)
+            if (ensureCwWinding)
             {
-                float s0 = stations[i];
-                float s1 = stations[i + 1];
-                Color crestCol0 = WithAdditiveAlpha(tint, peakAlpha * weights[i]);
-                Color crestCol1 = WithAdditiveAlpha(tint, peakAlpha * weights[i + 1]);
-
-                Vector2 c0 = faceCenter + edgeAxisDraw * s0;
-                Vector2 c1 = faceCenter + edgeAxisDraw * s1;
-                Vector2 back0 = c0 + forwardDraw * backOffset;
-                Vector2 back1 = c1 + forwardDraw * backOffset;
-                Vector2 front0 = c0 + forwardDraw * frontOffset;
-                Vector2 front1 = c1 + forwardDraw * frontOffset;
-
-                if (useLocalUv)
+                float cross1 = (out1.X - out0.X) * (in0.Y - out0.Y) - (out1.Y - out0.Y) * (in0.X - out0.X);
+                float cross2 = (in1.X - out1.X) * (in0.Y - out1.Y) - (in1.Y - out1.Y) * (in0.X - out1.X);
+                if (cross1 < 0f || (MathF.Abs(cross1) < 1e-5f && cross2 < 0f))
                 {
-                    float u0 = s0 * invTile;
-                    float u1 = s1 * invTile;
-                    float vBack = backOffset * invTile - uvScroll;
-                    float vCrest = -uvScroll;
-                    float vFront = frontOffset * invTile - uvScroll;
-
-                    int qBack = quadIdx * 4;
-                    _meshVerts[qBack + 0] = MakeVert(c0, crestCol0, u0, vCrest);
-                    _meshVerts[qBack + 1] = MakeVert(c1, crestCol1, u1, vCrest);
-                    _meshVerts[qBack + 2] = MakeVert(back0, zeroCol, u0, vBack);
-                    _meshVerts[qBack + 3] = MakeVert(back1, zeroCol, u1, vBack);
-                    quadIdx++;
-
-                    int qFront = quadIdx * 4;
-                    _meshVerts[qFront + 0] = MakeVert(front0, zeroCol, u0, vFront);
-                    _meshVerts[qFront + 1] = MakeVert(front1, zeroCol, u1, vFront);
-                    _meshVerts[qFront + 2] = MakeVert(c0, crestCol0, u0, vCrest);
-                    _meshVerts[qFront + 3] = MakeVert(c1, crestCol1, u1, vCrest);
-                    quadIdx++;
-                }
-                else
-                {
-                    int qBack = quadIdx * 4;
-                    _meshVerts[qBack + 0] = MakeVert(c0, crestCol0, 0.5f, 0.5f);
-                    _meshVerts[qBack + 1] = MakeVert(c1, crestCol1, 0.5f, 0.5f);
-                    _meshVerts[qBack + 2] = MakeVert(back0, zeroCol, 0.5f, 0.5f);
-                    _meshVerts[qBack + 3] = MakeVert(back1, zeroCol, 0.5f, 0.5f);
-                    quadIdx++;
-
-                    int qFront = quadIdx * 4;
-                    _meshVerts[qFront + 0] = MakeVert(front0, zeroCol, 0.5f, 0.5f);
-                    _meshVerts[qFront + 1] = MakeVert(front1, zeroCol, 0.5f, 0.5f);
-                    _meshVerts[qFront + 2] = MakeVert(c0, crestCol0, 0.5f, 0.5f);
-                    _meshVerts[qFront + 3] = MakeVert(c1, crestCol1, 0.5f, 0.5f);
-                    quadIdx++;
+                    (out0, out1) = (out1, out0);
+                    (in0, in1) = (in1, in0);
+                    (outCol0, outCol1) = (outCol1, outCol0);
+                    (inCol0, inCol1) = (inCol1, inCol0);
+                    (uvOut0, uvOut1) = (uvOut1, uvOut0);
+                    (uvIn0, uvIn1) = (uvIn1, uvIn0);
                 }
             }
 
-            sb.Draw(tex, _meshVerts, layerDepth, quadIdx);
+            int q = quadIdx * 4;
+            _meshVerts[q + 0] = MakeVert(out0, outCol0, uvOut0.X, uvOut0.Y);
+            _meshVerts[q + 1] = MakeVert(out1, outCol1, uvOut1.X, uvOut1.Y);
+            _meshVerts[q + 2] = MakeVert(in0, inCol0, uvIn0.X, uvIn0.Y);
+            _meshVerts[q + 3] = MakeVert(in1, inCol1, uvIn1.X, uvIn1.Y);
+        }
+
+        /// <summary>
+        /// Draws a zero-allocation 2-band feathered curved ribbon (inner edge -&gt; spine -&gt; outer edge)
+        /// along an arbitrary draw-space polyline <paramref name="spinePts"/> with per-vertex outward normals,
+        /// longitudinal fade weights, and localized impact lobe boosts.
+        /// </summary>
+        private void DrawCurvedRibbonTwoBand(
+            SpriteBatch sb,
+            Texture2D tex,
+            ReadOnlySpan<Vector2> spinePts,
+            ReadOnlySpan<Vector2> normals,
+            ReadOnlySpan<float> sCoords,
+            ReadOnlySpan<float> envWeights,
+            ReadOnlySpan<float> hitLobes,
+            float innerOffset,
+            float outerOffset,
+            Color baseTint,
+            Color flashTint,
+            float peakAlpha,
+            float lobeAlphaBoost,
+            float flashLerpScale,
+            bool useLocalUv,
+            float invTile,
+            float uScroll,
+            float vScroll,
+            bool ensureCwWinding,
+            float layerDepth)
+        {
+            int segs = spinePts.Length - 1;
+            if (segs <= 0 || segs * 2 > MaxMeshQuads) { return; }
+
+            Vector2 flatUv = new Vector2(0.5f, 0.5f);
+            // Map U across transverse bow thickness and V along bow length so vertical atmospheric
+            // scan-striations in hardlight_field.png run parallel to the barrier spine.
+            float uInner = innerOffset * invTile + vScroll;
+            float uSpine = vScroll;
+            float uOuter = outerOffset * invTile + vScroll;
+
+            int quadIdx = 0;
+            for (int i = 0; i < segs; i++)
+            {
+                float w0 = envWeights[i];
+                float w1 = envWeights[i + 1];
+                if (w0 <= 1e-4f && w1 <= 1e-4f) { continue; }
+
+                float lobe0 = hitLobes[i];
+                float lobe1 = hitLobes[i + 1];
+                Color tint0 = (lobe0 > 0.001f && flashLerpScale > 0f) ? Color.Lerp(baseTint, flashTint, Math.Clamp(lobe0 * flashLerpScale, 0f, 1f)) : baseTint;
+                Color tint1 = (lobe1 > 0.001f && flashLerpScale > 0f) ? Color.Lerp(baseTint, flashTint, Math.Clamp(lobe1 * flashLerpScale, 0f, 1f)) : baseTint;
+
+                float a0 = Math.Clamp((peakAlpha + lobe0 * lobeAlphaBoost) * w0, 0f, 1f);
+                float a1 = Math.Clamp((peakAlpha + lobe1 * lobeAlphaBoost) * w1, 0f, 1f);
+
+                Color spineCol0 = WithAdditiveAlpha(tint0, a0);
+                Color spineCol1 = WithAdditiveAlpha(tint1, a1);
+                Color zeroCol0 = WithAdditiveAlpha(tint0, 0f);
+                Color zeroCol1 = WithAdditiveAlpha(tint1, 0f);
+
+                Vector2 c0 = spinePts[i];
+                Vector2 c1 = spinePts[i + 1];
+                Vector2 n0 = normals[i];
+                Vector2 n1 = normals[i + 1];
+
+                Vector2 back0 = c0 + n0 * innerOffset;
+                Vector2 back1 = c1 + n1 * innerOffset;
+                Vector2 front0 = c0 + n0 * outerOffset;
+                Vector2 front1 = c1 + n1 * outerOffset;
+
+                if (useLocalUv)
+                {
+                    float v0 = sCoords[i] * invTile - uScroll;
+                    float v1 = sCoords[i + 1] * invTile - uScroll;
+
+                    EmitQuadUv(
+                        quadIdx++,
+                        c0, c1, back0, back1,
+                        spineCol0, spineCol1, zeroCol0, zeroCol1,
+                        new Vector2(uSpine, v0), new Vector2(uSpine, v1),
+                        new Vector2(uInner, v0), new Vector2(uInner, v1),
+                        ensureCwWinding);
+
+                    EmitQuadUv(
+                        quadIdx++,
+                        front0, front1, c0, c1,
+                        zeroCol0, zeroCol1, spineCol0, spineCol1,
+                        new Vector2(uOuter, v0), new Vector2(uOuter, v1),
+                        new Vector2(uSpine, v0), new Vector2(uSpine, v1),
+                        ensureCwWinding);
+                }
+                else
+                {
+                    EmitQuadUv(
+                        quadIdx++,
+                        c0, c1, back0, back1,
+                        spineCol0, spineCol1, zeroCol0, zeroCol1,
+                        flatUv, flatUv, flatUv, flatUv,
+                        ensureCwWinding);
+
+                    EmitQuadUv(
+                        quadIdx++,
+                        front0, front1, c0, c1,
+                        zeroCol0, zeroCol1, spineCol0, spineCol1,
+                        flatUv, flatUv, flatUv, flatUv,
+                        ensureCwWinding);
+                }
+            }
+
+            if (quadIdx > 0)
+            {
+                sb.Draw(tex, _meshVerts, layerDepth, quadIdx);
+            }
+        }
+
+        /// <summary>
+        /// Draws a smoothly tapered, zero-allocation curved leading-crest ribbon with per-vertex
+        /// half-widths and harmonic shimmer (replacing hard-edged <c>ShapeExtensions.DrawLine</c>).
+        /// </summary>
+        private void DrawCurvedTaperedCrestRibbon(
+            SpriteBatch sb,
+            Texture2D whiteTex,
+            ReadOnlySpan<Vector2> spinePts,
+            ReadOnlySpan<Vector2> normals,
+            ReadOnlySpan<float> halfWidths,
+            ReadOnlySpan<float> envWeights,
+            ReadOnlySpan<float> hitLobes,
+            ReadOnlySpan<float> shimmer,
+            Color baseTint,
+            Color flashTint,
+            float baseAlpha,
+            float lobeAlphaBoost,
+            float flashLerpScale,
+            float layerDepth)
+        {
+            int segs = spinePts.Length - 1;
+            if (segs <= 0 || segs * 2 > MaxMeshQuads) { return; }
+
+            Vector2 flatUv = new Vector2(0.5f, 0.5f);
+            int quadIdx = 0;
+
+            for (int i = 0; i < segs; i++)
+            {
+                float hw0 = halfWidths[i];
+                float hw1 = halfWidths[i + 1];
+                if (hw0 <= 0.05f && hw1 <= 0.05f) { continue; }
+
+                float w0 = envWeights[i];
+                float w1 = envWeights[i + 1];
+                if (w0 <= 1e-4f && w1 <= 1e-4f) { continue; }
+
+                float lobe0 = hitLobes[i];
+                float lobe1 = hitLobes[i + 1];
+                Color tint0 = lobe0 > 0.001f ? Color.Lerp(baseTint, flashTint, Math.Clamp(lobe0 * flashLerpScale, 0f, 1f)) : baseTint;
+                Color tint1 = lobe1 > 0.001f ? Color.Lerp(baseTint, flashTint, Math.Clamp(lobe1 * flashLerpScale, 0f, 1f)) : baseTint;
+
+                float a0 = Math.Clamp((baseAlpha * shimmer[i] + lobe0 * lobeAlphaBoost) * w0, 0f, 1f);
+                float a1 = Math.Clamp((baseAlpha * shimmer[i + 1] + lobe1 * lobeAlphaBoost) * w1, 0f, 1f);
+
+                Color cCol0 = WithAdditiveAlpha(tint0, a0);
+                Color cCol1 = WithAdditiveAlpha(tint1, a1);
+                Color zCol0 = WithAdditiveAlpha(tint0, 0f);
+                Color zCol1 = WithAdditiveAlpha(tint1, 0f);
+
+                Vector2 p0 = spinePts[i];
+                Vector2 p1 = spinePts[i + 1];
+                Vector2 n0 = normals[i];
+                Vector2 n1 = normals[i + 1];
+
+                Vector2 in0 = p0 - n0 * hw0;
+                Vector2 in1 = p1 - n1 * hw1;
+                Vector2 out0 = p0 + n0 * hw0;
+                Vector2 out1 = p1 + n1 * hw1;
+
+                EmitQuadUv(quadIdx++, p0, p1, in0, in1, cCol0, cCol1, zCol0, zCol1, flatUv, flatUv, flatUv, flatUv, ensureCwWinding: false);
+                EmitQuadUv(quadIdx++, out0, out1, p0, p1, zCol0, zCol1, cCol0, cCol1, flatUv, flatUv, flatUv, flatUv, ensureCwWinding: false);
+            }
+
+            if (quadIdx > 0)
+            {
+                sb.Draw(whiteTex, _meshVerts, layerDepth, quadIdx);
+            }
+        }
+
+        /// <summary>
+        /// Draws a soft feathered tapered projection cone (2 edge-faded quads) bridging an emitter point
+        /// <paramref name="startPt"/> (half-width <paramref name="startHalfW"/>) to a target point
+        /// <paramref name="endPt"/> (half-width <paramref name="endHalfW"/>) in draw space.
+        /// </summary>
+        private void DrawFeatheredEmitterCone(
+            SpriteBatch sb,
+            Texture2D whiteTex,
+            Vector2 startPt,
+            Vector2 endPt,
+            float startHalfW,
+            float endHalfW,
+            Color startTint,
+            Color endTint,
+            float startAlpha,
+            float endAlpha,
+            float layerDepth)
+        {
+            Vector2 delta = endPt - startPt;
+            float len = delta.Length();
+            if (!float.IsFinite(len) || len < 0.5f) { return; }
+
+            Vector2 dir = delta / len;
+            Vector2 perp = new Vector2(-dir.Y, dir.X);
+            Vector2 flatUv = new Vector2(0.5f, 0.5f);
+
+            Color sCol = WithAdditiveAlpha(startTint, startAlpha);
+            Color eCol = WithAdditiveAlpha(endTint, endAlpha);
+            Color sZero = WithAdditiveAlpha(startTint, 0f);
+            Color eZero = WithAdditiveAlpha(endTint, 0f);
+
+            Vector2 sL = startPt - perp * startHalfW;
+            Vector2 sR = startPt + perp * startHalfW;
+            Vector2 eL = endPt - perp * endHalfW;
+            Vector2 eR = endPt + perp * endHalfW;
+
+            EmitQuadUv(0, startPt, endPt, sL, eL, sCol, eCol, sZero, eZero, flatUv, flatUv, flatUv, flatUv, ensureCwWinding: false);
+            EmitQuadUv(1, sR, eR, startPt, endPt, sZero, eZero, sCol, eCol, flatUv, flatUv, flatUv, flatUv, ensureCwWinding: false);
+            sb.Draw(whiteTex, _meshVerts, layerDepth, 2);
         }
 
         private static void DrawDashedCircularArcOutline(

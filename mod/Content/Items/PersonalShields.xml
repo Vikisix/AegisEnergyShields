@@ -57,7 +57,8 @@
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
     </CustomInterface>
-    <LightComponent range="130" lightcolor="126,242,255,120" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+    <LightComponent range="185" lightcolor="78,184,212,135" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+      <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="128,0,64,296" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
   </Item>

@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using AegisEnergyShields.Patches;
 using Barotrauma.Items.Components;
 using Barotrauma.Lights;
+using Barotrauma.Particles;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -57,10 +58,20 @@ namespace AegisEnergyShields.Client
         private const float BladeCollapseDurationSec = 0.14f;
         private const float BladeTrailSampleIntervalSec = 0.016f;
         private const float BladeTrailMaxAgeSec = 0.13f;
+        private const float BucklerDeployDurationSec = 0.16f;
+        private const float BucklerRetractDurationSec = 0.12f;
+        private const int BucklerBowSegments = 20;
+        private const int BucklerBowVertCount = BucklerBowSegments + 1;
         private const int RoundedBoxEdgeSegments = 6;
         private const int RoundedBoxCornerSegments = 8;
         private const int RoundedBoxTotalSegments = (RoundedBoxEdgeSegments + RoundedBoxCornerSegments) * 4;
         private const int MaxMeshQuads = 72;
+
+        // Vanilla particle prefab identifiers (never cache ParticlePrefab in static fields for collectible ALC unload safety)
+        private static readonly Identifier ParticleIdPlasmaSpark = new Identifier("plasmaspark");
+        private static readonly Identifier ParticleIdElectricShock = new Identifier("ElectricShock");
+        private static readonly Identifier ParticleIdArtifactSpark = new Identifier("artifactspark");
+        private static readonly Identifier ParticleIdFlareBubbles = new Identifier("FlareBubbles");
 
         // Heavy Bulwark body-anchored arc geometry for aegis_prosthetic_arm (single source of truth in ShieldMath)
         internal const float ProstheticDefaultRadiusPx = ShieldMath.ProstheticDefaultRadiusPx;
@@ -203,6 +214,30 @@ namespace AegisEnergyShields.Client
             }
         }
 
+        private struct BucklerAnimState
+        {
+            public float DeployProgress;
+            public bool WasProjecting;
+            public double LastHitTimeSeen;
+            public float IdleParticleAccum;
+            public float BubbleAccum;
+            public double LastSeenTime;
+        }
+
+        private readonly struct BucklerUnderlayDrawRef
+        {
+            public readonly Character Character;
+            public readonly ShieldRuntimeState State;
+            public readonly float DeployProgress;
+
+            public BucklerUnderlayDrawRef(Character character, ShieldRuntimeState state, float deployProgress)
+            {
+                Character = character;
+                State = state;
+                DeployProgress = deployProgress;
+            }
+        }
+
         private readonly List<ActiveRipple> _ripples = new List<ActiveRipple>(MaxRipples);
         private readonly List<ActiveDischargeRing> _dischargeRings = new List<ActiveDischargeRing>(MaxDischargeRings);
         private readonly List<ActiveCyberArcBolt> _cyberArcBolts = new List<ActiveCyberArcBolt>(MaxCyberArcBolts);
@@ -213,15 +248,20 @@ namespace AegisEnergyShields.Client
         private readonly Dictionary<ushort, float> _visualBarrelAngles = new Dictionary<ushort, float>();
         private readonly Dictionary<ushort, SmoothedPersonalAura> _personalAuraCache = new Dictionary<ushort, SmoothedPersonalAura>();
         private readonly Dictionary<ushort, BladeAnimState> _bladeAnimStates = new Dictionary<ushort, BladeAnimState>();
+        private readonly Dictionary<ushort, BucklerAnimState> _bucklerAnimStates = new Dictionary<ushort, BucklerAnimState>(8);
+        private readonly Dictionary<int, byte> _baseLightAlphas = new Dictionary<int, byte>(32);
         private readonly List<ushort> _staleIdsScratch = new List<ushort>(16);
+        private readonly List<int> _staleLightKeysScratch = new List<int>(16);
         private readonly HashSet<ushort> _activeSubShieldIdsScratch = new HashSet<ushort>();
         private readonly HashSet<Item> _litProstheticItems = new HashSet<Item>();
         private readonly HashSet<Item> _activeProstheticScratch = new HashSet<Item>();
         private readonly List<Item> _staleLitProsthetics = new List<Item>(8);
         private readonly List<DarkCoreHandDrawRef> _darkCoreHandsScratch = new List<DarkCoreHandDrawRef>(4);
+        private readonly List<BucklerUnderlayDrawRef> _bucklerUnderlayScratch = new List<BucklerUnderlayDrawRef>(4);
         private uint _cyberVfxSeedCounter = 1u;
 
         private Texture2D? _hexGridTexture;
+        private Texture2D? _hardlightFieldTexture;
         private Texture2D? _uiAtlasTexture;
         private double _nextTextureRetryTime;
 
@@ -282,12 +322,16 @@ namespace AegisEnergyShields.Client
             _visualBarrelAngles.Clear();
             _personalAuraCache.Clear();
             _bladeAnimStates.Clear();
+            _bucklerAnimStates.Clear();
+            _baseLightAlphas.Clear();
             _staleIdsScratch.Clear();
+            _staleLightKeysScratch.Clear();
             _activeSubShieldIdsScratch.Clear();
             _litProstheticItems.Clear();
             _activeProstheticScratch.Clear();
             _staleLitProsthetics.Clear();
             _darkCoreHandsScratch.Clear();
+            _bucklerUnderlayScratch.Clear();
             _screenBreakFlashTimer = 0f;
             _screenBreakFlashStrength = 0f;
             _screenBreakFlashIsEmp = false;
@@ -544,6 +588,7 @@ namespace AegisEnergyShields.Client
 
             TickTurretBarrelSlew(dt);
             TickBladeAnimations(dt);
+            TickBucklerAnimations(dt);
 
             _cachePruneAccum += dt;
             if (_cachePruneAccum >= 5.0f)
@@ -594,6 +639,53 @@ namespace AegisEnergyShields.Client
                     _bladeAnimStates.Remove(_staleIdsScratch[i]);
                 }
                 _staleIdsScratch.Clear();
+            }
+
+            if (_bucklerAnimStates.Count > 0)
+            {
+                _staleIdsScratch.Clear();
+                foreach (var kv in _bucklerAnimStates)
+                {
+                    if (now - kv.Value.LastSeenTime > 5.0)
+                    {
+                        _staleIdsScratch.Add(kv.Key);
+                    }
+                }
+                for (int i = 0; i < _staleIdsScratch.Count; i++)
+                {
+                    _bucklerAnimStates.Remove(_staleIdsScratch[i]);
+                }
+                _staleIdsScratch.Clear();
+            }
+
+            if (_baseLightAlphas.Count > 0)
+            {
+                _activeSubShieldIdsScratch.Clear();
+                var allTracked = ShieldStateStore.AllTrackedStates;
+                for (int i = 0; i < allTracked.Count; i++)
+                {
+                    Item? it = allTracked[i]?.Item;
+                    if (it != null && !it.Removed)
+                    {
+                        _activeSubShieldIdsScratch.Add(it.ID);
+                    }
+                }
+
+                _staleLightKeysScratch.Clear();
+                foreach (var kv in _baseLightAlphas)
+                {
+                    ushort itemId = (ushort)(kv.Key >> 8);
+                    if (!_activeSubShieldIdsScratch.Contains(itemId))
+                    {
+                        _staleLightKeysScratch.Add(kv.Key);
+                    }
+                }
+                for (int i = 0; i < _staleLightKeysScratch.Count; i++)
+                {
+                    _baseLightAlphas.Remove(_staleLightKeysScratch[i]);
+                }
+                _staleLightKeysScratch.Clear();
+                _activeSubShieldIdsScratch.Clear();
             }
 
             if (_visualBarrelAngles.Count > 0)
@@ -783,6 +875,109 @@ namespace AegisEnergyShields.Client
                     bool operational = state.IsOperational;
                     bool shouldBeOn = operational && !state.IsCollapsed && !state.IsEmpDisrupted;
 
+                    bool isAegisBuckler = state.ShieldDef.Identifier.Equals(
+                        ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase);
+
+                    if (isAegisBuckler)
+                    {
+                        Character? owner = state.OwnerCharacter ?? item.ParentInventory?.Owner as Character;
+                        bool ownerAlive = owner != null && !owner.Removed && !owner.IsDead;
+                        bool aimingNow = shouldBeOn && ownerAlive && IsDirectionalShieldAimProjecting(owner!, state);
+                        float deployFrac = 0f;
+                        if (_bucklerAnimStates.TryGetValue(item.ID, out BucklerAnimState bAnim))
+                        {
+                            deployFrac = EaseOutCubic(bAnim.DeployProgress);
+                        }
+                        else if (aimingNow)
+                        {
+                            deployFrac = 1f;
+                        }
+
+                        bool lightOn = shouldBeOn && ownerAlive && (aimingNow || deployFrac > 0.02f);
+                        if (!lightOn)
+                        {
+                            ApplyLightComponents(item, shouldBeOn: false, Color.Transparent, 0f, 0f);
+                            continue;
+                        }
+
+                        float bPct = state.NormalizedCharge;
+                        bool bRecentHit = (now - state.LastHitTime) < 0.35;
+                        Color bColor;
+                        float bBaseAlpha;
+                        float bBaseRange;
+                        float bPulseFreq;
+                        float bPulseAmt;
+                        float bFlicker;
+                        float bFlickerSpeed;
+
+                        if (bPct < 0.15f)
+                        {
+                            bColor = new Color(224, 58, 68, 255);
+                            bBaseAlpha = 155f;
+                            bBaseRange = 165f;
+                            bPulseFreq = 6.5f;
+                            bPulseAmt = 0.65f;
+                            bFlicker = 0.72f;
+                            bFlickerSpeed = 6.5f;
+                        }
+                        else if (bPct < 0.40f)
+                        {
+                            float lt = (bPct - 0.15f) / 0.25f;
+                            bColor = Color.Lerp(new Color(235, 142, 52, 255), new Color(78, 184, 212, 255), lt * 0.55f);
+                            bBaseAlpha = 145f;
+                            bBaseRange = 175f;
+                            bPulseFreq = 3.2f;
+                            bPulseAmt = 0.42f;
+                            bFlicker = 0.55f;
+                            bFlickerSpeed = 4.2f;
+                        }
+                        else if (state.OverchargeMode)
+                        {
+                            bColor = Color.Lerp(new Color(78, 184, 212, 255), new Color(180, 240, 250, 255), 0.35f);
+                            bBaseAlpha = 160f;
+                            bBaseRange = 200f;
+                            bPulseFreq = 2.2f;
+                            bPulseAmt = 0.26f;
+                            bFlicker = 0.16f;
+                            bFlickerSpeed = 2.0f;
+                        }
+                        else
+                        {
+                            bColor = new Color(78, 184, 212, 255);
+                            bBaseAlpha = 135f;
+                            bBaseRange = 185f;
+                            bPulseFreq = 0.80f;
+                            bPulseAmt = 0.14f;
+                            bFlicker = 0.12f;
+                            bFlickerSpeed = 1.6f;
+                        }
+
+                        if (bRecentHit)
+                        {
+                            bColor = Color.Lerp(bColor, new Color(208, 246, 252, 255), 0.60f);
+                            bBaseAlpha = Math.Max(bBaseAlpha, 195f);
+                            bBaseRange = 185f * 1.25f;
+                            bPulseFreq = 8.0f;
+                            bPulseAmt = 0.40f;
+                            bFlicker = Math.Max(bFlicker, 0.40f);
+                            bFlickerSpeed = Math.Max(bFlickerSpeed, 5.5f);
+                        }
+
+                        byte finalAlpha = (byte)Math.Clamp((int)MathF.Round(bBaseAlpha * deployFrac), 0, 255);
+                        float finalRange = MathHelper.Lerp(110f, bBaseRange, deployFrac);
+                        ApplyLightComponents(
+                            item,
+                            shouldBeOn: finalAlpha > 2,
+                            new Color(bColor.R, bColor.G, bColor.B, finalAlpha),
+                            bPulseFreq,
+                            bPulseAmt,
+                            flicker: bFlicker,
+                            flickerSpeed: bFlickerSpeed,
+                            rangeOverride: finalRange,
+                            preserveXmlAlpha: false);
+                        continue;
+                    }
+
                     if (shouldBeOn && state.ShieldDef.AutoActivateOnAim)
                     {
                         Character? owner = state.OwnerCharacter ?? item.ParentInventory?.Owner as Character;
@@ -812,29 +1007,34 @@ namespace AegisEnergyShields.Client
                     Color targetColor;
                     float pulseFreq;
                     float pulseAmt;
+                    float alphaScale = 1.0f;
                     if (recentHit)
                     {
                         targetColor = Color.Lerp(state.ShieldDef.ShieldColor, new Color(232, 253, 255, 255), 0.7f);
                         pulseFreq = 8.0f;
                         pulseAmt = 0.45f;
+                        alphaScale = 1.35f;
                     }
                     else if (pct < 0.15f)
                     {
                         targetColor = state.ShieldDef.CollapseColor;
                         pulseFreq = 6.5f;
                         pulseAmt = 0.75f;
+                        alphaScale = 1.15f;
                     }
                     else if (pct < 0.40f)
                     {
                         targetColor = state.ShieldDef.LowColor;
                         pulseFreq = 3.2f;
                         pulseAmt = 0.45f;
+                        alphaScale = 1.05f;
                     }
                     else if (state.OverchargeMode)
                     {
                         targetColor = Color.Lerp(state.ShieldDef.ShieldColor, Color.White, 0.35f);
                         pulseFreq = 2.4f;
                         pulseAmt = 0.30f;
+                        alphaScale = 1.18f;
                     }
                     else
                     {
@@ -843,7 +1043,14 @@ namespace AegisEnergyShields.Client
                         pulseAmt = 0.16f;
                     }
 
-                    ApplyLightComponents(item, shouldBeOn, targetColor, pulseFreq, pulseAmt);
+                    ApplyLightComponents(
+                        item,
+                        shouldBeOn,
+                        targetColor,
+                        pulseFreq,
+                        pulseAmt,
+                        preserveXmlAlpha: true,
+                        alphaScale: alphaScale);
                 }
             }
 
@@ -1023,7 +1230,7 @@ namespace AegisEnergyShields.Client
             _litProstheticItems.Add(item);
         }
 
-        private static void ApplyLightComponents(
+        private void ApplyLightComponents(
             Item item,
             bool shouldBeOn,
             Color targetColor,
@@ -1033,7 +1240,9 @@ namespace AegisEnergyShields.Client
             float flickerSpeed = 1f,
             float? rangeOverride = null,
             bool setLightSpriteAlphaOverride = false,
-            float? lightSpriteAlphaOverride = null)
+            float? lightSpriteAlphaOverride = null,
+            bool preserveXmlAlpha = false,
+            float alphaScale = 1f)
         {
             var components = item.Components;
             if (components == null) { return; }
@@ -1044,6 +1253,18 @@ namespace AegisEnergyShields.Client
                 if (components[i] is not LightComponent light || !PersonalShieldManager.IsShieldStatusLight(light))
                 {
                     continue;
+                }
+
+                byte preservedAlpha = targetColor.A;
+                if (preserveXmlAlpha)
+                {
+                    int key = (item.ID << 8) | (i & 0xFF);
+                    if (!_baseLightAlphas.TryGetValue(key, out byte baseAlpha))
+                    {
+                        baseAlpha = light.LightColor.A > 0 ? light.LightColor.A : (byte)135;
+                        _baseLightAlphas[key] = baseAlpha;
+                    }
+                    preservedAlpha = (byte)Math.Clamp((int)MathF.Round(baseAlpha * alphaScale), 1, 235);
                 }
 
                 if (setLightSpriteAlphaOverride && light.Light != null)
@@ -1061,7 +1282,9 @@ namespace AegisEnergyShields.Client
                 {
                     light.Range = rangeOverride.Value;
                 }
-                light.LightColor = targetColor;
+                light.LightColor = preserveXmlAlpha
+                    ? new Color(targetColor.R, targetColor.G, targetColor.B, preservedAlpha)
+                    : targetColor;
                 light.PulseFrequency = pulseFreq;
                 light.PulseAmount = pulseAmt;
                 light.Flicker = flicker;
@@ -1235,12 +1458,25 @@ namespace AegisEnergyShields.Client
             inst.EnsureTexturesLoaded();
 
             // Inside GameScreen.DrawMap:167 the active batch is guaranteed to be:
-            // Deferred, NonPremultiplied, LinearWrap, DepthStencilState.None, null, null, cam.Transform
+            // Deferred, NonPremultiplied, LinearWrap, DepthStencilState.None, null (CullCounterClockwise), null, cam.Transform
             double now = Timing.TotalTime;
             bool endedOuter = false;
             bool restoredOuter = false;
             bool hasDarkCore = false;
             inst._darkCoreHandsScratch.Clear();
+            inst._bucklerUnderlayScratch.Clear();
+
+            // Pass 0: Draw smoked deep-teal contrast under-veil for active Aegis-IV Hardlight Bucklers
+            // inside the existing NonPremultiplied batch BEFORE ending it (0 extra flushes, strictly beneath additive glow).
+            try
+            {
+                inst.DrawBucklerUnderVeils(spriteBatch, cam, now);
+            }
+            catch (Exception ex)
+            {
+                ClientShieldDrawUtils.LogThrottledClientError("ShieldWorldRenderer.BucklerUnderVeilPass", "ShieldWorldRenderer.BucklerUnderVeilPass error", ex);
+            }
+
             try
             {
                 spriteBatch.End();
@@ -1315,6 +1551,7 @@ namespace AegisEnergyShields.Client
             finally
             {
                 inst._darkCoreHandsScratch.Clear();
+                inst._bucklerUnderlayScratch.Clear();
             }
         }
 
@@ -1350,8 +1587,9 @@ namespace AegisEnergyShields.Client
         private void EnsureTexturesLoaded()
         {
             bool hexReady = _hexGridTexture is { IsDisposed: false };
+            bool fieldReady = _hardlightFieldTexture is { IsDisposed: false };
             bool atlasReady = _uiAtlasTexture is { IsDisposed: false };
-            if (hexReady && atlasReady) { return; }
+            if (hexReady && fieldReady && atlasReady) { return; }
 
             double now = Timing.TotalTime;
             if (now < _nextTextureRetryTime) { return; }
@@ -1377,6 +1615,19 @@ namespace AegisEnergyShields.Client
                     else
                     {
                         AegisShieldsMod.LogWarning($"ShieldWorldRenderer: Missing texture at {hexPath}");
+                    }
+                }
+
+                if (!fieldReady)
+                {
+                    string fieldPath = Path.Combine(modDir, "Content", "Textures", "hardlight_field.png");
+                    if (File.Exists(fieldPath))
+                    {
+                        _hardlightFieldTexture = TextureLoader.FromFile(fieldPath, compress: false, mipmap: false);
+                    }
+                    else
+                    {
+                        AegisShieldsMod.LogWarning($"ShieldWorldRenderer: Missing texture at {fieldPath}");
                     }
                 }
 
@@ -1410,6 +1661,16 @@ namespace AegisEnergyShields.Client
             }
             catch { }
             _hexGridTexture = null;
+
+            try
+            {
+                if (_hardlightFieldTexture != null && !_hardlightFieldTexture.IsDisposed)
+                {
+                    _hardlightFieldTexture.Dispose();
+                }
+            }
+            catch { }
+            _hardlightFieldTexture = null;
 
             try
             {
