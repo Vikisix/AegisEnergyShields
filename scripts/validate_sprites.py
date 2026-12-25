@@ -845,6 +845,140 @@ def validate_retrofit_sprites(
             )
 
 
+HELIOS_BELT_FALLBACK_RECTS = {
+    "helios_belt_emissive": (192, 64, 112, 56),
+    "helios_belt_side_intact": (640, 0, 112, 56),
+    "helios_belt_side_emissive": (640, 64, 112, 56),
+}
+
+
+def validate_helios_belt_sprites(
+    pixels: bytearray,
+    atlas_w: int,
+    atlas_h: int,
+    personal_manifest: dict[str, list[int]] | None,
+    errors: list[str],
+) -> None:
+    """
+    Regression guards for Helios-360 Containment Belt in PersonalShields.png:
+    - helios_belt_side_intact (640,0,112,56): opaque width <= 74 tex px and height <= 30 tex px
+      (catches wide-bumper floating-overhang regressions on character waistlines).
+    - helios_belt_emissive (192,64,112,56) & helios_belt_side_emissive (640,64,112,56):
+      zero glowing pixels (alpha > 20) in outer left/right strap & pouch margins
+      (catches blue-slate pouch bleed regressions in makeEmissiveGlow).
+    """
+    def get_rect(cell_name: str) -> tuple[int, int, int, int] | None:
+        raw = (personal_manifest or {}).get(cell_name)
+        rect = tuple(int(v) for v in raw) if raw is not None else HELIOS_BELT_FALLBACK_RECTS.get(cell_name)
+        if rect is None:
+            errors.append(f"Helios belt regression ({cell_name}): missing rect")
+            return None
+        rx, ry, rw, rh = rect
+        if rx < 0 or ry < 0 or rw <= 0 or rh <= 0 or rx + rw > atlas_w or ry + rh > atlas_h:
+            errors.append(f"Helios belt regression ({cell_name}): rect {rect} out of bounds ({atlas_w}x{atlas_h})")
+            return None
+        return rect
+
+    # 1. Worn side-profile belt snug silhouette bounds (<= 74px wide, <= 30px tall)
+    side_rect = get_rect("helios_belt_side_intact")
+    if side_rect is not None:
+        rx, ry, rw, rh = side_rect
+        min_x, max_x, min_y, max_y = rw, -1, rh, -1
+        for y in range(rh):
+            base = ((ry + y) * atlas_w + rx) * 4
+            for x in range(rw):
+                if pixels[base + x * 4 + 3] > 20:
+                    if x < min_x:
+                        min_x = x
+                    if x > max_x:
+                        max_x = x
+                    if y < min_y:
+                        min_y = y
+                    if y > max_y:
+                        max_y = y
+        if max_x < min_x or max_y < min_y:
+            errors.append("Helios belt regression (helios_belt_side_intact): sprite cell is blank")
+        else:
+            w_px = max_x - min_x + 1
+            h_px = max_y - min_y + 1
+            if w_px > 74:
+                errors.append(
+                    f"Helios belt regression (helios_belt_side_intact): opaque width {w_px}px > 74px "
+                    "(catches wide-bumper waist overhang regression)"
+                )
+            if h_px > 30:
+                errors.append(
+                    f"Helios belt regression (helios_belt_side_intact): opaque height {h_px}px > 30px "
+                    "(catches bulky torso-plate regression)"
+                )
+
+    # 2. Outer strap/pouch margin emissive-bleed checks (zero glow pixels in outer margins)
+    emissive_margin_specs = [
+        ("helios_belt_emissive", 36, 76),
+        ("helios_belt_side_emissive", 32, 80),
+    ]
+    for cell_name, left_cut, right_cut in emissive_margin_specs:
+        erect = get_rect(cell_name)
+        if erect is None:
+            continue
+        rx, ry, rw, rh = erect
+        left_bleed = 0
+        right_bleed = 0
+        center_px = 0
+        for y in range(rh):
+            base = ((ry + y) * atlas_w + rx) * 4
+            for x in range(rw):
+                if pixels[base + x * 4 + 3] > 20:
+                    if x < left_cut:
+                        left_bleed += 1
+                    elif x > right_cut:
+                        right_bleed += 1
+                    else:
+                        center_px += 1
+        if left_bleed > 0 or right_bleed > 0:
+            errors.append(
+                f"Helios belt emissive bleed regression ({cell_name}): detected glow pixels in outer strap margins "
+                f"(left[x<{left_cut}]={left_bleed}, right[x>{right_cut}]={right_bleed}, center={center_px}; "
+                "catches cool blue-slate pouch bleed in makeEmissiveGlow)"
+            )
+        if center_px == 0:
+            errors.append(
+                f"Helios belt emissive regression ({cell_name}): zero glowing emitter pixels in central band "
+                f"[{left_cut}..{right_cut}]"
+            )
+
+
+def validate_console_emissive_retention(
+    pixels: bytearray,
+    atlas_w: int,
+    atlas_h: int,
+    dev_manifest: dict[str, list[int]] | None,
+    errors: list[str],
+) -> None:
+    """
+    Regression guard for SubShieldDevices.png:subshield_console_emissive:
+    ensures makeEmissiveGlow retains crisp CRT screen extraction (>= 250 pixels with alpha > 60)
+    so tightening cyan/green thresholds never collapses the console monitor into a fallback blob.
+    """
+    raw = (dev_manifest or {}).get("subshield_console_emissive")
+    rect = tuple(int(v) for v in raw) if raw is not None else (480, 688, 160, 128)
+    rx, ry, rw, rh = rect
+    if rx < 0 or ry < 0 or rw <= 0 or rh <= 0 or rx + rw > atlas_w or ry + rh > atlas_h:
+        errors.append(f"Console emissive regression: rect {rect} out of bounds ({atlas_w}x{atlas_h})")
+        return
+    crisp_px = 0
+    for y in range(rh):
+        base = ((ry + y) * atlas_w + rx) * 4
+        for x in range(rw):
+            if pixels[base + x * 4 + 3] > 60:
+                crisp_px += 1
+    if crisp_px < 250:
+        errors.append(
+            f"Console emissive regression (subshield_console_emissive): only {crisp_px} crisp glow px (a>60) < 250 "
+            "(catches over-tight makeEmissiveGlow threshold wiping CRT screen)"
+        )
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     mod_dir = (Path(sys.argv[1]) if len(sys.argv) > 1 else repo_root / "mod").resolve()
@@ -1009,6 +1143,35 @@ def main() -> int:
             ret_errs = len(errors) - prev_ret_err_count
             ret_status = "OK" if ret_errs == 0 else f"FAIL ({ret_errs} error(s))"
             print(f"  [{ret_status}] Retrofit emitter bottom-seating regression checks (2 intact cells, <=4 tex px bottom pad).")
+
+            # 2d2. Console CRT emissive retention guard
+            prev_con_err_count = len(errors)
+            validate_console_emissive_retention(
+                d_pixels,
+                d_meta["width"],
+                d_meta["height"],
+                manifest.get("SubShieldDevices.png"),
+                errors,
+            )
+            con_errs = len(errors) - prev_con_err_count
+            con_status = "OK" if con_errs == 0 else f"FAIL ({con_errs} error(s))"
+            print(f"  [{con_status}] Console CRT emissive retention check (subshield_console_emissive >= 250 crisp px).")
+
+    # 2e. Helios-360 Containment Belt snug silhouette & outer-margin emissive-bleed regression guards
+    if "PersonalShields.png" in loaded_pngs:
+        p_meta, p_pixels = loaded_pngs["PersonalShields.png"]
+        if p_pixels is not None:
+            prev_hel_err_count = len(errors)
+            validate_helios_belt_sprites(
+                p_pixels,
+                p_meta["width"],
+                p_meta["height"],
+                manifest.get("PersonalShields.png"),
+                errors,
+            )
+            hel_errs = len(errors) - prev_hel_err_count
+            hel_status = "OK" if hel_errs == 0 else f"FAIL ({hel_errs} error(s))"
+            print(f"  [{hel_status}] Helios-360 belt snug-width & emissive-bleed regression checks (3 cells).")
 
     # 3. Validate any XML files present in mod/Content/
     xml_files = sorted(mod_dir.glob("Content/**/*.xml"))

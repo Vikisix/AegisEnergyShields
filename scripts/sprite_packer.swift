@@ -1519,8 +1519,8 @@ func makeEmissiveGlow(_ src: RGBAImage, accentHex: UInt32) -> RGBAImage {
             let isAccentMatch  = (sat > 0.18 && distAccent < 82.0 && maxC > 82.0 && r > g + 8.0 && b > g + 8.0)
             matched = isPlumViolet || isIndigoTube || isAccentMatch
         } else if wantsCyanGreen {
-            let isCyanOrGreenGlow = (sat > 0.26 && maxC > 64.0 && (g > r + 15.0 || b > r + 18.0))
-            let isAccentMatch = (sat > 0.22 && distAccent < 88.0 && maxC > 82.0 && (g > r + 10.0 || b > r + 10.0))
+            let isCyanOrGreenGlow = (sat > 0.28 && maxC > 68.0 && g > r + 16.0 && (b - g) < 16.0)
+            let isAccentMatch = (sat > 0.24 && distAccent < 88.0 && maxC > 88.0 && g > r + 14.0)
             matched = isCyanOrGreenGlow || isAccentMatch
         } else {
             matched = (sat > 0.28 && distAccent < 95.0 && maxC > 110.0)
@@ -1598,9 +1598,9 @@ func makeInventoryIcon(
     _ src: RGBAImage,
     accentHex: UInt32,
     cardStyle: IconCardStyle = .none,
-    rotateDiagonal: Bool = false
+    rotateDegrees: CGFloat = 0.0
 ) -> RGBAImage {
-    let prepared = rotateDiagonal ? rotateImage(src, degrees: -42.0) : src
+    let prepared = abs(rotateDegrees) > 0.01 ? rotateImage(src, degrees: rotateDegrees) : src
 
     switch cardStyle {
     case .catalogSlate:
@@ -3003,10 +3003,11 @@ let pVangSideGlow = makeEmissiveGlow(pVangSideCell, accentHex: Palette.violet)
 blit(pVangSideCell, into: &personalAtlas, x: 512, y: 0);   record("PersonalShields.png", "vanguard_side_intact",   512, 0,   128, 180)
 blit(pVangSideGlow, into: &personalAtlas, x: 512, y: 256); record("PersonalShields.png", "vanguard_side_emissive", 512, 256, 128, 180)
 
-// Helios side-profile hip-wrap belt: 84x48 opaque centered inside 112x56 (14px side margins matching Vanilla toolbelt 87x49)
+// Helios side-profile hip-wrap belt: snug 68x24 max opaque centered at (22, 16) inside 112x56
+// (22px side margins -> 34 world px at 0.5 limb scale, hugging vanilla uniforms/suits cleanly without floating overhang)
 var pHeliosSideCell = RGBAImage(width: 112, height: 56)
-let pHeliosSideFit = trimAndFit(sHeliosSide, targetW: 84, targetH: 48, pad: 0)
-blit(pHeliosSideFit, into: &pHeliosSideCell, x: (112 - 84) / 2, y: (56 - 48) / 2)
+let pHeliosSideFit = trimAndFit(sHeliosSide, targetW: 68, targetH: 24, pad: 0)
+blit(pHeliosSideFit, into: &pHeliosSideCell, x: (112 - 68) / 2, y: (56 - 24) / 2)
 let pHeliosSideGlow = makeEmissiveGlow(pHeliosSideCell, accentHex: Palette.cyan)
 blit(pHeliosSideCell, into: &personalAtlas, x: 640, y: 0);  record("PersonalShields.png", "helios_belt_side_intact",   640, 0,  112, 56)
 blit(pHeliosSideGlow, into: &personalAtlas, x: 640, y: 64); record("PersonalShields.png", "helios_belt_side_emissive", 640, 64, 112, 56)
@@ -3172,56 +3173,56 @@ let sHullDefenseBundle: RGBAImage = {
     return bundle
 }()
 
-let iconSpecs: [(Int, Int, String, RGBAImage, UInt32, IconCardStyle, Bool)] = [
-    // Row 0 (Personal + Loader — slender shields/prosthetics angled 45° diagonal like vanilla InventoryIconAtlas2!)
-    (0, 0, "aegis_directional_shield",   sAegisDir,      Palette.cyan,    .none, true),
-    (1, 0, "helios_personal_shield",     sHelios,        Palette.cyan,    .none, false),
-    (2, 0, "sanctuary_dome_projector",   sSanctuary,     Palette.emerald, .none, false),
-    (3, 0, "vanguard_phase_harness",     sVanguard,      Palette.violet,  .none, false),
-    (4, 0, "aegis_prosthetic_arm",       sProsthetic,    Palette.cyan,    .none, true),
-    (5, 0, "subshield_capacitor_loader", sCapLoader,     Palette.cyan,    .none, false),
-    (6, 0, "aegis_blade_arm",            sBladeArm,      Palette.cyan,    .none, true),
-    (7, 0, "aegis_arc_arm",              sArcArm,        Palette.violet,  .none, true),
+let iconSpecs: [(Int, Int, String, RGBAImage, UInt32, IconCardStyle, CGFloat)] = [
+    // Row 0 (Personal + Loader — slender shields/prosthetics/belt angled diagonally like vanilla InventoryIconAtlas2!)
+    (0, 0, "aegis_directional_shield",   sAegisDir,      Palette.cyan,    .none, -42.0),
+    (1, 0, "helios_personal_shield",     sHelios,        Palette.cyan,    .none, -35.0),
+    (2, 0, "sanctuary_dome_projector",   sSanctuary,     Palette.emerald, .none,   0.0),
+    (3, 0, "vanguard_phase_harness",     sVanguard,      Palette.violet,  .none,   0.0),
+    (4, 0, "aegis_prosthetic_arm",       sProsthetic,    Palette.cyan,    .none, -42.0),
+    (5, 0, "subshield_capacitor_loader", sCapLoader,     Palette.cyan,    .none,   0.0),
+    (6, 0, "aegis_blade_arm",            sBladeArm,      Palette.cyan,    .none, -42.0),
+    (7, 0, "aegis_arc_arm",              sArcArm,        Palette.violet,  .none, -42.0),
     // Row 1 (Submarine / Devices)
-    (0, 1, "subshield_core_360",         sCore360,       Palette.cyan,    .none, false),
-    (1, 1, "subshield_emitter_small",    sEmitSmPreview, Palette.cyan,    .none, false),
-    (2, 1, "subshield_emitter_large",    sEmitLgPreview, Palette.cyan,    .none, false),
-    (3, 1, "subshield_breachseal",       sBreachSeal,    Palette.emerald, .none, false),
-    (4, 1, "subshield_phase_emp",        sPhaseEmp,      Palette.violet,  .none, false),
-    (5, 1, "subshield_capacitor",        sCapacitor,     Palette.cyan,    .none, false),
-    (6, 1, "subshield_console",          sConsole,       Palette.cyan,    .none, false),
-    (7, 1, "subshield_retrofit_small",   sRetroSmall,    Palette.cyan,    .none, false),
+    (0, 1, "subshield_core_360",         sCore360,       Palette.cyan,    .none,   0.0),
+    (1, 1, "subshield_emitter_small",    sEmitSmPreview, Palette.cyan,    .none,   0.0),
+    (2, 1, "subshield_emitter_large",    sEmitLgPreview, Palette.cyan,    .none,   0.0),
+    (3, 1, "subshield_breachseal",       sBreachSeal,    Palette.emerald, .none,   0.0),
+    (4, 1, "subshield_phase_emp",        sPhaseEmp,      Palette.violet,  .none,   0.0),
+    (5, 1, "subshield_capacitor",        sCapacitor,     Palette.cyan,    .none,   0.0),
+    (6, 1, "subshield_console",          sConsole,       Palette.cyan,    .none,   0.0),
+    (7, 1, "subshield_retrofit_small",   sRetroSmall,    Palette.cyan,    .none,   0.0),
     // Row 2 (Retrofit Heavy + Descendants Catalog Data-Slates + Master Archive Drive)
-    (0, 2, "subshield_retrofit_large",           sRetroLarge, Palette.cyan,    .none,         false),
-    (1, 2, "blueprint_subshield_core_360",       sCore360,    Palette.cyan,    .catalogSlate, false),
-    (2, 2, "blueprint_subshield_breachseal",     sBreachSeal, Palette.emerald, .catalogSlate, false),
-    (3, 2, "blueprint_subshield_phase_emp",      sPhaseEmp,   Palette.violet,  .catalogSlate, false),
-    (4, 2, "blueprint_subshield_capacitor",      sCapacitor,  Palette.cyan,    .catalogSlate, false),
-    (5, 2, "blueprint_subshield_console",        sConsole,    Palette.cyan,    .catalogSlate, false),
-    (6, 2, "blueprint_sanctuary_dome_projector", sSanctuary,  Palette.emerald, .catalogSlate, false),
-    (7, 2, "aegis_data_blueprint",               sDataDrive,  Palette.cyan,    .none,         false),
+    (0, 2, "subshield_retrofit_large",           sRetroLarge, Palette.cyan,    .none,           0.0),
+    (1, 2, "blueprint_subshield_core_360",       sCore360,    Palette.cyan,    .catalogSlate,   0.0),
+    (2, 2, "blueprint_subshield_breachseal",     sBreachSeal, Palette.emerald, .catalogSlate,   0.0),
+    (3, 2, "blueprint_subshield_phase_emp",      sPhaseEmp,   Palette.violet,  .catalogSlate,   0.0),
+    (4, 2, "blueprint_subshield_capacitor",      sCapacitor,  Palette.cyan,    .catalogSlate,   0.0),
+    (5, 2, "blueprint_subshield_console",        sConsole,    Palette.cyan,    .catalogSlate,   0.0),
+    (6, 2, "blueprint_sanctuary_dome_projector", sSanctuary,  Palette.emerald, .catalogSlate,   0.0),
+    (7, 2, "aegis_data_blueprint",               sDataDrive,  Palette.cyan,    .none,           0.0),
     // Row 3 (Deployed Prosthetic Weapon Hotbar Icons — 45° diagonal for crisp 64x64 readability!)
-    (0, 3, "aegis_energy_blade",                 sEnergyBlade, Palette.cyan,   .none,         true),
-    (1, 3, "aegis_arc_emitter",                  sArcEmitter,  Palette.violet, .none,         true),
+    (0, 3, "aegis_energy_blade",                 sEnergyBlade, Palette.cyan,   .none,         -42.0),
+    (1, 3, "aegis_arc_emitter",                  sArcEmitter,  Palette.violet, .none,         -42.0),
     // Row 4 (Outpost-Buyable Fabrication Recipe Blueprints — Barotrauma Folded Cobalt-Indigo Sheet)
-    (0, 4, "blueprint_recipe_directional_shield", sAegisDir,    Palette.recipeGold, .recipeBlueprint, true),
-    (1, 4, "blueprint_recipe_helios_belt",        sHelios,      Palette.recipeGold, .recipeBlueprint, false),
-    (2, 4, "blueprint_recipe_sanctuary_dome",     sSanctuary,   Palette.recipeGold, .recipeBlueprint, false),
-    (3, 4, "blueprint_recipe_blade_arm",          sEnergyBlade, Palette.recipeGold, .recipeBlueprint, true),
-    (4, 4, "blueprint_recipe_prosthetic_arm",     sProsthetic,  Palette.recipeGold, .recipeBlueprint, true),
-    (5, 4, "blueprint_recipe_arc_arm",            sArcEmitter,  Palette.recipeGold, .recipeBlueprint, true),
-    (6, 4, "blueprint_recipe_vanguard_harness",   sVanguard,    Palette.recipeGold, .recipeBlueprint, false),
-    (7, 4, "blueprint_recipe_combat_divingsuit",  combatIcon64, Palette.recipeGold, .recipeBlueprint, false),
+    (0, 4, "blueprint_recipe_directional_shield", sAegisDir,    Palette.recipeGold, .recipeBlueprint, -42.0),
+    (1, 4, "blueprint_recipe_helios_belt",        sHelios,      Palette.recipeGold, .recipeBlueprint, -35.0),
+    (2, 4, "blueprint_recipe_sanctuary_dome",     sSanctuary,   Palette.recipeGold, .recipeBlueprint,   0.0),
+    (3, 4, "blueprint_recipe_blade_arm",          sEnergyBlade, Palette.recipeGold, .recipeBlueprint, -42.0),
+    (4, 4, "blueprint_recipe_prosthetic_arm",     sProsthetic,  Palette.recipeGold, .recipeBlueprint, -42.0),
+    (5, 4, "blueprint_recipe_arc_arm",            sArcEmitter,  Palette.recipeGold, .recipeBlueprint, -42.0),
+    (6, 4, "blueprint_recipe_vanguard_harness",   sVanguard,    Palette.recipeGold, .recipeBlueprint,   0.0),
+    (7, 4, "blueprint_recipe_combat_divingsuit",  combatIcon64, Palette.recipeGold, .recipeBlueprint,   0.0),
     // Row 5 (Outpost-Buyable Fabrication Recipe Blueprints cont.)
-    (0, 5, "blueprint_recipe_abyss_divingsuit",   abyssIcon64,        Palette.recipeGold, .recipeBlueprint, false),
-    (1, 5, "blueprint_recipe_hull_defense",       sHullDefenseBundle, Palette.recipeGold, .recipeBlueprint, false),
-    (2, 5, "blueprint_recipe_subshield_core",     sCore360,           Palette.recipeGold, .recipeBlueprint, false),
-    (3, 5, "blueprint_recipe_retrofit_large",     sRetroLarge,        Palette.recipeGold, .recipeBlueprint, false),
-    (4, 5, "blueprint_recipe_heavy_core",         sPhaseEmp,          Palette.recipeGold, .recipeBlueprint, false),
+    (0, 5, "blueprint_recipe_abyss_divingsuit",   abyssIcon64,        Palette.recipeGold, .recipeBlueprint, 0.0),
+    (1, 5, "blueprint_recipe_hull_defense",       sHullDefenseBundle, Palette.recipeGold, .recipeBlueprint, 0.0),
+    (2, 5, "blueprint_recipe_subshield_core",     sCore360,           Palette.recipeGold, .recipeBlueprint, 0.0),
+    (3, 5, "blueprint_recipe_retrofit_large",     sRetroLarge,        Palette.recipeGold, .recipeBlueprint, 0.0),
+    (4, 5, "blueprint_recipe_heavy_core",         sPhaseEmp,          Palette.recipeGold, .recipeBlueprint, 0.0),
 ]
 
-for (col, row, key, img, accent, style, diag) in iconSpecs {
-    let icon = makeInventoryIcon(img, accentHex: accent, cardStyle: style, rotateDiagonal: diag)
+for (col, row, key, img, accent, style, rotDeg) in iconSpecs {
+    let icon = makeInventoryIcon(img, accentHex: accent, cardStyle: style, rotateDegrees: rotDeg)
     blit(icon, into: &iconsAtlas, x: col * 64, y: row * 64)
     record("AegisIconsAtlas.png", key, col * 64, row * 64, 64, 64)
 }
