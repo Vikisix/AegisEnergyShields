@@ -188,7 +188,7 @@ namespace AegisEnergyShields.Client
                     switch (reason)
                     {
                         case ExteriorMountPatches.ExteriorMountBlockReason.Ready:
-                            _retrofitHudCacheAccentColor = new Color(79, 232, 168, 255);
+                            _retrofitHudCacheAccentColor = UiMarineTeal;
                             rawTemplate = GetLoc(
                                     "aegis.retrofit.hud.ready",
                                     "READY — [[shoot]] Mount to Outer Hull ([arc]° / [radius] px)")
@@ -457,7 +457,7 @@ namespace AegisEnergyShields.Client
             Color statusCol = _periscopeCacheStatusColor;
             Color borderCol = status switch
             {
-                ShieldStatusKind.Overcharged => new Color(115, 228, 255, 210),
+                ShieldStatusKind.Overcharged => UiOverchargeIce * 0.84f,
                 ShieldStatusKind.Collapsed => UiRed * 0.85f,
                 ShieldStatusKind.EmpDisrupted => UiViolet * 0.85f,
                 ShieldStatusKind.LowVoltage => UiOrange * 0.85f,
@@ -531,7 +531,7 @@ namespace AegisEnergyShields.Client
             ClientShieldDrawUtils.DrawRectBorder(sb, barRect, new Color(85, 118, 136, 165), 1);
 
             Color barColor = status == ShieldStatusKind.Overcharged
-                ? new Color(110, 232, 255, 255)
+                ? UiOverchargeIce
                 : GetIntegrityBarColor(state, status);
             int fillW = (int)MathF.Round((barRect.Width - 2) * pct);
             if (fillW > 0)
@@ -608,7 +608,7 @@ namespace AegisEnergyShields.Client
             ResolveBaseStatusMetadata(status, out string locKey, out string fallback, out color);
             if (status == ShieldStatusKind.Overcharged)
             {
-                color = new Color(115, 236, 255, 255);
+                color = UiOverchargeIce;
             }
             else if (status != ShieldStatusKind.Online &&
                      status != ShieldStatusKind.Recharging &&

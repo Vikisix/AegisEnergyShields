@@ -259,6 +259,21 @@ namespace AegisEnergyShields
             PersonalShieldManager.StepProstheticProjectionTimers(prost, isCharAiming: true, dt: PersonalShieldManager.ProstheticProjectionRampUpSec);
             Assert(PersonalShieldManager.CanAbsorbPersonalHit(prost), "Aiming Aegis-Link after 0.35s ramp-up must absorb hits");
             AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), 1.50f, 1e-4f, "Aiming Aegis-Link active drain = 1.50/s");
+
+            // MP sync round-trip for non-immobilizing ramp-up prosthetic restores/clears AimProjectElapsedSec from bit 9
+            ushort prostFlagsAiming = prost.PackStateFlags();
+            Assert((prostFlagsAiming & (1 << 9)) != 0, "Bit 9 must be set on aiming Aegis-Link after 0.35s ramp-up");
+            prost.IsAimProjecting = false;
+            ushort prostFlagsRetracted = prost.PackStateFlags();
+            Assert((prostFlagsRetracted & (1 << 9)) == 0, "Bit 9 must be 0 on retracted Aegis-Link");
+
+            var prostRx = new ShieldRuntimeState(null!, prostDef);
+            prostRx.ApplySyncedState(prost.CurrentHp, prost.MaxHp, prostFlagsAiming, 35f, 0f, 0f, -1f, 1.0f);
+            Assert(prostRx.IsAimProjecting, "Synced client must restore Aegis-Link IsAimProjecting=true from bit 9");
+            AssertNear(prostRx.AimProjectElapsedSec, 0.35f, 1e-4f, "Synced client must restore Aegis-Link AimProjectElapsedSec == 0.35s from bit 9");
+            prostRx.ApplySyncedState(prost.CurrentHp, prost.MaxHp, prostFlagsRetracted, 35f, 0f, 0f, -1f, 1.0f);
+            Assert(!prostRx.IsAimProjecting, "Synced client must clear Aegis-Link IsAimProjecting=false when bit 9 is 0");
+            AssertNear(prostRx.AimProjectElapsedSec, 0f, 1e-4f, "Synced client must clear Aegis-Link AimProjectElapsedSec == 0s when bit 9 is 0");
         }
 
         private static void TestAuditEnergyAfflictionsExcludesEmp()
@@ -397,7 +412,9 @@ namespace AegisEnergyShields
 
             Assert(prostDef.AutoActivateOnAim, "aegis_prosthetic_arm must project only on right-click aim");
             Assert(prostDef.OneWayFriendlyFire, "aegis_prosthetic_arm must allow one-way outward friendly fire");
-            Assert(prostDef.ImmobilizeWhileProjecting, "aegis_prosthetic_arm must immobilize wearer while projecting");
+            Assert(!prostDef.ImmobilizeWhileProjecting, "aegis_prosthetic_arm must allow movement (ImmobilizeWhileProjecting=false)");
+            AssertNear(prostDef.AimMoveSpeedMultiplier, 0.60f, 1e-4f, "aegis_prosthetic_arm AimMoveSpeedMultiplier == 0.60");
+            AssertNear(prostDef.ProjectionRampUpSec, 0.35f, 1e-4f, "aegis_prosthetic_arm ProjectionRampUpSec == 0.35s");
             Assert(prostDef.ProtectAlliesInArc, "aegis_prosthetic_arm must shelter allies behind its Heavy Bulwark arc");
 
             // Heavy Bulwark combat & economy stats
@@ -674,37 +691,70 @@ namespace AegisEnergyShields
             Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.RightHandProsthetic, false, true),
                 "Must allow installing a non-shield prosthetic in the opposite arm");
 
-            // 3. Stateless immobilize-while-projecting gate (zero sticky lockouts on release/break/power/EMP/disable)
+            // 3. Heavy Bulwark mobile advance (0.60x speed while operational & aiming; no immobilization; 1.0x immediately on release/break/power/EMP/disable)
             var prostState = CreateTestShieldState(ShieldDefinitions.IdAegisProsthetic, isEnabled: true, hasPower: true, currentHp: prostDef.MaxHp);
             prostState.EmpLockoutTimer = 0f;
-            Assert(PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: true),
-                "Operational prosthetic bulwark must immobilize while aiming (RMB held)");
-            Assert(!PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: false),
-                "Prosthetic bulwark must immediately unlock movement when RMB is released");
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: true),
+                "aegis_prosthetic_arm must NOT immobilize wearer while aiming");
+            AssertNear(PersonalShieldManager.ComputeDirectionalMoveSpeedMultiplier(prostState, isAiming: true), 0.60f, 1e-4f,
+                "Operational prosthetic bulwark must apply 0.60x move speed while aiming (RMB held)");
+            AssertNear(PersonalShieldManager.ComputeDirectionalMoveSpeedMultiplier(prostState, isAiming: false), 1.0f, 1e-4f,
+                "Prosthetic bulwark must immediately restore 1.0x move speed when RMB is released");
 
             prostState.CurrentHp = 0f;
-            Assert(!PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: true),
-                "Broken prosthetic bulwark (0 HP) must immediately unlock movement");
+            AssertNear(PersonalShieldManager.ComputeDirectionalMoveSpeedMultiplier(prostState, isAiming: true), 1.0f, 1e-4f,
+                "Broken prosthetic bulwark (0 HP) must immediately restore 1.0x move speed");
             prostState.CurrentHp = prostDef.MaxHp;
 
             prostState.HasPower = false;
-            Assert(!PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: true),
-                "Unpowered prosthetic bulwark must immediately unlock movement");
+            AssertNear(PersonalShieldManager.ComputeDirectionalMoveSpeedMultiplier(prostState, isAiming: true), 1.0f, 1e-4f,
+                "Unpowered prosthetic bulwark must immediately restore 1.0x move speed");
             prostState.HasPower = true;
 
             prostState.IsEnabled = false;
-            Assert(!PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: true),
-                "Toggled-OFF prosthetic bulwark must allow full mobile gunplay while aiming");
+            AssertNear(PersonalShieldManager.ComputeDirectionalMoveSpeedMultiplier(prostState, isAiming: true), 1.0f, 1e-4f,
+                "Toggled-OFF prosthetic bulwark must allow full 1.0x mobile gunplay while aiming");
             prostState.IsEnabled = true;
 
             prostState.EmpLockoutTimer = 4.0f;
-            Assert(!PersonalShieldManager.ShouldImmobilizeForState(prostState, isAiming: true),
-                "EMP-disrupted prosthetic bulwark must immediately unlock movement");
+            AssertNear(PersonalShieldManager.ComputeDirectionalMoveSpeedMultiplier(prostState, isAiming: true), 1.0f, 1e-4f,
+                "EMP-disrupted prosthetic bulwark must immediately restore 1.0x move speed");
             prostState.EmpLockoutTimer = 0f;
 
             var aegisState = CreateTestShieldState(ShieldDefinitions.IdAegisDirectional, isEnabled: true, hasPower: true, currentHp: aegisDef.MaxHp);
             Assert(!PersonalShieldManager.ShouldImmobilizeForState(aegisState, isAiming: true),
                 "Handheld Aegis-IV Buckler must NOT immobilize wearer while aiming");
+
+            // Optional ImmobilizeWhileProjecting support for custom XML definitions (zero sticky lockouts on release/break/power/EMP/disable)
+            var customAimAnchorDef = new ShieldDefinition
+            {
+                Identifier = "test_aim_anchor",
+                AutoActivateOnAim = true,
+                ImmobilizeWhileProjecting = true,
+                MaxHp = 100f
+            };
+            var customAimAnchor = new ShieldRuntimeState(null!, customAimAnchorDef) { IsEnabled = true, HasPower = true, CurrentHp = 100f };
+            Assert(PersonalShieldManager.ShouldImmobilizeForState(customAimAnchor, isAiming: true),
+                "Custom ImmobilizeWhileProjecting shield immobilizes while aiming");
+            AssertNear(PersonalShieldManager.ComputeDirectionalMoveSpeedMultiplier(customAimAnchor, isAiming: true), 0f, 1e-4f,
+                "Custom ImmobilizeWhileProjecting shield returns 0x speed while aiming");
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(customAimAnchor, isAiming: false),
+                "Custom ImmobilizeWhileProjecting shield unlocks when not aiming and no linger");
+            customAimAnchor.CurrentHp = 0f;
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(customAimAnchor, isAiming: true),
+                "Broken custom ImmobilizeWhileProjecting shield unlocks movement");
+            customAimAnchor.CurrentHp = 100f;
+            customAimAnchor.HasPower = false;
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(customAimAnchor, isAiming: true),
+                "Unpowered custom ImmobilizeWhileProjecting shield unlocks movement");
+            customAimAnchor.HasPower = true;
+            customAimAnchor.IsEnabled = false;
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(customAimAnchor, isAiming: true),
+                "Disabled custom ImmobilizeWhileProjecting shield unlocks movement");
+            customAimAnchor.IsEnabled = true;
+            customAimAnchor.EmpLockoutTimer = 4.0f;
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(customAimAnchor, isAiming: true),
+                "EMP-disrupted custom ImmobilizeWhileProjecting shield unlocks movement");
 
             var customAlwaysOnDef = new ShieldDefinition
             {

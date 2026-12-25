@@ -48,7 +48,7 @@
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="1200" minvoltage="0.5" isactive="false" vulnerabletoemp="true" />
-    <LightComponent range="220" lightcolor="126,242,255,140" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+    <LightComponent range="220" lightcolor="98,196,212,140" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="768,0,256,256" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
@@ -93,6 +93,7 @@
         linkable="true" allowedlinks="turretammosource,turretcover,periscope,shieldcapacitor">
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="1,1" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.01" sourcerect="0,0,256,256" canflipy="false" origin="0.5,0.5" />
+    <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.009" sourcerect="656,0,256,256" canflipy="false" origin="0.5,0.5" maxcondition="50" fadein="true" />
     <MinimapIcon name="Command_Aegis_EmitterSmall" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
     <SwappableItem price="6000" replacementonuninstall="turrethardpoint" origin="128,215" swapidentifier="basicturret">
       <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="0,0,256,389" />
@@ -103,8 +104,8 @@
     <UpgradePreviewSprite scale="2.2" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="0,128,128,80" origin="0.5,0.5" />
     <StaticBody width="80" radius="80" />
     <Powered powerconsumption="450" minvoltage="0.4" isactive="false" vulnerabletoemp="true" />
-    <LightComponent range="260" lightcolor="126,242,255,150" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
-      <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="512,0,128,256" origin="0.5,0.78" alpha="1.0" />
+    <LightComponent range="260" lightcolor="98,196,212,145" lightoffset="0,-58" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
+      <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="512,0,128,256" origin="0.5,0.88" alpha="1.0" />
     </LightComponent>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
@@ -150,8 +151,8 @@
     <UpgradePreviewSprite scale="2.8" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="128,128,128,80" origin="0.5,0.5" />
     <StaticBody width="100" radius="100" />
     <Powered powerconsumption="750" minvoltage="0.4" isactive="false" vulnerabletoemp="true" />
-    <LightComponent range="340" lightcolor="126,242,255,160" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
-      <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="0,640,256,384" origin="0.5,0.78" alpha="1.0" />
+    <LightComponent range="340" lightcolor="98,196,212,155" lightoffset="0,-56" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
+      <sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.013" sourcerect="0,640,256,384" origin="0.5,0.90" alpha="1.0" />
     </LightComponent>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.22,0.4" minsize="420,420" maxsize="500,500" anchor="Center" style="ConnectionPanel" />
@@ -293,7 +294,7 @@
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="2400" minvoltage="0.5" isactive="false" vulnerabletoemp="false" />
-    <LightComponent range="220" lightcolor="255,165,255,140" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+    <LightComponent range="220" lightcolor="184,124,200,140" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="768,256,256,256" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
@@ -370,10 +371,10 @@
                     canbeselected="true" indicatorposition="35,8" indicatorsize="60,8" ishorizontal="true" msg="ItemMsgInteractSelect">
       <GuiFrame relativesize="0.25,0.23" minsize="350,160" anchor="Center" style="ItemUI" />
     </PowerContainer>
-    <LightComponent range="120" lightcolor="126,242,255,120" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
+    <LightComponent range="120" lightcolor="98,196,212,120" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="384,512,128,160" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <LightComponent range="140" lightcolor="255,95,40,160" alphablend="true" pulsefrequency="0.5" pulseamount="0.45" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+    <LightComponent range="140" lightcolor="216,108,52,155" alphablend="true" pulsefrequency="0.5" pulseamount="0.45" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.785" sourcerect="384,512,128,160" origin="0.5,0.5" alpha="0.9" />
       <IsActive targetitemcomponent="PowerContainer" rechargeratio="gt 0.75" />
       <IsActive targetitemcomponent="PowerContainer" currpowerconsumption="gt 400" />
@@ -421,10 +422,10 @@
                     canbeselected="true" indicatorposition="35,8" indicatorsize="60,8" ishorizontal="true" msg="ItemMsgInteractSelect">
       <GuiFrame relativesize="0.25,0.23" minsize="350,160" anchor="Center" style="ItemUI" />
     </PowerContainer>
-    <LightComponent range="100" lightcolor="126,242,255,110" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
+    <LightComponent range="100" lightcolor="98,196,212,110" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.76" sourcerect="384,512,128,160" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
-    <LightComponent range="120" lightcolor="255,95,40,150" alphablend="true" pulsefrequency="0.5" pulseamount="0.45" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+    <LightComponent range="120" lightcolor="216,108,52,145" alphablend="true" pulsefrequency="0.5" pulseamount="0.45" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.755" sourcerect="384,512,128,160" origin="0.5,0.5" alpha="0.9" />
       <IsActive targetitemcomponent="PowerContainer" rechargeratio="gt 0.75" />
       <IsActive targetitemcomponent="PowerContainer" currpowerconsumption="gt 350" />
@@ -490,7 +491,7 @@
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="80" minvoltage="0.4" isactive="true" vulnerabletoemp="true" />
-    <LightComponent range="140" lightcolor="126,242,255,140" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
+    <LightComponent range="140" lightcolor="98,196,212,135" alphablend="true" powerconsumption="0" IsOn="true" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.79" sourcerect="480,688,160,128" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <CustomInterface canbeselected="true" allowuioverlap="false" ShowInsufficientPowerWarning="true" ElementStates="false,false" msg="ItemMsgInteractSelect">

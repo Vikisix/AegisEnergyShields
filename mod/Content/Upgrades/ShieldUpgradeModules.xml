@@ -12,7 +12,7 @@
     <ResourceCost item="physicorium" amount="2" levels="3-4" />
     <ResourceCost item="dementonite" amount="2" levels="5-6" />
     <Item healthmultiplier="+0.1" />
-    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,0,128,128" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,256,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
   <UpgradeModule identifier="aegis_shield_recharge" maxlevel="4" categories="shieldgenerators" increaseontooltip="15">
@@ -21,7 +21,7 @@
     <MaxLevel tier="2" level="2" />
     <MaxLevel class="scout" level="+1" />
     <Repairable fixdurationlowskill="-10%" />
-    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,256,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
   <UpgradeModule identifier="aegis_shield_efficiency" maxlevel="4" categories="shieldgenerators" increaseontooltip="-6">
@@ -30,7 +30,7 @@
     <MaxLevel tier="2" level="2" />
     <MaxLevel class="transport" level="+1" />
     <Powered powerconsumption="-6%" />
-    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="0,0,128,128" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="0,384,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
   <UpgradeModule identifier="aegis_shield_reboot" maxlevel="3" categories="shieldgenerators" increaseontooltip="-10">
@@ -39,7 +39,7 @@
     <MaxLevel tier="2" level="2" />
     <MaxLevel class="scout" level="+1" />
     <Repairable skillrequirementmultiplier="-8%" />
-    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="128,256,128,128" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="128,384,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
   <UpgradeModule identifier="aegis_shield_hardening" maxlevel="3" categories="shieldgenerators" increaseontooltip="-8">
@@ -48,7 +48,7 @@
     <MaxLevel tier="2" level="2" />
     <MaxLevel class="attack" level="+1" />
     <Repairable deteriorationspeed="-10%" />
-    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="128,0,128,128" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="256,384,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 
   <UpgradeModule identifier="aegis_capacitor_overhaul" maxlevel="3" categories="shieldcapacitors" increaseontooltip="10">

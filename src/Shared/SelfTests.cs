@@ -141,7 +141,7 @@ namespace AegisEnergyShields
             RunCase("BreachSeal_LocalSwitch_MountedGating_And_ControllerSync", TestBreachSealLocalSwitchMountedGatingAndControllerSync);
             RunCase("BreachSeal_Capping_RoomScoping_Spillover_And_TrafficLightVisuals", TestBreachSealCappingRoomScopingSpilloverAndTrafficLightVisuals);
 
-            // Heavy Bulwark Aegis-Link prosthetic arm: geometry, ally cover, single-arm install limit & RMB anchor lock
+            // Heavy Bulwark Aegis-Link prosthetic arm: geometry, ally cover, single-arm install limit, 0.60x aim mobility & optional anchor lock
             RunCase("Personal_ProstheticAmbidextrousAndCompactArc", TestPersonalProstheticAmbidextrousAndCompactArc);
             RunCase("Personal_ProstheticBulwark_AllyCover_And_OutwardFriendlyFire", TestPersonalProstheticBulwarkAllyCoverAndOutwardFriendlyFire);
             RunCase("Personal_Prosthetic_SingleArmLimit_And_ImmobilizeLock", TestPersonalProstheticSingleArmLimitAndImmobilizeLock);

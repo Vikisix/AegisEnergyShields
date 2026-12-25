@@ -182,7 +182,7 @@ namespace AegisEnergyShields.Client
                 if (rebooting)
                 {
                     float blink = 0.25f + 0.50f * (0.5f + 0.5f * (float)Math.Sin(now * 14.0));
-                    baseCol = state.IsEmpDisrupted ? new Color(195, 110, 255, 255) : state.ShieldDef.CollapseColor;
+                    baseCol = state.IsEmpDisrupted ? ShieldWorldRenderer.EmpDisruptedPlum : ShieldWorldRenderer.CollapseCrimson;
                     alpha = blink * 0.75f;
                 }
                 else
@@ -575,8 +575,8 @@ namespace AegisEnergyShields.Client
                 Vector2 barPos = controlled.DrawPosition + new Vector2(0f, 82f + barSlot * 24f);
                 barSlot++;
 
-                Color emptyCol = state.IsEmpDisrupted ? new Color(185, 95, 255, 255) : state.ShieldDef.CollapseColor;
-                Color fullCol = state.ShieldDef.ShieldColor;
+                Color emptyCol = state.IsEmpDisrupted ? ShieldWorldRenderer.EmpDisruptedPlum : ShieldWorldRenderer.CollapseCrimson;
+                Color fullCol = ShieldWorldRenderer.GradeAtmosphericColor(state.ShieldDef.ShieldColor);
 
                 try
                 {

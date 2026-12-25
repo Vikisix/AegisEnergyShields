@@ -443,6 +443,18 @@
       0,
       256,
       389
+    ],
+    "schematic_retrofit_large" : [
+      256,
+      389,
+      256,
+      389
+    ],
+    "schematic_retrofit_small" : [
+      0,
+      389,
+      256,
+      389
     ]
   },
   "AegisUIAtlas.png" : {
@@ -452,17 +464,17 @@
       128,
       128
     ],
+    "affliction_energyshield_anchored" : [
+      384,
+      128,
+      128,
+      128
+    ],
     "affliction_energyshield_emp_disrupted" : [
       128,
       0,
       128,
       128
-    ],
-    "console_ui_emblem" : [
-      256,
-      256,
-      64,
-      64
     ],
     "fx_glow_flare" : [
       128,
@@ -488,6 +500,36 @@
       128,
       128
     ],
+    "upgrade_aegis_shield_capacity" : [
+      256,
+      256,
+      128,
+      128
+    ],
+    "upgrade_aegis_shield_efficiency" : [
+      0,
+      384,
+      128,
+      128
+    ],
+    "upgrade_aegis_shield_hardening" : [
+      256,
+      384,
+      128,
+      128
+    ],
+    "upgrade_aegis_shield_reboot" : [
+      128,
+      384,
+      128,
+      128
+    ],
+    "upgrade_aegis_shield_recharge" : [
+      384,
+      256,
+      128,
+      128
+    ],
     "upgrade_preview_core" : [
       256,
       128,
@@ -505,12 +547,6 @@
       128,
       128,
       80
-    ],
-    "weapon_indicator_hud" : [
-      320,
-      256,
-      64,
-      36
     ]
   },
   "hardlight_field.png" : {
@@ -766,23 +802,11 @@
       80,
       208
     ],
-    "abyss_suit_torso_emissive" : [
-      376,
-      256,
-      128,
-      180
-    ],
     "abyss_suit_torso_emissive_1to1" : [
       856,
       256,
       112,
       192
-    ],
-    "abyss_suit_torso_side" : [
-      240,
-      256,
-      128,
-      180
     ],
     "abyss_suit_world" : [
       512,
@@ -826,23 +850,11 @@
       80,
       208
     ],
-    "combat_suit_torso_emissive" : [
-      376,
-      0,
-      128,
-      180
-    ],
     "combat_suit_torso_emissive_1to1" : [
       856,
       0,
       112,
       192
-    ],
-    "combat_suit_torso_side" : [
-      240,
-      0,
-      128,
-      180
     ],
     "combat_suit_world" : [
       512,
@@ -972,6 +984,12 @@
       256,
       256
     ],
+    "subshield_retrofit_large_broken" : [
+      512,
+      912,
+      320,
+      112
+    ],
     "subshield_retrofit_large_emissive" : [
       640,
       688,
@@ -980,9 +998,15 @@
     ],
     "subshield_retrofit_large_intact" : [
       512,
-      832,
+      800,
       320,
       112
+    ],
+    "subshield_retrofit_small_broken" : [
+      0,
+      928,
+      256,
+      96
     ],
     "subshield_retrofit_small_emissive" : [
       256,
@@ -998,12 +1022,6 @@
     ]
   },
   "SubShieldTurrets.png" : {
-    "emitter_charge_bar" : [
-      656,
-      0,
-      16,
-      64
-    ],
     "emitter_large_barrel" : [
       704,
       256,
@@ -1028,12 +1046,6 @@
       256,
       384
     ],
-    "emitter_large_rail" : [
-      448,
-      256,
-      256,
-      384
-    ],
     "emitter_small_barrel" : [
       384,
       0,
@@ -1046,14 +1058,14 @@
       256,
       256
     ],
-    "emitter_small_emissive" : [
-      512,
+    "emitter_small_damaged" : [
+      656,
       0,
-      128,
+      256,
       256
     ],
-    "emitter_small_rail" : [
-      256,
+    "emitter_small_emissive" : [
+      512,
       0,
       128,
       256

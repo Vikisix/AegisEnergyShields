@@ -126,6 +126,8 @@ namespace AegisEnergyShields
         public float CreaturePushForce { get; set; } = 18.0f;
         public bool AutoActivateOnAim { get; set; }
         public bool ImmobilizeWhileProjecting { get; set; }
+        public float AimMoveSpeedMultiplier { get; set; } = 1.0f;
+        public float ProjectionRampUpSec { get; set; } = 0f;
         public bool ProtectAlliesInArc { get; set; }
         public int InterferencePriority { get; set; }
 
@@ -1173,6 +1175,7 @@ namespace AegisEnergyShields
                 EnergyMultiplier = 1.5f,
                 BashChargeCostFraction = 0.15f,
                 AutoActivateOnAim = true,
+                AimMoveSpeedMultiplier = 0.85f,
                 InterferencePriority = 0,
                 ShieldColor = new Color(126, 242, 255, 255)
             });
@@ -1264,7 +1267,9 @@ namespace AegisEnergyShields
                 ArcWidthDegrees = 140f,
                 RadiusPx = 125f,
                 OneWayFriendlyFire = true,
-                ImmobilizeWhileProjecting = true,
+                ImmobilizeWhileProjecting = false,
+                AimMoveSpeedMultiplier = 0.60f,
+                ProjectionRampUpSec = 0.35f,
                 ProtectAlliesInArc = true,
                 RechargeDelay = 5.0f,
                 CollapseLockout = 8.5f,
@@ -1694,6 +1699,12 @@ namespace AegisEnergyShields
                     def.CreaturePushForce = GetFloatAttr(el, def.CreaturePushForce, "creaturePushForce");
                     def.AutoActivateOnAim = GetBoolAttr(el, def.AutoActivateOnAim, "autoActivateOnAim");
                     def.ImmobilizeWhileProjecting = GetBoolAttr(el, def.ImmobilizeWhileProjecting, "immobilizeWhileProjecting", "immobilizeWhileActive");
+                    def.AimMoveSpeedMultiplier = Math.Clamp(
+                        GetFloatAttr(el, def.AimMoveSpeedMultiplier, "aimMoveSpeedMultiplier", "moveSpeedMultiplierWhileProjecting"),
+                        0f, 1.0f);
+                    def.ProjectionRampUpSec = Math.Clamp(
+                        GetFloatAttr(el, def.ProjectionRampUpSec, "projectionRampUpSec"),
+                        0f, 10.0f);
                     def.ProtectAlliesInArc = GetBoolAttr(el, def.ProtectAlliesInArc, "protectAlliesInArc");
                     def.InterferencePriority = (int)Math.Round(GetFloatAttr(el, def.InterferencePriority, "interferencePriority"));
 

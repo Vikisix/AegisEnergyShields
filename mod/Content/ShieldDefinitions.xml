@@ -43,10 +43,11 @@
       energyMultiplier="1.5"
       bashChargeCostPct="15.0"
       autoActivateOnAim="true"
+      aimMoveSpeedMultiplier="0.85"
       interferencePriority="0"
-      color="#7EF2FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#64C6D4"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="helios_personal_shield"
@@ -65,9 +66,9 @@
       empMultiplier="3.5"
       energyMultiplier="1.5"
       interferencePriority="1"
-      color="#7EF2FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#64C6D4"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="sanctuary_dome_projector"
@@ -95,9 +96,9 @@
       creatureSlowFactor="0.55"
       creaturePushForce="18.0"
       interferencePriority="0"
-      color="#4FE0B0"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#52BA9A"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="vanguard_phase_harness"
@@ -124,9 +125,9 @@
       phaseDischargeStun="3.5"
       phaseDischargeImpulse="140"
       interferencePriority="2"
-      color="#FFA5FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#B87CC8"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="aegis_prosthetic_arm"
@@ -137,7 +138,9 @@
       arcWidthDeg="140"
       radiusPx="125"
       oneWayFriendlyFire="true"
-      immobilizeWhileProjecting="true"
+      immobilizeWhileProjecting="false"
+      aimMoveSpeedMultiplier="0.60"
+      projectionRampUpSec="0.35"
       protectAlliesInArc="true"
       rechargeDelay="5.0"
       collapseLockout="8.5"
@@ -150,9 +153,9 @@
       energyMultiplier="1.5"
       autoActivateOnAim="true"
       interferencePriority="0"
-      color="#7EF2FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#64C6D4"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="aegis_combat_divingsuit"
@@ -173,9 +176,9 @@
       emergencyPressureDepthMeters="6000"
       underwaterSealed="true"
       interferencePriority="2"
-      color="#7EF2FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#64C6D4"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="aegis_abyss_divingsuit"
@@ -198,9 +201,9 @@
       emergencyPressureDepthMeters="7000"
       underwaterSealed="true"
       interferencePriority="2"
-      color="#FFA5FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#B87CC8"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
   </PersonalShields>
 
   <SubmarineShields>
@@ -232,9 +235,9 @@
       focusPowerMultiplier="0.65"
       focusKnockbackBonus="0.50"
       conditionWearPer100Dmg="0.6"
-      color="#7EF2FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#64C6D4"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="subshield_emitter_small"
@@ -260,9 +263,9 @@
       supportsOvercharge="true"
       supportsFocusMode="false"
       conditionWearPer100Dmg="0.5"
-      color="#7EF2FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#64C6D4"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="subshield_emitter_large"
@@ -288,9 +291,9 @@
       supportsOvercharge="true"
       supportsFocusMode="false"
       conditionWearPer100Dmg="0.45"
-      color="#7EF2FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#64C6D4"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="subshield_retrofit_small"
@@ -316,9 +319,9 @@
       supportsOvercharge="true"
       supportsFocusMode="false"
       conditionWearPer100Dmg="0.65"
-      color="#7EF2FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#64C6D4"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="subshield_retrofit_large"
@@ -344,9 +347,9 @@
       supportsOvercharge="true"
       supportsFocusMode="false"
       conditionWearPer100Dmg="0.55"
-      color="#7EF2FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#64C6D4"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="subshield_breachseal"
@@ -376,9 +379,9 @@
       supportsOvercharge="false"
       supportsFocusMode="false"
       conditionWearPerSecActive="1.6"
-      color="#4FE0B0"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#52BA9A"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
 
     <Shield
       identifier="subshield_phase_emp"
@@ -409,9 +412,9 @@
       focusPowerMultiplier="0.65"
       focusKnockbackBonus="0.50"
       conditionWearPer100Dmg="0.5"
-      color="#FFA5FF"
-      lowColor="#FF9E3D"
-      collapseColor="#FF3B4E" />
+      color="#B87CC8"
+      lowColor="#D88A38"
+      collapseColor="#D64652" />
   </SubmarineShields>
 
   <Sounds>

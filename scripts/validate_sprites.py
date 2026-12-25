@@ -24,7 +24,7 @@ EXPECTED_ATLASES = {
     "AegisAbyssSuitLimbs.png": (512, 256),
     "SubShieldDevices.png": (1024, 1024),
     "SubShieldTurrets.png": (1024, 1024),
-    "AegisSchematics.png": (1024, 512),
+    "AegisSchematics.png": (1024, 1024),
     "AegisUIAtlas.png": (512, 512),
     "hex_grid.png": (256, 256),
     "hardlight_field.png": (256, 256),
@@ -127,8 +127,10 @@ def decode_png_rgba(path: Path):
     return meta, out
 
 
-def rect_stats(pixels: bytearray, img_w: int, rect: tuple[int, int, int, int]):
-    """Return (opaque_px, total_px, magenta_spill_px, green_spill_px) for a sourcerect."""
+def rect_stats(pixels: bytearray, img_w: int, rect: tuple[int, int, int, int], *, allow_violet: bool = False, allow_green: bool = False):
+    """Return (opaque_px, total_px, magenta_spill_px, green_spill_px) for a sourcerect.
+    Detects both pure chroma-key leaks AND blended lavender/purple or green chroma-spill halos.
+    """
     rx, ry, rw, rh = rect
     opaque = 0
     magenta = 0
@@ -140,13 +142,144 @@ def rect_stats(pixels: bytearray, img_w: int, rect: tuple[int, int, int, int]):
             r, g, b, a = pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]
             if a > 12:
                 opaque += 1
-                # Pure chroma-key magenta leak check (R>220, G<40, B>220)
-                if r > 220 and g < 40 and b > 220 and a > 128:
-                    magenta += 1
-                # Pure chroma-key green leak check (G>220, R<40, B<40)
-                if g > 220 and r < 40 and b < 40 and a > 128:
-                    green += 1
+                if a > 128:
+                    # Pure chroma-key magenta OR blended lavender/purple chroma-spill (on non-violet cells)
+                    if r > 220 and g < 40 and b > 220:
+                        magenta += 1
+                    elif not allow_violet and (r - g) > 42 and (b - g) > 42 and (r + b) > 280:
+                        magenta += 1
+                    # Pure chroma-key green OR blended bright green chroma-spill (on non-emerald cells)
+                    if g > 220 and r < 40 and b < 40:
+                        green += 1
+                    elif not allow_green and (g - r) > 55 and (g - b) > 55 and g > 140:
+                        green += 1
     return opaque, rw * rh, magenta, green
+
+
+def cell_luminance_p90(pixels: bytearray, img_w: int, rect: tuple[int, int, int, int]) -> float:
+    """Compute 90th-percentile luminance (0..255) over opaque non-emissive pixels in rect."""
+    rx, ry, rw, rh = rect
+    lums: list[float] = []
+    for y in range(ry, ry + rh):
+        base = (y * img_w + rx) * 4
+        for x in range(rw):
+            i = base + x * 4
+            r, g, b, a = pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]
+            if a < 128:
+                continue
+            mx = max(r, g, b)
+            mn = min(r, g, b)
+            sat = (mx - mn) / mx if mx > 0 else 0.0
+            # Exclude glowing saturated emissive diodes/tubes from matte armor value ceiling
+            if sat > 0.30 and mx > 110:
+                continue
+            lums.append(0.299 * r + 0.587 * g + 0.114 * b)
+    if not lums:
+        return 0.0
+    lums.sort()
+    return lums[int(len(lums) * 0.90)]
+
+
+VIOLET_ALLOWED_SUBSTRINGS = (
+    "phase_emp",
+    "vanguard",
+    "abyss",
+    "arc_arm",
+    "arc_emitter",
+    "arc_weapon",
+    "heavy_core",
+    "blueprint_",
+    "aegis_data_blueprint",
+    "aegis_directional",
+)
+GREEN_ALLOWED_SUBSTRINGS = (
+    "breachseal",
+    "sanctuary",
+    "retrofit",
+    "blueprint_",
+)
+DESCENDANTS_LUMA_ATLASES = (
+    "SubShieldDevices.png",
+    "SubShieldTurrets.png",
+    "PersonalShields.png",
+    "AegisCombatSuitLimbs.png",
+    "AegisAbyssSuitLimbs.png",
+    "ShieldDivingSuits.png",
+)
+# Runtime C# / regression-synced manifest cells that are not referenced directly via XML sourcerects
+RUNTIME_WHITELISTED_CELLS: dict[str, set[str]] = {
+    "SubShieldTurrets.png": {"emitter_small_barrel", "emitter_large_barrel"},
+    "AegisUIAtlas.png": {"fx_hit_ripple", "fx_glow_flare"},
+    "hex_grid.png": {"hex_grid_tile"},
+    "hardlight_field.png": {"hardlight_field_tile"},
+    "AegisIconsAtlas.png": {"aegis_combat_divingsuit", "aegis_abyss_divingsuit"},
+}
+
+
+def validate_diving_suit_limb_sheets(
+    loaded_pngs: dict[str, tuple[dict, bytearray]],
+    manifest: dict[str, dict[str, list[int]]],
+    errors: list[str],
+) -> None:
+    """
+    Regression guard for AegisCombatSuitLimbs.png & AegisAbyssSuitLimbs.png:
+    - Enforces vanilla HumanDefaultRagdoll.xml limb height parity:
+      RightLeg/LeftLeg >= 90px, Torso >= 118px, RightForearm/LeftForearm >= 52px.
+    - Enforces RightHand/LeftHand top transparent padding min_y >= 2 (no wrist top-edge clip).
+    """
+    for atlas_name in ("AegisCombatSuitLimbs.png", "AegisAbyssSuitLimbs.png"):
+        if atlas_name not in loaded_pngs:
+            continue
+        meta, pixels = loaded_pngs[atlas_name]
+        if pixels is None:
+            continue
+        img_w = meta["width"]
+        cells = manifest.get(atlas_name) or {}
+
+        def opaque_y_bounds(rect: tuple[int, int, int, int]) -> tuple[int, int]:
+            rx, ry, rw, rh = rect
+            min_y, max_y = rh, -1
+            for y in range(rh):
+                base = ((ry + y) * img_w + rx) * 4
+                for x in range(rw):
+                    if pixels[base + x * 4 + 3] > 20:
+                        if y < min_y:
+                            min_y = y
+                        if y > max_y:
+                            max_y = y
+                        break
+            return min_y, max_y
+
+        min_heights = {
+            "RightLeg": 90,
+            "LeftLeg": 90,
+            "Torso": 118,
+            "RightForearm": 52,
+            "LeftForearm": 52,
+        }
+        for limb, min_h in min_heights.items():
+            rect = tuple(cells[limb]) if limb in cells else HUMAN_RAGDOLL_LIMB_RECTS.get(limb.lower())
+            if rect is None:
+                errors.append(f"Suit limb regression ({atlas_name}:{limb}): missing rect")
+                continue
+            min_y, max_y = opaque_y_bounds(rect)
+            h_px = (max_y - min_y + 1) if max_y >= min_y else 0
+            if h_px < min_h:
+                errors.append(
+                    f"Suit limb regression ({atlas_name}:{limb}): opaque height {h_px}px < {min_h}px "
+                    "(catches short-shin/shrunk-torso ragdoll gap regression)"
+                )
+
+        for hand in ("RightHand", "LeftHand"):
+            rect = tuple(cells[hand]) if hand in cells else HUMAN_RAGDOLL_LIMB_RECTS.get(hand.lower())
+            if rect is None:
+                continue
+            min_y, max_y = opaque_y_bounds(rect)
+            if max_y >= min_y and min_y < 2:
+                errors.append(
+                    f"Suit limb regression ({atlas_name}:{hand}): top padding min_y={min_y} < 2 "
+                    "(catches wrist top-edge clipping)"
+                )
 
 
 def parse_rect(rect_str: str):
@@ -458,6 +591,24 @@ def validate_diving_suit_lockers(
                         f"(row lum std={bot_row_std:.1f} <= 8.0, color RMS={bot_col_rms:.1f} <= 10.0)"
                     )
 
+                # 1f. Desaturated frosted Barotrauma locker glass (mean HSV saturation <= 0.35; catches neon window regression)
+                sat_sum = 0.0
+                sat_cnt = 0
+                for y in range(2, rh - 2):
+                    for x in range(2, rw - 2):
+                        r, g, b, a = px(rx, ry, x, y)
+                        if a > 128:
+                            mx = max(r, g, b)
+                            mn = min(r, g, b)
+                            sat_sum += ((mx - mn) / mx) if mx > 0 else 0.0
+                            sat_cnt += 1
+                mean_sat = sat_sum / max(1, sat_cnt)
+                if mean_sat > 0.35:
+                    errors.append(
+                        f"Diving suit locker regression ({win_key}): frosted window too saturated "
+                        f"(meanSat={mean_sat:.2f} > 0.35; must use muted Barotrauma frosted glass)"
+                    )
+
         # 2. Legacy horizontal locker sprite (224x64): detached helmet on left + gap + folded bundle on right
         h_key = f"{prefix}_locker_h"
         hrect = get_rect(h_key)
@@ -637,7 +788,7 @@ def validate_breachseal_sprites(
 
 RETROFIT_FALLBACK_RECTS = {
     "subshield_retrofit_small_intact": (0, 832, 256, 96),
-    "subshield_retrofit_large_intact": (512, 832, 320, 112),
+    "subshield_retrofit_large_intact": (512, 800, 320, 112),
 }
 
 
@@ -738,7 +889,9 @@ def main() -> int:
             continue
 
         loaded_pngs[fname] = (meta, pixels)
-        opaque, total, mag, grn = rect_stats(pixels, w, (0, 0, w, h))
+        allow_v = fname in ("SubShieldDevices.png", "PersonalShields.png", "ShieldDivingSuits.png", "AegisAbyssSuitLimbs.png", "AegisIconsAtlas.png")
+        allow_g = fname in ("SubShieldDevices.png", "PersonalShields.png", "AegisIconsAtlas.png")
+        opaque, total, mag, grn = rect_stats(pixels, w, (0, 0, w, h), allow_violet=allow_v, allow_green=allow_g)
         pct = 100.0 * opaque / max(1, total)
         print(f"  [OK] {fname:24s} {w:4d}x{h:<4d} RGBA8 | coverage={pct:5.1f}% | chroma_leaks(M={mag}, G={grn})")
         if opaque == 0:
@@ -773,16 +926,37 @@ def main() -> int:
                 if rx < 0 or ry < 0 or rw <= 0 or rh <= 0 or rx + rw > w or ry + rh > h:
                     errors.append(f"Manifest {atlas_name}:{cell_name} rect {rect} out of bounds ({w}x{h})")
                     continue
-                opaque, total, mag, grn = rect_stats(pixels, w, (rx, ry, rw, rh))
+                low_name = cell_name.lower()
+                allow_v = any(tok in low_name for tok in VIOLET_ALLOWED_SUBSTRINGS) or atlas_name == "AegisAbyssSuitLimbs.png"
+                allow_g = any(tok in low_name for tok in GREEN_ALLOWED_SUBSTRINGS)
+                opaque, total, mag, grn = rect_stats(pixels, w, (rx, ry, rw, rh), allow_violet=allow_v, allow_green=allow_g)
                 if opaque == 0:
                     errors.append(f"Manifest {atlas_name}:{cell_name} rect {rect} is completely blank!")
                 if mag > 5 or grn > 5:
-                    warnings.append(f"Manifest {atlas_name}:{cell_name} has chroma leak (M={mag}, G={grn})")
+                    errors.append(
+                        f"Chroma-spill leak in {atlas_name}:{cell_name} (M/purple={mag}, G={grn})"
+                    )
+                # Descendants matte value ceiling check (p90 <= 180 on non-emissive hardware/suit cells)
+                is_emissive_or_window = ("emissive" in low_name or "locker_win" in low_name)
+                if atlas_name in DESCENDANTS_LUMA_ATLASES and not is_emissive_or_window:
+                    p90 = cell_luminance_p90(pixels, w, (rx, ry, rw, rh))
+                    if p90 > 180.0:
+                        errors.append(
+                            f"Descendants value ceiling exceeded in {atlas_name}:{cell_name}: "
+                            f"non-emissive p90={p90:.1f} > 180.0 (stark-white regression)"
+                        )
         print(f"  Checked {cell_count} manifest sprite cells.")
     else:
         errors.append(
             "Missing art_raw/sprite_manifest.json (expected relative to mod parent or repo root)"
         )
+
+    # 2a. Diving suit ragdoll limb height & hand padding regression guards
+    prev_limb_err_count = len(errors)
+    validate_diving_suit_limb_sheets(loaded_pngs, manifest, errors)
+    limb_errs = len(errors) - prev_limb_err_count
+    limb_tag = "OK" if limb_errs == 0 else f"FAIL ({limb_errs} error(s))"
+    print(f"  [{limb_tag}] Diving suit limb height & hand-padding checks (2 limb sheets).")
 
     # 2b. Diving suit locker storage regression guards (windowed bust + mist, horizontal folded, vertical hanging)
     if "ShieldDivingSuits.png" in loaded_pngs:
@@ -839,6 +1013,7 @@ def main() -> int:
     # 3. Validate any XML files present in mod/Content/
     xml_files = sorted(mod_dir.glob("Content/**/*.xml"))
     xml_refs_checked = 0
+    referenced_rects: dict[str, set[tuple[int, int, int, int]]] = {}
     if xml_files:
         print(f"\nChecking {len(xml_files)} XML files for texture/sourcerect references...")
         for xfile in xml_files:
@@ -877,12 +1052,13 @@ def main() -> int:
                     except Exception as exc:
                         errors.append(f"{xfile.relative_to(mod_dir)} bad sourcerect={attrs['sourcerect']}: {exc}")
                         continue
+                    referenced_rects.setdefault(fname, set()).add((rx, ry, rw, rh))
                     if rx < 0 or ry < 0 or rw <= 0 or rh <= 0 or rx + rw > w or ry + rh > h:
                         errors.append(
                             f"{xfile.relative_to(mod_dir)} <{elem.tag}> sourcerect {rx},{ry},{rw},{rh} exceeds {fname} ({w}x{h})"
                         )
                     elif pixels is not None:
-                        opaque, _, _, _ = rect_stats(pixels, w, (rx, ry, rw, rh))
+                        opaque, _, _, _ = rect_stats(pixels, w, (rx, ry, rw, rh), allow_violet=True, allow_green=True)
                         if opaque == 0:
                             errors.append(
                                 f"{xfile.relative_to(mod_dir)} <{elem.tag}> sourcerect {rx},{ry},{rw},{rh} in {fname} is BLANK"
@@ -904,12 +1080,13 @@ def main() -> int:
                         )
                         continue
                     rx, ry = ix * ew, iy * eh
+                    referenced_rects.setdefault(fname, set()).add((rx, ry, ew, eh))
                     if rx < 0 or ry < 0 or rx + ew > w or ry + eh > h:
                         errors.append(
                             f"{xfile.relative_to(mod_dir)} <{elem.tag}> sheetindex {ix},{iy} ({ew}x{eh}) exceeds {fname} ({w}x{h})"
                         )
                     elif pixels is not None:
-                        opaque, _, _, _ = rect_stats(pixels, w, (rx, ry, ew, eh))
+                        opaque, _, _, _ = rect_stats(pixels, w, (rx, ry, ew, eh), allow_violet=True, allow_green=True)
                         if opaque == 0:
                             errors.append(
                                 f"{xfile.relative_to(mod_dir)} <{elem.tag}> sheetindex {ix},{iy} in {fname} is BLANK"
@@ -922,17 +1099,33 @@ def main() -> int:
                         )
                     else:
                         rx, ry, rw, rh = HUMAN_RAGDOLL_LIMB_RECTS[limb_key]
+                        referenced_rects.setdefault(fname, set()).add((rx, ry, rw, rh))
                         if rx < 0 or ry < 0 or rx + rw > w or ry + rh > h:
                             errors.append(
                                 f"{xfile.relative_to(mod_dir)} <{elem.tag}> inherited limb '{attrs['limb']}' rect {rx},{ry},{rw},{rh} exceeds {fname} ({w}x{h})"
                             )
                         elif pixels is not None:
-                            opaque, _, _, _ = rect_stats(pixels, w, (rx, ry, rw, rh))
+                            opaque, _, _, _ = rect_stats(pixels, w, (rx, ry, rw, rh), allow_violet=True, allow_green=True)
                             if opaque == 0:
                                 errors.append(
                                     f"{xfile.relative_to(mod_dir)} <{elem.tag}> inherited limb '{attrs['limb']}' rect {rx},{ry},{rw},{rh} in {fname} is BLANK"
                                 )
         print(f"  Verified {xml_refs_checked} %ModDir% XML texture references.")
+
+        # 4. Dead/unreferenced manifest rect check
+        dead_cells: list[str] = []
+        for atlas_name, cells in manifest.items():
+            ref_set = referenced_rects.get(atlas_name, set())
+            wl_set = RUNTIME_WHITELISTED_CELLS.get(atlas_name, set())
+            for cell_name, rect in cells.items():
+                if cell_name in wl_set:
+                    continue
+                if tuple(rect) not in ref_set:
+                    dead_cells.append(f"{atlas_name}:{cell_name} {rect}")
+        if dead_cells:
+            for dc in dead_cells:
+                errors.append(f"Dead/unreferenced manifest sprite cell: {dc}")
+        print(f"  [{'OK' if not dead_cells else f'FAIL ({len(dead_cells)} dead)'}] Dead/unreferenced manifest rect check.")
     else:
         print("\nNo XML files found yet in mod/Content/ (skipped XML cross-check).")
 

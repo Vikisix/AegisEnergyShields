@@ -191,8 +191,8 @@ namespace AegisEnergyShields
         /// <summary>
         /// Pure testable absorption gate for personal shields.
         /// Requires operational state, active right-click aiming (<see cref="ShieldRuntimeState.IsAimProjecting"/>)
-        /// for <c>AutoActivateOnAim</c> directional shields, and completed <see cref="ProstheticProjectionRampUpSec"/>
-        /// windup for <c>ImmobilizeWhileProjecting</c> prosthetic bulwarks.
+        /// for <c>AutoActivateOnAim</c> directional shields, and completed projection ramp-up
+        /// (<see cref="GetEffectiveProjectionRampUpSec"/>) for windup-gated shields (e.g. 0.35 s on Heavy Bulwark).
         /// </summary>
         public static bool CanAbsorbPersonalHit(ShieldRuntimeState? state)
         {
@@ -213,7 +213,7 @@ namespace AegisEnergyShields
             }
             if (AegisShieldsMod.IsAuthoritative &&
                 state.ShieldDef.AutoActivateOnAim &&
-                state.ShieldDef.ImmobilizeWhileProjecting &&
+                GetEffectiveProjectionRampUpSec(state.ShieldDef) > 0f &&
                 !HasCompletedProjectionRampUp(state))
             {
                 return false;
@@ -225,6 +225,7 @@ namespace AegisEnergyShields
         public const float ProstheticAnchorLingerSec = 0.50f;
         public const float PersonalDisabledLockoutDecayRate = 0.25f;
         public const float BucklerAimMoveSpeedMultiplier = 0.85f;
+        public const float BulwarkAimMoveSpeedMultiplier = 0.60f;
 
         internal const float AegisBashBatteryCost = 8.0f;
         internal const float AegisBashBonusStunSec = 0.8f;
@@ -232,23 +233,45 @@ namespace AegisEnergyShields
         internal const float BatterySnapZeroThreshold = 0.01f;
 
         /// <summary>
+        /// Returns the continuous RMB projection ramp-up duration in seconds for <paramref name="def"/>:
+        /// uses explicit <see cref="ShieldDefinition.ProjectionRampUpSec"/> when finite and positive,
+        /// falling back to <see cref="ProstheticProjectionRampUpSec"/> (0.35 s) for custom
+        /// <see cref="ShieldDefinition.ImmobilizeWhileProjecting"/> shields.
+        /// </summary>
+        public static float GetEffectiveProjectionRampUpSec(ShieldDefinition? def)
+        {
+            if (def == null) { return 0f; }
+            if (float.IsFinite(def.ProjectionRampUpSec) && def.ProjectionRampUpSec > 0f)
+            {
+                return def.ProjectionRampUpSec;
+            }
+            return def.ImmobilizeWhileProjecting ? ProstheticProjectionRampUpSec : 0f;
+        }
+
+        /// <summary>
         /// Returns true when <paramref name="state"/> either does not require projection ramp-up
-        /// or has held RMB aim continuously for at least <see cref="ProstheticProjectionRampUpSec"/> (0.35 s).
+        /// or has held RMB aim continuously for at least <see cref="GetEffectiveProjectionRampUpSec"/>.
         /// </summary>
         public static bool HasCompletedProjectionRampUp(ShieldRuntimeState? state)
         {
-            if (state == null || state.ShieldDef == null || !state.ShieldDef.ImmobilizeWhileProjecting)
+            if (state == null || state.ShieldDef == null)
+            {
+                return true;
+            }
+            float rampUpSec = GetEffectiveProjectionRampUpSec(state.ShieldDef);
+            if (rampUpSec <= 0f)
             {
                 return true;
             }
             return float.IsFinite(state.AimProjectElapsedSec) &&
-                   state.AimProjectElapsedSec >= ProstheticProjectionRampUpSec - 1e-4f;
+                   state.AimProjectElapsedSec >= rampUpSec - 1e-4f;
         }
 
         /// <summary>
-        /// Pure testable timer step for <c>ImmobilizeWhileProjecting</c> prosthetic bulwarks:
-        /// enforces a 0.35 s continuous RMB windup before projection goes active and a 0.50 s post-release
-        /// anchor linger, while immediately clearing both timers on collapse, EMP, power loss, or toggle OFF.
+        /// Pure testable timer step for ramp-up shields (e.g. Heavy Bulwark 0.35 s continuous RMB windup)
+        /// and optional <c>ImmobilizeWhileProjecting</c> shields (0.50 s post-release anchor linger).
+        /// Non-immobilizing ramp-up shields keep <see cref="ShieldRuntimeState.AnchorLingerTimerSec"/> at 0 s
+        /// with zero release linger, and both timers clear immediately on collapse, EMP, power loss, or toggle OFF.
         /// </summary>
         public static bool StepProstheticProjectionTimers(ShieldRuntimeState? state, bool isCharAiming, float dt)
         {
@@ -262,7 +285,11 @@ namespace AegisEnergyShields
                                state.CurrentHp > 0.001f &&
                                (state.Item == null || !state.Item.Removed);
 
-            if (!def.ImmobilizeWhileProjecting)
+            float rampUpSec = GetEffectiveProjectionRampUpSec(def);
+            bool hasRampUp = rampUpSec > 0f;
+            bool hasImmobilize = def.ImmobilizeWhileProjecting;
+
+            if (!hasRampUp && !hasImmobilize)
             {
                 bool active = operational && (!def.AutoActivateOnAim || isCharAiming);
                 if (def.AutoActivateOnAim)
@@ -284,8 +311,18 @@ namespace AegisEnergyShields
             float safeDt = float.IsFinite(dt) && dt > 0f ? dt : 0f;
             if (isCharAiming)
             {
-                state.AimProjectElapsedSec = Math.Min(ProstheticProjectionRampUpSec, state.AimProjectElapsedSec + safeDt);
-                state.AnchorLingerTimerSec = ProstheticAnchorLingerSec;
+                state.AimProjectElapsedSec = hasRampUp
+                    ? Math.Min(rampUpSec, state.AimProjectElapsedSec + safeDt)
+                    : 0f;
+                if (hasImmobilize)
+                {
+                    state.AnchorLingerTimerSec = ProstheticAnchorLingerSec;
+                }
+                else
+                {
+                    state.AnchorLingerTimerSec = 0f;
+                    state.LastAimAnchorTime = -999.0;
+                }
                 bool ready = HasCompletedProjectionRampUp(state);
                 state.IsAimProjecting = ready;
                 return ready;
@@ -293,9 +330,14 @@ namespace AegisEnergyShields
 
             state.AimProjectElapsedSec = 0f;
             state.IsAimProjecting = false;
-            if (state.AnchorLingerTimerSec > 0f)
+            if (hasImmobilize && state.AnchorLingerTimerSec > 0f)
             {
                 state.AnchorLingerTimerSec = Math.Max(0f, state.AnchorLingerTimerSec - safeDt);
+            }
+            else if (!hasImmobilize)
+            {
+                state.AnchorLingerTimerSec = 0f;
+                state.LastAimAnchorTime = -999.0;
             }
             return false;
         }
@@ -664,18 +706,21 @@ namespace AegisEnergyShields
 
         /// <summary>
         /// Pure movement speed multiplier for a directional personal shield:
-        /// returns <c>0f</c> when immobilized by an active/lingering Heavy Bulwark,
-        /// <see cref="BucklerAimMoveSpeedMultiplier"/> (<c>0.85f</c>) while actively projecting
-        /// <c>aegis_directional_shield</c>, and <c>1.0f</c> otherwise.
+        /// returns <c>0f</c> when immobilized by an active/lingering <c>ImmobilizeWhileProjecting</c> shield,
+        /// the configured <see cref="ShieldDefinition.AimMoveSpeedMultiplier"/> (e.g. <c>0.85f</c> for
+        /// <c>aegis_directional_shield</c>, <c>0.60f</c> for <c>aegis_prosthetic_arm</c>) while operational
+        /// and projecting, and <c>1.0f</c> otherwise.
         /// </summary>
         public static float ComputeDirectionalMoveSpeedMultiplier(ShieldRuntimeState? state, bool isAiming)
         {
             if (state == null || state.ShieldDef == null) { return 1.0f; }
             if (ShouldImmobilizeForState(state, isAiming)) { return 0f; }
-            if (!state.ShieldDef.Identifier.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase))
-            {
-                return 1.0f;
-            }
+
+            float aimSpeedMult = float.IsFinite(state.ShieldDef.AimMoveSpeedMultiplier)
+                ? Math.Clamp(state.ShieldDef.AimMoveSpeedMultiplier, 0f, 1.0f)
+                : 1.0f;
+            if (aimSpeedMult >= 0.999f) { return 1.0f; }
+
             if (!state.IsEnabled ||
                 state.IsInterferenceDisabled ||
                 !state.HasPower ||
@@ -687,13 +732,14 @@ namespace AegisEnergyShields
             }
             if (state.Item != null && state.Item.Removed) { return 1.0f; }
             if (state.ShieldDef.AutoActivateOnAim && !isAiming) { return 1.0f; }
-            return BucklerAimMoveSpeedMultiplier;
+            return aimSpeedMult;
         }
 
         /// <summary>
         /// Computes the combined movement speed multiplier for <paramref name="character"/> across all equipped
-        /// directional personal shields (<c>0f</c> for Heavy Bulwark anchor/linger, <c>0.85f</c> for raised
-        /// Aegis-IV Hardlight Buckler, <c>1.0f</c> otherwise).
+        /// directional personal shields (<c>0f</c> for optional <c>ImmobilizeWhileProjecting</c> anchor/linger,
+        /// <c>0.60f</c> for raised Aegis-Link Heavy Bulwark, <c>0.85f</c> for raised Aegis-IV Hardlight Buckler,
+        /// <c>1.0f</c> otherwise).
         /// </summary>
         public static float GetCharacterShieldMoveSpeedMultiplier(Character? character)
         {
@@ -1124,9 +1170,9 @@ namespace AegisEnergyShields
                 }
 
                 // Server-authoritative right-click hold-to-aim projection (never reads AnimController.aiming!)
-                // ImmobilizeWhileProjecting prosthetic bulwarks enforce 0.35 s windup and 0.50 s post-release anchor linger.
+                // Ramp-up shields (e.g. Prosthetic Bulwark 0.35 s windup) and optional ImmobilizeWhileProjecting shields step timers here.
                 bool prevAimProjecting = state.IsAimProjecting;
-                if (def.ImmobilizeWhileProjecting)
+                if (GetEffectiveProjectionRampUpSec(def) > 0f || def.ImmobilizeWhileProjecting)
                 {
                     StepProstheticProjectionTimers(state, isCharAiming, dt);
                 }
@@ -2757,7 +2803,7 @@ namespace AegisEnergyShields
             if (AegisShieldsMod.IsAuthoritative && state.ShieldDef.AutoActivateOnAim && state.IsOperational)
             {
                 bool aimingNow = ShieldControlDispatcher.IsCharacterAiming(bearer);
-                if (state.ShieldDef.ImmobilizeWhileProjecting)
+                if (GetEffectiveProjectionRampUpSec(state.ShieldDef) > 0f)
                 {
                     if (!aimingNow)
                     {
@@ -3669,7 +3715,7 @@ namespace AegisEnergyShields
             if (st.ShieldDef.AutoActivateOnAim)
             {
                 bool aimingNow = ShieldControlDispatcher.IsCharacterAiming(character);
-                if (st.ShieldDef.ImmobilizeWhileProjecting)
+                if (GetEffectiveProjectionRampUpSec(st.ShieldDef) > 0f)
                 {
                     if (!aimingNow)
                     {

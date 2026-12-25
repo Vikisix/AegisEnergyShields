@@ -298,9 +298,10 @@ namespace AegisEnergyShields
             IsInterferenceDisabled = (flags & (1 << 5)) != 0;
             FocusMode = (flags & (1 << 8)) != 0;
             IsAimProjecting = (flags & (1 << 9)) != 0;
-            if (ShieldDef != null && ShieldDef.ImmobilizeWhileProjecting)
+            float rampUpSec = PersonalShieldManager.GetEffectiveProjectionRampUpSec(ShieldDef);
+            if (rampUpSec > 0f)
             {
-                AimProjectElapsedSec = IsAimProjecting ? PersonalShieldManager.ProstheticProjectionRampUpSec : 0f;
+                AimProjectElapsedSec = IsAimProjecting ? rampUpSec : 0f;
             }
             bool noPowerFlag = (flags & (1 << 10)) != 0;
             SyncedIsRecharging = (flags & (1 << 11)) != 0;

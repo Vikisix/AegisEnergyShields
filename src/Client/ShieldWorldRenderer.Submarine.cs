@@ -8,7 +8,297 @@ namespace AegisEnergyShields.Client
 {
     public sealed partial class ShieldWorldRenderer
     {
-        // ---- Submarine 360 (Base & Heavy) & Directional Arc Rendering ----
+        // ---- Pass 0 (NonPremultiplied, CW-Guarded): Smoked Atmospheric Under-Veils ----
+
+        private void DrawSubmarineUnderVeils(SpriteBatch sb, Camera cam, double now)
+        {
+            if (GUI.WhiteTexture == null) { return; }
+            var subShields = ShieldStateStore.ActiveSubShields;
+            if (subShields.Count == 0) { return; }
+
+            float padPx = ShieldDefinitions.Settings.OuterEnvelopePaddingPx;
+            Rectangle worldView = cam.WorldView;
+
+            const int arcSegs = 32;
+            Span<Vector2> arcPts = stackalloc Vector2[arcSegs + 1];
+            Span<Vector2> arcNorms = stackalloc Vector2[arcSegs + 1];
+            Span<float> arcBearings = stackalloc float[arcSegs + 1];
+            Span<float> arcSCoords = stackalloc float[arcSegs + 1];
+
+            Span<Vector2> boxPts = stackalloc Vector2[RoundedBoxTotalSegments + 1];
+            Span<Vector2> boxNorms = stackalloc Vector2[RoundedBoxTotalSegments + 1];
+            Span<float> boxBearings = stackalloc float[RoundedBoxTotalSegments + 1];
+
+            for (int i = 0; i < subShields.Count; i++)
+            {
+                var state = subShields[i];
+                var item = state?.Item;
+                if (state == null || item == null || item.Removed || item.ParentInventory != null) { continue; }
+                if (!state.IsEnabled || !state.IsOperational || state.IsInterferenceDisabled || ClientShieldDrawUtils.IsDetachedAttachable(item)) { continue; }
+
+                Submarine? sub = item.Submarine;
+                if (sub == null || sub.Removed) { continue; }
+
+                HardlightPalette pal = ApplyBaroHardlightPalette(state, item.ID, now);
+                if (pal.AlphaMult <= 0.02f) { continue; }
+
+                if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
+                {
+                    SubmarineShieldManager.GetTurretMountLimits(
+                        state,
+                        out float mountCenterDeg,
+                        out float mountSweepDeg,
+                        out float effectiveArcDeg,
+                        out float localRadiusPx);
+
+                    if (!IsBoundsNearWorldView(item.DrawPosition, localRadiusPx + 80f, localRadiusPx + 80f, worldView))
+                    {
+                        continue;
+                    }
+
+                    Vector2 turretDraw = WorldToDraw(item.DrawPosition);
+                    float visualFacingDeg = ResolveVisualTurretFacingDeg(state, mountCenterDeg, mountSweepDeg, effectiveArcDeg);
+                    float arcDeg = Math.Clamp(effectiveArcDeg, 15f, 359f);
+                    bool isLarge = state.ShieldDef.MaxHp >= 1500f;
+                    float bandWidth = isLarge ? 46f : 34f;
+                    float outerFeather = isLarge ? 20f : 14f;
+
+                    SampleCircularArcDraw(turretDraw, localRadiusPx, visualFacingDeg, arcDeg, arcPts, arcNorms, arcBearings, arcSCoords);
+
+                    float veilPeak = Math.Clamp((0.18f + pal.HitBoost * 0.06f) * Math.Min(1.05f, pal.AlphaMult), 0f, 0.28f);
+                    DrawContourUnderVeil(
+                        sb, arcPts, arcNorms, arcBearings,
+                        innerOffset: -bandWidth * 0.48f,
+                        outerOffset: outerFeather * 0.55f,
+                        endpointFeatherFrac: 0.18f,
+                        in pal,
+                        peakAlpha: veilPeak,
+                        lobeAlphaBoost: 0.05f,
+                        impactAngleDeg: state.LastImpactAngleDeg,
+                        impactHalfSpanDeg: 35f,
+                        layerDepth: 0.066f);
+                    continue;
+                }
+
+                if (!ShieldMath.TryGetSubmarineRoundedBox(sub, padPx, out ShieldMath.SubmarineEnvelope env, useDrawPosition: true))
+                {
+                    continue;
+                }
+                if (!IsBoundsNearWorldView(env.Center, env.HalfW + 80f, env.HalfH + 80f, worldView))
+                {
+                    continue;
+                }
+
+                float minHalf = Math.Min(env.HalfW, env.HalfH);
+                float maxSafeBand = Math.Max(14f, Math.Min(env.CornerR - 6f, minHalf * 0.45f));
+                float shellBand = Math.Clamp(minHalf * 0.12f, 22f, Math.Min(54f, maxSafeBand));
+                float outerFeath = Math.Clamp(minHalf * 0.05f, 12f, 18f);
+
+                bool isFocusedCore = state.FocusMode && state.ShieldDef.SupportsFocusMode;
+                if (isFocusedCore)
+                {
+                    float effectiveArcDeg = Math.Clamp(ShieldMath.ComputeEffectiveArcWidthDeg(state.ShieldDef, true), 15f, 359f);
+                    float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
+                    SampleSubmarineFocusArcDraw(in env, facingDeg, effectiveArcDeg, arcPts, arcNorms, arcBearings, arcSCoords);
+
+                    float veilPeak = Math.Clamp((0.20f + pal.HitBoost * 0.06f) * Math.Min(1.05f, pal.AlphaMult), 0f, 0.30f);
+                    DrawContourUnderVeil(
+                        sb, arcPts, arcNorms, arcBearings,
+                        innerOffset: -shellBand * 0.55f,
+                        outerOffset: outerFeath * 0.65f,
+                        endpointFeatherFrac: 0.16f,
+                        in pal,
+                        peakAlpha: veilPeak,
+                        lobeAlphaBoost: 0.05f,
+                        impactAngleDeg: state.LastImpactAngleDeg,
+                        impactHalfSpanDeg: 35f,
+                        layerDepth: 0.066f);
+                }
+                else
+                {
+                    SampleRoundedBoxPerimeterDraw(in env, boxPts, boxNorms, boxBearings);
+
+                    float veilPeak = Math.Clamp((0.16f + pal.HitBoost * 0.06f) * Math.Min(1.05f, pal.AlphaMult), 0f, 0.26f);
+                    DrawContourUnderVeil(
+                        sb, boxPts, boxNorms, boxBearings,
+                        innerOffset: -shellBand * 0.50f,
+                        outerOffset: outerFeath * 0.60f,
+                        endpointFeatherFrac: 0f,
+                        in pal,
+                        peakAlpha: veilPeak,
+                        lobeAlphaBoost: 0.05f,
+                        impactAngleDeg: state.LastImpactAngleDeg,
+                        impactHalfSpanDeg: 35f,
+                        layerDepth: 0.066f);
+                }
+            }
+        }
+
+        private void DrawBreachSealUnderVeils(SpriteBatch sb, Camera cam, double now)
+        {
+            if (GUI.WhiteTexture == null) { return; }
+            var sealedGaps = SubmarineShieldManager.Instance?.SealedGaps;
+            if (sealedGaps == null || sealedGaps.Count == 0) { return; }
+
+            Rectangle worldView = cam.WorldView;
+            foreach (var kvp in sealedGaps)
+            {
+                Gap? gap = kvp.Key;
+                ShieldRuntimeState? seal = kvp.Value;
+                Item? item = seal?.Item;
+                if (gap == null || gap.Removed || gap.Submarine == null || gap.Submarine.Removed || gap.Open <= 0.05f) { continue; }
+                if (seal == null || item == null || item.Removed || item.ParentInventory != null) { continue; }
+                if (!seal.IsOperational || !ReferenceEquals(item.Submarine, gap.Submarine) || ClientShieldDrawUtils.IsDetachedAttachable(item)) { continue; }
+
+                Vector2 gapWorld = gap.DrawPosition;
+                if (!IsBoundsNearWorldView(gapWorld, Math.Max(32f, gap.Rect.Width), Math.Max(32f, gap.Rect.Height), worldView))
+                {
+                    continue;
+                }
+
+                HardlightPalette pal = ApplyBaroHardlightPalette(seal, item.ID, now);
+                float w = Math.Max(18f, gap.Rect.Width);
+                float h = Math.Max(18f, gap.Rect.Height);
+                Vector2 centerDraw = WorldToDraw(gapWorld);
+                Vector2 tl = new Vector2(centerDraw.X - w * 0.5f, centerDraw.Y - h * 0.5f);
+                Vector2 tr = new Vector2(centerDraw.X + w * 0.5f, centerDraw.Y - h * 0.5f);
+                Vector2 bl = new Vector2(centerDraw.X - w * 0.5f, centerDraw.Y + h * 0.5f);
+                Vector2 br = new Vector2(centerDraw.X + w * 0.5f, centerDraw.Y + h * 0.5f);
+
+                float veilAlpha = Math.Clamp((0.30f + pal.HitBoost * 0.08f) * Math.Min(1.05f, pal.AlphaMult), 0.08f, 0.42f);
+                DrawFeatheredRectVeil(sb, tl, tr, bl, br, pal.UnderVeilRgb, veilAlpha, featherPx: 7f, ensureCwWinding: true, layerDepth: 0.064f);
+            }
+        }
+
+        private void DrawSanctuaryDomeUnderVeils(SpriteBatch sb, Camera cam, double now)
+        {
+            Texture2D? whiteTex = GUI.WhiteTexture;
+            if (whiteTex == null) { return; }
+            var domes = ShieldStateStore.ActiveDomes;
+            if (domes.Count == 0) { return; }
+
+            Rectangle worldView = cam.WorldView;
+            const int rimSegs = 40;
+            Span<Vector2> pts = stackalloc Vector2[rimSegs + 1];
+            Span<Vector2> norms = stackalloc Vector2[rimSegs + 1];
+            Span<float> bearings = stackalloc float[rimSegs + 1];
+
+            for (int i = 0; i < domes.Count; i++)
+            {
+                var state = domes[i];
+                var item = state?.Item;
+                if (state == null || item == null || item.Removed || item.ParentInventory != null) { continue; }
+                if (!state.IsEnabled || !state.HasPower || !state.IsOperational) { continue; }
+
+                float radius = state.DomeRadiusPx > 1f
+                    ? state.DomeRadiusPx
+                    : (state.ShieldDef.RadiusPx > 1f
+                        ? state.ShieldDef.RadiusPx
+                        : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx);
+                Vector2 centerWorld = item.DrawPosition;
+                if (!IsBoundsNearWorldView(centerWorld, radius + 40f, radius + 40f, worldView)) { continue; }
+
+                HardlightPalette pal = ApplyBaroHardlightPalette(state, item.ID, now);
+                if (pal.AlphaMult <= 0.02f) { continue; }
+
+                Vector2 centerDraw = WorldToDraw(centerWorld);
+                float aScale = Math.Min(1.05f, pal.AlphaMult);
+
+                // Subtle smoked atmospheric dome interior + contrast backing rim
+                DrawFieldDisc(
+                    sb,
+                    whiteTex,
+                    centerDraw,
+                    radius,
+                    segments: 40,
+                    centerColor: WithAdditiveAlpha(pal.UnderVeilRgb, 0.05f * aScale),
+                    rimColor: WithAdditiveAlpha(pal.UnderVeilRgb, 0.13f * aScale),
+                    uvScroll: 0f,
+                    invTile: 0f,
+                    ensureCwWinding: true,
+                    layerDepth: 0.068f);
+
+                SampleCircularLoopDraw(centerDraw, radius, pts, norms, bearings);
+
+                float veilPeak = Math.Clamp((0.18f + pal.HitBoost * 0.06f) * aScale, 0f, 0.28f);
+                DrawContourUnderVeil(
+                    sb, pts, norms, bearings,
+                    innerOffset: -18f,
+                    outerOffset: 10f,
+                    endpointFeatherFrac: 0f,
+                    in pal,
+                    peakAlpha: veilPeak,
+                    lobeAlphaBoost: 0.06f,
+                    impactAngleDeg: state.LastImpactAngleDeg,
+                    impactHalfSpanDeg: 45f,
+                    layerDepth: 0.066f);
+            }
+        }
+
+        private static void SampleSubmarineFocusArcDraw(
+            in ShieldMath.SubmarineEnvelope env,
+            float facingDeg,
+            float effectiveArcDeg,
+            Span<Vector2> pts,
+            Span<Vector2> norms,
+            Span<float> bearings,
+            Span<float> sCoords)
+        {
+            int segs = pts.Length - 1;
+            if (segs <= 0) { return; }
+
+            // Sweep world bearing DECREASING so draw-space (+Y down) traversal is CW
+            float startWorldDeg = facingDeg + effectiveArcDeg * 0.5f;
+            float stepDeg = -effectiveArcDeg / segs;
+            float accumS = 0f;
+
+            for (int i = 0; i <= segs; i++)
+            {
+                float deg = startWorldDeg + i * stepDeg;
+                ShieldMath.SampleRoundedBoxAtBearing(in env, deg, out Vector2 worldPt, out Vector2 worldNorm);
+                Vector2 pt = WorldToDraw(worldPt);
+                if (i > 0)
+                {
+                    accumS += Vector2.Distance(pts[i - 1], pt);
+                }
+                pts[i] = pt;
+                norms[i] = new Vector2(worldNorm.X, -worldNorm.Y);
+                bearings[i] = deg;
+                sCoords[i] = accumS;
+            }
+
+            float midS = accumS * 0.5f;
+            for (int i = 0; i <= segs; i++)
+            {
+                sCoords[i] -= midS;
+            }
+        }
+
+        private static void SampleCircularLoopDraw(
+            Vector2 centerDraw,
+            float radius,
+            Span<Vector2> pts,
+            Span<Vector2> norms,
+            Span<float> bearings)
+        {
+            int segs = pts.Length - 1;
+            if (segs <= 0) { return; }
+
+            float step = MathHelper.TwoPi / segs;
+            for (int i = 0; i < segs; i++)
+            {
+                float a = i * step;
+                Vector2 n = new Vector2(MathF.Cos(a), MathF.Sin(a));
+                pts[i] = centerDraw + n * radius;
+                norms[i] = n;
+                bearings[i] = ShieldMath.VectorToAngleDeg(new Vector2(n.X, -n.Y));
+            }
+            pts[segs] = pts[0];
+            norms[segs] = norms[0];
+            bearings[segs] = bearings[0];
+        }
+
+        // ---- Pass 1 (Additive): Submarine 360 (Base & Heavy) & Directional Arc Rendering ----
 
         private void DrawSubmarineShields(SpriteBatch sb, Camera cam, double now)
         {
@@ -81,23 +371,21 @@ namespace AegisEnergyShields.Client
             Span<float> bearings = stackalloc float[RoundedBoxTotalSegments + 1];
             SampleRoundedBoxPerimeterDraw(in env, pts, norms, bearings);
 
-            // Collapsed / EMP-disrupted reboot flicker preview (faint dashed contour segments)
+            // Collapsed / EMP-disrupted reboot flicker preview (soft feathered dashed ribbon)
             if (!state.IsOperational)
             {
                 if ((state.IsCollapsed || state.IsEmpDisrupted) && state.HasPower)
                 {
-                    float pulse = 0.18f + 0.22f * (0.5f + 0.5f * (float)Math.Sin(now * 16.0));
-                    Color failCol = WithAdditiveAlpha(
-                        state.IsEmpDisrupted ? new Color(185, 100, 255, 255) : state.ShieldDef.CollapseColor,
-                        pulse);
-                    DrawDashedContourOutline(sb, pts, failCol, 2.2f);
+                    float pulse = 0.16f + 0.22f * (0.5f + 0.5f * MathF.Sin((float)(now * 14.0)));
+                    Color failTint = state.IsEmpDisrupted ? EmpDisruptedPlum : CollapseCrimson;
+                    DrawDashedFeatheredRibbon(sb, pts, norms, failTint, pulse, halfWidthPx: 2.2f, layerDepth: 0.056f);
                 }
                 return;
             }
 
-            Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
-            Color flashTint = Color.Lerp(tint, new Color(232, 253, 255, 255), 0.60f);
-            float breath = 0.86f + 0.14f * (0.5f + 0.5f * (float)Math.Sin(now * 1.8));
+            ushort itemId = state.Item?.ID ?? 0;
+            HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+            float breath = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * 1.8)));
 
             // Tighter hull-hugging parallel inner fade band (guarded against corner inversion) + smooth outer ocean feather
             float minHalf = Math.Min(env.HalfW, env.HalfH);
@@ -105,28 +393,40 @@ namespace AegisEnergyShields.Client
             float shellBand = Math.Clamp(minHalf * 0.12f, 22f, Math.Min(56f, maxSafeBand));
             float outerFeather = Math.Clamp(minHalf * 0.06f, 18f, 24f);
 
-            DrawThreeStopContourShell(
-                sb, pts, norms, bearings,
+            DrawThreeStopHardlightContour(
+                sb,
+                pts,
+                norms,
+                bearings,
+                ReadOnlySpan<float>.Empty,
+                isClosedLoop: true,
+                uvOriginDraw: WorldToDraw(env.Center),
                 innerNormalOffset: -shellBand,
                 outerFeather: outerFeather,
-                hexOuterFeatherScale: 0.85f,
+                fieldOuterFeatherScale: 0.85f,
                 endpointFeatherFrac: 0f,
-                tint, flashTint,
-                mistBasePeak: Math.Clamp((0.10f * breath + hitBoost * 0.20f) * alphaMult, 0.02f, 0.65f),
-                mistLobeBoost: 0.26f * alphaMult,
-                hexBasePeak: Math.Clamp((0.14f * breath + hitBoost * 0.24f) * alphaMult, 0.03f, 0.78f),
-                hexLobeBoost: 0.32f * alphaMult,
-                crestBaseAlpha: Math.Clamp((0.24f * breath + hitBoost * 0.38f) * alphaMult, 0.06f, 0.92f),
-                crestLobeBoost: 0.34f * alphaMult,
+                in pal,
+                hazeBasePeak: Math.Clamp((0.11f * breath + pal.HitBoost * 0.16f) * pal.AlphaMult, 0.02f, 0.54f),
+                hazeLobeBoost: 0.24f * pal.AlphaMult,
+                fieldBasePeak: Math.Clamp((0.28f * breath + pal.HitBoost * 0.22f) * pal.AlphaMult, 0.04f, 0.76f),
+                fieldLobeBoost: 0.34f * pal.AlphaMult,
+                hexHitLobeBoost: 0.16f * pal.AlphaMult,
+                crestBaseAlpha: Math.Clamp((0.36f * breath + pal.HitBoost * 0.28f) * pal.AlphaMult, 0.08f, 0.88f),
+                crestLobeBoost: 0.36f * pal.AlphaMult,
+                crestHalfWidthPx: 2.3f,
+                hitCrestWidthBoostPx: 1.4f,
                 impactAngleDeg: state.LastImpactAngleDeg,
-                hitBoost: hitBoost,
-                uvScroll: (float)(now * 0.045),
-                invTile: 1f / 160f,
-                mistInnerDepth: 0.064f,
-                mistOuterDepth: 0.062f,
-                hexInnerDepth: 0.058f,
-                hexOuterDepth: 0.056f,
-                crestThickness: 1.8f);
+                impactHalfSpanDeg: 35f,
+                uScroll: (float)(now * 0.032),
+                vScroll: (float)(now * 0.014),
+                invTile: 1f / 180f,
+                itemId: itemId,
+                now: now,
+                hazeDepth: 0.062f,
+                fieldDepth: 0.058f,
+                hexHitDepth: 0.055f,
+                crestOuterDepth: 0.050f,
+                crestInnerDepth: 0.048f);
         }
 
         private void DrawSubmarineFocusArc(
@@ -145,29 +445,17 @@ namespace AegisEnergyShields.Client
             Span<Vector2> pts = stackalloc Vector2[arcSegments + 1];
             Span<Vector2> norms = stackalloc Vector2[arcSegments + 1];
             Span<float> bearings = stackalloc float[arcSegments + 1];
-
-            // Sweep world bearing DECREASING so draw-space (+Y down) traversal is CW (front-facing under CullCounterClockwiseFace)
-            float startWorldDeg = facingDeg + effectiveArcDeg * 0.5f;
-            float stepDeg = -effectiveArcDeg / arcSegments;
-            for (int i = 0; i <= arcSegments; i++)
-            {
-                float deg = startWorldDeg + i * stepDeg;
-                ShieldMath.SampleRoundedBoxAtBearing(in env, deg, out Vector2 worldPt, out Vector2 worldNorm);
-                pts[i] = WorldToDraw(worldPt);
-                norms[i] = new Vector2(worldNorm.X, -worldNorm.Y);
-                bearings[i] = deg;
-            }
+            Span<float> sCoords = stackalloc float[arcSegments + 1];
+            SampleSubmarineFocusArcDraw(in env, facingDeg, effectiveArcDeg, pts, norms, bearings, sCoords);
 
             // Focused 360° cores trace the EXACT hull-conformal rounded-box shell minus the unused 330°.
             if (!state.IsOperational)
             {
                 if ((state.IsCollapsed || state.IsEmpDisrupted) && state.HasPower)
                 {
-                    float blink = 0.18f + 0.24f * (0.5f + 0.5f * (float)Math.Sin(now * 18.0));
-                    Color failCol = WithAdditiveAlpha(
-                        state.IsEmpDisrupted ? new Color(185, 100, 255, 255) : state.ShieldDef.CollapseColor,
-                        blink);
-                    DrawDashedContourOutline(sb, pts, failCol, 2.4f);
+                    float blink = 0.18f + 0.22f * (0.5f + 0.5f * MathF.Sin((float)(now * 16.0)));
+                    Color failTint = state.IsEmpDisrupted ? EmpDisruptedPlum : CollapseCrimson;
+                    DrawDashedFeatheredRibbon(sb, pts, norms, failTint, blink, halfWidthPx: 2.5f, layerDepth: 0.056f);
                 }
                 return;
             }
@@ -176,32 +464,44 @@ namespace AegisEnergyShields.Client
             float maxSafeBand = Math.Max(14f, Math.Min(env.CornerR - 6f, minHalf * 0.45f));
             float bandWidth = Math.Clamp(minHalf * 0.14f, 26f, Math.Min(56f, maxSafeBand));
 
-            Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
-            Color flashTint = Color.Lerp(tint, new Color(232, 253, 255, 255), 0.60f);
-            float breath = 0.88f + 0.12f * (0.5f + 0.5f * (float)Math.Sin(now * 2.0));
+            ushort itemId = state.Item?.ID ?? 0;
+            HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+            float breath = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * 2.0)));
 
-            DrawThreeStopContourShell(
-                sb, pts, norms, bearings,
+            DrawThreeStopHardlightContour(
+                sb,
+                pts,
+                norms,
+                bearings,
+                sCoords,
+                isClosedLoop: false,
+                uvOriginDraw: WorldToDraw(env.Center),
                 innerNormalOffset: -bandWidth,
                 outerFeather: 22f,
-                hexOuterFeatherScale: 0.82f,
+                fieldOuterFeatherScale: 0.82f,
                 endpointFeatherFrac: 0.16f,
-                tint, flashTint,
-                mistBasePeak: Math.Clamp((0.20f * breath + hitBoost * 0.20f) * alphaMult, 0.04f, 0.72f),
-                mistLobeBoost: 0.26f * alphaMult,
-                hexBasePeak: Math.Clamp((0.28f * breath + hitBoost * 0.24f) * alphaMult, 0.05f, 0.84f),
-                hexLobeBoost: 0.32f * alphaMult,
-                crestBaseAlpha: Math.Clamp((0.48f * breath + hitBoost * 0.32f) * alphaMult, 0.12f, 0.95f),
-                crestLobeBoost: 0.30f * alphaMult,
+                in pal,
+                hazeBasePeak: Math.Clamp((0.18f * breath + pal.HitBoost * 0.18f) * pal.AlphaMult, 0.04f, 0.62f),
+                hazeLobeBoost: 0.26f * pal.AlphaMult,
+                fieldBasePeak: Math.Clamp((0.40f * breath + pal.HitBoost * 0.24f) * pal.AlphaMult, 0.06f, 0.82f),
+                fieldLobeBoost: 0.34f * pal.AlphaMult,
+                hexHitLobeBoost: 0.18f * pal.AlphaMult,
+                crestBaseAlpha: Math.Clamp((0.52f * breath + pal.HitBoost * 0.28f) * pal.AlphaMult, 0.12f, 0.92f),
+                crestLobeBoost: 0.34f * pal.AlphaMult,
+                crestHalfWidthPx: 3.1f,
+                hitCrestWidthBoostPx: 1.5f,
                 impactAngleDeg: state.LastImpactAngleDeg,
-                hitBoost: hitBoost,
-                uvScroll: (float)(now * 0.08),
-                invTile: 1f / 150f,
-                mistInnerDepth: 0.062f,
-                mistOuterDepth: 0.060f,
-                hexInnerDepth: 0.056f,
-                hexOuterDepth: 0.054f,
-                crestThickness: 2.6f);
+                impactHalfSpanDeg: 35f,
+                uScroll: (float)(now * 0.075),
+                vScroll: (float)(now * 0.024),
+                invTile: 1f / 155f,
+                itemId: itemId,
+                now: now,
+                hazeDepth: 0.060f,
+                fieldDepth: 0.056f,
+                hexHitDepth: 0.053f,
+                crestOuterDepth: 0.048f,
+                crestInnerDepth: 0.046f);
         }
 
         private void DrawSubmarineTurretUmbrella(
@@ -221,16 +521,21 @@ namespace AegisEnergyShields.Client
             float arcDeg = Math.Clamp(effectiveArcDeg, 15f, 359f);
             bool isLarge = state.ShieldDef.MaxHp >= 1500f;
 
+            const int segs = 32;
+            Span<Vector2> pts = stackalloc Vector2[segs + 1];
+            Span<Vector2> norms = stackalloc Vector2[segs + 1];
+            Span<float> bearings = stackalloc float[segs + 1];
+            Span<float> sCoords = stackalloc float[segs + 1];
+            SampleCircularArcDraw(turretDraw, localRadiusPx, visualFacingDeg, arcDeg, pts, norms, bearings, sCoords);
+
             // Collapsed / EMP-disrupted reboot preview anchored on the turret
             if (!state.IsOperational)
             {
                 if ((state.IsCollapsed || state.IsEmpDisrupted) && state.HasPower)
                 {
-                    float blink = 0.18f + 0.24f * (0.5f + 0.5f * (float)Math.Sin(now * 18.0));
-                    Color failCol = WithAdditiveAlpha(
-                        state.IsEmpDisrupted ? new Color(185, 100, 255, 255) : state.ShieldDef.CollapseColor,
-                        blink);
-                    DrawDashedCircularArcOutline(sb, turretDraw, localRadiusPx, visualFacingDeg, arcDeg, 28, failCol, 2.4f);
+                    float blink = 0.18f + 0.22f * (0.5f + 0.5f * MathF.Sin((float)(now * 16.0)));
+                    Color failTint = state.IsEmpDisrupted ? EmpDisruptedPlum : CollapseCrimson;
+                    DrawDashedFeatheredRibbon(sb, pts, norms, failTint, blink, halfWidthPx: 2.3f, layerDepth: 0.056f);
                 }
                 return;
             }
@@ -239,39 +544,50 @@ namespace AegisEnergyShields.Client
             float outerFeather = isLarge ? 24f : 18f;
             float innerR = Math.Max(24f, localRadiusPx - bandWidth);
 
-            Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
-            Color flashTint = Color.Lerp(tint, new Color(232, 253, 255, 255), 0.60f);
-            float breath = 0.88f + 0.12f * (0.5f + 0.5f * (float)Math.Sin(now * 2.0));
-            float crestBaseAlpha = Math.Clamp((0.36f * breath + hitBoost * 0.34f) * alphaMult, 0.10f, 0.94f);
+            ushort itemId = item.ID;
+            HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+            float breath = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * 2.0)));
+            float crestBaseAlpha = Math.Clamp((0.46f * breath + pal.HitBoost * 0.28f) * pal.AlphaMult, 0.10f, 0.90f);
 
-            DrawThreeStopCircularArc(
-                sb, turretDraw, innerR, localRadiusPx,
+            DrawThreeStopHardlightContour(
+                sb,
+                pts,
+                norms,
+                bearings,
+                sCoords,
+                isClosedLoop: false,
+                uvOriginDraw: turretDraw,
+                innerNormalOffset: -bandWidth,
                 outerFeather: outerFeather,
-                hexOuterFeatherScale: 0.82f,
-                facingDegWorld: visualFacingDeg,
-                arcWidthDeg: arcDeg,
-                segments: 32,
+                fieldOuterFeatherScale: 0.82f,
                 endpointFeatherFrac: 0.18f,
-                tint, flashTint,
-                mistBasePeak: Math.Clamp((0.12f * breath + hitBoost * 0.20f) * alphaMult, 0.03f, 0.70f),
-                mistLobeBoost: 0.26f * alphaMult,
-                hexBasePeak: Math.Clamp((0.18f * breath + hitBoost * 0.24f) * alphaMult, 0.04f, 0.82f),
-                hexLobeBoost: 0.32f * alphaMult,
+                in pal,
+                hazeBasePeak: Math.Clamp((0.14f * breath + pal.HitBoost * 0.18f) * pal.AlphaMult, 0.03f, 0.60f),
+                hazeLobeBoost: 0.24f * pal.AlphaMult,
+                fieldBasePeak: Math.Clamp((0.36f * breath + pal.HitBoost * 0.24f) * pal.AlphaMult, 0.05f, 0.80f),
+                fieldLobeBoost: 0.34f * pal.AlphaMult,
+                hexHitLobeBoost: 0.18f * pal.AlphaMult,
                 crestBaseAlpha: crestBaseAlpha,
-                crestLobeBoost: 0.32f * alphaMult,
+                crestLobeBoost: 0.34f * pal.AlphaMult,
+                crestHalfWidthPx: isLarge ? 3.0f : 2.5f,
+                hitCrestWidthBoostPx: 1.4f,
                 impactAngleDeg: state.LastImpactAngleDeg,
-                hitBoost: hitBoost,
-                uvScroll: (float)(now * 0.075),
-                invTile: 1f / 150f,
-                mistInnerDepth: 0.062f,
-                mistOuterDepth: 0.060f,
-                hexInnerDepth: 0.056f,
-                hexOuterDepth: 0.054f,
-                crestThickness: isLarge ? 2.4f : 2.0f);
+                impactHalfSpanDeg: 35f,
+                uScroll: (float)(now * 0.08),
+                vScroll: (float)(now * 0.025),
+                invTile: 1f / 145f,
+                itemId: itemId,
+                now: now,
+                hazeDepth: 0.060f,
+                fieldDepth: 0.056f,
+                hexHitDepth: 0.053f,
+                crestOuterDepth: 0.048f,
+                crestInnerDepth: 0.046f);
 
-            // 4. Subtle additive projection filaments & emitter glints:
-            //    - Rotating Bastion hardpoint turrets project from a single focal barrel muzzle.
-            //    - Fixed bolted hull retrofit pods project from twin shoulder flanges along the blister plate.
+            // Feathered atmospheric focusing cones & emitter glints (ZERO raw DrawLine!):
+            //  - Rotating Bastion hardpoint turrets project from a single focal barrel muzzle.
+            //  - Fixed bolted hull retrofit pods project from twin shoulder flanges along the blister plate.
+            Texture2D? whiteTex = GUI.WhiteTexture;
             bool isTurretHardpoint = TryGetTurretBarrelSprite(item, out _, out _, out bool isLargeBarrel);
             float facingDrawRad = -visualFacingDeg * ShieldMath.DegToRad;
             Vector2 facingDirDraw = new Vector2(MathF.Cos(facingDrawRad), MathF.Sin(facingDrawRad));
@@ -279,40 +595,49 @@ namespace AegisEnergyShields.Client
 
             if (isTurretHardpoint && state.ShieldDef.SupportsSteering)
             {
-                float barrelLen = (isLargeBarrel ? 384f * 0.58f : 256f * 0.54f) * item.Scale;
-                Vector2 muzzleDraw = turretDraw + facingDirDraw * barrelLen;
+                Vector2 barrelPivotDraw = WorldToDraw(GetTurretBarrelPivotWorldPos(item, isLargeBarrel));
+                float barrelLen = GetTurretBarrelMuzzleDistPx(isLargeBarrel, item.Scale);
+                Vector2 muzzleDraw = barrelPivotDraw + facingDirDraw * barrelLen;
 
-                if (filamentTargetR > barrelLen + 20f)
+                if (whiteTex != null && filamentTargetR > barrelLen + 12f)
                 {
-                    float centerBeamAlpha = Math.Clamp((0.12f * breath + hitBoost * 0.22f) * alphaMult, 0.03f, 0.42f);
-                    float sideBeamAlpha = Math.Clamp((0.08f * breath + hitBoost * 0.16f) * alphaMult, 0.02f, 0.32f);
                     float sideOffsetDeg = arcDeg * 0.28f;
-
                     Vector2 centerEnd = turretDraw + facingDirDraw * filamentTargetR;
-                    ShapeExtensions.DrawLine(sb, muzzleDraw, centerEnd, WithAdditiveAlpha(tint, centerBeamAlpha), 1.5f);
-
                     float leftRad = -(visualFacingDeg + sideOffsetDeg) * ShieldMath.DegToRad;
                     Vector2 leftEnd = turretDraw + new Vector2(MathF.Cos(leftRad), MathF.Sin(leftRad)) * filamentTargetR;
-                    ShapeExtensions.DrawLine(sb, muzzleDraw, leftEnd, WithAdditiveAlpha(tint, sideBeamAlpha), 1.1f);
-
                     float rightRad = -(visualFacingDeg - sideOffsetDeg) * ShieldMath.DegToRad;
                     Vector2 rightEnd = turretDraw + new Vector2(MathF.Cos(rightRad), MathF.Sin(rightRad)) * filamentTargetR;
-                    ShapeExtensions.DrawLine(sb, muzzleDraw, rightEnd, WithAdditiveAlpha(tint, sideBeamAlpha), 1.1f);
+
+                    // Soft atmospheric projection fan from turret emitter muzzle
+                    float fanAlpha = Math.Clamp((0.11f * breath + pal.HitBoost * 0.14f) * pal.AlphaMult, 0.02f, 0.30f);
+                    DrawFeatheredEmitterCone(
+                        sb, whiteTex, muzzleDraw, centerEnd,
+                        startHalfW: isLarge ? 4.5f : 3.2f,
+                        endHalfW: isLarge ? 42f : 28f,
+                        startTint: pal.OuterHazeRgb,
+                        endTint: pal.BodyPlasmaRgb,
+                        startAlpha: fanAlpha,
+                        endAlpha: fanAlpha * 0.18f,
+                        layerDepth: 0.055f);
+
+                    // 3 feathered focusing cones + delicate incandescent core filaments
+                    float centerConeAlpha = Math.Clamp((0.18f * breath + pal.HitBoost * 0.20f) * pal.AlphaMult, 0.03f, 0.44f);
+                    float sideConeAlpha = Math.Clamp((0.13f * breath + pal.HitBoost * 0.16f) * pal.AlphaMult, 0.02f, 0.34f);
+
+                    DrawFeatheredEmitterCone(sb, whiteTex, muzzleDraw, centerEnd, isLarge ? 2.4f : 1.9f, isLarge ? 6.5f : 5.0f, pal.BodyPlasmaRgb, pal.OuterHazeRgb, centerConeAlpha, centerConeAlpha * 0.20f, 0.050f);
+                    DrawFeatheredEmitterCone(sb, whiteTex, muzzleDraw, centerEnd, 0.9f, 1.8f, pal.CrestHotRgb, pal.BodyPlasmaRgb, centerConeAlpha * 1.15f, centerConeAlpha * 0.28f, 0.047f);
+
+                    DrawFeatheredEmitterCone(sb, whiteTex, muzzleDraw, leftEnd, 1.8f, 4.8f, pal.BodyPlasmaRgb, pal.OuterHazeRgb, sideConeAlpha, sideConeAlpha * 0.18f, 0.050f);
+                    DrawFeatheredEmitterCone(sb, whiteTex, muzzleDraw, rightEnd, 1.8f, 4.8f, pal.BodyPlasmaRgb, pal.OuterHazeRgb, sideConeAlpha, sideConeAlpha * 0.18f, 0.050f);
                 }
 
                 if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
                 {
-                    float flareScale = (isLarge ? 0.36f : 0.28f) + 0.06f * (float)Math.Sin(now * 4.5);
-                    sb.Draw(
-                        atlasTex,
-                        muzzleDraw,
-                        RectGlowFlare,
-                        WithAdditiveAlpha(tint, Math.Clamp(crestBaseAlpha * 0.58f, 0.08f, 0.60f)),
-                        0f,
-                        AtlasFxOrigin,
-                        flareScale,
-                        SpriteEffects.None,
-                        0.04f);
+                    float flareScale = (isLarge ? 0.32f : 0.24f) + 0.05f * MathF.Sin((float)(now * 4.5));
+                    Color outerFlare = WithAdditiveAlpha(pal.BodyPlasmaRgb, Math.Clamp(crestBaseAlpha * 0.56f, 0.08f, 0.62f));
+                    Color coreFlare = WithAdditiveAlpha(pal.CrestHotRgb, Math.Clamp(crestBaseAlpha * 0.64f, 0.08f, 0.72f));
+                    sb.Draw(atlasTex, muzzleDraw, RectGlowFlare, outerFlare, 0f, AtlasFxOrigin, flareScale, SpriteEffects.None, 0.042f);
+                    sb.Draw(atlasTex, muzzleDraw, RectGlowFlare, coreFlare, 0f, AtlasFxOrigin, flareScale * 0.48f, SpriteEffects.None, 0.041f);
                 }
             }
             else
@@ -325,39 +650,45 @@ namespace AegisEnergyShields.Client
                 Vector2 flangeLeft = flangeCenter - tangentDraw * flangeHalfSpanPx;
                 Vector2 flangeRight = flangeCenter + tangentDraw * flangeHalfSpanPx;
 
-                if (filamentTargetR > flangeOutwardPx + 24f)
+                if (whiteTex != null)
                 {
-                    float outerBeamAlpha = Math.Clamp((0.11f * breath + hitBoost * 0.20f) * alphaMult, 0.03f, 0.38f);
-                    float innerBeamAlpha = Math.Clamp((0.07f * breath + hitBoost * 0.14f) * alphaMult, 0.02f, 0.28f);
-                    float outerOffsetDeg = arcDeg * 0.35f;
-                    float innerOffsetDeg = arcDeg * 0.12f;
+                    if (filamentTargetR > flangeOutwardPx + 24f)
+                    {
+                        float outerConeAlpha = Math.Clamp((0.15f * breath + pal.HitBoost * 0.18f) * pal.AlphaMult, 0.03f, 0.40f);
+                        float innerConeAlpha = Math.Clamp((0.11f * breath + pal.HitBoost * 0.14f) * pal.AlphaMult, 0.02f, 0.32f);
+                        float outerOffsetDeg = arcDeg * 0.35f;
+                        float innerOffsetDeg = arcDeg * 0.12f;
 
-                    float leftOuterRad = -(visualFacingDeg + outerOffsetDeg) * ShieldMath.DegToRad;
-                    Vector2 leftOuterEnd = turretDraw + new Vector2(MathF.Cos(leftOuterRad), MathF.Sin(leftOuterRad)) * filamentTargetR;
-                    ShapeExtensions.DrawLine(sb, flangeLeft, leftOuterEnd, WithAdditiveAlpha(tint, outerBeamAlpha), 1.3f);
+                        float leftOuterRad = -(visualFacingDeg + outerOffsetDeg) * ShieldMath.DegToRad;
+                        Vector2 leftOuterEnd = turretDraw + new Vector2(MathF.Cos(leftOuterRad), MathF.Sin(leftOuterRad)) * filamentTargetR;
+                        float leftInnerRad = -(visualFacingDeg + innerOffsetDeg) * ShieldMath.DegToRad;
+                        Vector2 leftInnerEnd = turretDraw + new Vector2(MathF.Cos(leftInnerRad), MathF.Sin(leftInnerRad)) * filamentTargetR;
+                        float rightOuterRad = -(visualFacingDeg - outerOffsetDeg) * ShieldMath.DegToRad;
+                        Vector2 rightOuterEnd = turretDraw + new Vector2(MathF.Cos(rightOuterRad), MathF.Sin(rightOuterRad)) * filamentTargetR;
+                        float rightInnerRad = -(visualFacingDeg - innerOffsetDeg) * ShieldMath.DegToRad;
+                        Vector2 rightInnerEnd = turretDraw + new Vector2(MathF.Cos(rightInnerRad), MathF.Sin(rightInnerRad)) * filamentTargetR;
 
-                    float leftInnerRad = -(visualFacingDeg + innerOffsetDeg) * ShieldMath.DegToRad;
-                    Vector2 leftInnerEnd = turretDraw + new Vector2(MathF.Cos(leftInnerRad), MathF.Sin(leftInnerRad)) * filamentTargetR;
-                    ShapeExtensions.DrawLine(sb, flangeLeft, leftInnerEnd, WithAdditiveAlpha(tint, innerBeamAlpha), 1.0f);
+                        DrawFeatheredEmitterCone(sb, whiteTex, flangeLeft, leftOuterEnd, 2.0f, 5.5f, pal.BodyPlasmaRgb, pal.OuterHazeRgb, outerConeAlpha, outerConeAlpha * 0.20f, 0.050f);
+                        DrawFeatheredEmitterCone(sb, whiteTex, flangeLeft, leftInnerEnd, 1.5f, 4.2f, pal.OuterHazeRgb, pal.OuterHazeRgb, innerConeAlpha, innerConeAlpha * 0.18f, 0.051f);
+                        DrawFeatheredEmitterCone(sb, whiteTex, flangeRight, rightOuterEnd, 2.0f, 5.5f, pal.BodyPlasmaRgb, pal.OuterHazeRgb, outerConeAlpha, outerConeAlpha * 0.20f, 0.050f);
+                        DrawFeatheredEmitterCone(sb, whiteTex, flangeRight, rightInnerEnd, 1.5f, 4.2f, pal.OuterHazeRgb, pal.OuterHazeRgb, innerConeAlpha, innerConeAlpha * 0.18f, 0.051f);
+                    }
 
-                    float rightOuterRad = -(visualFacingDeg - outerOffsetDeg) * ShieldMath.DegToRad;
-                    Vector2 rightOuterEnd = turretDraw + new Vector2(MathF.Cos(rightOuterRad), MathF.Sin(rightOuterRad)) * filamentTargetR;
-                    ShapeExtensions.DrawLine(sb, flangeRight, rightOuterEnd, WithAdditiveAlpha(tint, outerBeamAlpha), 1.3f);
-
-                    float rightInnerRad = -(visualFacingDeg - innerOffsetDeg) * ShieldMath.DegToRad;
-                    Vector2 rightInnerEnd = turretDraw + new Vector2(MathF.Cos(rightInnerRad), MathF.Sin(rightInnerRad)) * filamentTargetR;
-                    ShapeExtensions.DrawLine(sb, flangeRight, rightInnerEnd, WithAdditiveAlpha(tint, innerBeamAlpha), 1.0f);
+                    // Soft feathered hardlight bridge bar tying the two fixed hull emitter flanges together
+                    float bridgeAlpha = Math.Clamp(crestBaseAlpha * 0.34f, 0.05f, 0.42f);
+                    DrawFeatheredEmitterCone(sb, whiteTex, flangeLeft, flangeRight, 2.6f, 2.6f, pal.BodyPlasmaRgb, pal.BodyPlasmaRgb, bridgeAlpha, bridgeAlpha, 0.049f);
+                    DrawFeatheredEmitterCone(sb, whiteTex, flangeLeft, flangeRight, 1.0f, 1.0f, pal.CrestHotRgb, pal.CrestHotRgb, bridgeAlpha * 0.85f, bridgeAlpha * 0.85f, 0.048f);
                 }
-
-                // Subtle hardlight bridge bar tying the two fixed hull emitter flanges together
-                ShapeExtensions.DrawLine(sb, flangeLeft, flangeRight, WithAdditiveAlpha(tint, Math.Clamp(crestBaseAlpha * 0.30f, 0.05f, 0.36f)), 1.4f);
 
                 if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
                 {
-                    float flangeFlareScale = (isLarge ? 0.24f : 0.20f) + 0.04f * (float)Math.Sin(now * 4.5);
-                    Color flangeCol = WithAdditiveAlpha(tint, Math.Clamp(crestBaseAlpha * 0.52f, 0.08f, 0.54f));
-                    sb.Draw(atlasTex, flangeLeft, RectGlowFlare, flangeCol, 0f, AtlasFxOrigin, flangeFlareScale, SpriteEffects.None, 0.04f);
-                    sb.Draw(atlasTex, flangeRight, RectGlowFlare, flangeCol, 0f, AtlasFxOrigin, flangeFlareScale, SpriteEffects.None, 0.04f);
+                    float flangeFlareScale = (isLarge ? 0.22f : 0.18f) + 0.035f * MathF.Sin((float)(now * 4.5));
+                    Color flangeCol = WithAdditiveAlpha(pal.BodyPlasmaRgb, Math.Clamp(crestBaseAlpha * 0.52f, 0.08f, 0.56f));
+                    Color flangeCore = WithAdditiveAlpha(pal.CrestHotRgb, Math.Clamp(crestBaseAlpha * 0.60f, 0.08f, 0.64f));
+                    sb.Draw(atlasTex, flangeLeft, RectGlowFlare, flangeCol, 0f, AtlasFxOrigin, flangeFlareScale, SpriteEffects.None, 0.042f);
+                    sb.Draw(atlasTex, flangeRight, RectGlowFlare, flangeCol, 0f, AtlasFxOrigin, flangeFlareScale, SpriteEffects.None, 0.042f);
+                    sb.Draw(atlasTex, flangeLeft, RectGlowFlare, flangeCore, 0f, AtlasFxOrigin, flangeFlareScale * 0.48f, SpriteEffects.None, 0.041f);
+                    sb.Draw(atlasTex, flangeRight, RectGlowFlare, flangeCore, 0f, AtlasFxOrigin, flangeFlareScale * 0.48f, SpriteEffects.None, 0.041f);
                 }
             }
         }
@@ -429,8 +760,8 @@ namespace AegisEnergyShields.Client
             bool atStop = cursorClamped || barrelAtStop;
             float stopSideSign = cursorClamped ? cursorDeltaFromCenter : barrelDeltaFromCenter;
 
-            Color guideCyan = vtDef.ShieldColor;
-            Color stopAmber = new Color(255, 168, 72, 255);
+            Color guideCyan = GradeAtmosphericColor(vtDef.ShieldColor);
+            Color stopAmber = TacticalAmber;
 
             // 1. Faint dashed circular arc across the turret's legal sweep corridor [mountCenter - sweep/2 .. mountCenter + sweep/2]
             int sweepSegs = Math.Clamp((int)MathF.Round(mountSweepDeg / 4.5f), 16, 72);
@@ -476,11 +807,14 @@ namespace AegisEnergyShields.Client
 
             // 3. Subtle dashed aim sightline along the live slewed barrel direction (tints amber at physical stop)
             float barrelLen = isTurretHardpoint
-                ? (isLargeBarrel ? 384f * 0.58f : 256f * 0.54f) * viewItem.Scale
+                ? GetTurretBarrelMuzzleDistPx(isLargeBarrel, viewItem.Scale)
                 : (isLarge ? 22f : 18f);
             float facingDrawRad = -visualFacingDeg * ShieldMath.DegToRad;
             Vector2 facingDirDraw = new Vector2(MathF.Cos(facingDrawRad), MathF.Sin(facingDrawRad));
-            Vector2 sightStart = turretDraw + facingDirDraw * barrelLen;
+            Vector2 sightOriginDraw = isTurretHardpoint
+                ? WorldToDraw(GetTurretBarrelPivotWorldPos(viewItem, isLargeBarrel))
+                : turretDraw;
+            Vector2 sightStart = sightOriginDraw + facingDirDraw * barrelLen;
             Vector2 sightEnd = turretDraw + facingDirDraw * (localRadiusPx + 24f);
             Color sightCol = atStop ? stopAmber : guideCyan;
 
@@ -604,7 +938,7 @@ namespace AegisEnergyShields.Client
                     return;
                 }
 
-                Color emerald = new Color(78, 240, 174, 255);
+                Color emerald = TacticalMarineTeal;
                 Vector2 snapDraw = WorldToDraw(placement.SnapWorldPos);
 
                 // Orthonormal draw-space basis (+X right, +Y down) aligned to the outer wall normal / WallRotDeg
@@ -623,14 +957,14 @@ namespace AegisEnergyShields.Client
                 Vector2 c2 = snapDraw + tangentDraw * podHalfW + normalDraw * podHalfH; // outer-right
                 Vector2 c3 = snapDraw - tangentDraw * podHalfW + normalDraw * podHalfH; // outer-left
 
-                Color outlineCol = WithAdditiveAlpha(emerald, 0.78f * pulse);
+                Color outlineCol = WithAdditiveAlpha(emerald, 0.72f * pulse);
                 ShapeExtensions.DrawLine(sb, c0, c1, outlineCol, 2.2f);
                 ShapeExtensions.DrawLine(sb, c1, c2, outlineCol, 2.2f);
                 ShapeExtensions.DrawLine(sb, c2, c3, outlineCol, 2.2f);
                 ShapeExtensions.DrawLine(sb, c3, c0, outlineCol, 2.2f);
 
                 // Center anchor crosshair + outward normal arrow tick
-                Color reticleCol = WithAdditiveAlpha(emerald, 0.88f * pulse);
+                Color reticleCol = WithAdditiveAlpha(emerald, 0.82f * pulse);
                 ShapeExtensions.DrawLine(sb, snapDraw - tangentDraw * 9f, snapDraw + tangentDraw * 9f, reticleCol, 1.8f);
                 ShapeExtensions.DrawLine(sb, snapDraw - normalDraw * 9f, snapDraw + normalDraw * 14f, reticleCol, 1.8f);
 
@@ -639,7 +973,7 @@ namespace AegisEnergyShields.Client
                 Vector2 hullFaceDraw = placement.HullFaceWorldPos != Vector2.Zero
                     ? WorldToDraw(placement.HullFaceWorldPos)
                     : (snapDraw - normalDraw * centerOffsetPx);
-                Color clampCol = WithAdditiveAlpha(emerald, 0.68f * pulse);
+                Color clampCol = WithAdditiveAlpha(emerald, 0.64f * pulse);
                 ShapeExtensions.DrawLine(
                     sb,
                     hullFaceDraw - tangentDraw * (podHalfW * 0.90f),
@@ -668,7 +1002,7 @@ namespace AegisEnergyShields.Client
                     placement.FacingDeg,
                     arcWidthDeg,
                     arcSegs,
-                    WithAdditiveAlpha(emerald, 0.52f * pulse),
+                    WithAdditiveAlpha(emerald, 0.50f * pulse),
                     2.2f);
                 DrawDashedCircularArcOutline(
                     sb,
@@ -687,8 +1021,8 @@ namespace AegisEnergyShields.Client
                 DrawPreviewArcSpoke(sb, snapDraw, placement.FacingDeg + halfArc, startR, radiusPx, emerald, pulse);
 
                 Vector2 rimCenter = snapDraw + normalDraw * radiusPx;
-                ShapeExtensions.DrawLine(sb, rimCenter - tangentDraw * 9f, rimCenter + tangentDraw * 9f, WithAdditiveAlpha(emerald, 0.65f * pulse), 2.0f);
-                ShapeExtensions.DrawLine(sb, rimCenter, rimCenter + normalDraw * 12f, WithAdditiveAlpha(emerald, 0.65f * pulse), 2.0f);
+                ShapeExtensions.DrawLine(sb, rimCenter - tangentDraw * 9f, rimCenter + tangentDraw * 9f, WithAdditiveAlpha(emerald, 0.62f * pulse), 2.0f);
+                ShapeExtensions.DrawLine(sb, rimCenter, rimCenter + normalDraw * 12f, WithAdditiveAlpha(emerald, 0.62f * pulse), 2.0f);
             }
             else
             {
@@ -699,8 +1033,8 @@ namespace AegisEnergyShields.Client
 
                 // Blocked placement indicator (crimson for hostile hull, amber for inside-hull / out-of-range)
                 Color blockedCol = placement.Reason == ExteriorMountPatches.ExteriorMountBlockReason.HostileTeam
-                    ? new Color(255, 76, 86, 255)
-                    : new Color(255, 168, 72, 255);
+                    ? TacticalCrimson
+                    : TacticalAmber;
                 Vector2 pt = WorldToDraw(attachWorldPos);
 
                 const float arm = 14f;
@@ -782,7 +1116,7 @@ namespace AegisEnergyShields.Client
             ShapeExtensions.DrawLine(sb, rimPt, rimPt + ccwTangentDraw * (11f * inwardTangentSign), tickCol, highlighted ? 2.0f : 1.6f);
         }
 
-        // ---- Hardlight Breach-Seal Lattice Over Open Gaps ----
+        // ---- Hardlight Breach-Seal Painterly Containment Fields Over Open Gaps ----
 
         private void DrawBreachSeals(SpriteBatch sb, Camera cam, double now)
         {
@@ -790,10 +1124,10 @@ namespace AegisEnergyShields.Client
             if (seals.Count == 0) { return; }
 
             Rectangle worldView = cam.WorldView;
-            float pulse = 0.72f + 0.28f * (0.5f + 0.5f * (float)Math.Sin(now * 6.5));
+            float pulse = 0.84f + 0.16f * (0.5f + 0.5f * MathF.Sin((float)(now * 4.2)));
             _projectingSealIds.Clear();
 
-            // Single source of truth: render lattices strictly for gaps actively assigned in SubmarineShieldManager.SealedGaps
+            // Single source of truth: render containment fields strictly for gaps actively assigned in SubmarineShieldManager.SealedGaps
             var sealedGaps = SubmarineShieldManager.Instance?.SealedGaps;
             if (sealedGaps != null && sealedGaps.Count > 0)
             {
@@ -820,15 +1154,15 @@ namespace AegisEnergyShields.Client
                         continue;
                     }
 
-                    Color tint = GetShieldDisplayColor(seal, now, out float alphaMult, out float hitBoost);
-                    float alpha = Math.Clamp((0.68f + hitBoost * 0.25f) * pulse * alphaMult, 0.2f, 1.0f);
+                    HardlightPalette pal = ApplyBaroHardlightPalette(seal, item.ID, now);
+                    float alpha = Math.Clamp((0.76f + pal.HitBoost * 0.22f) * pulse * pal.AlphaMult, 0.20f, 1.0f);
                     Vector2 emitterDraw = WorldToDraw(item.DrawPosition);
 
-                    DrawBreachLattice(sb, emitterDraw, gap, tint, alpha);
+                    DrawBreachContainmentField(sb, emitterDraw, gap, in pal, alpha, now);
                 }
             }
 
-            // Draw Traffic-Light bezel status halo on mounted ON/Fault Breach-Seal units
+            // Draw feathered Traffic-Light bezel status halo on mounted ON/Fault Breach-Seal units
             int defaultMaxCap = ShieldDefinitions.GlobalRules.BreachSealMaxSealedBreaches;
             for (int i = 0; i < seals.Count; i++)
             {
@@ -859,21 +1193,39 @@ namespace AegisEnergyShields.Client
                 if (!IsBoundsNearWorldView(emitterWorld, 48f, 48f, worldView)) { continue; }
 
                 float ringPulse = vis.BezelRingPulse
-                    ? (0.62f + 0.38f * (0.5f + 0.5f * (float)Math.Sin(now * Math.Max(1.0f, vis.PulseFrequency * 2.2f))))
+                    ? (0.64f + 0.36f * (0.5f + 0.5f * MathF.Sin((float)(now * Math.Max(1.0f, vis.PulseFrequency * 2.2f)))))
                     : 1.0f;
                 float ringR = vis.Kind == ShieldMath.BreachSealVisualKind.Sealing || vis.Kind == ShieldMath.BreachSealVisualKind.SealingAtCap
-                    ? (16f + 3.5f * ringPulse)
+                    ? (16f + 3.2f * ringPulse)
                     : 15.5f;
-                float thickness = vis.Kind == ShieldMath.BreachSealVisualKind.Sealing || vis.Kind == ShieldMath.BreachSealVisualKind.SealingAtCap
+                float halfW = vis.Kind == ShieldMath.BreachSealVisualKind.Sealing || vis.Kind == ShieldMath.BreachSealVisualKind.SealingAtCap
                     ? 2.2f
                     : 1.6f;
-                float ringAlpha = Math.Clamp(vis.BezelRingAlpha * ringPulse, 0.16f, 0.95f);
+                float ringAlpha = Math.Clamp(vis.BezelRingAlpha * ringPulse, 0.16f, 0.88f);
+                Color ringTint = GradeAtmosphericColor(vis.BezelRingColor);
+                Color ringCore = Color.Lerp(ringTint, new Color(236, 248, 250, 255), 0.55f);
 
-                DrawEllipseOutline(sb, WorldToDraw(emitterWorld), ringR, ringR, 20, WithAdditiveAlpha(vis.BezelRingColor, ringAlpha), thickness);
+                DrawCircularTaperedRingRibbon(
+                    sb,
+                    WorldToDraw(emitterWorld),
+                    ringR,
+                    segments: 24,
+                    outerTint: ringTint,
+                    coreTint: ringCore,
+                    outerAlpha: ringAlpha,
+                    coreAlpha: ringAlpha * 0.65f,
+                    halfWidthPx: halfW,
+                    layerDepth: 0.044f);
             }
         }
 
-        private void DrawBreachLattice(SpriteBatch sb, Vector2 emitterDraw, Gap gap, Color tint, float alpha)
+        private void DrawBreachContainmentField(
+            SpriteBatch sb,
+            Vector2 emitterDraw,
+            Gap gap,
+            in HardlightPalette pal,
+            float alpha,
+            double now)
         {
             float w = Math.Max(18f, gap.Rect.Width);
             float h = Math.Max(18f, gap.Rect.Height);
@@ -883,54 +1235,132 @@ namespace AegisEnergyShields.Client
             Vector2 bl = new Vector2(centerDraw.X - w * 0.5f, centerDraw.Y + h * 0.5f);
             Vector2 br = new Vector2(centerDraw.X + w * 0.5f, centerDraw.Y + h * 0.5f);
 
-            // Translucent hex-grid fill over the breach opening
-            Texture2D? fillTex = (_hexGridTexture is { IsDisposed: false } ht) ? ht : GUI.WhiteTexture;
-            if (fillTex != null)
+            Texture2D? whiteTex = GUI.WhiteTexture;
+
+            // 1. Soft atmospheric outer haze spilling gently across the torn hull margins
+            DrawFeatheredRectVeil(sb, tl, tr, bl, br, pal.OuterHazeRgb, alpha * 0.22f, featherPx: 9f, ensureCwWinding: false, layerDepth: 0.058f);
+
+            // 2. Dual counter-scrolling marbled hardlight_field.png pressurized containment membrane
+            Texture2D? fieldTex = ResolveHardlightFieldTexture();
+            if (fieldTex != null)
             {
-                Rectangle dest = new Rectangle((int)Math.Round(tl.X), (int)Math.Round(tl.Y), (int)Math.Round(w), (int)Math.Round(h));
-                sb.Draw(fillTex, dest, new Rectangle(0, 0, (int)Math.Max(16, w), (int)Math.Max(16, h)), WithAdditiveAlpha(tint, alpha * 0.30f));
+                float invTile = 1f / 96f;
+                float u0 = 0f;
+                float u1 = w * invTile;
+                float v0 = 0f;
+                float v1 = h * invTile;
+
+                float scrollA = (float)(now * 0.085);
+                Color layerACol = WithAdditiveAlpha(pal.BodyPlasmaRgb, alpha * 0.46f);
+                EmitQuadUv(
+                    0, tl, tr, bl, br,
+                    layerACol, layerACol, layerACol, layerACol,
+                    new Vector2(u0 + scrollA, v0),
+                    new Vector2(u1 + scrollA, v0),
+                    new Vector2(u0 + scrollA, v1),
+                    new Vector2(u1 + scrollA, v1),
+                    ensureCwWinding: false);
+                sb.Draw(fieldTex, _meshVerts, 0.055f, 1);
+
+                float scrollB = -(float)(now * 0.055);
+                Color layerBCol = WithAdditiveAlpha(Color.Lerp(pal.BodyPlasmaRgb, pal.CrestHotRgb, 0.26f), alpha * 0.22f);
+                EmitQuadUv(
+                    0, tl, tr, bl, br,
+                    layerBCol, layerBCol, layerBCol, layerBCol,
+                    new Vector2(u0 + 0.37f, v0 + scrollB),
+                    new Vector2(u1 + 0.37f, v0 + scrollB),
+                    new Vector2(u0 + 0.37f, v1 + scrollB),
+                    new Vector2(u1 + 0.37f, v1 + scrollB),
+                    ensureCwWinding: false);
+                sb.Draw(fieldTex, _meshVerts, 0.054f, 1);
             }
 
-            // Perimeter glowing hardlight frame (WithAdditiveAlpha avoids alpha-squaring under BlendState.Additive)
-            Color barCol = WithAdditiveAlpha(tint, alpha);
-            ShapeExtensions.DrawLine(sb, tl, tr, barCol, 2.5f);
-            ShapeExtensions.DrawLine(sb, tr, br, barCol, 2.5f);
-            ShapeExtensions.DrawLine(sb, br, bl, barCol, 2.5f);
-            ShapeExtensions.DrawLine(sb, bl, tl, barCol, 2.5f);
-
-            // Lattice energy bars across the gap
-            float spacing = 14f;
-            Color innerBarCol = WithAdditiveAlpha(tint, alpha * 0.78f);
-            Color midBarCol = WithAdditiveAlpha(tint, alpha * 0.90f);
-            if (w >= h)
+            // 3. Subtle low-alpha weathered structural hex micro-weave under pressure (never loud neon)
+            if (_hexGridTexture is { IsDisposed: false } hexTex)
             {
-                int bars = Math.Clamp((int)(w / spacing), 2, 16);
-                for (int b = 1; b < bars; b++)
+                float hexAlpha = Math.Clamp((0.06f + pal.HitBoost * 0.14f) * alpha, 0f, 0.24f);
+                if (hexAlpha > 0.005f)
                 {
-                    float x = tl.X + (w * b / bars);
-                    ShapeExtensions.DrawLine(sb, new Vector2(x, tl.Y), new Vector2(x, bl.Y), innerBarCol, 2.0f);
+                    float invHex = 1f / 84f;
+                    float hScroll = (float)(now * 0.03);
+                    Color hexCol = WithAdditiveAlpha(pal.BodyPlasmaRgb, hexAlpha);
+                    EmitQuadUv(
+                        0, tl, tr, bl, br,
+                        hexCol, hexCol, hexCol, hexCol,
+                        new Vector2(hScroll, 0f),
+                        new Vector2(w * invHex + hScroll, 0f),
+                        new Vector2(hScroll, h * invHex),
+                        new Vector2(w * invHex + hScroll, h * invHex),
+                        ensureCwWinding: false);
+                    sb.Draw(hexTex, _meshVerts, 0.053f, 1);
                 }
-                ShapeExtensions.DrawLine(sb, new Vector2(tl.X, centerDraw.Y), new Vector2(tr.X, centerDraw.Y), midBarCol, 2.2f);
-            }
-            else
-            {
-                int bars = Math.Clamp((int)(h / spacing), 2, 16);
-                for (int b = 1; b < bars; b++)
-                {
-                    float y = tl.Y + (h * b / bars);
-                    ShapeExtensions.DrawLine(sb, new Vector2(tl.X, y), new Vector2(tr.X, y), innerBarCol, 2.0f);
-                }
-                ShapeExtensions.DrawLine(sb, new Vector2(centerDraw.X, tl.Y), new Vector2(centerDraw.X, bl.Y), midBarCol, 2.2f);
             }
 
-            // Subtle diagonal stabilizer cross + projector beam tether
-            Color diagCol = WithAdditiveAlpha(tint, alpha * 0.35f);
-            ShapeExtensions.DrawLine(sb, tl, br, diagCol, 1.5f);
-            ShapeExtensions.DrawLine(sb, tr, bl, diagCol, 1.5f);
-            ShapeExtensions.DrawLine(sb, emitterDraw, centerDraw, WithAdditiveAlpha(tint, alpha * 0.22f), 1.5f);
+            // 4. Feathered perimeter hull-clamp rails + sparse atmospheric containment ribs + projector cone (ZERO DrawLine!)
+            if (whiteTex != null)
+            {
+                float railAlpha = Math.Clamp(alpha * 0.62f, 0.14f, 0.84f);
+                float coreAlpha = Math.Clamp(alpha * 0.56f, 0.10f, 0.80f);
+
+                DrawFeatheredEmitterCone(sb, whiteTex, tl, tr, 3.2f, 3.2f, pal.BodyPlasmaRgb, pal.BodyPlasmaRgb, railAlpha, railAlpha, 0.050f);
+                DrawFeatheredEmitterCone(sb, whiteTex, tr, br, 3.2f, 3.2f, pal.BodyPlasmaRgb, pal.BodyPlasmaRgb, railAlpha, railAlpha, 0.050f);
+                DrawFeatheredEmitterCone(sb, whiteTex, br, bl, 3.2f, 3.2f, pal.BodyPlasmaRgb, pal.BodyPlasmaRgb, railAlpha, railAlpha, 0.050f);
+                DrawFeatheredEmitterCone(sb, whiteTex, bl, tl, 3.2f, 3.2f, pal.BodyPlasmaRgb, pal.BodyPlasmaRgb, railAlpha, railAlpha, 0.050f);
+
+                DrawFeatheredEmitterCone(sb, whiteTex, tl, tr, 1.15f, 1.15f, pal.CrestHotRgb, pal.CrestHotRgb, coreAlpha, coreAlpha, 0.048f);
+                DrawFeatheredEmitterCone(sb, whiteTex, tr, br, 1.15f, 1.15f, pal.CrestHotRgb, pal.CrestHotRgb, coreAlpha, coreAlpha, 0.048f);
+                DrawFeatheredEmitterCone(sb, whiteTex, br, bl, 1.15f, 1.15f, pal.CrestHotRgb, pal.CrestHotRgb, coreAlpha, coreAlpha, 0.048f);
+                DrawFeatheredEmitterCone(sb, whiteTex, bl, tl, 1.15f, 1.15f, pal.CrestHotRgb, pal.CrestHotRgb, coreAlpha, coreAlpha, 0.048f);
+
+                // Sparse soft harmonic containment ribs spanning across the breach + central spine
+                float longSpan = MathF.Max(w, h);
+                int ribs = Math.Clamp((int)(longSpan / 36f), 1, 5);
+                for (int r = 1; r <= ribs; r++)
+                {
+                    float frac = (float)r / (ribs + 1);
+                    float ribWave = 0.72f + 0.28f * (0.5f + 0.5f * MathF.Sin((float)(now * 5.0 - frac * 4.5f)));
+                    float ribOuterA = alpha * 0.24f * ribWave;
+                    float ribCoreA = alpha * 0.34f * ribWave;
+
+                    Vector2 a, b;
+                    if (w >= h)
+                    {
+                        float x = MathHelper.Lerp(tl.X, tr.X, frac);
+                        a = new Vector2(x, tl.Y);
+                        b = new Vector2(x, bl.Y);
+                    }
+                    else
+                    {
+                        float y = MathHelper.Lerp(tl.Y, bl.Y, frac);
+                        a = new Vector2(tl.X, y);
+                        b = new Vector2(tr.X, y);
+                    }
+
+                    DrawFeatheredEmitterCone(sb, whiteTex, a, b, 4.2f, 4.2f, pal.OuterHazeRgb, pal.OuterHazeRgb, ribOuterA, ribOuterA, 0.051f);
+                    DrawFeatheredEmitterCone(sb, whiteTex, a, b, 1.3f, 1.3f, pal.CrestHotRgb, pal.CrestHotRgb, ribCoreA, ribCoreA, 0.049f);
+                }
+
+                // Soft central pressure-spine along the breach long axis
+                Vector2 midA = w >= h ? new Vector2(tl.X, centerDraw.Y) : new Vector2(centerDraw.X, tl.Y);
+                Vector2 midB = w >= h ? new Vector2(tr.X, centerDraw.Y) : new Vector2(centerDraw.X, bl.Y);
+                DrawFeatheredEmitterCone(sb, whiteTex, midA, midB, 2.8f, 2.8f, pal.BodyPlasmaRgb, pal.BodyPlasmaRgb, alpha * 0.30f, alpha * 0.30f, 0.050f);
+                DrawFeatheredEmitterCone(sb, whiteTex, midA, midB, 1.0f, 1.0f, pal.CrestHotRgb, pal.CrestHotRgb, alpha * 0.38f, alpha * 0.38f, 0.049f);
+
+                // Feathered projector beam cone tethering the wall emitter unit to the sealed breach
+                float endHalfW = Math.Clamp(MathF.Min(w, h) * 0.30f, 7f, 22f);
+                DrawFeatheredEmitterCone(sb, whiteTex, emitterDraw, centerDraw, 2.4f, endHalfW, pal.OuterHazeRgb, pal.OuterHazeRgb, alpha * 0.16f, alpha * 0.04f, 0.052f);
+                DrawFeatheredEmitterCone(sb, whiteTex, emitterDraw, centerDraw, 0.9f, 2.2f, pal.BodyPlasmaRgb, pal.BodyPlasmaRgb, alpha * 0.24f, alpha * 0.07f, 0.049f);
+            }
+
+            // 5. Soft anchor bloom at the breach center & emitter lens
+            if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
+            {
+                float nodeScale = 0.18f + 0.03f * MathF.Sin((float)(now * 5.0));
+                sb.Draw(atlasTex, centerDraw, RectGlowFlare, WithAdditiveAlpha(pal.BodyPlasmaRgb, alpha * 0.32f), 0f, AtlasFxOrigin, nodeScale, SpriteEffects.None, 0.045f);
+            }
         }
 
-        // ---- Sanctuary Deployable Dome (180 px Emerald Hex Dome + Animated Pulse Ring) ----
+        // ---- Sanctuary Deployable Dome (Painterly Sea-Emerald Hardlight Dome + Feathered Pulse Ribbon) ----
 
         private void DrawSanctuaryDomes(SpriteBatch sb, Camera cam, double now)
         {
@@ -938,6 +1368,10 @@ namespace AegisEnergyShields.Client
             if (domes.Count == 0) { return; }
 
             Rectangle worldView = cam.WorldView;
+            const int rimSegs = 48;
+            Span<Vector2> pts = stackalloc Vector2[rimSegs + 1];
+            Span<Vector2> norms = stackalloc Vector2[rimSegs + 1];
+            Span<float> bearings = stackalloc float[rimSegs + 1];
 
             for (int i = 0; i < domes.Count; i++)
             {
@@ -959,69 +1393,92 @@ namespace AegisEnergyShields.Client
                 }
 
                 Vector2 centerDraw = WorldToDraw(centerWorld);
-                Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
+                ushort itemId = item.ID;
+                HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+                if (pal.AlphaMult <= 0.02f) { continue; }
 
-                // 1. Translucent hex-textured dome disc
-                if (_hexGridTexture is { IsDisposed: false } hexTex)
+                float breath = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * 2.1)));
+
+                // 1. Painterly marbled hardlight_field.png translucent dome interior fill
+                Texture2D? fieldTex = ResolveHardlightFieldTexture();
+                if (fieldTex != null)
                 {
-                    float fillAlpha = Math.Clamp((0.18f + hitBoost * 0.26f) * alphaMult, 0.06f, 0.55f);
-                    DrawHexDisc(sb, hexTex, centerDraw, radius, 40, WithAdditiveAlpha(tint, fillAlpha * 0.26f), WithAdditiveAlpha(tint, fillAlpha * 0.85f), (float)(now * 0.06), 0.06f);
+                    float fillAlpha = Math.Clamp((0.18f * breath + pal.HitBoost * 0.20f) * pal.AlphaMult, 0.05f, 0.48f);
+                    DrawFieldDisc(
+                        sb,
+                        fieldTex,
+                        centerDraw,
+                        radius,
+                        segments: 40,
+                        centerColor: WithAdditiveAlpha(pal.OuterHazeRgb, fillAlpha * 0.24f),
+                        rimColor: WithAdditiveAlpha(pal.BodyPlasmaRgb, fillAlpha * 0.78f),
+                        uvScroll: (float)(now * 0.045),
+                        invTile: 1f / 128f,
+                        ensureCwWinding: false,
+                        layerDepth: 0.062f);
                 }
 
-                // 2. Glowing outer containment rim via GUI.DrawDonutSection + localized rim repulsion / impact flare
-                float rimAlpha = Math.Clamp((0.68f + hitBoost * 0.30f) * alphaMult, 0.22f, 1.0f);
-                float domeOuterR = Math.Max(14f, radius);
-                float domeInnerR = Math.Max(2f, domeOuterR - 11f);
-                GUI.DrawDonutSection(sb, centerDraw, new Barotrauma.Range<float>(domeInnerR, domeOuterR), MathHelper.TwoPi, tint * (rimAlpha * 0.45f), 0.055f, 0f);
-                DrawEllipseOutline(sb, centerDraw, radius, radius, 48, tint * rimAlpha, 3.0f);
+                // 2. Unified Barotrauma-Native Hardlight Dome Rim (outer haze + hardlight_field + hit-only hex + dual tapered crest)
+                SampleCircularLoopDraw(centerDraw, radius, pts, norms, bearings);
 
-                if (hitBoost > 0.01f)
-                {
-                    Color flashTint = Color.Lerp(tint, new Color(232, 253, 255, 255), 0.62f);
-                    float impactDeg = state.LastImpactAngleDeg;
-                    const float lobeSpanDeg = 90f; // ±45° localized rim glow around impact / creature bounce-off
-                    float flarePeak = Math.Clamp(hitBoost * 0.56f * alphaMult, 0.06f, 0.78f);
+                float rimAlpha = Math.Clamp((0.54f * breath + pal.HitBoost * 0.28f) * pal.AlphaMult, 0.14f, 0.92f);
+                DrawThreeStopHardlightContour(
+                    sb,
+                    pts,
+                    norms,
+                    bearings,
+                    ReadOnlySpan<float>.Empty,
+                    isClosedLoop: true,
+                    uvOriginDraw: centerDraw,
+                    innerNormalOffset: -22f,
+                    outerFeather: 16f,
+                    fieldOuterFeatherScale: 0.82f,
+                    endpointFeatherFrac: 0f,
+                    in pal,
+                    hazeBasePeak: Math.Clamp((0.16f * breath + pal.HitBoost * 0.18f) * pal.AlphaMult, 0.04f, 0.56f),
+                    hazeLobeBoost: 0.28f * pal.AlphaMult,
+                    fieldBasePeak: Math.Clamp((0.34f * breath + pal.HitBoost * 0.22f) * pal.AlphaMult, 0.06f, 0.78f),
+                    fieldLobeBoost: 0.36f * pal.AlphaMult,
+                    hexHitLobeBoost: 0.20f * pal.AlphaMult,
+                    crestBaseAlpha: rimAlpha,
+                    crestLobeBoost: 0.38f * pal.AlphaMult,
+                    crestHalfWidthPx: 2.8f,
+                    hitCrestWidthBoostPx: 1.6f,
+                    impactAngleDeg: state.LastImpactAngleDeg,
+                    impactHalfSpanDeg: 45f,
+                    uScroll: (float)(now * 0.055),
+                    vScroll: (float)(now * 0.022),
+                    invTile: 1f / 128f,
+                    itemId: itemId,
+                    now: now,
+                    hazeDepth: 0.058f,
+                    fieldDepth: 0.055f,
+                    hexHitDepth: 0.052f,
+                    crestOuterDepth: 0.048f,
+                    crestInnerDepth: 0.046f);
 
-                    if (GUI.WhiteTexture != null)
-                    {
-                        DrawFadingCircularArcStrip(
-                            sb, GUI.WhiteTexture, centerDraw,
-                            Math.Max(4f, radius - 18f), radius,
-                            impactDeg, lobeSpanDeg, 20, endpointFeatherFrac: 0.35f,
-                            tint, flashTint,
-                            innerBaseAlpha: 0f, outerBaseAlpha: flarePeak * 0.65f,
-                            innerLobeBoost: 0f, outerLobeBoost: flarePeak * 0.55f,
-                            impactDeg, hitBoost, uvScroll: 0f, invTile: 0f, layerDepth: 0.048f);
-
-                        DrawFadingCircularArcStrip(
-                            sb, GUI.WhiteTexture, centerDraw,
-                            radius, radius + 14f,
-                            impactDeg, lobeSpanDeg, 20, endpointFeatherFrac: 0.35f,
-                            tint, flashTint,
-                            innerBaseAlpha: flarePeak * 0.65f, outerBaseAlpha: 0f,
-                            innerLobeBoost: flarePeak * 0.55f, outerLobeBoost: 0f,
-                            impactDeg, hitBoost, uvScroll: 0f, invTile: 0f, layerDepth: 0.047f);
-                    }
-
-                    DrawFadingCircularArcCrest(
-                        sb, centerDraw, radius + 1.5f,
-                        impactDeg, lobeSpanDeg, 20, endpointFeatherFrac: 0.35f,
-                        tint, flashTint,
-                        baseAlpha: flarePeak * 0.72f, lobeBoost: 0.42f * alphaMult,
-                        impactDeg, hitBoost, thickness: 3.4f);
-                }
-
-                // 3. Animated outward pulse ring
+                // 3. Soft feathered animated outward pulse ribbon (replaces raw polygonal DrawEllipseOutline)
                 float pulseT = (float)((now * 0.55) % 1.0);
                 float pulseR = radius * (0.28f + 0.72f * pulseT);
-                float pulseA = (1.0f - pulseT) * 0.52f * alphaMult;
-                DrawEllipseOutline(sb, centerDraw, pulseR, pulseR, 40, tint * pulseA, 2.2f);
+                float pulseA = (1.0f - pulseT) * (1.0f - pulseT * 0.35f) * 0.44f * pal.AlphaMult;
+                DrawCircularTaperedRingRibbon(
+                    sb,
+                    centerDraw,
+                    pulseR,
+                    segments: 40,
+                    outerTint: pal.BodyPlasmaRgb,
+                    coreTint: pal.CrestHotRgb,
+                    outerAlpha: pulseA,
+                    coreAlpha: pulseA * 0.65f,
+                    halfWidthPx: MathHelper.Lerp(3.0f, 1.4f, pulseT),
+                    layerDepth: 0.049f);
 
-                // 4. Pylon core glow flare
+                // 4. Pylon core atmospheric double-bloom flare
                 if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
                 {
-                    float s = 0.55f + 0.08f * (float)Math.Sin(now * 4.0);
-                    sb.Draw(atlasTex, centerDraw, RectGlowFlare, tint * (rimAlpha * 0.7f), 0f, AtlasFxOrigin, s, SpriteEffects.None, 0.045f);
+                    float s = 0.48f + 0.07f * MathF.Sin((float)(now * 4.0));
+                    sb.Draw(atlasTex, centerDraw, RectGlowFlare, WithAdditiveAlpha(pal.BodyPlasmaRgb, rimAlpha * 0.62f), 0f, AtlasFxOrigin, s, SpriteEffects.None, 0.044f);
+                    sb.Draw(atlasTex, centerDraw, RectGlowFlare, WithAdditiveAlpha(pal.CrestHotRgb, rimAlpha * 0.70f), 0f, AtlasFxOrigin, s * 0.45f, SpriteEffects.None, 0.043f);
                 }
             }
         }

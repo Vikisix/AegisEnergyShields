@@ -1257,7 +1257,7 @@ namespace AegisEnergyShields.Client
                     if (panel.SecondaryBar != null)
                     {
                         panel.SecondaryBar.BarSize = phaseNorm;
-                        panel.SecondaryBar.Color = state.PhaseCharge >= 35f ? UiViolet : new Color(138, 102, 174, 255);
+                        panel.SecondaryBar.Color = state.PhaseCharge >= 35f ? UiViolet : UiVioletDim;
                     }
                     int phasePctInt = (int)Math.Round(phaseNorm * 100f);
                     if (phasePctInt != panel.CachePhasePct)

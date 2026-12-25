@@ -39,10 +39,33 @@ namespace AegisEnergyShields.Client
         private static readonly Identifier PrefabIdSubEmitterSmall = new Identifier(ShieldDefinitions.IdSubEmitterSmall);
         private static readonly Identifier PrefabIdSubEmitterLarge = new Identifier(ShieldDefinitions.IdSubEmitterLarge);
         private static readonly Rectangle RectSmallTurretBarrel = new Rectangle(384, 0, 128, 256);
-        private static readonly Vector2 OriginSmallTurretBarrel = new Vector2(64f, 256f * 0.78f);
+        private const float SmallTurretBarrelPivotFracY = 0.88f;
+        private const float SmallTurretBarrelMuzzleSpanFrac = 0.86f;
+        private const float SmallTurretBasePivotOffsetSpriteY = -58f; // Base bearing y=186/256 (+58px down from center 128 -> -58 world +Y)
+        private static readonly Vector2 OriginSmallTurretBarrel = new Vector2(64f, 256f * SmallTurretBarrelPivotFracY);
         private static readonly Rectangle RectLargeTurretBarrel = new Rectangle(704, 256, 256, 384);
-        private static readonly Vector2 OriginLargeTurretBarrel = new Vector2(128f, 384f * 0.78f);
+        private const float LargeTurretBarrelPivotFracY = 0.90f;
+        private const float LargeTurretBarrelMuzzleSpanFrac = 0.89f;
+        private const float LargeTurretBasePivotOffsetSpriteY = -56f; // Base bearing y=248/384 (+56px down from center 192 -> -56 world +Y)
+        private static readonly Vector2 OriginLargeTurretBarrel = new Vector2(128f, 384f * LargeTurretBarrelPivotFracY);
         private const float TurretVisualSlewSpeedDegPerSec = 220f;
+
+        private static Vector2 GetTurretBarrelPivotWorldPos(Item item, bool isLargeBarrel)
+        {
+            float spriteY = isLargeBarrel ? LargeTurretBasePivotOffsetSpriteY : SmallTurretBasePivotOffsetSpriteY;
+            Vector2 offset = new Vector2(0f, spriteY * item.Scale);
+            if (item.FlippedY) { offset.Y = -offset.Y; }
+            offset = Vector2.Transform(offset, Matrix.CreateRotationZ(-item.RotationRad));
+            return item.DrawPosition + offset;
+        }
+
+        private static float GetTurretBarrelMuzzleDistPx(bool isLargeBarrel, float itemScale)
+        {
+            float barrelPx = isLargeBarrel
+                ? 384f * LargeTurretBarrelMuzzleSpanFrac
+                : 256f * SmallTurretBarrelMuzzleSpanFrac;
+            return barrelPx * itemScale;
+        }
 
         private const int MaxRipples = 96;
         private const int MaxDischargeRings = 24;
@@ -65,7 +88,7 @@ namespace AegisEnergyShields.Client
         private const int RoundedBoxEdgeSegments = 6;
         private const int RoundedBoxCornerSegments = 8;
         private const int RoundedBoxTotalSegments = (RoundedBoxEdgeSegments + RoundedBoxCornerSegments) * 4;
-        private const int MaxMeshQuads = 72;
+        private const int MaxMeshQuads = 144;
 
         // Vanilla particle prefab identifiers (never cache ParticlePrefab in static fields for collectible ALC unload safety)
         private static readonly Identifier ParticleIdPlasmaSpark = new Identifier("plasmaspark");
@@ -355,7 +378,7 @@ namespace AegisEnergyShields.Client
                 _ripples.RemoveAt(0);
             }
 
-            Color col = isEmp ? new Color(170, 120, 255, 255) : shieldColor;
+            Color col = isEmp ? EmpDisruptedPlum : GradeAtmosphericColor(shieldColor);
             float clampedInt = Math.Clamp(intensity, 0.25f, 1.8f);
 
             _ripples.Add(new ActiveRipple
@@ -371,6 +394,26 @@ namespace AegisEnergyShields.Client
                 IsEmp = isEmp,
                 Kind = RippleKind.Hit
             });
+
+            // Vanilla Barotrauma sparks on submarine / dome impacts (Buckler spawns its own dedicated sparks)
+            if ((isSubmarine || isDome) &&
+                GameMain.ParticleManager is { } pm &&
+                GameMain.GameScreen?.Cam is { } cam &&
+                IsBoundsNearWorldView(hitWorldPos, 240f, 240f, cam.WorldView))
+            {
+                int sparkCount = isSubmarine ? 4 : 3;
+                float baseRad = impactAngleDeg * ShieldMath.DegToRad;
+                Color sparkTint = Color.Lerp(col, new Color(230, 246, 250, 255), 0.35f);
+                for (int k = 0; k < sparkCount; k++)
+                {
+                    uint s = unchecked(++_cyberVfxSeedCounter * 747796405u + 2891336453u);
+                    float spread = HashSignedUnit(s) * 0.95f;
+                    float speedFrac = 0.5f + 0.5f * HashSignedUnit(unchecked(s ^ 0xA511E9B3u));
+                    float ang = baseRad + spread;
+                    Vector2 vel = new Vector2(MathF.Cos(ang), MathF.Sin(ang)) * (110f + speedFrac * 145f);
+                    SpawnBaroParticle(pm, ParticleIdPlasmaSpark, hitWorldPos, vel, sparkTint, (isSubmarine ? 0.65f : 0.50f) + 0.20f * speedFrac, hullGuess: null);
+                }
+            }
         }
 
         public void SpawnBreakBurst(
@@ -385,7 +428,7 @@ namespace AegisEnergyShields.Client
                 _ripples.RemoveAt(0);
             }
 
-            Color col = isEmp ? new Color(210, 110, 255, 255) : new Color(255, 59, 78, 255);
+            Color col = isEmp ? new Color(174, 112, 204, 255) : CollapseCrimson;
             _ripples.Add(new ActiveRipple
             {
                 WorldPos = worldPos,
@@ -399,6 +442,24 @@ namespace AegisEnergyShields.Client
                 IsEmp = isEmp,
                 Kind = RippleKind.BreakBurst
             });
+
+            if (GameMain.ParticleManager is { } pm &&
+                GameMain.GameScreen?.Cam is { } cam &&
+                IsBoundsNearWorldView(worldPos, 380f, 380f, cam.WorldView))
+            {
+                int sparkCount = isSubmarine ? 8 : 6;
+                Color sparkTint = Color.Lerp(col, new Color(242, 232, 236, 255), 0.30f);
+                for (int k = 0; k < sparkCount; k++)
+                {
+                    uint s = unchecked(++_cyberVfxSeedCounter * 747796405u + 2246822519u);
+                    float ang = (k / (float)sparkCount) * MathHelper.TwoPi + HashSignedUnit(s) * 0.35f;
+                    float speedFrac = 0.5f + 0.5f * HashSignedUnit(unchecked(s ^ 0x63D83595u));
+                    Vector2 vel = new Vector2(MathF.Cos(ang), MathF.Sin(ang)) * ((isSubmarine ? 160f : 115f) + speedFrac * 150f);
+                    SpawnBaroParticle(pm, ParticleIdPlasmaSpark, worldPos, vel, sparkTint, (isSubmarine ? 0.78f : 0.55f) + 0.25f * speedFrac, hullGuess: null);
+                }
+                uint shockSeed = unchecked(++_cyberVfxSeedCounter * 2654435761u);
+                SpawnBaroParticle(pm, ParticleIdElectricShock, worldPos, Vector2.Zero, sparkTint, isSubmarine ? 0.28f : 0.18f, hullGuess: null, rotation: HashSignedUnit(shockSeed) * MathHelper.Pi);
+            }
         }
 
         public void SpawnDischargeRing(Vector2 worldPos, float radiusPx, Color shieldColor, float intensity)
@@ -820,12 +881,17 @@ namespace AegisEnergyShields.Client
 
                 _visualBarrelAngles[item.ID] = visualDeg;
 
-                // Keep the emitter turret's glowing emissive LightSprite locked 1:1 with the slewing barrel
-                if (TryGetTurretBarrelSprite(item, out _, out _, out _))
+                // Keep the emitter turret's glowing emissive LightSprite locked 1:1 with the slewing barrel pivot
+                if (TryGetTurretBarrelSprite(item, out _, out _, out bool isLargeBarrel))
                 {
                     var light = item.GetComponent<LightComponent>();
                     if (light != null)
                     {
+                        float pivotSpriteY = isLargeBarrel ? LargeTurretBasePivotOffsetSpriteY : SmallTurretBasePivotOffsetSpriteY;
+                        if (MathF.Abs(light.LightOffset.X) > 0.01f || MathF.Abs(light.LightOffset.Y - pivotSpriteY) > 0.01f)
+                        {
+                            light.LightOffset = new Vector2(0f, pivotSpriteY);
+                        }
                         float desiredDrawRot = MathHelper.PiOver2 - visualDeg * ShieldMath.DegToRad;
                         bool lightFlippedY = ((light.Light?.LightSpriteEffect ?? item.SpriteEffects) & SpriteEffects.FlipVertically) != 0;
                         float lightTargetDrawRot = lightFlippedY ? (desiredDrawRot + MathHelper.Pi) : desiredDrawRot;
@@ -1004,43 +1070,44 @@ namespace AegisEnergyShields.Client
 
                     float pct = state.NormalizedCharge;
                     bool recentHit = (now - state.LastHitTime) < 0.35;
+                    HardlightPalette lightPal = ApplyBaroHardlightPalette(state, item.ID, now);
                     Color targetColor;
                     float pulseFreq;
                     float pulseAmt;
                     float alphaScale = 1.0f;
                     if (recentHit)
                     {
-                        targetColor = Color.Lerp(state.ShieldDef.ShieldColor, new Color(232, 253, 255, 255), 0.7f);
+                        targetColor = Color.Lerp(lightPal.BodyPlasmaRgb, lightPal.CrestHotRgb, 0.65f);
                         pulseFreq = 8.0f;
                         pulseAmt = 0.45f;
-                        alphaScale = 1.35f;
+                        alphaScale = 1.30f;
                     }
                     else if (pct < 0.15f)
                     {
-                        targetColor = state.ShieldDef.CollapseColor;
+                        targetColor = lightPal.BodyPlasmaRgb;
                         pulseFreq = 6.5f;
-                        pulseAmt = 0.75f;
-                        alphaScale = 1.15f;
+                        pulseAmt = 0.72f;
+                        alphaScale = 1.12f;
                     }
                     else if (pct < 0.40f)
                     {
-                        targetColor = state.ShieldDef.LowColor;
+                        targetColor = lightPal.BodyPlasmaRgb;
                         pulseFreq = 3.2f;
-                        pulseAmt = 0.45f;
+                        pulseAmt = 0.42f;
                         alphaScale = 1.05f;
                     }
                     else if (state.OverchargeMode)
                     {
-                        targetColor = Color.Lerp(state.ShieldDef.ShieldColor, Color.White, 0.35f);
+                        targetColor = Color.Lerp(lightPal.BodyPlasmaRgb, lightPal.CrestHotRgb, 0.32f);
                         pulseFreq = 2.4f;
-                        pulseAmt = 0.30f;
-                        alphaScale = 1.18f;
+                        pulseAmt = 0.28f;
+                        alphaScale = 1.15f;
                     }
                     else
                     {
-                        targetColor = state.ShieldDef.ShieldColor;
+                        targetColor = lightPal.BodyPlasmaRgb;
                         pulseFreq = 0.65f;
-                        pulseAmt = 0.16f;
+                        pulseAmt = 0.15f;
                     }
 
                     ApplyLightComponents(
@@ -1377,7 +1444,7 @@ namespace AegisEnergyShields.Client
             {
                 return;
             }
-            if (!TryGetTurretBarrelSprite(__instance, out Rectangle barrelRect, out Vector2 barrelOrigin, out _))
+            if (!TryGetTurretBarrelSprite(__instance, out Rectangle barrelRect, out Vector2 barrelOrigin, out bool isLargeBarrel))
             {
                 return;
             }
@@ -1418,10 +1485,11 @@ namespace AegisEnergyShields.Client
             float baseDepth = overrideDepth ?? __instance.GetDrawDepth();
             float barrelDepth = Math.Clamp(baseDepth + 0.002f, 0.001f, 0.999f);
             float drawRot = MathHelper.PiOver2 - visualFacingDeg * ShieldMath.DegToRad;
+            Vector2 barrelPivotDraw = WorldToDraw(GetTurretBarrelPivotWorldPos(__instance, isLargeBarrel));
 
             spriteBatch.Draw(
                 turretTex,
-                WorldToDraw(__instance.DrawPosition),
+                barrelPivotDraw,
                 barrelRect,
                 drawColor,
                 drawRot,
@@ -1466,15 +1534,19 @@ namespace AegisEnergyShields.Client
             inst._darkCoreHandsScratch.Clear();
             inst._bucklerUnderlayScratch.Clear();
 
-            // Pass 0: Draw smoked deep-teal contrast under-veil for active Aegis-IV Hardlight Bucklers
-            // inside the existing NonPremultiplied batch BEFORE ending it (0 extra flushes, strictly beneath additive glow).
+            // Pass 0: Draw smoked dark-slate contrast under-veils for ALL operational shields
+            // (Submarine 360/Focus/Turrets, Breach-Seals, Sanctuary Domes, Buckler, Prosthetic & Personal 360°)
+            // inside the existing NonPremultiplied batch BEFORE ending it (0 extra flushes, CW-winding guarded).
             try
             {
-                inst.DrawBucklerUnderVeils(spriteBatch, cam, now);
+                inst.DrawSubmarineUnderVeils(spriteBatch, cam, now);
+                inst.DrawBreachSealUnderVeils(spriteBatch, cam, now);
+                inst.DrawSanctuaryDomeUnderVeils(spriteBatch, cam, now);
+                inst.DrawPersonalUnderVeils(spriteBatch, cam, now);
             }
             catch (Exception ex)
             {
-                ClientShieldDrawUtils.LogThrottledClientError("ShieldWorldRenderer.BucklerUnderVeilPass", "ShieldWorldRenderer.BucklerUnderVeilPass error", ex);
+                ClientShieldDrawUtils.LogThrottledClientError("ShieldWorldRenderer.UnderVeilPass", "ShieldWorldRenderer.UnderVeilPass error", ex);
             }
 
             try
@@ -1573,8 +1645,8 @@ namespace AegisEnergyShields.Client
             if (w <= 0 || h <= 0) { return; }
 
             Color baseCol = inst._screenBreakFlashIsEmp
-                ? new Color(185, 90, 255, 255)
-                : new Color(255, 59, 78, 255);
+                ? EmpDisruptedPlum
+                : CollapseCrimson;
 
             var screenRect = new Rectangle(0, 0, w, h);
             // Layered soft edge vignette (outer dense strip + wider subtle inner bleed)

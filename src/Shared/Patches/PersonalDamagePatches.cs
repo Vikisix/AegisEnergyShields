@@ -164,7 +164,7 @@ namespace AegisEnergyShields.Patches
                 "PersonalDamagePatches: Could not locate AnimController.UpdateAnimationsAfterPhysicsStep().",
                 postfix: nameof(AnimControllerUpdateAfterPhysicsPostfix));
 
-            // 6. Character.ApplyMovementLimits (Heavy Bulwark anchor lock: zero voluntary walking/climbing/swimming while projecting)
+            // 6. Character.ApplyMovementLimits (directional shield aim move-speed scaling: 0.85x Buckler, 0.60x Bulwark, 0x optional anchor lock)
             HarmonyTargetResolver.TryPatch(
                 harmony,
                 FindApplyMovementLimitsMethod(),
@@ -172,7 +172,7 @@ namespace AegisEnergyShields.Patches
                 "PersonalDamagePatches: Could not locate Character.ApplyMovementLimits(Vector2, float).",
                 postfix: nameof(ApplyMovementLimitsPostfix));
 
-            // 7. Propulsion.Use (block underwater scooter propulsion bypass while anchored by Heavy Bulwark)
+            // 7. Propulsion.Use (block underwater scooter propulsion bypass when optional ImmobilizeWhileProjecting anchor lock is active)
             HarmonyTargetResolver.TryPatch(
                 harmony,
                 FindPropulsionUseMethod(),

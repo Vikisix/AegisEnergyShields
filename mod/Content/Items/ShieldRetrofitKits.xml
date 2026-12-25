@@ -36,17 +36,18 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="7,1" origin="0.5,0.5" />
     <MinimapIcon name="Command_Aegis_RetrofitSmall" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
     <SwappableItem price="3600" origin="128,48" swapidentifier="shieldretrofit">
-      <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="0,0,256,389" />
+      <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="0,389,256,389" />
     </SwappableItem>
     <UpgradePreviewSprite scale="2.0" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="0,128,128,80" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.01" sourcerect="0,832,256,96" origin="0.5,0.5" />
+    <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.0095" sourcerect="0,928,256,96" origin="0.5,0.5" maxcondition="50" fadein="true" />
     <Body width="110" height="44" density="30" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-20,0" handle2="20,0"
               attachable="true" reattachable="true" maxattachedpersub="2" PickingTime="5.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="550" minvoltage="0.4" isactive="false" vulnerabletoemp="true" />
-    <LightComponent range="220" lightcolor="126,242,255,150" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
+    <LightComponent range="220" lightcolor="98,196,212,145" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.009" sourcerect="256,832,256,96" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">
@@ -108,17 +109,18 @@
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="0,2" origin="0.5,0.5" />
     <MinimapIcon name="Command_Aegis_RetrofitLarge" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
     <SwappableItem price="6200" origin="160,56" swapidentifier="shieldretrofit">
-      <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="256,0,256,389" />
+      <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="256,389,256,389" />
     </SwappableItem>
     <UpgradePreviewSprite scale="2.5" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="128,128,128,80" origin="0.5,0.5" />
-    <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.01" sourcerect="512,832,320,112" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.01" sourcerect="512,800,320,112" origin="0.5,0.5" />
+    <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.0095" sourcerect="512,912,320,112" origin="0.5,0.5" maxcondition="50" fadein="true" />
     <Body width="140" height="52" density="35" />
     <Holdable selectkey="Select" pickkey="Use" slots="RightHand+LeftHand" holdpos="30,-30" handle1="-25,0" handle2="25,0"
               attachable="true" reattachable="true" maxattachedpersub="2" PickingTime="5.0" aimable="true" aimpos="65,-10" msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect">
       <RequiredItem items="wrench,deattachtool" excludeditems="multitool" type="Equipped" />
     </Holdable>
     <Powered powerconsumption="950" minvoltage="0.4" isactive="false" vulnerabletoemp="true" />
-    <LightComponent range="280" lightcolor="126,242,255,160" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
+    <LightComponent range="280" lightcolor="98,196,212,155" alphablend="true" powerconsumption="0" IsOn="false" castshadows="false" drawbehindsubs="true" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/SubShieldDevices.png" depth="0.009" sourcerect="640,688,320,112" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
     <ConnectionPanel selectkey="Action" canbeselected="true" msg="ItemMsgRewireScrewdriver" hudpriority="10">

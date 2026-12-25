@@ -17,38 +17,6 @@ namespace AegisEnergyShields.Client
         private const float BucklerBowApexForwardPx = 26f;
         private const float BucklerBowTipForwardPx = 13f;
 
-        private readonly struct BucklerPalette
-        {
-            public readonly Color UnderVeilRgb;
-            public readonly Color OuterHazeRgb;
-            public readonly Color BodyPlasmaRgb;
-            public readonly Color CrestHotRgb;
-            public readonly float AlphaMult;
-            public readonly float HitBoost;
-            public readonly float TremorAmpPx;
-            public readonly float SputterScale;
-
-            public BucklerPalette(
-                Color underVeilRgb,
-                Color outerHazeRgb,
-                Color bodyPlasmaRgb,
-                Color crestHotRgb,
-                float alphaMult,
-                float hitBoost,
-                float tremorAmpPx,
-                float sputterScale)
-            {
-                UnderVeilRgb = underVeilRgb;
-                OuterHazeRgb = outerHazeRgb;
-                BodyPlasmaRgb = bodyPlasmaRgb;
-                CrestHotRgb = crestHotRgb;
-                AlphaMult = alphaMult;
-                HitBoost = hitBoost;
-                TremorAmpPx = tremorAmpPx;
-                SputterScale = sputterScale;
-            }
-        }
-
         // ---- Personal Shields (Directional Frontal Arc & 360 Contour) + Single-Pass Prosthetic Weapons ----
 
         private void TickBucklerAnimations(float dt)
@@ -117,7 +85,7 @@ namespace AegisEnergyShields.Client
                 anim.LastHitTimeSeen = state.LastHitTime;
                 if (pm != null && inView && state.LastHitWorldPos != Vector2.Zero && (anim.DeployProgress > 0.05f || isProjecting))
                 {
-                    BucklerPalette pal = ApplyBaroHardlightPalette(state, id, now);
+                    HardlightPalette pal = ApplyBaroHardlightPalette(state, id, now);
                     SpawnBucklerImpactParticles(pm, character, state.LastHitWorldPos, worldFwd, worldEdge, in pal);
                 }
             }
@@ -131,7 +99,7 @@ namespace AegisEnergyShields.Client
                     _lightSyncAccum = 0.10f;
                     if (pm != null && inView)
                     {
-                        BucklerPalette pal = ApplyBaroHardlightPalette(state, id, now);
+                        HardlightPalette pal = ApplyBaroHardlightPalette(state, id, now);
                         SpawnBucklerDeployParticles(pm, character, shieldWorld, worldFwd, worldEdge, scaleRatio, in pal);
                     }
                 }
@@ -141,7 +109,7 @@ namespace AegisEnergyShields.Client
                 // Throttled sustained aim particles (~2.5 Hz cap) + underwater bubbles when submerged
                 if (pm != null && inView && anim.DeployProgress > 0.50f)
                 {
-                    BucklerPalette pal = ApplyBaroHardlightPalette(state, id, now);
+                    HardlightPalette pal = ApplyBaroHardlightPalette(state, id, now);
                     anim.IdleParticleAccum += dt * 2.5f;
                     if (anim.IdleParticleAccum >= 1f)
                     {
@@ -221,7 +189,7 @@ namespace AegisEnergyShields.Client
             Vector2 worldFwd,
             Vector2 worldEdge,
             float scaleRatio,
-            in BucklerPalette pal)
+            in HardlightPalette pal)
         {
             Hull? hull = character.CurrentHull;
             float capFwd = BucklerCapFrontPx * scaleRatio;
@@ -253,7 +221,7 @@ namespace AegisEnergyShields.Client
             Vector2 worldFwd,
             Vector2 worldEdge,
             float scaleRatio,
-            in BucklerPalette pal)
+            in HardlightPalette pal)
         {
             uint s = unchecked(++_cyberVfxSeedCounter * 747796405u + 2891336453u);
             float n1 = HashSignedUnit(s);
@@ -295,7 +263,7 @@ namespace AegisEnergyShields.Client
             Vector2 hitWorldPos,
             Vector2 worldFwd,
             Vector2 worldEdge,
-            in BucklerPalette pal)
+            in HardlightPalette pal)
         {
             Hull? hull = character.CurrentHull;
             Color sparkCol = Color.Lerp(pal.BodyPlasmaRgb, pal.CrestHotRgb, 0.45f);
@@ -315,13 +283,15 @@ namespace AegisEnergyShields.Client
             SpawnBaroParticle(pm, ParticleIdElectricShock, hitWorldPos, Vector2.Zero, pal.CrestHotRgb, 0.16f, hull, rotation: HashSignedUnit(shockSeed) * MathHelper.Pi);
         }
 
-        private void DrawBucklerUnderVeils(SpriteBatch sb, Camera cam, double now)
+        private void DrawPersonalUnderVeils(SpriteBatch sb, Camera cam, double now)
         {
             if (GUI.WhiteTexture == null) { return; }
             var chars = Character.CharacterList;
             if (chars == null || chars.Count == 0) { return; }
 
             Rectangle worldView = cam.WorldView;
+            bool allowDouble360 = ShieldDefinitions.Settings.AllowDouble360Stacking;
+
             for (int i = 0; i < chars.Count; i++)
             {
                 Character? c = chars[i];
@@ -330,12 +300,62 @@ namespace AegisEnergyShields.Client
                 if (inv == null) { continue; }
                 if (!IsBoundsNearWorldView(c.DrawPosition, 260f, 260f, worldView)) { continue; }
 
-                Item? left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
-                Item? right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
-                CollectBucklerUnderlaySlot(c, left, InvSlotType.LeftHand);
-                if (right != null && !ReferenceEquals(right, left))
+                // Personal 360° smoked contrast under-veils (Helios, Vanguard, Combat & Abyss Suits)
+                ShieldRuntimeState? outer360 = TryGetRenderable360Slot(inv.GetItemInLimbSlot(InvSlotType.OuterClothes));
+                ShieldRuntimeState? bag360 = TryGetRenderable360Slot(inv.GetItemInLimbSlot(InvSlotType.Bag));
+                if (bag360 != null && ReferenceEquals(bag360, outer360))
                 {
-                    CollectBucklerUnderlaySlot(c, right, InvSlotType.RightHand);
+                    bag360 = null;
+                }
+
+                bool drawOuter360 = outer360 != null;
+                bool drawBag360 = bag360 != null && (outer360 == null || allowDouble360);
+                if (drawOuter360 || drawBag360)
+                {
+                    ShieldMath.OrientedBodyEnvelope bodyEnv = ResolvePersonal360Envelope(c, now);
+                    bool dualStacked = drawOuter360 && drawBag360;
+                    if (drawBag360)
+                    {
+                        DrawSinglePersonal360UnderVeil(sb, bag360!, bodyEnv, now, 0f, 0f, dualStacked ? 0.78f : 1.0f);
+                    }
+                    if (drawOuter360)
+                    {
+                        DrawSinglePersonal360UnderVeil(sb, outer360!, bodyEnv, now, dualStacked ? 9f : 0f, dualStacked ? 8f : 0f, 1.0f);
+                    }
+                }
+
+                // Directional shields (Buckler + Prosthetic Bulwark Arc)
+                Item? rightHand = inv.GetItemInLimbSlot(InvSlotType.RightHand);
+                Item? leftHand = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
+
+                ShieldRuntimeState? drawn0 = null, drawn1 = null, drawn2 = null;
+                for (int s = 0; s < DirectionalRenderSlots.Length; s++)
+                {
+                    InvSlotType slot = DirectionalRenderSlots[s];
+                    Item? slotItem = slot switch
+                    {
+                        InvSlotType.RightHand => rightHand,
+                        InvSlotType.LeftHand => leftHand,
+                        _ => inv.GetItemInLimbSlot(slot)
+                    };
+                    if (!TryGetRenderableDirectionalSlot(c, slotItem, slot, out var dirShield)) { continue; }
+                    if (ReferenceEquals(dirShield, drawn0) || ReferenceEquals(dirShield, drawn1) || ReferenceEquals(dirShield, drawn2)) { continue; }
+                    if (drawn0 == null) { drawn0 = dirShield; }
+                    else if (drawn1 == null) { drawn1 = dirShield; }
+                    else if (drawn2 == null) { drawn2 = dirShield; }
+
+                    if (dirShield.ShieldDef.Identifier.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase))
+                    {
+                        float deployProgress = ResolveBucklerDeployProgress(c, dirShield);
+                        if (deployProgress > 0.01f)
+                        {
+                            _bucklerUnderlayScratch.Add(new BucklerUnderlayDrawRef(c, dirShield, deployProgress));
+                        }
+                    }
+                    else if (dirShield.ShieldDef.Identifier.Equals(ShieldDefinitions.IdAegisProsthetic, StringComparison.OrdinalIgnoreCase))
+                    {
+                        DrawSingleProstheticArcUnderVeil(sb, c, dirShield, now);
+                    }
                 }
             }
 
@@ -346,22 +366,96 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        private void CollectBucklerUnderlaySlot(Character character, Item? item, InvSlotType slot)
+        private void DrawSinglePersonal360UnderVeil(
+            SpriteBatch sb,
+            ShieldRuntimeState state,
+            ShieldMath.OrientedBodyEnvelope bodyEnv,
+            double now,
+            float majorOffsetPx,
+            float minorOffsetPx,
+            float idleAlphaScale)
         {
-            if (item == null || item.Removed) { return; }
-            if (!ShieldStateStore.TryGet(item, out var st) || st == null) { return; }
-            if (st.ShieldDef.Category != ShieldCategory.PersonalDirectional ||
-                !st.ShieldDef.Identifier.Equals(ShieldDefinitions.IdAegisDirectional, StringComparison.OrdinalIgnoreCase) ||
-                !st.IsOperational ||
-                !PersonalShieldManager.IsValidActiveEquipSlot(st.ShieldDef, slot))
+            HardlightPalette pal = ApplyBaroHardlightPalette(state, state.Item?.ID ?? 0, now);
+            if (pal.AlphaMult <= 0.02f) { return; }
+
+            Vector2 centerDraw = WorldToDraw(bodyEnv.CenterWorld);
+            Vector2 axisMajorDraw = new Vector2(bodyEnv.AxisUpWorld.X, -bodyEnv.AxisUpWorld.Y);
+            float axisLenSq = axisMajorDraw.LengthSquared();
+            axisMajorDraw = axisLenSq > 1e-6f ? (axisMajorDraw / MathF.Sqrt(axisLenSq)) : new Vector2(0f, -1f);
+            Vector2 axisMinorDraw = new Vector2(-axisMajorDraw.Y, axisMajorDraw.X);
+
+            float majorR = Math.Max(48f, bodyEnv.MajorRadiusPx + majorOffsetPx);
+            float minorR = Math.Max(34f, bodyEnv.MinorRadiusPx + minorOffsetPx);
+            const int bodySegments = 36;
+            Span<Vector2> pts = stackalloc Vector2[bodySegments + 1];
+            Span<Vector2> norms = stackalloc Vector2[bodySegments + 1];
+            Span<float> bearings = stackalloc float[bodySegments + 1];
+            SampleOrientedEllipseDraw(centerDraw, axisMajorDraw, axisMinorDraw, majorR, minorR, pts, norms, bearings);
+
+            float veilPeak = Math.Clamp((0.15f * idleAlphaScale + pal.HitBoost * 0.06f) * Math.Min(1.05f, pal.AlphaMult), 0f, 0.25f);
+            DrawContourUnderVeil(
+                sb, pts, norms, bearings,
+                innerOffset: -14f,
+                outerOffset: 7f,
+                endpointFeatherFrac: 0f,
+                in pal,
+                peakAlpha: veilPeak,
+                lobeAlphaBoost: 0.05f,
+                impactAngleDeg: state.LastImpactAngleDeg,
+                impactHalfSpanDeg: 42f,
+                layerDepth: 0.062f);
+        }
+
+        private void DrawSingleProstheticArcUnderVeil(
+            SpriteBatch sb,
+            Character character,
+            ShieldRuntimeState state,
+            double now)
+        {
+            HardlightPalette pal = ApplyBaroHardlightPalette(state, state.Item?.ID ?? 0, now);
+            if (pal.AlphaMult <= 0.02f) { return; }
+
+            Vector2 charWorld = character.DrawPosition;
+            float facingDeg = ResolveProstheticAimFacingDeg(character, state, charWorld);
+            Vector2 aimDir = ShieldMath.AngleDegToVector(facingDeg);
+            Vector2 arcCenterWorld = ShieldMath.ComputeProstheticArcCenter(charWorld, aimDir);
+            Vector2 arcCenterDraw = WorldToDraw(arcCenterWorld);
+            float arcDeg = Math.Clamp(state.ShieldDef.ArcWidthDegrees, 30f, 359f);
+            float outerR = state.ShieldDef.RadiusPx > 1f ? state.ShieldDef.RadiusPx : ProstheticDefaultRadiusPx;
+
+            const int segs = 28;
+            Span<Vector2> pts = stackalloc Vector2[segs + 1];
+            Span<Vector2> norms = stackalloc Vector2[segs + 1];
+            Span<float> bearings = stackalloc float[segs + 1];
+            Span<float> sCoords = stackalloc float[segs + 1];
+            SampleCircularArcDraw(arcCenterDraw, outerR, facingDeg, arcDeg, pts, norms, bearings, sCoords);
+
+            float veilPeak = Math.Clamp((0.20f + pal.HitBoost * 0.06f) * Math.Min(1.05f, pal.AlphaMult), 0f, 0.30f);
+            DrawContourUnderVeil(
+                sb, pts, norms, bearings,
+                innerOffset: -14f,
+                outerOffset: 8f,
+                endpointFeatherFrac: 0.16f,
+                in pal,
+                peakAlpha: veilPeak,
+                lobeAlphaBoost: 0.05f,
+                impactAngleDeg: state.LastImpactAngleDeg,
+                impactHalfSpanDeg: 35f,
+                layerDepth: 0.060f);
+        }
+
+        private static float ResolveProstheticAimFacingDeg(Character character, ShieldRuntimeState state, Vector2 charWorld)
+        {
+            if (ReferenceEquals(character, Character.Controlled) || AegisShieldsMod.IsAuthoritative)
             {
-                return;
+                Vector2 cursorWorld = character.CursorWorldPosition;
+                Vector2 cursorDelta = cursorWorld - charWorld;
+                if (float.IsFinite(cursorWorld.X) && float.IsFinite(cursorWorld.Y) && cursorDelta.LengthSquared() > 4f)
+                {
+                    return ShieldMath.VectorToAngleDeg(cursorDelta);
+                }
             }
-
-            float deployProgress = ResolveBucklerDeployProgress(character, st);
-            if (deployProgress <= 0.01f) { return; }
-
-            _bucklerUnderlayScratch.Add(new BucklerUnderlayDrawRef(character, st, deployProgress));
+            return ResolveCharacterFacingDeg(character, state);
         }
 
         private float ResolveBucklerDeployProgress(Character character, ShieldRuntimeState state)
@@ -606,71 +700,6 @@ namespace AegisEnergyShields.Client
             return c * c * hitBoost;
         }
 
-        private static BucklerPalette ApplyBaroHardlightPalette(ShieldRuntimeState state, ushort itemId, double now)
-        {
-            float pct = state.NormalizedCharge;
-            Color nomUnder = new Color(12, 34, 48, 255);
-            Color nomOuter = new Color(62, 168, 198, 255);
-            Color nomBody = new Color(104, 212, 224, 255);
-            Color nomCrest = new Color(208, 246, 252, 255);
-
-            Color under;
-            Color outer;
-            Color body;
-            Color crest;
-            float alphaMult = 1.0f;
-            float tremorAmp = 0f;
-            float sputter = 1.0f;
-
-            if (pct < 0.15f)
-            {
-                under = new Color(48, 12, 16, 255);
-                outer = new Color(196, 42, 52, 255);
-                body = new Color(224, 58, 68, 255);
-                crest = new Color(255, 198, 198, 255);
-                tremorAmp = 1.35f;
-
-                // Unstable critical sputter + erratic partial dropouts (still legible for combat)
-                uint dropStep = (uint)(now * 16.0);
-                float r = 0.5f + 0.5f * HashSignedUnit(unchecked(((uint)itemId * 2246822519u) ^ (dropStep * 2654435761u)));
-                sputter = r < 0.22f ? 0.36f : (0.72f + 0.28f * (0.5f + 0.5f * MathF.Sin((float)(now * 24.0))));
-                alphaMult = sputter;
-            }
-            else if (pct < 0.40f)
-            {
-                float t = (pct - 0.15f) / 0.25f;
-                float blend = t * 0.55f;
-                under = Color.Lerp(new Color(42, 22, 10, 255), nomUnder, blend);
-                outer = Color.Lerp(new Color(215, 118, 36, 255), nomOuter, blend);
-                body = Color.Lerp(new Color(235, 142, 52, 255), nomBody, blend);
-                crest = Color.Lerp(new Color(255, 224, 178, 255), nomCrest, blend);
-                tremorAmp = MathHelper.Lerp(0.85f, 0.25f, t);
-            }
-            else
-            {
-                under = nomUnder;
-                outer = nomOuter;
-                body = nomBody;
-                crest = nomCrest;
-            }
-
-            if (state.OverchargeMode)
-            {
-                outer = Color.Lerp(outer, nomCrest, 0.18f);
-                body = Color.Lerp(body, nomCrest, 0.24f);
-                alphaMult *= 1.12f;
-            }
-
-            double hitAge = now - state.LastHitTime;
-            float hitBoost = hitAge < 0.50 ? (float)Math.Clamp(1.0 - hitAge / 0.50, 0.0, 1.0) : 0f;
-            if (hitBoost > 0f)
-            {
-                body = Color.Lerp(body, nomCrest, hitBoost * 0.30f);
-            }
-
-            return new BucklerPalette(under, outer, body, crest, alphaMult, hitBoost, tremorAmp, sputter);
-        }
-
         private static void BuildBucklerBowSamples(
             Vector2 shieldDrawPos,
             Vector2 forwardDraw,
@@ -681,7 +710,7 @@ namespace AegisEnergyShields.Client
             float deployProgress,
             float hitS,
             bool hasHit,
-            in BucklerPalette pal,
+            in HardlightPalette pal,
             ushort itemId,
             double now,
             Span<Vector2> spinePts,
@@ -771,7 +800,7 @@ namespace AegisEnergyShields.Client
             float fullBarrierHalfH = (ShieldMath.AegisStraightBarrierSpriteHeightPx * scale * 0.5f - 4f) + ShieldMath.AegisStraightBarrierWingExtPx;
             ushort itemId = state.Item?.ID ?? 0;
 
-            BucklerPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+            HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
             float deployAlpha = SmoothStep(0f, 0.25f, deployProgress);
 
             bool hasHit = pal.HitBoost > 0.01f && state.LastHitWorldPos != Vector2.Zero;
@@ -835,7 +864,7 @@ namespace AegisEnergyShields.Client
             float fullBarrierHalfH = (ShieldMath.AegisStraightBarrierSpriteHeightPx * scale * 0.5f - 4f) + ShieldMath.AegisStraightBarrierWingExtPx;
             ushort itemId = state.Item?.ID ?? 0;
 
-            BucklerPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+            HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
             float deployAlpha = SmoothStep(0f, 0.25f, deployProgress);
             float breath = 0.90f + 0.10f * (0.5f + 0.5f * MathF.Sin((float)(now * 2.4)));
 
@@ -1014,7 +1043,7 @@ namespace AegisEnergyShields.Client
             float breath,
             float hitS,
             bool hasHit,
-            in BucklerPalette pal,
+            in HardlightPalette pal,
             ushort itemId,
             double now)
         {
@@ -1216,19 +1245,7 @@ namespace AegisEnergyShields.Client
                 }
             }
 
-            float facingDeg;
-            if (ReferenceEquals(character, Character.Controlled) || AegisShieldsMod.IsAuthoritative)
-            {
-                Vector2 cursorWorld = character.CursorWorldPosition;
-                Vector2 cursorDelta = cursorWorld - charWorld;
-                facingDeg = float.IsFinite(cursorWorld.X) && float.IsFinite(cursorWorld.Y) && cursorDelta.LengthSquared() > 4f
-                    ? ShieldMath.VectorToAngleDeg(cursorDelta)
-                    : ResolveCharacterFacingDeg(character, state);
-            }
-            else
-            {
-                facingDeg = ResolveCharacterFacingDeg(character, state);
-            }
+            float facingDeg = ResolveProstheticAimFacingDeg(character, state, charWorld);
 
             Vector2 aimDir = ShieldMath.AngleDegToVector(facingDeg);
             Vector2 emitterWorld = baseEmitterWorld + aimDir * ProstheticEmitterForwardOffsetPx;
@@ -1242,12 +1259,12 @@ namespace AegisEnergyShields.Client
             float innerR = Math.Max(16f, outerR - bandWidth);
             float outerFeather = Math.Clamp(outerR * ProstheticArcFeatherRatio, 8f, 18f);
 
-            Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
-            Color flashTint = Color.Lerp(tint, new Color(232, 253, 255, 255), 0.60f);
-            float breath = 0.88f + 0.12f * (0.5f + 0.5f * (float)Math.Sin(now * 2.4));
+            ushort itemId = state.Item?.ID ?? 0;
+            HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+            float breath = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * 2.4)));
 
             float impactAngleDeg = state.LastImpactAngleDeg;
-            bool hasLocalizedHit = hitBoost > 0.01f && state.LastHitWorldPos != Vector2.Zero;
+            bool hasLocalizedHit = pal.HitBoost > 0.01f && state.LastHitWorldPos != Vector2.Zero;
             if (hasLocalizedHit)
             {
                 Vector2 hitDelta = state.LastHitWorldPos - arcCenterWorld;
@@ -1260,72 +1277,97 @@ namespace AegisEnergyShields.Client
                 }
             }
 
-            float crestBaseAlpha = Math.Clamp((0.42f * breath + hitBoost * 0.34f) * alphaMult, 0.12f, 0.96f);
+            float crestBaseAlpha = Math.Clamp((0.48f * breath + pal.HitBoost * 0.28f) * pal.AlphaMult, 0.12f, 0.92f);
 
-            // 1, 2 & 4. 3-stop mist + hex lattice + angular-tapered crest
-            DrawThreeStopCircularArc(
-                sb, arcCenterDraw, innerR, outerR,
+            // 1 & 2. Unified Barotrauma-Native Hardlight Bulwark Arc (haze + hardlight_field + hit-only hex + tapered crest)
+            const int arcSegs = 28;
+            Span<Vector2> pts = stackalloc Vector2[arcSegs + 1];
+            Span<Vector2> norms = stackalloc Vector2[arcSegs + 1];
+            Span<float> bearings = stackalloc float[arcSegs + 1];
+            Span<float> sCoords = stackalloc float[arcSegs + 1];
+            SampleCircularArcDraw(arcCenterDraw, outerR, facingDeg, arcDeg, pts, norms, bearings, sCoords);
+
+            DrawThreeStopHardlightContour(
+                sb,
+                pts,
+                norms,
+                bearings,
+                sCoords,
+                isClosedLoop: false,
+                uvOriginDraw: arcCenterDraw,
+                innerNormalOffset: -bandWidth,
                 outerFeather: outerFeather,
-                hexOuterFeatherScale: 0.80f,
-                facingDegWorld: facingDeg,
-                arcWidthDeg: arcDeg,
-                segments: 28,
+                fieldOuterFeatherScale: 0.82f,
                 endpointFeatherFrac: 0.16f,
-                tint, flashTint,
-                mistBasePeak: Math.Clamp((0.14f * breath + hitBoost * 0.22f) * alphaMult, 0.04f, 0.72f),
-                mistLobeBoost: 0.28f * alphaMult,
-                hexBasePeak: Math.Clamp((0.20f * breath + hitBoost * 0.26f) * alphaMult, 0.05f, 0.84f),
-                hexLobeBoost: 0.34f * alphaMult,
+                in pal,
+                hazeBasePeak: Math.Clamp((0.15f * breath + pal.HitBoost * 0.18f) * pal.AlphaMult, 0.04f, 0.62f),
+                hazeLobeBoost: 0.26f * pal.AlphaMult,
+                fieldBasePeak: Math.Clamp((0.38f * breath + pal.HitBoost * 0.24f) * pal.AlphaMult, 0.05f, 0.82f),
+                fieldLobeBoost: 0.34f * pal.AlphaMult,
+                hexHitLobeBoost: 0.18f * pal.AlphaMult,
                 crestBaseAlpha: crestBaseAlpha,
-                crestLobeBoost: 0.36f * alphaMult,
+                crestLobeBoost: 0.36f * pal.AlphaMult,
+                crestHalfWidthPx: 2.6f,
+                hitCrestWidthBoostPx: 1.3f,
                 impactAngleDeg: impactAngleDeg,
-                hitBoost: hitBoost,
-                uvScroll: (float)(now * 0.10),
-                invTile: 1f / 128f,
-                mistInnerDepth: 0.054f,
-                mistOuterDepth: 0.052f,
-                hexInnerDepth: 0.049f,
-                hexOuterDepth: 0.047f,
-                crestThickness: 2.3f);
+                impactHalfSpanDeg: 35f,
+                uScroll: (float)(now * 0.10),
+                vScroll: (float)(now * 0.03),
+                invTile: 1f / 120f,
+                itemId: itemId,
+                now: now,
+                hazeDepth: 0.054f,
+                fieldDepth: 0.050f,
+                hexHitDepth: 0.048f,
+                crestOuterDepth: 0.045f,
+                crestInnerDepth: 0.043f);
 
-            // 3. Three additive projector fan filaments linking the forearm emitter plate to the inner bulwark arc
+            // 3. Feathered projector fan & focusing cones linking the forearm emitter plate to the inner bulwark arc (ZERO DrawLine!)
+            Texture2D? whiteTex = GUI.WhiteTexture;
             float filamentTargetR = innerR + bandWidth * 0.35f;
-            if (Vector2.DistanceSquared(emitterDraw, arcCenterDraw) < filamentTargetR * filamentTargetR)
+            if (whiteTex != null && Vector2.DistanceSquared(emitterDraw, arcCenterDraw) < filamentTargetR * filamentTargetR)
             {
-                float centerBeamAlpha = Math.Clamp((0.18f * breath + hitBoost * 0.24f) * alphaMult, 0.04f, 0.48f);
-                float sideBeamAlpha = Math.Clamp((0.12f * breath + hitBoost * 0.18f) * alphaMult, 0.03f, 0.36f);
                 float shoulderOffsetDeg = arcDeg * 0.32f;
-
                 Vector2 apexInnerDraw = arcCenterDraw + new Vector2(aimDir.X, -aimDir.Y) * filamentTargetR;
                 float leftShoulderRad = -(facingDeg - shoulderOffsetDeg) * ShieldMath.DegToRad;
                 float rightShoulderRad = -(facingDeg + shoulderOffsetDeg) * ShieldMath.DegToRad;
                 Vector2 leftShoulderDraw = arcCenterDraw + new Vector2(MathF.Cos(leftShoulderRad), MathF.Sin(leftShoulderRad)) * filamentTargetR;
                 Vector2 rightShoulderDraw = arcCenterDraw + new Vector2(MathF.Cos(rightShoulderRad), MathF.Sin(rightShoulderRad)) * filamentTargetR;
 
-                ShapeExtensions.DrawLine(sb, emitterDraw, apexInnerDraw, WithAdditiveAlpha(tint, centerBeamAlpha), 1.5f);
-                ShapeExtensions.DrawLine(sb, emitterDraw, leftShoulderDraw, WithAdditiveAlpha(tint, sideBeamAlpha), 1.15f);
-                ShapeExtensions.DrawLine(sb, emitterDraw, rightShoulderDraw, WithAdditiveAlpha(tint, sideBeamAlpha), 1.15f);
+                float fanAlpha = Math.Clamp((0.12f * breath + pal.HitBoost * 0.14f) * pal.AlphaMult, 0.03f, 0.32f);
+                DrawFeatheredEmitterCone(sb, whiteTex, emitterDraw, apexInnerDraw, 2.5f, 22f, pal.OuterHazeRgb, pal.BodyPlasmaRgb, fanAlpha, fanAlpha * 0.22f, 0.053f);
+
+                float centerConeAlpha = Math.Clamp((0.22f * breath + pal.HitBoost * 0.22f) * pal.AlphaMult, 0.04f, 0.50f);
+                float sideConeAlpha = Math.Clamp((0.15f * breath + pal.HitBoost * 0.16f) * pal.AlphaMult, 0.03f, 0.38f);
+
+                DrawFeatheredEmitterCone(sb, whiteTex, emitterDraw, apexInnerDraw, 1.8f, 4.6f, pal.BodyPlasmaRgb, pal.OuterHazeRgb, centerConeAlpha, centerConeAlpha * 0.22f, 0.049f);
+                DrawFeatheredEmitterCone(sb, whiteTex, emitterDraw, apexInnerDraw, 0.85f, 1.5f, pal.CrestHotRgb, pal.BodyPlasmaRgb, centerConeAlpha * 1.1f, centerConeAlpha * 0.30f, 0.046f);
+
+                DrawFeatheredEmitterCone(sb, whiteTex, emitterDraw, leftShoulderDraw, 1.5f, 3.8f, pal.BodyPlasmaRgb, pal.OuterHazeRgb, sideConeAlpha, sideConeAlpha * 0.20f, 0.049f);
+                DrawFeatheredEmitterCone(sb, whiteTex, emitterDraw, rightShoulderDraw, 1.5f, 3.8f, pal.BodyPlasmaRgb, pal.OuterHazeRgb, sideConeAlpha, sideConeAlpha * 0.20f, 0.049f);
             }
 
-            // 5. Forearm emitter-node flare + bulwark apex & localized impact glint
+            // 4. Forearm emitter-node flare + bulwark apex & localized impact glint
             if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
             {
-                float nodeScale = 0.16f + 0.02f * (float)Math.Sin(now * 6.0) + hitBoost * 0.06f;
-                Color nodeCol = WithAdditiveAlpha(Color.Lerp(tint, Color.White, 0.25f), Math.Clamp(crestBaseAlpha * 0.85f, 0.14f, 0.88f));
-                sb.Draw(atlasTex, emitterDraw, RectGlowFlare, nodeCol, 0f, AtlasFxOrigin, nodeScale, SpriteEffects.None, 0.042f);
+                float nodeScale = 0.15f + 0.02f * MathF.Sin((float)(now * 6.0)) + pal.HitBoost * 0.05f;
+                Color nodeOuter = WithAdditiveAlpha(pal.BodyPlasmaRgb, Math.Clamp(crestBaseAlpha * 0.72f, 0.12f, 0.82f));
+                Color nodeCore = WithAdditiveAlpha(pal.CrestHotRgb, Math.Clamp(crestBaseAlpha * 0.80f, 0.12f, 0.88f));
+                sb.Draw(atlasTex, emitterDraw, RectGlowFlare, nodeOuter, 0f, AtlasFxOrigin, nodeScale, SpriteEffects.None, 0.042f);
+                sb.Draw(atlasTex, emitterDraw, RectGlowFlare, nodeCore, 0f, AtlasFxOrigin, nodeScale * 0.48f, SpriteEffects.None, 0.041f);
 
                 Vector2 apexDraw = arcCenterDraw + new Vector2(aimDir.X, -aimDir.Y) * outerR;
-                Color apexCol = (!hasLocalizedHit && hitBoost > 0.01f)
-                    ? WithAdditiveAlpha(flashTint, Math.Clamp(crestBaseAlpha * 0.65f + hitBoost * 0.35f, 0.20f, 0.98f))
-                    : WithAdditiveAlpha(tint, Math.Clamp(crestBaseAlpha * 0.56f, 0.10f, 0.62f));
-                float apexScale = (!hasLocalizedHit && hitBoost > 0.01f) ? (0.24f + hitBoost * 0.10f) : 0.20f;
+                Color apexCol = (!hasLocalizedHit && pal.HitBoost > 0.01f)
+                    ? WithAdditiveAlpha(pal.CrestHotRgb, Math.Clamp(crestBaseAlpha * 0.65f + pal.HitBoost * 0.30f, 0.18f, 0.94f))
+                    : WithAdditiveAlpha(pal.BodyPlasmaRgb, Math.Clamp(crestBaseAlpha * 0.50f, 0.08f, 0.56f));
+                float apexScale = (!hasLocalizedHit && pal.HitBoost > 0.01f) ? (0.22f + pal.HitBoost * 0.10f) : 0.18f;
                 sb.Draw(atlasTex, apexDraw, RectGlowFlare, apexCol, 0f, AtlasFxOrigin, apexScale, SpriteEffects.None, 0.040f);
 
                 if (hasLocalizedHit)
                 {
                     Vector2 hitGlintWorld = arcCenterWorld + ShieldMath.AngleDegToVector(impactAngleDeg) * outerR;
-                    Color hitCol = WithAdditiveAlpha(flashTint, Math.Clamp(hitBoost * 0.94f, 0.20f, 0.98f));
-                    sb.Draw(atlasTex, WorldToDraw(hitGlintWorld), RectGlowFlare, hitCol, 0f, AtlasFxOrigin, 0.28f + hitBoost * 0.14f, SpriteEffects.None, 0.038f);
+                    Color hitCol = WithAdditiveAlpha(Color.Lerp(pal.CrestHotRgb, Color.White, 0.40f), Math.Clamp(pal.HitBoost * 0.90f, 0.18f, 0.96f));
+                    sb.Draw(atlasTex, WorldToDraw(hitGlintWorld), RectGlowFlare, hitCol, 0f, AtlasFxOrigin, 0.26f + pal.HitBoost * 0.12f, SpriteEffects.None, 0.038f);
                 }
             }
         }
@@ -1500,11 +1542,11 @@ namespace AegisEnergyShields.Client
             float minorOffsetPx = 0f,
             float idleAlphaScale = 1.0f)
         {
-            Color tint = GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
-            if (alphaMult <= 0.02f) { return; }
+            ushort itemId = state.Item?.ID ?? 0;
+            HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+            if (pal.AlphaMult <= 0.02f) { return; }
 
-            Color flashTint = Color.Lerp(tint, new Color(232, 253, 255, 255), 0.62f);
-            float breath = 0.88f + 0.12f * (0.5f + 0.5f * (float)Math.Sin(now * 2.2));
+            float breath = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * 2.2)));
             float pct = state.NormalizedCharge;
             float dmgBoost = pct < 0.995f ? Math.Clamp((1f - pct) * 0.35f, 0f, 0.35f) : 0f;
             float idleScale = Math.Clamp(idleAlphaScale + dmgBoost, 0.55f, 1.35f);
@@ -1521,77 +1563,56 @@ namespace AegisEnergyShields.Client
             {
                 axisMajorDraw = new Vector2(0f, -1f);
             }
-            // Right-handed CW perpendicular in draw space (+X right, +Y down) for front-facing quad winding at all tilts
+            // Right-handed CW perpendicular in draw space (+X right, +Y down)
             Vector2 axisMinorDraw = new Vector2(-axisMajorDraw.Y, axisMajorDraw.X);
 
             float majorR = Math.Max(48f, bodyEnv.MajorRadiusPx + majorOffsetPx);
             float minorR = Math.Max(34f, bodyEnv.MinorRadiusPx + minorOffsetPx);
-            float innerMajor = Math.Max(18f, majorR - 18f);
-            float innerMinor = Math.Max(14f, minorR - 14f);
-            const float outerFeatherMajor = 10f;
-            const float outerFeatherMinor = 9f;
             const int bodySegments = 36;
             const float impactLobeHalfSpan = 42f;
 
-            float mistBasePeak = Math.Clamp((0.10f * breath * idleScale + hitBoost * 0.28f) * alphaMult, 0.02f, 0.62f);
-            float mistLobeBoost = 0.30f * alphaMult;
-            float hexBasePeak = Math.Clamp((0.15f * breath * idleScale + hitBoost * 0.34f) * alphaMult, 0.03f, 0.76f);
-            float hexLobeBoost = 0.36f * alphaMult;
-            float crestBaseAlpha = Math.Clamp((0.28f * breath * idleScale + hitBoost * 0.44f) * alphaMult, 0.07f, 0.94f);
-            float crestLobeBoost = 0.42f * alphaMult;
+            Span<Vector2> pts = stackalloc Vector2[bodySegments + 1];
+            Span<Vector2> norms = stackalloc Vector2[bodySegments + 1];
+            Span<float> bearings = stackalloc float[bodySegments + 1];
+            SampleOrientedEllipseDraw(centerDraw, axisMajorDraw, axisMinorDraw, majorR, minorR, pts, norms, bearings);
 
-            // 1. Soft 3-stop additive full-body energy mist (0.0 -> peak -> 0.0 outer dissolve)
-            if (GUI.WhiteTexture != null)
-            {
-                DrawOrientedEllipticalFadingBand(
-                    sb, GUI.WhiteTexture, centerDraw, axisMajorDraw, axisMinorDraw,
-                    innerMajor, innerMinor, majorR, minorR,
-                    bodySegments, tint, flashTint,
-                    innerBaseAlpha: 0f, outerBaseAlpha: mistBasePeak,
-                    innerLobeBoost: 0f, outerLobeBoost: mistLobeBoost,
-                    impactAngleDeg, hitBoost, impactLobeHalfSpan,
-                    uvScroll: 0f, invTile: 0f, layerDepth: 0.058f);
+            float crestBaseAlpha = Math.Clamp((0.36f * breath * idleScale + pal.HitBoost * 0.34f) * pal.AlphaMult, 0.08f, 0.90f);
 
-                DrawOrientedEllipticalFadingBand(
-                    sb, GUI.WhiteTexture, centerDraw, axisMajorDraw, axisMinorDraw,
-                    majorR, minorR, majorR + outerFeatherMajor, minorR + outerFeatherMinor,
-                    bodySegments, tint, flashTint,
-                    innerBaseAlpha: mistBasePeak, outerBaseAlpha: 0f,
-                    innerLobeBoost: mistLobeBoost, outerLobeBoost: 0f,
-                    impactAngleDeg, hitBoost, impactLobeHalfSpan,
-                    uvScroll: 0f, invTile: 0f, layerDepth: 0.056f);
-            }
-
-            // 2. Scrolled 3-stop hex lattice following the full-body oriented contour
-            if (_hexGridTexture is { IsDisposed: false } hexTex)
-            {
-                float uvScroll = (float)(now * 0.085);
-                DrawOrientedEllipticalFadingBand(
-                    sb, hexTex, centerDraw, axisMajorDraw, axisMinorDraw,
-                    innerMajor, innerMinor, majorR, minorR,
-                    bodySegments, tint, flashTint,
-                    innerBaseAlpha: 0f, outerBaseAlpha: hexBasePeak,
-                    innerLobeBoost: 0f, outerLobeBoost: hexLobeBoost,
-                    impactAngleDeg, hitBoost, impactLobeHalfSpan,
-                    uvScroll, invTile: 1f / 96f, layerDepth: 0.054f);
-
-                DrawOrientedEllipticalFadingBand(
-                    sb, hexTex, centerDraw, axisMajorDraw, axisMinorDraw,
-                    majorR, minorR, majorR + outerFeatherMajor * 0.85f, minorR + outerFeatherMinor * 0.85f,
-                    bodySegments, tint, flashTint,
-                    innerBaseAlpha: hexBasePeak, outerBaseAlpha: 0f,
-                    innerLobeBoost: hexLobeBoost, outerLobeBoost: 0f,
-                    impactAngleDeg, hitBoost, impactLobeHalfSpan,
-                    uvScroll, invTile: 1f / 96f, layerDepth: 0.052f);
-            }
-
-            // 3. Delicate shimmer crest with ±42° localized impact glow lobe
-            DrawOrientedEllipticalCrestLine(
-                sb, centerDraw, axisMajorDraw, axisMinorDraw,
-                majorR, minorR, bodySegments,
-                tint, flashTint, crestBaseAlpha, crestLobeBoost,
-                impactAngleDeg, hitBoost, impactLobeHalfSpan,
-                thickness: 1.6f);
+            // 1, 2 & 3. Unified Barotrauma-Native Hardlight 360° Body Contour (haze + hardlight_field + hit-only hex + dual tapered crest)
+            DrawThreeStopHardlightContour(
+                sb,
+                pts,
+                norms,
+                bearings,
+                ReadOnlySpan<float>.Empty,
+                isClosedLoop: true,
+                uvOriginDraw: centerDraw,
+                innerNormalOffset: -16f,
+                outerFeather: 10f,
+                fieldOuterFeatherScale: 0.85f,
+                endpointFeatherFrac: 0f,
+                in pal,
+                hazeBasePeak: Math.Clamp((0.11f * breath * idleScale + pal.HitBoost * 0.22f) * pal.AlphaMult, 0.02f, 0.56f),
+                hazeLobeBoost: 0.28f * pal.AlphaMult,
+                fieldBasePeak: Math.Clamp((0.28f * breath * idleScale + pal.HitBoost * 0.26f) * pal.AlphaMult, 0.04f, 0.74f),
+                fieldLobeBoost: 0.34f * pal.AlphaMult,
+                hexHitLobeBoost: 0.18f * pal.AlphaMult,
+                crestBaseAlpha: crestBaseAlpha,
+                crestLobeBoost: 0.38f * pal.AlphaMult,
+                crestHalfWidthPx: 2.0f,
+                hitCrestWidthBoostPx: 1.15f,
+                impactAngleDeg: impactAngleDeg,
+                impactHalfSpanDeg: impactLobeHalfSpan,
+                uScroll: (float)(now * 0.065),
+                vScroll: (float)(now * 0.025),
+                invTile: 1f / 96f,
+                itemId: itemId,
+                now: now,
+                hazeDepth: 0.058f,
+                fieldDepth: 0.055f,
+                hexHitDepth: 0.053f,
+                crestOuterDepth: 0.049f,
+                crestInnerDepth: 0.047f);
 
             // 4. Conformal full-body frontal efficiency arc (Vanguard Phase Harness 0.70x, Abyssal Shield Diving Suit 0.75x)
             if (state.ShieldDef.FrontEfficiencyMultiplier < 0.999f)
@@ -1601,48 +1622,82 @@ namespace AegisEnergyShields.Client
                 const int frontSegs = 24;
                 const float frontFeather = 0.18f;
 
-                if (GUI.WhiteTexture != null)
-                {
-                    float frontBandAlpha = Math.Clamp((0.18f * breath + hitBoost * 0.24f) * alphaMult, 0.04f, 0.60f);
-                    DrawOrientedEllipticalArcStrip(
-                        sb, GUI.WhiteTexture, centerDraw, axisMajorDraw, axisMinorDraw,
-                        Math.Max(14f, majorR - 5f), Math.Max(10f, minorR - 4f),
-                        majorR + 2.5f, minorR + 2.5f,
-                        frontFacing, frontArcDeg, frontSegs, frontFeather,
-                        tint, innerAlpha: 0f, outerAlpha: frontBandAlpha,
-                        uvScroll: 0f, invTile: 0f, layerDepth: 0.050f);
-
-                    DrawOrientedEllipticalArcStrip(
-                        sb, GUI.WhiteTexture, centerDraw, axisMajorDraw, axisMinorDraw,
-                        majorR + 2.5f, minorR + 2.5f,
-                        majorR + 8f, minorR + 7.5f,
-                        frontFacing, frontArcDeg, frontSegs, frontFeather,
-                        tint, innerAlpha: frontBandAlpha, outerAlpha: 0f,
-                        uvScroll: 0f, invTile: 0f, layerDepth: 0.049f);
-                }
-
-                DrawOrientedEllipticalArcCrest(
-                    sb, centerDraw, axisMajorDraw, axisMinorDraw,
+                Span<Vector2> fPts = stackalloc Vector2[frontSegs + 1];
+                Span<Vector2> fNorms = stackalloc Vector2[frontSegs + 1];
+                Span<float> fBearings = stackalloc float[frontSegs + 1];
+                Span<float> fS = stackalloc float[frontSegs + 1];
+                SampleOrientedEllipticalArcDraw(
+                    centerDraw, axisMajorDraw, axisMinorDraw,
                     majorR + 2.5f, minorR + 2.5f,
-                    frontFacing, frontArcDeg, frontSegs, frontFeather,
-                    Color.Lerp(tint, flashTint, 0.30f),
-                    peakAlpha: Math.Clamp(crestBaseAlpha * 0.72f, 0.10f, 0.78f),
-                    thickness: 1.8f);
+                    frontFacing, frontArcDeg,
+                    fPts, fNorms, fBearings, fS);
+
+                DrawThreeStopHardlightContour(
+                    sb,
+                    fPts,
+                    fNorms,
+                    fBearings,
+                    fS,
+                    isClosedLoop: false,
+                    uvOriginDraw: centerDraw,
+                    innerNormalOffset: -6.5f,
+                    outerFeather: 6.0f,
+                    fieldOuterFeatherScale: 0.80f,
+                    endpointFeatherFrac: frontFeather,
+                    in pal,
+                    hazeBasePeak: Math.Clamp((0.14f * breath + pal.HitBoost * 0.18f) * pal.AlphaMult, 0.03f, 0.50f),
+                    hazeLobeBoost: 0.18f * pal.AlphaMult,
+                    fieldBasePeak: Math.Clamp((0.24f * breath + pal.HitBoost * 0.20f) * pal.AlphaMult, 0.04f, 0.62f),
+                    fieldLobeBoost: 0.22f * pal.AlphaMult,
+                    hexHitLobeBoost: 0f,
+                    crestBaseAlpha: Math.Clamp(crestBaseAlpha * 0.76f, 0.10f, 0.78f),
+                    crestLobeBoost: 0.28f * pal.AlphaMult,
+                    crestHalfWidthPx: 2.1f,
+                    hitCrestWidthBoostPx: 0.9f,
+                    impactAngleDeg: impactAngleDeg,
+                    impactHalfSpanDeg: impactLobeHalfSpan,
+                    uScroll: (float)(now * 0.085),
+                    vScroll: (float)(now * 0.02),
+                    invTile: 1f / 96f,
+                    itemId: unchecked((ushort)(itemId + 31)),
+                    now: now,
+                    hazeDepth: 0.051f,
+                    fieldDepth: 0.050f,
+                    hexHitDepth: 0.049f,
+                    crestOuterDepth: 0.046f,
+                    crestInnerDepth: 0.045f);
             }
 
-            // 5. Full-body phase-ready pulse (shields with active Phase Discharge capability, e.g. Vanguard Phase Harness)
-            if (state.ShieldDef.PhaseDischargeRadiusPx > 0f && state.PhaseCharge >= 35f)
+            // 5. Full-body phase-ready feathered pulse ribbon (Vanguard Phase Harness >= 35% Phase Charge)
+            if (state.ShieldDef.PhaseDischargeRadiusPx > 0f && state.PhaseCharge >= 35f && GUI.WhiteTexture != null)
             {
-                float readyPulse = 0.45f + 0.55f * (0.5f + 0.5f * (float)Math.Sin(now * 8.0));
+                float readyPulse = 0.45f + 0.55f * (0.5f + 0.5f * MathF.Sin((float)(now * 7.0)));
                 float pulseOff = 4f + 4f * readyPulse;
-                DrawOrientedEllipticalCrestLine(
-                    sb, centerDraw, axisMajorDraw, axisMinorDraw,
-                    majorR + pulseOff, minorR + pulseOff, 32,
-                    new Color(255, 165, 255, 255), Color.White,
-                    baseAlpha: 0.44f * readyPulse * alphaMult,
-                    lobeBoost: 0f, impactAngleDeg: 0f, hitBoost: 0f,
-                    impactHalfSpanDeg: impactLobeHalfSpan,
-                    thickness: 1.8f);
+
+                const int pulseSegs = 32;
+                Span<Vector2> pPts = stackalloc Vector2[pulseSegs + 1];
+                Span<Vector2> pNorms = stackalloc Vector2[pulseSegs + 1];
+                Span<float> pBearings = stackalloc float[pulseSegs + 1];
+                Span<float> pHw = stackalloc float[pulseSegs + 1];
+                Span<float> pOnes = stackalloc float[pulseSegs + 1];
+                Span<float> pZeros = stackalloc float[pulseSegs + 1];
+
+                SampleOrientedEllipseDraw(centerDraw, axisMajorDraw, axisMinorDraw, majorR + pulseOff, minorR + pulseOff, pPts, pNorms, pBearings);
+                for (int k = 0; k <= pulseSegs; k++)
+                {
+                    pHw[k] = 2.0f + 0.6f * readyPulse;
+                    pOnes[k] = 1f;
+                    pZeros[k] = 0f;
+                }
+
+                Color pulseTint = Color.Lerp(pal.BodyPlasmaRgb, pal.CrestHotRgb, 0.35f);
+                DrawCurvedTaperedCrestRibbon(
+                    sb, GUI.WhiteTexture, pPts, pNorms, pHw, pOnes, pZeros, pOnes,
+                    pulseTint, pal.CrestHotRgb,
+                    baseAlpha: 0.42f * readyPulse * pal.AlphaMult,
+                    lobeAlphaBoost: 0f,
+                    flashLerpScale: 0f,
+                    layerDepth: 0.044f);
             }
         }
 
@@ -1651,6 +1706,7 @@ namespace AegisEnergyShields.Client
         private void DrawRipplesAndDischarges(SpriteBatch sb, Camera cam, double now)
         {
             Rectangle worldView = cam.WorldView;
+            Texture2D? whiteTex = GUI.WhiteTexture;
 
             for (int i = 0; i < _ripples.Count; i++)
             {
@@ -1662,6 +1718,7 @@ namespace AegisEnergyShields.Client
                 float radius = MathHelper.Lerp(r.StartRadius, r.EndRadius, easeOut);
                 float alpha = (1f - t) * (1f - t * 0.5f);
                 Vector2 posDraw = WorldToDraw(r.WorldPos);
+                Color hotTint = Color.Lerp(r.Color, new Color(238, 248, 252, 255), 0.62f);
 
                 if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
                 {
@@ -1670,7 +1727,7 @@ namespace AegisEnergyShields.Client
                         atlasTex,
                         posDraw,
                         RectHitRipple,
-                        r.Color * (alpha * 0.92f),
+                        WithAdditiveAlpha(r.Color, alpha * 0.88f),
                         t * 1.4f,
                         AtlasFxOrigin,
                         rippleScale,
@@ -1681,12 +1738,12 @@ namespace AegisEnergyShields.Client
                     if (t < 0.45f)
                     {
                         float flashAlpha = 1f - t / 0.45f;
-                        float flareScale = ((radius * 1.15f) / 128f) * (0.8f + 0.4f * r.Intensity);
+                        float flareScale = ((radius * 1.10f) / 128f) * (0.8f + 0.35f * r.Intensity);
                         sb.Draw(
                             atlasTex,
                             posDraw,
                             RectGlowFlare,
-                            Color.Lerp(r.Color, Color.White, 0.65f) * flashAlpha,
+                            WithAdditiveAlpha(hotTint, flashAlpha * 0.90f),
                             -t * 2.0f,
                             AtlasFxOrigin,
                             flareScale,
@@ -1696,7 +1753,7 @@ namespace AegisEnergyShields.Client
                 }
                 else
                 {
-                    DrawEllipseOutline(sb, posDraw, radius, radius, 28, r.Color * alpha, 2.5f);
+                    DrawCircularTaperedRingRibbon(sb, posDraw, radius, 28, r.Color, hotTint, alpha * 0.80f, alpha * 0.55f, 2.6f, 0.032f);
                 }
 
                 // Per-frame decaying positional screen distortion pulse (GameScreen consumes & clears after DrawMap)
@@ -1709,31 +1766,34 @@ namespace AegisEnergyShields.Client
                     SubmitPositionalDistortion(cam, r.WorldPos, (1f - t / 0.45f) * 0.035f * r.Intensity, radius * 0.85f);
                 }
 
-                // Directional spark streaks / shatter shards
+                // Tapered feathered spark streaks / shatter shards (ZERO raw DrawLine!)
                 if (r.Kind == RippleKind.BreakBurst)
                 {
                     float innerBurstR = radius * 0.72f;
-                    DrawEllipseOutline(sb, posDraw, innerBurstR, innerBurstR, 32, r.Color * (alpha * 0.7f), 3.0f);
-                    for (int k = 0; k < 10; k++)
+                    DrawCircularTaperedRingRibbon(sb, posDraw, innerBurstR, 32, r.Color, hotTint, alpha * 0.65f, alpha * 0.45f, 3.2f, 0.034f);
+                    if (whiteTex != null)
                     {
-                        float ang = k * (MathHelper.TwoPi / 10f) + t * 0.8f;
-                        Vector2 dir = new Vector2((float)Math.Cos(ang), (float)Math.Sin(ang));
-                        Vector2 p0 = posDraw + dir * (radius * 0.45f);
-                        Vector2 p1 = posDraw + dir * (radius * 1.05f);
-                        ShapeExtensions.DrawLine(sb, p0, p1, Color.Lerp(r.Color, Color.White, 0.4f) * alpha, 2.2f);
+                        for (int k = 0; k < 10; k++)
+                        {
+                            float ang = k * (MathHelper.TwoPi / 10f) + t * 0.8f;
+                            Vector2 dir = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
+                            Vector2 p0 = posDraw + dir * (radius * 0.44f);
+                            Vector2 p1 = posDraw + dir * (radius * 1.04f);
+                            DrawFeatheredEmitterCone(sb, whiteTex, p0, p1, 3.0f, 0.6f, r.Color, hotTint, alpha * 0.72f, alpha * 0.15f, 0.031f);
+                        }
                     }
                 }
-                else if (t < 0.35f)
+                else if (t < 0.35f && whiteTex != null)
                 {
-                    float sparkAlpha = 1f - t / 0.35f;
+                    float sparkAlpha = (1f - t / 0.35f) * 0.75f;
                     float baseAng = -r.ImpactAngleDeg * ShieldMath.DegToRad;
                     for (int s = -2; s <= 2; s++)
                     {
                         float ang = baseAng + s * 0.38f;
-                        Vector2 dir = new Vector2((float)Math.Cos(ang), (float)Math.Sin(ang));
+                        Vector2 dir = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
                         Vector2 p0 = posDraw + dir * (radius * 0.25f);
-                        Vector2 p1 = posDraw + dir * (radius * 0.92f);
-                        ShapeExtensions.DrawLine(sb, p0, p1, Color.White * (sparkAlpha * 0.75f), 1.8f);
+                        Vector2 p1 = posDraw + dir * (radius * 0.90f);
+                        DrawFeatheredEmitterCone(sb, whiteTex, p0, p1, 2.0f, 0.4f, hotTint, r.Color, sparkAlpha, sparkAlpha * 0.12f, 0.031f);
                     }
                 }
             }
@@ -1746,12 +1806,14 @@ namespace AegisEnergyShields.Client
                 float t = Math.Clamp(d.Age / Math.Max(0.01f, d.Duration), 0f, 1f);
                 float easeOut = 1f - (1f - t) * (1f - t) * (1f - t);
                 float outerR = Math.Max(14f, d.MaxRadius * easeOut);
-                float innerR = Math.Max(4f, outerR - MathHelper.Lerp(32f, 10f, t));
+                float bandHalfW = MathHelper.Lerp(16f, 5f, t);
                 float alpha = (1f - t) * Math.Clamp(d.Intensity, 0.5f, 1.2f);
                 Vector2 posDraw = WorldToDraw(d.WorldPos);
+                Color ringTint = GradeAtmosphericColor(d.Color);
+                Color ringHot = Color.Lerp(ringTint, new Color(238, 248, 252, 255), 0.55f);
 
-                GUI.DrawDonutSection(sb, posDraw, new Barotrauma.Range<float>(innerR, outerR), MathHelper.TwoPi, d.Color * (alpha * 0.55f), 0.03f, 0f);
-                DrawEllipseOutline(sb, posDraw, outerR, outerR, 40, Color.Lerp(d.Color, Color.White, 0.5f) * alpha, 3.0f);
+                DrawCircularTaperedRingRibbon(sb, posDraw, outerR - bandHalfW * 0.35f, 40, ringTint, ringTint, alpha * 0.42f, 0f, bandHalfW, 0.032f);
+                DrawCircularTaperedRingRibbon(sb, posDraw, outerR, 40, ringTint, ringHot, alpha * 0.76f, alpha * 0.62f, 3.2f, 0.030f);
 
                 if (t < 0.85f)
                 {
@@ -1764,7 +1826,7 @@ namespace AegisEnergyShields.Client
                         atlasTex,
                         posDraw,
                         RectHitRipple,
-                        d.Color * (alpha * 0.85f),
+                        WithAdditiveAlpha(ringTint, alpha * 0.82f),
                         t * 2.5f,
                         AtlasFxOrigin,
                         (outerR * 2f) / 128f,

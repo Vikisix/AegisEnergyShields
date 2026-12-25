@@ -1920,13 +1920,39 @@ def main() -> int:
                     if sid in ("aegis_directional_shield", "aegis_prosthetic_arm"):
                         if sh.attrib.get("autoActivateOnAim", "").lower() != "true":
                             err(f"Bug #7 regression: ShieldDefinitions.xml '{sid}' must set autoActivateOnAim='true'")
+                    if sid == "aegis_directional_shield":
+                        raw_speed = sh.attrib.get("aimMoveSpeedMultiplier")
+                        if raw_speed is None:
+                            err(f"Directional shield regression: ShieldDefinitions.xml '{sid}' missing aimMoveSpeedMultiplier")
+                        else:
+                            try:
+                                speed_val = float(raw_speed)
+                                if not (0.50 <= speed_val <= 1.00):
+                                    err(
+                                        f"Directional shield regression: ShieldDefinitions.xml '{sid}' "
+                                        f"aimMoveSpeedMultiplier={speed_val} out of range (0.50..1.00)"
+                                    )
+                            except ValueError as exc:
+                                err(
+                                    f"Directional shield regression: ShieldDefinitions.xml '{sid}' "
+                                    f"invalid float for aimMoveSpeedMultiplier: {exc}"
+                                )
                     if sid == "aegis_prosthetic_arm":
-                        for req_bool in ("oneWayFriendlyFire", "immobilizeWhileProjecting", "protectAlliesInArc"):
+                        for req_bool in ("oneWayFriendlyFire", "protectAlliesInArc"):
                             if sh.attrib.get(req_bool, "").lower() != "true":
                                 err(
                                     f"Heavy Bulwark regression: ShieldDefinitions.xml '{sid}' must set {req_bool}='true'"
                                 )
-                        for num_attr, lo, hi in (("radiusPx", 100.0, 220.0), ("arcWidthDeg", 140.0, 200.0)):
+                        if sh.attrib.get("immobilizeWhileProjecting", "").lower() != "false":
+                            err(
+                                f"Heavy Bulwark regression: ShieldDefinitions.xml '{sid}' must set immobilizeWhileProjecting='false'"
+                            )
+                        for num_attr, lo, hi in (
+                            ("radiusPx", 100.0, 220.0),
+                            ("arcWidthDeg", 140.0, 200.0),
+                            ("aimMoveSpeedMultiplier", 0.40, 0.90),
+                            ("projectionRampUpSec", 0.10, 1.00),
+                        ):
                             raw_num = sh.attrib.get(num_attr)
                             if raw_num is None:
                                 err(f"Heavy Bulwark regression: ShieldDefinitions.xml '{sid}' missing {num_attr}")

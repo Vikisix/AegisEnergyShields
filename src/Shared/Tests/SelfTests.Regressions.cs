@@ -1727,29 +1727,48 @@ namespace AegisEnergyShields
 
         private static void Reg_Balance_BulwarkWindup_AnchorLinger_BucklerSpeed_And_DirectionalExclusion()
         {
-            // 1. Bulwark 0.35s projection ramp-up + 0.50s post-release anchor linger
+            // 1. Bulwark 0.35s projection ramp-up + 0.60x mobile advance + 0s release linger
             AssertNear(PersonalShieldManager.ProstheticProjectionRampUpSec, 0.35f, 1e-4f, "ProstheticProjectionRampUpSec == 0.35s");
             AssertNear(PersonalShieldManager.ProstheticAnchorLingerSec, 0.50f, 1e-4f, "ProstheticAnchorLingerSec == 0.50s");
+            AssertNear(PersonalShieldManager.BulwarkAimMoveSpeedMultiplier, 0.60f, 1e-4f, "BulwarkAimMoveSpeedMultiplier == 0.60");
 
             var bulwark = CreateTestShieldState(ShieldDefinitions.IdAegisProsthetic, id: 3401, isEnabled: true, hasPower: true, currentHp: 180f);
+            AssertNear(PersonalShieldManager.GetEffectiveProjectionRampUpSec(bulwark.ShieldDef), 0.35f, 1e-4f, "Bulwark effective ramp-up == 0.35s");
             PersonalShieldManager.StepProstheticProjectionTimers(bulwark, isCharAiming: true, dt: 0.20f);
             Assert(!PersonalShieldManager.HasCompletedProjectionRampUp(bulwark), "At 0.20s (< 0.35s), Bulwark ramp-up is incomplete");
             Assert(!PersonalShieldManager.CanAbsorbPersonalHit(bulwark), "Bulwark must NOT block hits during 0.35s windup");
-            Assert(PersonalShieldManager.ShouldImmobilizeForState(bulwark, isAiming: true), "Wearer anchors immediately on RMB");
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(bulwark, isAiming: true), "Bulwark must NOT immobilize wearer on RMB");
+            AssertNear(PersonalShieldManager.ComputeDirectionalMoveSpeedMultiplier(bulwark, isAiming: true), 0.60f, 1e-4f, "Aiming Bulwark applies 0.60x speed immediately");
+            AssertNear(bulwark.AnchorLingerTimerSec, 0f, 1e-4f, "Non-immobilizing Bulwark keeps AnchorLingerTimerSec == 0");
 
             PersonalShieldManager.StepProstheticProjectionTimers(bulwark, isCharAiming: true, dt: 0.16f);
             Assert(PersonalShieldManager.HasCompletedProjectionRampUp(bulwark), "At 0.36s (>= 0.35s), Bulwark ramp-up completes");
             Assert(PersonalShieldManager.CanAbsorbPersonalHit(bulwark), "Bulwark blocks hits after 0.35s ramp-up");
 
-            // Release RMB: anchor lingers for 0.50s preventing flicker-parry movement exploits
+            // Release RMB: shield retracts and movement immediately returns to 1.0x with zero linger
             PersonalShieldManager.StepProstheticProjectionTimers(bulwark, isCharAiming: false, dt: 0.10f);
-            Assert(!bulwark.IsAimProjecting, "Releasing RMB retracts shield projection");
-            Assert(bulwark.AnchorLingerTimerSec > 0.35f, "AnchorLingerTimerSec stays active after release");
-            Assert(PersonalShieldManager.ShouldImmobilizeForState(bulwark, isAiming: false), "Movement remains anchored during 0.50s release linger");
+            Assert(!bulwark.IsAimProjecting, "Releasing RMB retracts Bulwark projection");
+            AssertNear(bulwark.AnchorLingerTimerSec, 0f, 1e-4f, "Bulwark has zero post-release linger");
+            AssertNear(PersonalShieldManager.ComputeDirectionalMoveSpeedMultiplier(bulwark, isAiming: false), 1.00f, 1e-4f, "Released Bulwark immediately restores 1.0x speed");
 
-            PersonalShieldManager.StepProstheticProjectionTimers(bulwark, isCharAiming: false, dt: 0.45f);
-            AssertNear(bulwark.AnchorLingerTimerSec, 0f, 1e-4f, "Anchor linger clears after 0.50s");
-            Assert(!PersonalShieldManager.ShouldImmobilizeForState(bulwark, isAiming: false), "Movement unlocks cleanly after 0.50s linger expires");
+            // 1b. Synthetic ImmobilizeWhileProjecting definition preserves 0.50s post-release anchor linger for custom XMLs
+            var customAnchoredDef = new ShieldDefinition
+            {
+                Identifier = "test_custom_anchored_bulwark",
+                Category = ShieldCategory.PersonalDirectional,
+                AutoActivateOnAim = true,
+                ImmobilizeWhileProjecting = true,
+                MaxHp = 180f
+            };
+            var customAnchored = new ShieldRuntimeState(null!, customAnchoredDef) { IsEnabled = true, HasPower = true, CurrentHp = 180f };
+            PersonalShieldManager.StepProstheticProjectionTimers(customAnchored, isCharAiming: true, dt: 0.40f);
+            Assert(PersonalShieldManager.ShouldImmobilizeForState(customAnchored, isAiming: true), "Custom immobilizer anchors on RMB");
+            PersonalShieldManager.StepProstheticProjectionTimers(customAnchored, isCharAiming: false, dt: 0.10f);
+            Assert(customAnchored.AnchorLingerTimerSec > 0.35f, "Custom immobilizer keeps AnchorLingerTimerSec active after release");
+            Assert(PersonalShieldManager.ShouldImmobilizeForState(customAnchored, isAiming: false), "Custom immobilizer remains anchored during 0.50s release linger");
+            PersonalShieldManager.StepProstheticProjectionTimers(customAnchored, isCharAiming: false, dt: 0.45f);
+            AssertNear(customAnchored.AnchorLingerTimerSec, 0f, 1e-4f, "Custom immobilizer anchor linger clears after 0.50s");
+            Assert(!PersonalShieldManager.ShouldImmobilizeForState(customAnchored, isAiming: false), "Custom immobilizer unlocks cleanly after 0.50s linger expires");
 
             // 2. Directional mutual exclusion: only highest-HP active directional shield absorbs (no Buckler + Bulwark stacking)
             var buckler = CreateTestShieldState(ShieldDefinitions.IdAegisDirectional, id: 3402, isEnabled: true, hasPower: true, currentHp: 120f);

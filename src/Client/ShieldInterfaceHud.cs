@@ -26,7 +26,10 @@ namespace AegisEnergyShields.Client
         private static Color UiOrange => GUIStyle.Orange.Value;
         private static Color UiRed => GUIStyle.Red.Value;
 
-        private static readonly Color UiViolet = new Color(205, 155, 245, 255);
+        private static readonly Color UiViolet = new Color(172, 122, 196, 255);
+        private static readonly Color UiVioletDim = new Color(122, 92, 146, 255);
+        private static readonly Color UiMarineTeal = new Color(102, 184, 174, 255);
+        private static readonly Color UiOverchargeIce = new Color(156, 214, 224, 255);
         private static readonly Color UiMutedWarm = new Color(170, 165, 142, 255);
         private static readonly Color UiPanelTint = new Color(225, 232, 238, 255);
 

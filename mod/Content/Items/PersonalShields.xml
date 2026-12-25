@@ -100,6 +100,11 @@
     <Holdable slots="RightHand+LeftHand" holdpos="0,-70" handle1="-5,0" handle2="10,-20" msg="ItemMsgPickUpUse" canbeselected="false" canbepicked="true" pickkey="Use" allowswappingwhenpicked="false" />
     <Wearable slots="Bag" msg="ItemMsgEquipSelect" canbeselected="false" canbepicked="true" pickkey="Select">
       <sprite name="Helios-360 Belt" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="640,0,112,56" limb="Torso" inherittexturescale="true" origin="0.5,-0.2" canbehiddenbyotherwearables="false" />
+      <sprite name="Helios-360 Belt Emissive" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="640,64,112,56" limb="Torso" inheritlimbdepth="true" relativedepth="-0.0001" inherittexturescale="true" origin="0.5,-0.2" canbehiddenbyotherwearables="false">
+        <LightComponent range="135" lightcolor="98,196,212,115" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+          <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
+        </LightComponent>
+      </sprite>
     </Wearable>
     <ItemContainer capacity="1" maxstacksize="1" hideitems="true" showcontainedstateindicator="true" containedstateindicatorstyle="battery">
       <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
@@ -111,7 +116,7 @@
         <StatusEffect type="OnUse" target="This" />
       </TickBox>
     </CustomInterface>
-    <LightComponent range="140" lightcolor="126,242,255,110" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+    <LightComponent range="140" lightcolor="98,196,212,110" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="192,64,112,56" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
   </Item>
@@ -177,7 +182,7 @@
       </TickBox>
     </CustomInterface>
     <TriggerComponent triggeredby="Character" radius="360" IsActive="false" ForceFluctuation="false" />
-    <LightComponent range="240" lightcolor="79,224,176,140" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+    <LightComponent range="240" lightcolor="72,188,152,140" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="192,256,128,128" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
   </Item>
@@ -224,6 +229,11 @@
       <damagemodifier afflictionidentifiers="bitewounds,explosiondamage" armorsector="0.0,360.0" damagemultiplier="0.8" damagesound="LimbArmor" deflectprojectiles="true" />
       <damagemodifier afflictiontypes="bleeding" armorsector="0.0,360.0" damagemultiplier="0.6" damagesound="LimbArmor" />
       <sprite name="Vanguard Phase Harness Wearable" texture="%ModDir%/Content/Textures/PersonalShields.png" limb="Torso" hidelimb="false" inheritscale="true" scale="0.65" inheritorigin="false" origin="0.5,0.55" inheritsourcerect="false" sourcerect="512,0,128,180" />
+      <sprite name="Vanguard Phase Harness Emissive" texture="%ModDir%/Content/Textures/PersonalShields.png" limb="Torso" hidelimb="false" inheritlimbdepth="true" relativedepth="-0.0001" inheritscale="true" scale="0.65" inheritorigin="false" origin="0.5,0.55" inheritsourcerect="false" sourcerect="512,256,128,180" canbehiddenbyotherwearables="false">
+        <LightComponent range="155" lightcolor="184,124,200,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+          <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
+        </LightComponent>
+      </sprite>
     </Wearable>
     <ItemContainer capacity="2" maxstacksize="1" hideitems="true" showcontainedstateindicator="true" containedstateindicatorstyle="battery">
       <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
@@ -239,7 +249,7 @@
         <StatusEffect type="OnUse" target="This" />
       </Button>
     </CustomInterface>
-    <LightComponent range="160" lightcolor="255,165,255,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+    <LightComponent range="160" lightcolor="184,124,200,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="320,256,128,180" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
   </Item>
@@ -281,7 +291,7 @@
       <sprite name="Aegis-Link Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="36,304,24,56" limb="LeftForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.15" hideotherwearables="true" hidewearablesoftype="Item" origin="0.48,0.42" />
       <sprite name="Aegis-Link Hand" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="64,304,24,24" limb="LeftHand" hidelimb="true" hideotherwearables="true" scale="0.6" origin="0.4,0.5" depthlimb="LeftForearm" />
       <sprite name="Aegis-Link Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="92,304,24,56" limb="LeftForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
-        <LightComponent range="165" lightcolor="126,242,255,140" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+        <LightComponent range="165" lightcolor="98,196,212,135" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
       </sprite>
@@ -291,7 +301,7 @@
       <sprite name="Aegis-Link Forearm" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="36,304,24,56" limb="RightForearm" hidelimb="true" inheritlimbdepth="true" inheritscale="true" ignorelimbscale="true" scale="1.15" hideotherwearables="true" hidewearablesoftype="Item" origin="0.48,0.42" />
       <sprite name="Aegis-Link Hand" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="64,304,24,24" limb="RightHand" hidelimb="true" hideotherwearables="true" scale="0.6" origin="0.4,0.5" depthlimb="RightForearm" />
       <sprite name="Aegis-Link Emitter Plate" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="92,304,24,56" limb="RightForearm" inheritlimbdepth="true" relativedepth="-0.00001" inheritscale="true" ignorelimbscale="true" scale="1.15" origin="0.48,0.42" canbehiddenbyotherwearables="false">
-        <LightComponent range="165" lightcolor="126,242,255,140" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+        <LightComponent range="165" lightcolor="98,196,212,135" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
       </sprite>
@@ -590,7 +600,7 @@
         </LightComponent>
       </sprite>
       <sprite name="Aegis Combat Diving Suit Helmet Emissive" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Head" inheritlimbdepth="true" relativedepth="-0.0001" inheritscale="true" ignorelimbscale="true" scale="0.65" hidelimb="false" sourcerect="120,0,112,112" origin="0.5,0.5" canbehiddenbyotherwearables="false">
-        <LightComponent range="110" lightcolor="126,242,255,110" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+        <LightComponent range="110" lightcolor="98,196,212,110" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
       </sprite>
@@ -609,7 +619,7 @@
       <sprite name="Aegis Combat Suit Left Shoe" texture="%ModDir%/Content/Textures/AegisCombatSuitLimbs.png" limb="LeftFoot" sound="footstep_armor_heavy" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
       <sprite name="Aegis Combat Suit Right Shoe" texture="%ModDir%/Content/Textures/AegisCombatSuitLimbs.png" limb="RightFoot" sound="footstep_armor_heavy" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
       <sprite name="Aegis Combat Suit Shield Emissive" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Torso" hidelimb="false" inheritlimbdepth="true" relativedepth="-0.0001" inherittexturescale="true" inheritorigin="true" sourcerect="856,0,112,192" canbehiddenbyotherwearables="false">
-        <LightComponent range="150" lightcolor="126,242,255,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+        <LightComponent range="150" lightcolor="98,196,212,125" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
       </sprite>
@@ -749,7 +759,7 @@
         </LightComponent>
       </sprite>
       <sprite name="Abyssal Aegis Diving Suit Helmet Emissive" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Head" inheritlimbdepth="true" relativedepth="-0.0001" inheritscale="true" ignorelimbscale="true" scale="0.65" hidelimb="false" sourcerect="120,256,112,112" origin="0.5,0.5" canbehiddenbyotherwearables="false">
-        <LightComponent range="120" lightcolor="255,165,255,120" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+        <LightComponent range="120" lightcolor="184,124,200,120" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
       </sprite>
@@ -768,7 +778,7 @@
       <sprite name="Abyssal Aegis Suit Left Shoe" texture="%ModDir%/Content/Textures/AegisAbyssSuitLimbs.png" limb="LeftFoot" sound="footstep_armor_heavy" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
       <sprite name="Abyssal Aegis Suit Right Shoe" texture="%ModDir%/Content/Textures/AegisAbyssSuitLimbs.png" limb="RightFoot" sound="footstep_armor_heavy" hidelimb="true" inherittexturescale="true" hideotherwearables="true" inheritorigin="true" inheritsourcerect="true" />
       <sprite name="Abyssal Aegis Suit Shield Emissive" texture="%ModDir%/Content/Textures/ShieldDivingSuits.png" limb="Torso" hidelimb="false" inheritlimbdepth="true" relativedepth="-0.0001" inherittexturescale="true" inheritorigin="true" sourcerect="856,256,112,192" canbehiddenbyotherwearables="false">
-        <LightComponent range="165" lightcolor="255,165,255,135" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
+        <LightComponent range="165" lightcolor="184,124,200,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
       </sprite>
