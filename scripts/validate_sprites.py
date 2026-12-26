@@ -1033,6 +1033,34 @@ def main() -> int:
         if mag > 10 or grn > 10:
             warnings.append(f"{fname}: detected potential chroma-key pixels (magenta={mag}, green={grn})")
 
+    # 1b. Validate mod/Content/icon.png (256x256 RGBA8 Steam Workshop / Mods Menu emblem)
+    icon_rel = "Content/icon.png"
+    icon_path = mod_dir / icon_rel
+    if not path_exists_exact_case(mod_dir, icon_rel) or not icon_path.is_file():
+        errors.append(f"Missing (or wrong-case) mod icon: {icon_path}")
+    else:
+        try:
+            i_meta, i_pixels = decode_png_rgba(icon_path)
+        except Exception as exc:
+            errors.append(f"Failed to decode {icon_rel}: {exc}")
+        else:
+            iw, ih = i_meta["width"], i_meta["height"]
+            if (iw, ih) != (256, 256):
+                errors.append(f"{icon_rel}: size {iw}x{ih} != expected 256x256")
+            if i_meta["bit_depth"] != 8 or i_meta["color_type"] != 6 or i_pixels is None:
+                errors.append(
+                    f"{icon_rel}: must be 8-bit RGBA (bit_depth=8, color_type=6), "
+                    f"got bit_depth={i_meta['bit_depth']}, color_type={i_meta['color_type']}"
+                )
+            else:
+                i_op, i_tot, i_mag, i_grn = rect_stats(i_pixels, iw, (0, 0, iw, ih), allow_violet=False, allow_green=False)
+                i_pct = 100.0 * i_op / max(1, i_tot)
+                print(f"  [OK] {'Content/icon.png':24s} {iw:4d}x{ih:<4d} RGBA8 | coverage={i_pct:5.1f}% | chroma_leaks(M={i_mag}, G={i_grn})")
+                if i_op == 0:
+                    errors.append(f"{icon_rel}: entirely blank/transparent!")
+                if i_mag > 0 or i_grn > 0:
+                    errors.append(f"{icon_rel}: chroma leak detected (magenta={i_mag}, green={i_grn})")
+
     # 2. Validate art_raw/sprite_manifest.json cells (checked relative to mod parent or repo root)
     manifest_candidates = [
         mod_dir.parent / "art_raw" / "sprite_manifest.json",
@@ -1172,6 +1200,26 @@ def main() -> int:
             hel_errs = len(errors) - prev_hel_err_count
             hel_status = "OK" if hel_errs == 0 else f"FAIL ({hel_errs} error(s))"
             print(f"  [{hel_status}] Helios-360 belt snug-width & emissive-bleed regression checks (3 cells).")
+
+    # 2f. Bespoke Capacitor Overhaul upgrade medallion check in AegisUIAtlas.png (384,384,128,128)
+    if "AegisUIAtlas.png" in loaded_pngs:
+        u_meta, u_pixels = loaded_pngs["AegisUIAtlas.png"]
+        ui_cells = manifest.get("AegisUIAtlas.png") or {}
+        cap_rect = ui_cells.get("upgrade_aegis_capacitor_overhaul")
+        if cap_rect != [384, 384, 128, 128]:
+            errors.append(
+                f"AegisUIAtlas.png missing/moved 'upgrade_aegis_capacitor_overhaul' cell "
+                f"(expected [384, 384, 128, 128], got {cap_rect})"
+            )
+        elif u_pixels is not None:
+            c_op, _, c_mag, c_grn = rect_stats(u_pixels, u_meta["width"], (384, 384, 128, 128), allow_violet=False, allow_green=False)
+            if c_op == 0 or c_mag > 0 or c_grn > 0:
+                errors.append(
+                    f"AegisUIAtlas.png:upgrade_aegis_capacitor_overhaul failed integrity check "
+                    f"(opaque={c_op}, M={c_mag}, G={c_grn})"
+                )
+        cap_status = "OK" if cap_rect == [384, 384, 128, 128] else "FAIL"
+        print(f"  [{cap_status}] Bespoke upgrade_aegis_capacitor_overhaul cell check (384,384,128,128).")
 
     # 3. Validate any XML files present in mod/Content/
     xml_files = sorted(mod_dir.glob("Content/**/*.xml"))

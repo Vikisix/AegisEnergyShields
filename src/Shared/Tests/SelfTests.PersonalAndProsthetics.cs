@@ -1460,9 +1460,9 @@ namespace AegisEnergyShields
             var abyssDef = RequireDef(ShieldDefinitions.IdAegisAbyssDivingSuit);
             var vanguardDef = RequireDef(ShieldDefinitions.IdVanguardHarness);
 
-            // 1. Combat EVA Suit: 4000m base XML hull -> 6000m shield-boosted -> instant clamp back to 4000m on collapse/EMP/unpowered/OFF
+            // 1. Combat EVA Suit: 5000m base XML hull -> 6000m shield-boosted -> instant clamp back to 5000m on collapse/EMP/unpowered/OFF
             var character = (Character)RuntimeHelpers.GetUninitializedObject(typeof(Character));
-            var combatItem = CreateTestWearableItem(910, ShieldDefinitions.IdAegisCombatDivingSuit, 4000f);
+            var combatItem = CreateTestWearableItem(910, ShieldDefinitions.IdAegisCombatDivingSuit, 5000f);
             var combatState = new ShieldRuntimeState(combatItem, combatDef)
             {
                 IsEnabled = true,
@@ -1472,52 +1472,52 @@ namespace AegisEnergyShields
                 OwnerCharacter = character
             };
 
-            character.PressureProtection = 4000f;
+            character.PressureProtection = 5000f;
             PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
             AssertNear(character.PressureProtection, 6000f, 0.01f, "Operational Combat Suit boosts PressureProtection to 6000m");
             Assert(combatState.AppliedPressureBoost, "AppliedPressureBoost set true when Combat Suit boosts pressure");
 
-            // Confirm Barotrauma's monotonic setter alone would stay latched at 6000m even after XML OnWearing writes 4000m
-            character.PressureProtection = 4000f;
+            // Confirm Barotrauma's monotonic setter alone would stay latched at 6000m even after XML OnWearing writes 5000m
+            character.PressureProtection = 5000f;
             AssertNear(character.PressureProtection, 6000f, 0.01f, "Barotrauma PressureProtection setter is monotonic (stays latched at 6000m)");
 
-            // Shield collapses -> must IMMEDIATELY clamp character.pressureProtection back to 4000m
+            // Shield collapses -> must IMMEDIATELY clamp character.pressureProtection back to 5000m
             combatState.CurrentHp = 0f;
             combatState.LockoutTimer = combatDef.CollapseLockout;
             PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
-            AssertNear(character.PressureProtection, 4000f, 0.01f, "Collapsed Combat Suit clamps pressureProtection immediately to 4000m");
+            AssertNear(character.PressureProtection, 5000f, 0.01f, "Collapsed Combat Suit clamps pressureProtection immediately to 5000m");
             Assert(!combatState.AppliedPressureBoost, "AppliedPressureBoost cleared after collapse clamp");
 
-            // Re-enable -> EMP lockout clamps back to 4000m
+            // Re-enable -> EMP lockout clamps back to 5000m
             combatState.CurrentHp = 140f;
             combatState.LockoutTimer = 0f;
             PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
             AssertNear(character.PressureProtection, 6000f, 0.01f, "Recovered Combat Suit restores 6000m boost");
             combatState.EmpLockoutTimer = 7.5f;
             PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
-            AssertNear(character.PressureProtection, 4000f, 0.01f, "EMP-locked Combat Suit clamps immediately to 4000m");
+            AssertNear(character.PressureProtection, 5000f, 0.01f, "EMP-locked Combat Suit clamps immediately to 5000m");
             Assert(!combatState.AppliedPressureBoost, "AppliedPressureBoost cleared after EMP clamp");
 
-            // Re-enable -> battery drained clamps back to 4000m
+            // Re-enable -> battery drained clamps back to 5000m
             combatState.EmpLockoutTimer = 0f;
             PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
             AssertNear(character.PressureProtection, 6000f, 0.01f, "Post-EMP Combat Suit restores 6000m boost");
             combatState.HasPower = false;
             PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
-            AssertNear(character.PressureProtection, 4000f, 0.01f, "Unpowered Combat Suit clamps immediately to 4000m");
+            AssertNear(character.PressureProtection, 5000f, 0.01f, "Unpowered Combat Suit clamps immediately to 5000m");
 
-            // Re-enable -> toggle OFF clamps back to 4000m
+            // Re-enable -> toggle OFF clamps back to 5000m
             combatState.HasPower = true;
             PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
             AssertNear(character.PressureProtection, 6000f, 0.01f, "Re-powered Combat Suit restores 6000m boost");
             combatState.IsEnabled = false;
             PersonalShieldManager.SyncPressureProtectionForState(character, combatState);
-            AssertNear(character.PressureProtection, 4000f, 0.01f, "Disabled Combat Suit clamps immediately to 4000m");
+            AssertNear(character.PressureProtection, 5000f, 0.01f, "Disabled Combat Suit clamps immediately to 5000m");
 
-            // 2. Abyssal Aegis Suit: 5750m base hull -> 7000m shield-boosted -> instant clamp back to 5750m; Husk/gene immunity untouched!
+            // 2. Abyssal Aegis Suit: 6300m base hull -> 7000m shield-boosted -> instant clamp back to 6300m; Husk/gene immunity untouched!
             var abyssChar = (Character)RuntimeHelpers.GetUninitializedObject(typeof(Character));
             abyssChar.abilityFlags = AbilityFlags.ImmuneToPressure;
-            var abyssItem = CreateTestWearableItem(911, ShieldDefinitions.IdAegisAbyssDivingSuit, 5750f);
+            var abyssItem = CreateTestWearableItem(911, ShieldDefinitions.IdAegisAbyssDivingSuit, 6300f);
             var abyssState = new ShieldRuntimeState(abyssItem, abyssDef)
             {
                 IsEnabled = true,
@@ -1527,7 +1527,7 @@ namespace AegisEnergyShields
                 OwnerCharacter = abyssChar
             };
 
-            abyssChar.PressureProtection = 5750f;
+            abyssChar.PressureProtection = 6300f;
             PersonalShieldManager.SyncPressureProtectionForState(abyssChar, abyssState);
             AssertNear(abyssChar.PressureProtection, 7000f, 0.01f, "Operational Abyssal Suit boosts PressureProtection to 7000m");
             Assert(abyssState.AppliedPressureBoost, "Abyssal Suit sets AppliedPressureBoost");
@@ -1535,7 +1535,7 @@ namespace AegisEnergyShields
             abyssState.CurrentHp = 0f;
             abyssState.LockoutTimer = abyssDef.CollapseLockout;
             PersonalShieldManager.SyncPressureProtectionForState(abyssChar, abyssState);
-            AssertNear(abyssChar.PressureProtection, 5750f, 0.01f, "Collapsed Abyssal Suit clamps immediately to 5750m hull depth");
+            AssertNear(abyssChar.PressureProtection, 6300f, 0.01f, "Collapsed Abyssal Suit clamps immediately to 6300m hull depth");
             Assert(!abyssState.AppliedPressureBoost, "Abyssal Suit clears AppliedPressureBoost");
             Assert(abyssChar.abilityFlags.HasFlag(AbilityFlags.ImmuneToPressure), "Pressure clamp must NEVER clear AbilityFlags.ImmuneToPressure (Husk/gene immunity)");
 

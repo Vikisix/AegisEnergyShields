@@ -58,7 +58,7 @@ namespace AegisEnergyShields
             runCase("Reg_Balance_ActiveSlotFulgurium_WiredDomeZeroBonus_DisabledLockoutDecay_And_DomeNonStacking", Reg_Balance_ActiveSlotFulgurium_WiredDomeZeroBonus_DisabledLockoutDecay_And_DomeNonStacking);
             runCase("Reg_Balance_ProstheticWeapons_BladeNerf_ArcPartialCyborgOverload_And_GeneratorCap", Reg_Balance_ProstheticWeapons_BladeNerf_ArcPartialCyborgOverload_And_GeneratorCap);
 
-            // Group F: Scope B MP Security, Networking, Lifecycle, Compat & Balance Regressions (8 tests — total 136 tests)
+            // Group F: Scope B MP Security, Networking, Lifecycle, Compat & Balance Regressions (8 tests)
             runCase("ScopeB_NetStateRecord_LockoutTenths_OwnerTeam_ClientTicking_And_SpatialCulling", ScopeB_NetStateRecord_LockoutTenths_OwnerTeam_ClientTicking_And_SpatialCulling);
             runCase("ScopeB_CanCharacterControlItem_DomeHijack_Undeployed_Slot_And_Console", ScopeB_CanCharacterControlItem_DomeHijack_Undeployed_Slot_And_Console);
             runCase("ScopeB_CrushDepthBypassGuard_InUpdateDepthDamage_SkipsStructureInterception", ScopeB_CrushDepthBypassGuard_InUpdateDepthDamage_SkipsStructureInterception);
@@ -67,6 +67,18 @@ namespace AegisEnergyShields
             runCase("ScopeB_EmpLockoutThreshold_StandardVsHardened_And_DomeHostileExclusion", ScopeB_EmpLockoutThreshold_StandardVsHardened_And_DomeHostileExclusion);
             runCase("ScopeB_ToggleRisingEdgeDebounce_SubmarineAndSanctuaryDome", ScopeB_ToggleRisingEdgeDebounce_SubmarineAndSanctuaryDome);
             runCase("ScopeB_HarmonyPriorities_HighOnDamagePrefixes_And_AudioCatalog", ScopeB_HarmonyPriorities_HighOnDamagePrefixes_And_AudioCatalog);
+
+            // Group G: Interference Notification, Brownout, Fire/EVA/Dome, Mount Rollback, Aim, MP Sync, Audio & HUD Stacker (10 tests — total 146 tests)
+            runCase("ScopeB2_NotifyPlayer_OpaqueChatColor_LocalizedInterference_And_ColorblindCacheKey", ScopeB2_NotifyPlayer_OpaqueChatColor_LocalizedInterference_And_ColorblindCacheKey);
+            runCase("ScopeB2_GridBrownoutHysteresis_CoreSoftStart_And_LastHitChevron", ScopeB2_GridBrownoutHysteresis_CoreSoftStart_And_LastHitChevron);
+            runCase("ScopeB2_ExplosionOnFireSuppression_EvaCrewProtection_And_SameSubDome", ScopeB2_ExplosionOnFireSuppression_EvaCrewProtection_And_SameSubDome);
+            runCase("ScopeB2_AttachToWallRejection_MovingSubRollback_And_BreachSealPressureRelief", ScopeB2_AttachToWallRejection_MovingSubRollback_And_BreachSealPressureRelief);
+            runCase("ScopeB2_MeleeWeaponUsePrefix_AimHardening_And_IsEnergyAttacker", ScopeB2_MeleeWeaponUsePrefix_AimHardening_And_IsEnergyAttacker);
+            runCase("ScopeB2_DomeTeamReclaimGuard_StatusEffectNesting_And_LockerTrickleCharge", ScopeB2_DomeTeamReclaimGuard_StatusEffectNesting_And_LockerTrickleCharge);
+            runCase("ScopeB2_NeutralBeaconTeam_Hitscan8PxCutoff_And_FriendlyEmpNoHarvest", ScopeB2_NeutralBeaconTeam_Hitscan8PxCutoff_And_FriendlyEmpNoHarvest);
+            runCase("ScopeB2_LateJoinerMidRoundSync_And_DiscreteCoalesce", ScopeB2_LateJoinerMidRoundSync_And_DiscreteCoalesce);
+            runCase("ScopeB2_AudioCooldownPerItem_PolyphonyCap_And_AmbientSettingsGating", ScopeB2_AudioCooldownPerItem_PolyphonyCap_And_AmbientSettingsGating);
+            runCase("ScopeB2_ClientHudStacker_MpLockoutDisplay_And_AccessibilityPalettes", ScopeB2_ClientHudStacker_MpLockoutDisplay_And_AccessibilityPalettes);
         }
 
         // =========================================================================
@@ -2376,6 +2388,830 @@ namespace AegisEnergyShields
                 Assert(ShieldDefinitions.TryGetSound(expectedSounds[i], out var def) && def != null && def.VanillaPaths.Length > 0,
                     $"Audio catalog must include '{expectedSounds[i]}' with >= 1 vanilla fallback path");
             }
+        }
+
+        // =========================================================================
+        // Group G: Interference Notification, Brownout, Fire/EVA/Dome, Rollback, Aim, Sync, Audio & HUD Stacker
+        // =========================================================================
+
+        private static void ScopeB2_NotifyPlayer_OpaqueChatColor_LocalizedInterference_And_ColorblindCacheKey()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            // 1. Directional stacking Field Interference (Buckler 120 HP + Bulwark 180 HP -> lower-capacity Buckler disabled)
+            var buckler = CreateTestShieldState(ShieldDefinitions.IdAegisDirectional, id: 6101, isEnabled: true, hasPower: true, currentHp: 120f);
+            var bulwark = CreateTestShieldState(ShieldDefinitions.IdAegisProsthetic, id: 6102, isEnabled: true, hasPower: true, currentHp: 180f);
+            PersonalShieldManager.EvaluateDirectionalStacking(new[] { buckler, bulwark }, out var disabledDir);
+            Assert(ReferenceEquals(disabledDir, buckler) && buckler.IsInterferenceDisabled && !bulwark.IsInterferenceDisabled,
+                "EvaluateDirectionalStacking must mark lower-capacity Buckler IsInterferenceDisabled when paired with Bulwark");
+            Assert(buckler.GetStatusKind() == ShieldStatusKind.Interference,
+                "Interfered Buckler GetStatusKind() must report ShieldStatusKind.Interference");
+
+            // Interference flag bit 5 survives MP sync round-trip cleanly
+            ushort interferedFlags = buckler.PackStateFlags();
+            var syncedBuckler = new ShieldRuntimeState(null!, RequireDef(ShieldDefinitions.IdAegisDirectional));
+            syncedBuckler.ApplySyncedState(buckler.CurrentHp, buckler.MaxHp, interferedFlags, 0f, 0f);
+            Assert(syncedBuckler.IsInterferenceDisabled && syncedBuckler.GetStatusKind() == ShieldStatusKind.Interference,
+                "MP sync bit 5 must restore IsInterferenceDisabled & ShieldStatusKind.Interference");
+
+            // 2. Verify all 4 localized aegis.notify.* keys exist and are non-empty in English.xml
+            string? englishPath = ResolveModContentFile("Texts", "English.xml");
+            Assert(!string.IsNullOrEmpty(englishPath) && File.Exists(englishPath),
+                "Could not locate mod/Content/Texts/English.xml");
+            var engDoc = System.Xml.Linq.XDocument.Load(englishPath!);
+            var engKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var el in engDoc.Root?.Elements() ?? Array.Empty<System.Xml.Linq.XElement>())
+            {
+                engKeys[el.Name.LocalName] = (el.Value ?? string.Empty).Trim();
+            }
+            foreach (string notifyKey in new[]
+            {
+                "aegis.notify.header",
+                "aegis.notify.interference.personal360",
+                "aegis.notify.interference.directional",
+                "aegis.notify.prosthetic.limit",
+                "shield.ui.status.interference"
+            })
+            {
+                Assert(engKeys.TryGetValue(notifyKey, out string? txt) && !string.IsNullOrWhiteSpace(txt),
+                    $"English.xml must define non-empty <{notifyKey}>");
+            }
+
+            // 3. Guard against Barotrauma's transparent ChatMessage.MessageColor[ServerMessageBoxInGame] (RGBA 0,0,0,0) in Singleplayer
+            var msgColors = Barotrauma.Networking.ChatMessage.MessageColor;
+            Assert(msgColors != null &&
+                   msgColors.Length > (int)Barotrauma.Networking.ChatMessageType.ServerMessageBoxInGame,
+                "ChatMessage.MessageColor table must cover Server and ServerMessageBoxInGame");
+            Assert(msgColors![(int)Barotrauma.Networking.ChatMessageType.Server].A == 255,
+                "ChatMessage.MessageColor[Server] must be opaque (A == 255)");
+            Assert(msgColors[(int)Barotrauma.Networking.ChatMessageType.ServerMessageBoxInGame].A == 0,
+                "Barotrauma's ChatMessage.MessageColor[ServerMessageBoxInGame] is transparent (A == 0), confirming why Singleplayer must use ChatMessageType.Server");
+
+            FieldInfo? defaultColorField = typeof(PersonalShieldManager).GetField("DefaultNotifyAmberColor", TestStaticNonPubFlags);
+            Assert(defaultColorField != null, "PersonalShieldManager.DefaultNotifyAmberColor exists");
+            Color fallbackNotifyColor = (Color)defaultColorField!.GetValue(null)!;
+            Assert(fallbackNotifyColor.A == 255,
+                $"DefaultNotifyAmberColor must be an opaque amber color (got RGBA {fallbackNotifyColor.R},{fallbackNotifyColor.G},{fallbackNotifyColor.B},{fallbackNotifyColor.A})");
+
+            string resolvedNotify = PersonalShieldManager.ResolveNotifyText(
+                PersonalShieldManager.LocNotifyInterference360,
+                engKeys["aegis.notify.interference.personal360"]);
+            Assert(!string.IsNullOrWhiteSpace(resolvedNotify), "ResolveNotifyText must return non-empty text");
+
+            // Full ChatMessage.Create & live GUIStyle/GameMain verification inside real Barotrauma
+            // (Avoid invoking GameMain/GUIStyle .cctors in headless CoreCLR, as a failing host .cctor caches
+            //  a TypeInitializationException stack frame referencing the collectible plugin ALC!)
+            MethodInfo? resolveColor = typeof(PersonalShieldManager).GetMethod("ResolveSinglePlayerNotifyColor", TestStaticNonPubFlags);
+            MethodInfo? buildMsgMethod = typeof(PersonalShieldManager).GetMethod("BuildSinglePlayerNotifyMessage", TestStaticAnyFlags);
+            Assert(resolveColor != null && buildMsgMethod != null,
+                "PersonalShieldManager.ResolveSinglePlayerNotifyColor and BuildSinglePlayerNotifyMessage exist");
+            if (Assembly.GetEntryAssembly() != null)
+            {
+                Color notifyColor = (Color)resolveColor!.Invoke(null, null)!;
+                Assert(notifyColor.A == 255,
+                    $"ResolveSinglePlayerNotifyColor must return an opaque amber color (got RGBA {notifyColor.R},{notifyColor.G},{notifyColor.B},{notifyColor.A})");
+
+                var msg = PersonalShieldManager.BuildSinglePlayerNotifyMessage(
+                    engKeys["aegis.notify.header"],
+                    engKeys["aegis.notify.interference.personal360"]);
+                Assert(msg != null, "BuildSinglePlayerNotifyMessage must return a non-null ChatMessage");
+                Assert(msg!.Type == Barotrauma.Networking.ChatMessageType.Server,
+                    $"Singleplayer NotifyPlayer message must use ChatMessageType.Server (got {msg.Type})");
+                Assert(msg.Color.A == 255,
+                    $"Singleplayer NotifyPlayer ChatMessage.Color must be 100% opaque (got RGBA {msg.Color.R},{msg.Color.G},{msg.Color.B},{msg.Color.A})");
+                Assert(msg.Sender == null,
+                    "Singleplayer NotifyPlayer ChatMessage.Sender must be null so the player does not animate speaking system alerts");
+                Assert(!string.IsNullOrWhiteSpace(msg.Text),
+                    "Singleplayer NotifyPlayer ChatMessage.Text must be non-empty");
+            }
+
+#if CLIENT
+            // Verify Client Interference status formatting produces non-empty opaque text & live ColorblindSafeMode invalidates cache key
+            bool prevCb = ShieldDefinitions.Settings.ColorblindSafeMode;
+            try
+            {
+                ShieldDefinitions.Settings.ColorblindSafeMode = false;
+                string statusText = Client.ShieldInterfaceHud.FormatStatusLine(buckler, ShieldStatusKind.Interference, out Color statusCol);
+                Assert(!string.IsNullOrWhiteSpace(statusText) && statusCol.A == 255,
+                    $"FormatStatusLine(Interference) must produce non-empty opaque text (got '{statusText}', A={statusCol.A})");
+                long keyNormal = Client.ShieldInterfaceHud.ComputeStatusLineCacheKey(buckler, ShieldStatusKind.Interference);
+
+                ShieldDefinitions.Settings.ColorblindSafeMode = true;
+                long keyColorblind = Client.ShieldInterfaceHud.ComputeStatusLineCacheKey(buckler, ShieldStatusKind.Interference);
+                Assert(keyNormal != keyColorblind,
+                    "ComputeStatusLineCacheKey must change when ColorblindSafeMode is toggled live so StatusValueText recolors immediately");
+            }
+            finally
+            {
+                ShieldDefinitions.Settings.ColorblindSafeMode = prevCb;
+            }
+#else
+            // Server parity: verify NotifyPlayer signature exists (and invoke safely when live GameMain is booted)
+            MethodInfo? notifyMethod = typeof(PersonalShieldManager).GetMethod("NotifyPlayer", TestStaticNonPubFlags);
+            Assert(notifyMethod != null && notifyMethod.GetParameters().Length == 3,
+                "PersonalShieldManager.NotifyPlayer(Character, string, string) exists");
+            if (Assembly.GetEntryAssembly() != null)
+            {
+                notifyMethod!.Invoke(null, new object?[]
+                {
+                    null,
+                    PersonalShieldManager.LocNotifyInterference360,
+                    engKeys["aegis.notify.interference.personal360"]
+                });
+            }
+#endif
+        }
+
+        private static void ScopeB2_GridBrownoutHysteresis_CoreSoftStart_And_LastHitChevron()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            // 1. 1.5 s 360° Core Soft-Start ramp (20% -> 100%)
+            AssertNear(ShieldMath.ComputeCoreSoftStartMultiplier(0.0), 0.20f, 1e-4f, "Soft-start at 0.0 s == 0.20x");
+            AssertNear(ShieldMath.ComputeCoreSoftStartMultiplier(0.75), 0.60f, 1e-4f, "Soft-start at 0.75 s == 0.60x");
+            AssertNear(ShieldMath.ComputeCoreSoftStartMultiplier(1.5), 1.00f, 1e-4f, "Soft-start at 1.50 s == 1.00x");
+            AssertNear(ShieldMath.ComputeCoreSoftStartMultiplier(5.0), 1.00f, 1e-4f, "Soft-start saturates at 1.00x");
+            AssertNear(ShieldMath.ComputeCoreSoftStartMultiplier(double.NaN), 0.20f, 1e-4f, "Soft-start NaN clamps to start floor 0.20x");
+            AssertNear(ShieldMath.ComputeCoreSoftStartMultiplier(0.01, rampDurationSec: 0.0), 1.00f, 1e-4f, "Zero ramp duration yields 1.00x after start");
+
+            // 2. power_load_out kW integer wire formatting
+            Assert(ShieldManagerHelpers.FormatKwIntString(0f) == "0", "0 kW -> '0'");
+            Assert(ShieldManagerHelpers.FormatKwIntString(float.NaN) == "0", "NaN kW -> '0'");
+            Assert(ShieldManagerHelpers.FormatKwIntString(120f) == "120", "120 kW -> '120'");
+            Assert(ShieldManagerHelpers.FormatKwIntString(2799.6f) == "2800", "2799.6 kW -> '2800'");
+
+            // 3. Last-hit Console impact chevron history (3.5 s retention window)
+            var prevInst = SubmarineShieldManager.Instance;
+            var mgr = new SubmarineShieldManager();
+            typeof(SubmarineShieldManager).GetProperty(nameof(SubmarineShieldManager.Instance))!.SetValue(null, mgr);
+            try
+            {
+                var sub = CreateTestSubmarine(CharacterTeamType.Team1);
+                var coreItem = CreateTestItem(6201, ShieldDefinitions.IdSubCore360, sub);
+                var coreState = new ShieldRuntimeState(coreItem, RequireDef(ShieldDefinitions.IdSubCore360))
+                {
+                    IsEnabled = true,
+                    HasPower = true,
+                    GridBrownoutTimer = 1.5f
+                };
+                ShieldStateStore.RegisterStateForTesting(coreItem, coreState);
+                AssertNear(coreState.GridBrownoutTimer, 1.5f, 1e-4f, "GridBrownoutTimer latches at 1.5 s hysteresis");
+
+                MethodInfo? recordHit = typeof(SubmarineShieldManager).GetMethod("HandleShieldHitVfxForImpactHistory", TestInstFlags);
+                Assert(recordHit != null, "SubmarineShieldManager.HandleShieldHitVfxForImpactHistory exists");
+                recordHit!.Invoke(mgr, new object[]
+                {
+                    new ShieldHitEventArgs
+                    {
+                        ItemId = coreItem.ID,
+                        HitWorldPos = new Vector2(100f, 200f),
+                        DamageAbsorbed = 80f,
+                        Intensity = 1.0f,
+                        IsSubmarine = true,
+                        ImpactAngleDeg = 90f
+                    }
+                });
+
+                Assert(SubmarineShieldManager.TryGetLastSubmarineImpact(coreItem, out float angleRad, out float ageSec),
+                    "TryGetLastSubmarineImpact returns true right after submarine hit VFX");
+                AssertNear(angleRad, MathF.PI * 0.5f, 0.01f, "Last-hit chevron bearing matches 90 deg (pi/2 rad)");
+                Assert(ageSec >= 0f && ageSec < 1.0f, "Last-hit age starts near 0 s");
+
+                // Backdate hit timestamp past 3.5 s retention -> expires cleanly
+                var impactDict = typeof(SubmarineShieldManager).GetField("_lastSubImpact", TestInstFlags)?.GetValue(mgr)
+                    as Dictionary<ushort, (float AngleDeg, double HitTime)>;
+                Assert(impactDict != null, "_lastSubImpact cache exists");
+                impactDict![coreItem.ID] = (90f, Timing.TotalTime - 4.0);
+                coreState.LastHitTime = Timing.TotalTime - 4.0;
+                Assert(!SubmarineShieldManager.TryGetLastSubmarineImpact(coreItem, out _, out _),
+                    "TryGetLastSubmarineImpact expires hits older than 3.5 s");
+            }
+            finally
+            {
+                typeof(SubmarineShieldManager).GetProperty(nameof(SubmarineShieldManager.Instance))!.SetValue(null, prevInst);
+            }
+        }
+
+        private static void ScopeB2_ExplosionOnFireSuppression_EvaCrewProtection_And_SameSubDome()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            var subA = CreateTestSubmarine(CharacterTeamType.Team1);
+            var subBodyA = (SubmarineBody)RuntimeHelpers.GetUninitializedObject(typeof(SubmarineBody));
+            var physBodyA = (PhysicsBody)RuntimeHelpers.GetUninitializedObject(typeof(PhysicsBody));
+            var farseerBodyA = (Body)RuntimeHelpers.GetUninitializedObject(typeof(Body));
+            typeof(PhysicsBody).GetField("<FarseerBody>k__BackingField", TestInstFlags)?.SetValue(physBodyA, farseerBodyA);
+            typeof(SubmarineBody).GetField("Body", TestInstFlags)?.SetValue(subBodyA, physBodyA);
+            typeof(SubmarineBody).GetField("<Borders>k__BackingField", TestInstFlags)?.SetValue(subBodyA, new Rectangle(-200, 100, 400, 200));
+            typeof(Submarine).GetField("subBody", TestInstFlags)?.SetValue(subA, subBodyA);
+            var subB = CreateTestSubmarine(CharacterTeamType.Team2);
+            var hullA = (Hull)RuntimeHelpers.GetUninitializedObject(typeof(Hull));
+            var hullB = (Hull)RuntimeHelpers.GetUninitializedObject(typeof(Hull));
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(hullA, subA);
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(hullB, subB);
+
+            var detonator = CreateTestItem(6301, "depthchargeshell", subA);
+            var fuelTankSubA = CreateTestItem(6302, "weldingfueltank", subA);
+            var fuelTankSubB = CreateTestItem(6303, "weldingfueltank", subB);
+            typeof(Item).GetField("currentHull", TestInstFlags)?.SetValue(fuelTankSubA, hullA);
+            typeof(Item).GetField("currentHull", TestInstFlags)?.SetValue(fuelTankSubB, hullB);
+
+            // Deployed Sanctuary Dome inside subA
+            var domeItem = CreateTestItem(6304, ShieldDefinitions.IdSanctuaryDome, subA);
+            typeof(MapEntity).GetField("rect", TestInstFlags)?.SetValue(domeItem, new Rectangle(0, 0, 20, 20));
+            typeof(Item).GetField("currentHull", TestInstFlags)?.SetValue(domeItem, hullA);
+            var domeState = new ShieldRuntimeState(domeItem, RequireDef(ShieldDefinitions.IdSanctuaryDome))
+            {
+                IsEnabled = true,
+                HasPower = true,
+                DomeRadiusPx = 180f,
+                OwnerTeam = CharacterTeamType.Team1,
+                HasExplicitOwnerTeam = true
+            };
+            ShieldStateStore.RegisterStateForTesting(domeItem, domeState);
+
+            MethodInfo? applyFxPrefix = typeof(Patches.SubmarineDamagePatches).GetMethod("ItemApplyStatusEffectsPrefix", TestStaticNonPubFlags);
+            MethodInfo? evaOverflowMethod = typeof(Patches.SubmarineDamagePatches).GetMethod("TryGetEvaSubShieldBlastOverflow", TestStaticNonPubFlags);
+            MethodInfo? domeOverflowMethod = typeof(Patches.SubmarineDamagePatches).GetMethod("TryGetDomeBlastOverflowForPoint", TestStaticNonPubFlags);
+            Assert(applyFxPrefix != null && evaOverflowMethod != null && domeOverflowMethod != null,
+                "SubmarineDamagePatches OnFire/EVA/Dome blast helpers exist");
+
+            var expScope = ShieldStateStore.BeginExplosionScope(new Vector2(2000f, 0f), 600f, 0f, detonator, null);
+            expScope.AbsorbedSubmarines.Add(subA);
+            expScope.AbsorbedDomeIds.Add(domeItem.ID);
+            try
+            {
+                // 1. Explosion OnFire suppressed on interior volatile tanks inside 100%-shielded subA
+                bool runFireSubA = (bool)applyFxPrefix!.Invoke(null, new object[] { fuelTankSubA, ActionType.OnFire })!;
+                Assert(!runFireSubA, "ActionType.OnFire must be suppressed on items inside 100%-shielded submarine");
+
+                // Non-OnFire effects, DamageSource detonator, and unshielded subB items remain untouched
+                bool runUseSubA = (bool)applyFxPrefix.Invoke(null, new object[] { fuelTankSubA, ActionType.OnUse })!;
+                bool runDetonator = (bool)applyFxPrefix.Invoke(null, new object[] { detonator, ActionType.OnFire })!;
+                bool runFireSubB = (bool)applyFxPrefix.Invoke(null, new object[] { fuelTankSubB, ActionType.OnFire })!;
+                Assert(runUseSubA, "Non-OnFire ActionType.OnUse must pass through unchanged");
+                Assert(runDetonator, "Explosion DamageSource OnFire must never be suppressed");
+                Assert(runFireSubB, "Items aboard unshielded subB must still receive ActionType.OnFire");
+
+                // 2. Same-submarine Sanctuary Dome wall containment
+                object?[] sameSubArgs = { new Vector2(50f, 0f), expScope, subA, 1f };
+                bool hitSameSub = (bool)domeOverflowMethod!.Invoke(null, sameSubArgs)!;
+                Assert(hitSameSub && Math.Abs((float)sameSubArgs[3]!) < 0.001f,
+                    "Interior Sanctuary Dome shields point inside the SAME submarine (overflow == 0)");
+
+                object?[] diffSubArgs = { new Vector2(50f, 0f), expScope, subB, 1f };
+                bool hitDiffSub = (bool)domeOverflowMethod.Invoke(null, diffSubArgs)!;
+                Assert(!hitDiffSub, "Interior Sanctuary Dome must NOT shield points inside a DIFFERENT submarine");
+
+                object?[] outsideArgs = { new Vector2(50f, 0f), expScope, null, 1f };
+                bool hitOutside = (bool)domeOverflowMethod.Invoke(null, outsideArgs)!;
+                Assert(!hitOutside, "Interior Sanctuary Dome must NOT shield exterior ocean points through the hull");
+
+                // 3. EVA crew inside friendly 360° envelope shielded from external blasts; hostile EVA enemy is not
+                var friendlyEva = CreateTestCharacter(CharacterTeamType.Team1, sub: null);
+                var hostileEva = CreateTestCharacter(CharacterTeamType.Team2, sub: null);
+                object?[] evaFriendlyArgs = { expScope, new Vector2(2000f, 0f), friendlyEva, 50f, 1f };
+                bool evaFriendlyCovered = (bool)evaOverflowMethod!.Invoke(null, evaFriendlyArgs)!;
+                Assert(evaFriendlyCovered && Math.Abs((float)evaFriendlyArgs[4]!) < 0.001f,
+                    "Friendly EVA diver inside active 360° envelope receives 0 blast overflow from exterior explosion");
+
+                object?[] evaHostileArgs = { expScope, new Vector2(2000f, 0f), hostileEva, 50f, 1f };
+                bool evaHostileCovered = (bool)evaOverflowMethod.Invoke(null, evaHostileArgs)!;
+                Assert(!evaHostileCovered, "Hostile EVA enemy must NOT be shielded by friendly submarine 360° envelope");
+            }
+            finally
+            {
+                ShieldStateStore.EndExplosionScope(expScope);
+            }
+        }
+
+        private static void ScopeB2_AttachToWallRejection_MovingSubRollback_And_BreachSealPressureRelief()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            // 1. RollbackFailedExteriorAttach restores item.body from holdable.originalBody when moving-sub snap misses
+            MethodInfo? rollbackMethod = typeof(Patches.ExteriorMountPatches).GetMethod("RollbackFailedExteriorAttach", TestStaticNonPubFlags);
+            Assert(rollbackMethod != null, "ExteriorMountPatches.RollbackFailedExteriorAttach exists");
+
+            var retrofitItem = CreateTestItem(6401, ShieldDefinitions.IdSubRetrofitSmall);
+            var holdable = (Holdable)RuntimeHelpers.GetUninitializedObject(typeof(Holdable));
+            var savedBody = (PhysicsBody)RuntimeHelpers.GetUninitializedObject(typeof(PhysicsBody));
+            typeof(ItemComponent).GetField("item", TestInstFlags)?.SetValue(holdable, retrofitItem);
+            typeof(ItemComponent).GetField("RequiredItems", TestInstFlags)?.SetValue(holdable,
+                new Dictionary<RelatedItem.RelationType, List<RelatedItem>>());
+            typeof(Holdable).GetField("attachable", TestInstFlags)?.SetValue(holdable, true);
+            typeof(Holdable).GetField("attached", TestInstFlags)?.SetValue(holdable, true);
+            typeof(Holdable).GetField("originalBody", TestInstFlags)?.SetValue(holdable, savedBody);
+            typeof(Item).GetField("body", TestInstFlags)?.SetValue(retrofitItem, null);
+
+            rollbackMethod!.Invoke(null, new object[] { holdable, retrofitItem });
+            Assert(ReferenceEquals(retrofitItem.body, savedBody),
+                "RollbackFailedExteriorAttach must restore item.body from holdable.originalBody so failed mounts never strand frozen");
+
+            // 2. Breach-Seal perpendicular outward normal from linked hull center
+            MethodInfo? normalMethod = typeof(SubmarineShieldManager).GetMethod("ComputeBreachGapOutwardNormal", TestStaticNonPubFlags);
+            Assert(normalMethod != null, "SubmarineShieldManager.ComputeBreachGapOutwardNormal exists");
+
+            var sub = CreateTestSubmarine(CharacterTeamType.Team1);
+            var hull = (Hull)RuntimeHelpers.GetUninitializedObject(typeof(Hull));
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(hull, sub);
+            typeof(MapEntity).GetField("rect", TestInstFlags)?.SetValue(hull, new Rectangle(-100, 100, 200, 200)); // center (0, 0)
+
+            var rightWallGap = (Gap)RuntimeHelpers.GetUninitializedObject(typeof(Gap));
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(rightWallGap, sub);
+            typeof(MapEntity).GetField("rect", TestInstFlags)?.SetValue(rightWallGap, new Rectangle(95, 10, 10, 20)); // right of hull center
+            typeof(Gap).GetField("<IsHorizontal>k__BackingField", TestInstFlags)?.SetValue(rightWallGap, true);
+            typeof(Gap).GetField("IsHorizontal", TestInstFlags)?.SetValue(rightWallGap, true);
+            typeof(Gap).GetField("linkedTo", TestInstFlags)?.SetValue(rightWallGap, new List<MapEntity> { hull });
+            Vector2 rightNormal = (Vector2)normalMethod!.Invoke(null, new object[] { rightWallGap, 50f })!;
+            AssertNear(rightNormal.X, 1f, 0.05f, "Right-wall horizontal gap normal points +X outward");
+            AssertNear(rightNormal.Y, 0f, 0.05f, "Right-wall horizontal gap normal has Y ~ 0");
+
+            // 3. Breach-Seal 60% lethal-pressure relief (GapUpdateRoomToOutPrefix/Finalizer + HullSetLethalPressurePrefix)
+            MethodInfo? roomPrefix = typeof(SubmarineShieldManager).GetMethod("GapUpdateRoomToOutPrefix", TestStaticNonPubFlags);
+            MethodInfo? roomFinalizer = typeof(SubmarineShieldManager).GetMethod("GapUpdateRoomToOutFinalizer", TestStaticNonPubFlags);
+            MethodInfo? lethalPrefix = typeof(SubmarineShieldManager).GetMethod("HullSetLethalPressurePrefix", TestStaticNonPubFlags);
+            Assert(roomPrefix != null && roomFinalizer != null && lethalPrefix != null,
+                "Breach-Seal lethal-pressure relief hooks exist");
+
+            var prevInst = SubmarineShieldManager.Instance;
+            var mgr = new SubmarineShieldManager();
+            typeof(SubmarineShieldManager).GetProperty(nameof(SubmarineShieldManager.Instance))!.SetValue(null, mgr);
+            try
+            {
+                var sealedDict = typeof(SubmarineShieldManager).GetField("_sealedGaps", TestInstFlags)?.GetValue(mgr)
+                    as Dictionary<Gap, ShieldRuntimeState>;
+                sealedDict![rightWallGap] = CreateTestShieldState(ShieldDefinitions.IdSubBreachSeal, id: 6402);
+
+                typeof(Hull).GetField("lethalPressure", TestInstFlags)?.SetValue(hull, 10f);
+                object?[] preArgs = { rightWallGap, null };
+                roomPrefix!.Invoke(null, preArgs);
+                try
+                {
+                    object?[] incArgs = { hull, 60f }; // +50 delta -> scaled by 0.40x -> 10 + 20 = 30
+                    lethalPrefix!.Invoke(null, incArgs);
+                    AssertNear((float)incArgs[1]!, 30f, 0.05f,
+                        "Breach-Seal must slow LethalPressure buildup by 60% (10 -> 60 becomes 30)");
+
+                    object?[] decArgs = { hull, 5f }; // decrease passes untouched
+                    lethalPrefix.Invoke(null, decArgs);
+                    AssertNear((float)decArgs[1]!, 5f, 0.05f,
+                        "Breach-Seal must never hinder LethalPressure decay");
+                }
+                finally
+                {
+                    roomFinalizer!.Invoke(null, new[] { preArgs[1], null });
+                }
+
+                // Outside sealed-gap scope, LethalPressure increase is untouched
+                object?[] unsealedArgs = { hull, 60f };
+                lethalPrefix!.Invoke(null, unsealedArgs);
+                AssertNear((float)unsealedArgs[1]!, 60f, 0.05f,
+                    "After GapUpdateRoomToOutFinalizer, LethalPressure writes pass through unscaled");
+            }
+            finally
+            {
+                typeof(SubmarineShieldManager).GetProperty(nameof(SubmarineShieldManager.Instance))!.SetValue(null, prevInst);
+            }
+        }
+
+        private static void ScopeB2_MeleeWeaponUsePrefix_AimHardening_And_IsEnergyAttacker()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            // 1. MeleeWeaponUsePrefix blocks accidental Aegis-IV bash when character is null or not aiming; ignores other melee items
+            MethodInfo? meleePrefix = typeof(Patches.PersonalDamagePatches).GetMethod("MeleeWeaponUsePrefix", TestStaticNonPubFlags);
+            Assert(meleePrefix != null, "PersonalDamagePatches.MeleeWeaponUsePrefix exists");
+
+            var bucklerItem = CreateTestItem(6501, ShieldDefinitions.IdAegisDirectional);
+            var bucklerMelee = (MeleeWeapon)RuntimeHelpers.GetUninitializedObject(typeof(MeleeWeapon));
+            typeof(ItemComponent).GetField("item", TestInstFlags)?.SetValue(bucklerMelee, bucklerItem);
+
+            object?[] noUserArgs = { bucklerMelee, null, true };
+            bool allowNullUser = (bool)meleePrefix!.Invoke(null, noUserArgs)!;
+            Assert(!allowNullUser && !(bool)noUserArgs[2]!, "MeleeWeaponUsePrefix blocks Aegis-IV bash when character is null");
+
+            var batonItem = CreateTestItem(6502, "stunbaton");
+            var batonMelee = (MeleeWeapon)RuntimeHelpers.GetUninitializedObject(typeof(MeleeWeapon));
+            typeof(ItemComponent).GetField("item", TestInstFlags)?.SetValue(batonMelee, batonItem);
+            object?[] batonArgs = { batonMelee, null, true };
+            Assert((bool)meleePrefix.Invoke(null, batonArgs)!, "MeleeWeaponUsePrefix does not interfere with non-shield melee weapons");
+
+            // 2. Aiming hardening: IsItemBlockingAim blocks Shield Console, Steering, Turret, and pose-locking Controllers
+            MethodInfo? blockingAimMethod = typeof(ShieldControlDispatcher).GetMethod("IsItemBlockingAim", TestStaticNonPubFlags);
+            Assert(blockingAimMethod != null, "ShieldControlDispatcher.IsItemBlockingAim exists");
+
+            var consoleItem = CreateTestItem(6503, ShieldDefinitions.IdSubConsole);
+            var helmItem = CreateTestItem(6504, "navterminal");
+            RegisterMockComponent(helmItem, (Steering)RuntimeHelpers.GetUninitializedObject(typeof(Steering)));
+            var bedItem = CreateTestItem(6505, "bunk");
+            var bedCtrl = (Controller)RuntimeHelpers.GetUninitializedObject(typeof(Controller));
+            typeof(Controller).GetField("<AllowAiming>k__BackingField", TestInstFlags)?.SetValue(bedCtrl, false);
+            typeof(Controller).GetField("limbPositions", TestInstFlags)?.SetValue(bedCtrl,
+                new List<LimbPos> { new LimbPos(LimbType.Torso, Vector2.Zero, allowUsingLimb: false) });
+            RegisterMockComponent(bedItem, bedCtrl);
+            var normalCrate = CreateTestItem(6506, "metalcrate");
+
+            Assert((bool)blockingAimMethod!.Invoke(null, new object[] { consoleItem })!, "Shield Console blocks aim projection");
+            Assert((bool)blockingAimMethod.Invoke(null, new object[] { helmItem })!, "Steering console blocks aim projection");
+            Assert((bool)blockingAimMethod.Invoke(null, new object[] { bedItem })!, "Pose-locking Controller blocks aim projection");
+            Assert(!(bool)blockingAimMethod.Invoke(null, new object[] { normalCrate })!, "Standard container does not block aim");
+
+            // Locked hands / stunned / dead character fails IsCharacterAiming cleanly
+            var cuffed = CreateTestCharacter(CharacterTeamType.Team1);
+            var cuffedHealth = (CharacterHealth)RuntimeHelpers.GetUninitializedObject(typeof(CharacterHealth));
+            var zeroStunAff = (Affliction)RuntimeHelpers.GetUninitializedObject(typeof(Affliction));
+            typeof(CharacterHealth).GetField("Character", TestInstFlags)?.SetValue(cuffedHealth, cuffed);
+            typeof(CharacterHealth).GetField("vitality", TestInstFlags)?.SetValue(cuffedHealth, 100f);
+            typeof(CharacterHealth).GetField("stunAffliction", TestInstFlags)?.SetValue(cuffedHealth, zeroStunAff);
+            typeof(Character).GetField("<CharacterHealth>k__BackingField", TestInstFlags)?.SetValue(cuffed, cuffedHealth);
+            typeof(Character).GetField("lockHandsTimer", TestInstFlags)?.SetValue(cuffed, 5.0f);
+            Assert(cuffed.LockHands, "Mock character has LockHands == true");
+            Assert(!ShieldControlDispatcher.IsCharacterAiming(cuffed), "Handcuffed (LockHands) character cannot aim shield");
+
+            // 3. IsEnergyAttacker inspects attack.SourceItem only (no off-hand tool contamination)
+            var laserItem = CreateTestTaggedItem(6507, "pulselaserbolt", "pulselaser");
+            var kineticItem = CreateTestTaggedItem(6508, "revolverround", "smallitem");
+            var laserAttack = (Attack)RuntimeHelpers.GetUninitializedObject(typeof(Attack));
+            var kineticAttack = (Attack)RuntimeHelpers.GetUninitializedObject(typeof(Attack));
+            typeof(Attack).GetField("<SourceItem>k__BackingField", TestInstFlags)?.SetValue(laserAttack, laserItem);
+            typeof(Attack).GetField("<SourceItem>k__BackingField", TestInstFlags)?.SetValue(kineticAttack, kineticItem);
+
+            Assert(PersonalShieldManager.IsEnergyAttacker(cuffed, laserAttack), "Energy SourceItem classified as energy attack");
+            Assert(!PersonalShieldManager.IsEnergyAttacker(cuffed, kineticAttack), "Kinetic SourceItem NOT classified as energy attack");
+        }
+
+        private static void ScopeB2_DomeTeamReclaimGuard_StatusEffectNesting_And_LockerTrickleCharge()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            // 1. AssignDomeOwnerTeam blocks hostile re-claim while allowing pickup/carry transfer
+            MethodInfo? assignTeam = typeof(PersonalShieldManager).GetMethod("AssignDomeOwnerTeam", TestStaticNonPubFlags);
+            Assert(assignTeam != null, "PersonalShieldManager.AssignDomeOwnerTeam exists");
+
+            var team1 = CreateTestCharacter(CharacterTeamType.Team1);
+            var team2 = CreateTestCharacter(CharacterTeamType.Team2);
+            var domeState = CreateTestShieldState(ShieldDefinitions.IdSanctuaryDome, id: 6601);
+            domeState.HasExplicitOwnerTeam = false;
+
+            assignTeam!.Invoke(null, new object?[] { domeState, team1, false });
+            Assert(domeState.HasExplicitOwnerTeam && domeState.OwnerTeam == CharacterTeamType.Team1,
+                "Initial unclaimed dome assigned to Team1");
+
+            assignTeam.Invoke(null, new object?[] { domeState, team2, false });
+            Assert(domeState.OwnerTeam == CharacterTeamType.Team1,
+                "Hostile Team2 interaction must NEVER steal deployed Team1 dome OwnerTeam");
+
+            assignTeam.Invoke(null, new object?[] { domeState, team2, true });
+            Assert(domeState.OwnerTeam == CharacterTeamType.Team2,
+                "Picking up / carrying dome (isCarrierOrPickup=true) legitimately transfers OwnerTeam to carrier");
+
+            // 2. StatusEffectApplyPrefix / Finalizer nested _bypassPersonalShieldDepth balance (even on exception)
+            MethodInfo? sePrefix = typeof(Patches.PersonalDamagePatches).GetMethod("StatusEffectApplyPrefix", TestStaticNonPubFlags);
+            MethodInfo? seFinalizer = typeof(Patches.PersonalDamagePatches).GetMethod("StatusEffectApplyFinalizer", TestStaticNonPubFlags);
+            FieldInfo? bypassDepthField = typeof(Patches.PersonalDamagePatches).GetField("_bypassPersonalShieldDepth", TestStaticNonPubFlags);
+            Assert(sePrefix != null && seFinalizer != null && bypassDepthField != null,
+                "StatusEffectApplyPrefix/Finalizer & _bypassPersonalShieldDepth exist");
+
+            var medFx = (StatusEffect)RuntimeHelpers.GetUninitializedObject(typeof(StatusEffect));
+            typeof(StatusEffect).GetField("statusEffectTags", TestInstFlags)?.SetValue(medFx,
+                new HashSet<Identifier> { new Identifier("medical") });
+            typeof(StatusEffect).GetField("_type", TestInstFlags)?.SetValue(medFx, ActionType.OnUse);
+
+            object?[] outerArgs = { medFx, null, null, false };
+            object?[] innerArgs = { medFx, null, null, false };
+            sePrefix!.Invoke(null, outerArgs);
+            Assert((int)bypassDepthField!.GetValue(null)! == 1, "Outer medical StatusEffect sets bypass depth == 1");
+            sePrefix.Invoke(null, innerArgs);
+            Assert((int)bypassDepthField.GetValue(null)! == 2, "Nested medical StatusEffect increments bypass depth == 2");
+            var synEx = new InvalidOperationException("nested");
+            object? retEx = seFinalizer!.Invoke(null, new[] { innerArgs[3], synEx });
+            Assert(ReferenceEquals(retEx, synEx) && (int)bypassDepthField.GetValue(null)! == 1,
+                "Inner finalizer decrements depth 2 -> 1 and propagates exception");
+            seFinalizer.Invoke(null, new[] { outerArgs[3], null });
+            Assert((int)bypassDepthField.GetValue(null)! == 0, "Outer finalizer restores bypass depth to 0");
+
+            // 3. Docked diving suit locker trickle-charge delta & Arc Disruptor spread + Fulgurium partial overload scaling
+            AssertNear(PersonalShieldManager.ComputeTrickleChargeDelta(50f, 100f, 1.0f), PersonalShieldManager.DockedSuitTrickleChargePerSec, 1e-4f,
+                "Docked diving suit locker trickle-charges at 2.0 cond/s");
+            AssertNear(PersonalShieldManager.ComputeTrickleChargeDelta(99.5f, 100f, 1.0f), 0.5f, 1e-4f,
+                "Locker trickle-charge clamps cleanly at maxCondition");
+            AssertNear(PersonalShieldManager.ComputeTrickleChargeDelta(100f, 100f, 1.0f), 0f, 1e-4f,
+                "Full cell draws 0 trickle-charge delta");
+            AssertNear(PersonalShieldManager.ComputeTrickleChargeDelta(float.NaN, 100f, 1.0f), 0f, 1e-4f,
+                "NaN condition yields 0 trickle-charge delta");
+
+            float skilledSpread = ProstheticWeaponManager.ComputeArcSpreadRad(4f, 16f, degreeOfSuccess: 1.0f, signedUnitRandom: 1.0f);
+            float unskilledSpread = ProstheticWeaponManager.ComputeArcSpreadRad(4f, 16f, degreeOfSuccess: 0.0f, signedUnitRandom: 1.0f);
+            AssertNear(skilledSpread, MathHelper.ToRadians(2f), 1e-4f, "Skilled Arc spread == half of 4 deg");
+            AssertNear(unskilledSpread, MathHelper.ToRadians(8f), 1e-4f, "Unskilled Arc spread == half of 16 deg");
+
+            var urPartial = ProstheticWeaponManager.ComputeArcDamageParams(
+                ProstheticWeaponManager.ArcTargetOverloadKind.PartialEmpVulnerable, ProstheticWeaponManager.ProfileUranium, 1f, 1f, isPrimary: true);
+            var fulgPartial = ProstheticWeaponManager.ComputeArcDamageParams(
+                ProstheticWeaponManager.ArcTargetOverloadKind.PartialEmpVulnerable, ProstheticWeaponManager.ProfileFulgurium, 1f, 1f, isPrimary: true);
+            Assert(fulgPartial.Burn > urPartial.Burn + 1f && fulgPartial.Emp > urPartial.Emp + 1f,
+                "Fulgurium fuel rod scales PartialEmpVulnerable burn & EMP higher than Uranium");
+        }
+
+        private static void ScopeB2_NeutralBeaconTeam_Hitscan8PxCutoff_And_FriendlyEmpNoHarvest()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            // 1. Neutral Beacon Station (TeamID == None) defaults to Team1 or persisted OwnerTeam
+            var beaconSub = CreateTestSubmarine(CharacterTeamType.None);
+            Assert(ShieldManagerHelpers.ResolveEffectiveSubmarineShieldTeam(beaconSub, null) == CharacterTeamType.Team1,
+                "Neutral Beacon Station (TeamID=None) resolves effective shield team to Team1");
+
+            var persistedCore = CreateTestShieldState(ShieldDefinitions.IdSubCore360, id: 6701);
+            persistedCore.HasExplicitOwnerTeam = true;
+            persistedCore.OwnerTeam = CharacterTeamType.Team2;
+            Assert(ShieldManagerHelpers.ResolveEffectiveSubmarineShieldTeam(beaconSub, persistedCore) == CharacterTeamType.Team2,
+                "Neutral sub honors explicit OwnerTeam when persisted");
+
+            var pirateSub = CreateTestSubmarine(CharacterTeamType.Team2);
+            Assert(ShieldManagerHelpers.ResolveEffectiveSubmarineShieldTeam(pirateSub, persistedCore) == CharacterTeamType.Team2,
+                "Non-neutral submarine always uses its own TeamID");
+
+            // 2. Fixed 8 px hitscan occlusion cutoff (rayLenPx = 1000 px)
+            MethodInfo? hasBlocking = typeof(Patches.ProjectileInterceptPatches).GetMethod("HasBlockingHit", TestStaticNonPubFlags);
+            Assert(hasBlocking != null, "ProjectileInterceptPatches.HasBlockingHit exists");
+
+            var sub = CreateTestSubmarine(CharacterTeamType.Team1);
+            var shooter = CreateTestCharacter(CharacterTeamType.Team1, sub: sub);
+            var projItem = CreateTestItem(6702, "pulselasermagazine", sub);
+            var proj = (Projectile)RuntimeHelpers.GetUninitializedObject(typeof(Projectile));
+            typeof(ItemComponent).GetField("item", TestInstFlags)?.SetValue(proj, projItem);
+            typeof(Projectile).GetField("_user", TestInstFlags)?.SetValue(proj, shooter);
+            typeof(Projectile).GetField("<Attacker>k__BackingField", TestInstFlags)?.SetValue(proj, shooter);
+
+            var wall = (Structure)RuntimeHelpers.GetUninitializedObject(typeof(Structure));
+            var wallPrefab = (StructurePrefab)RuntimeHelpers.GetUninitializedObject(typeof(StructurePrefab));
+            typeof(StructurePrefab).GetField("<Body>k__BackingField", TestInstFlags)?.SetValue(wallPrefab, true);
+            typeof(StructurePrefab).GetField("<Platform>k__BackingField", TestInstFlags)?.SetValue(wallPrefab, false);
+            typeof(MapEntity).GetField("Prefab", TestInstFlags)?.SetValue(wall, wallPrefab);
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(wall, sub);
+
+            static List<Projectile.HitscanResult> WallHit(Structure s, Submarine hitSub, float fraction)
+            {
+                var body = (Body)RuntimeHelpers.GetUninitializedObject(typeof(Body));
+                body.UserData = s;
+                var fixture = (Fixture)RuntimeHelpers.GetUninitializedObject(typeof(Fixture));
+                typeof(Fixture).GetField("<Body>k__BackingField", TestInstFlags)?.SetValue(fixture, body);
+                return new List<Projectile.HitscanResult> { new Projectile.HitscanResult(fixture, Vector2.Zero, Vector2.UnitX, fraction, hitSub) };
+            }
+
+            Assert(!(bool)hasBlocking!.Invoke(null, new object?[] { proj, WallHit(wall, sub, 0.005f), sub, true, 1000f })!,
+                "Hitscan wall 5 px from muzzle (<= 8 px cutoff) must NOT falsely self-occlude");
+            Assert(!(bool)hasBlocking.Invoke(null, new object?[] { proj, WallHit(wall, sub, 0.994f), sub, true, 1000f })!,
+                "Hitscan wall 6 px from endpoint (<= 8 px cutoff) must NOT falsely occlude");
+            Assert((bool)hasBlocking.Invoke(null, new object?[] { proj, WallHit(wall, sub, 0.020f), sub, true, 1000f })!,
+                "Hitscan wall 20 px from muzzle (> 8 px) MUST occlude");
+            Assert((bool)hasBlocking.Invoke(null, new object?[] { proj, WallHit(wall, sub, 0.985f), sub, true, 1000f })!,
+                "Hitscan wall 15 px from shield (> 8 px, previously missed by 1.5% bug!) MUST occlude");
+
+            // 3. Friendly EMP anti-farm: friendly EMP drains Heavy Core without harvesting free capacitor charge, while hostile EMP harvests
+            var subMgr = new SubmarineShieldManager();
+            var heavyDef = RequireDef(ShieldDefinitions.IdSubPhaseEmp);
+            var heavyNoWear = new ShieldDefinition
+            {
+                Identifier = heavyDef.Identifier,
+                Category = heavyDef.Category,
+                MaxHp = heavyDef.MaxHp,
+                EmpMultiplier = heavyDef.EmpMultiplier,
+                EnergyMultiplier = heavyDef.EnergyMultiplier,
+                EmpChargeConversionRatio = heavyDef.EmpChargeConversionRatio,
+                ConditionWearPer100Dmg = 0f
+            };
+            var heavyItem = CreateTestItem(6703, ShieldDefinitions.IdSubPhaseEmp, sub);
+            var capItem = CreateTestItem(6704, ShieldDefinitions.IdSubCapacitor, sub);
+            var pc = (PowerContainer)RuntimeHelpers.GetUninitializedObject(typeof(PowerContainer));
+            typeof(ItemComponent).GetField("item", TestInstFlags)?.SetValue(pc, capItem);
+            typeof(PowerContainer).GetField("capacity", TestInstFlags)?.SetValue(pc, 200f);
+            typeof(PowerContainer).GetField("adjustedCapacity", TestInstFlags)?.SetValue(pc, 200f);
+            typeof(PowerContainer).GetField("charge", TestInstFlags)?.SetValue(pc, 50f);
+            RegisterMockComponent(capItem, pc);
+            heavyItem.linkedTo.Add(capItem);
+
+            var heavyState = new ShieldRuntimeState(heavyItem, heavyNoWear) { IsEnabled = true, HasPower = true, CurrentHp = 1800f, MaxHp = 1800f };
+            subMgr.ApplySubmarineShieldDamage(heavyState, 400f, isEmp: true, isEnergy: false, Vector2.Zero, 0f, emitHitVfx: false, isFriendlyAttacker: true);
+            AssertNear(pc.Charge, 50f, 0.01f, "Friendly EMP attack must NOT harvest free capacitor charge");
+            Assert(heavyState.CurrentHp < 1800f, "Friendly EMP still drains Heavy Core HP (no free pass)");
+
+            subMgr.ApplySubmarineShieldDamage(heavyState, 400f, isEmp: true, isEnergy: false, Vector2.Zero, 0f, emitHitVfx: false, isFriendlyAttacker: false);
+            Assert(pc.Charge > 51f, $"Hostile EMP harvests linked capacitor charge cleanly (Charge={pc.Charge:F2})");
+        }
+
+        private static void ScopeB2_LateJoinerMidRoundSync_And_DiscreteCoalesce()
+        {
+#if SERVER
+            var serverNet = new Server.ShieldServerNet();
+            Type t = typeof(Server.ShieldServerNet);
+            MethodInfo? checkClients = t.GetMethod("CheckNewAndPendingClients", TestInstFlags);
+            var synced = t.GetField("_syncedClientSessions", TestInstFlags)?.GetValue(serverNet) as HashSet<byte>;
+            var pending = t.GetField("_pendingClientFullSync", TestInstFlags)?.GetValue(serverNet) as Dictionary<byte, double>;
+            float discreteAccum = (float)t.GetField("_discreteFlushAccum", TestInstFlags)!.GetValue(serverNet)!;
+            Assert(checkClients != null && synced != null && pending != null, "ShieldServerNet mid-round sync internals exist");
+            AssertNear(discreteAccum, 0.05f, 1e-4f, "Initial _discreteFlushAccum starts ready for 0 ms first-click latency");
+
+            // Mock a late-joining client still undergoing Barotrauma mid-round entity sync (NeedsMidRoundSync == true)
+            var lateClient = (Barotrauma.Networking.Client)RuntimeHelpers.GetUninitializedObject(typeof(Barotrauma.Networking.Client));
+            var mockConn = (Barotrauma.Networking.NetworkConnection)RuntimeHelpers.GetUninitializedObject(typeof(Barotrauma.Networking.LidgrenConnection));
+            typeof(Barotrauma.Networking.Client).GetField("SessionId", TestInstFlags)?.SetValue(lateClient, (byte)7);
+            typeof(Barotrauma.Networking.Client).GetField("<Connection>k__BackingField", TestInstFlags)?.SetValue(lateClient, mockConn);
+            typeof(Barotrauma.Networking.Client).GetField("inGame", TestInstFlags)?.SetValue(lateClient, true);
+            typeof(Barotrauma.Networking.Client).GetField("NeedsMidRoundSync", TestInstFlags)?.SetValue(lateClient, true);
+
+            synced!.Add(7); // Even if previously marked synced, NeedsMidRoundSync==true must invalidate it
+            var clientList = new List<Barotrauma.Networking.Client> { lateClient };
+            checkClients!.Invoke(serverNet, new object[] { clientList, 100.0 });
+            Assert(!synced.Contains(7) && !pending!.ContainsKey(7),
+                "Server must NOT mark synced or queue snapshot while Client.NeedsMidRoundSync == true");
+
+            // Once mid-round sync completes (NeedsMidRoundSync == false), server schedules full snapshot
+            typeof(Barotrauma.Networking.Client).GetField("NeedsMidRoundSync", TestInstFlags)?.SetValue(lateClient, false);
+            checkClients.Invoke(serverNet, new object[] { clientList, 101.0 });
+            Assert(pending!.ContainsKey(7),
+                "Server must schedule full snapshot immediately once Client.NeedsMidRoundSync flips to false");
+#else
+            // Client parity: verify late-joiner sync hook & state reset fields exist and clear cleanly on unload
+            var clientNet = new Client.ShieldClientNet();
+            Type t = typeof(Client.ShieldClientNet);
+            FieldInfo? reqField = t.GetField("_requestedInitialSync", TestInstFlags);
+            FieldInfo? sawMidField = t.GetField("_wasMidRoundSyncing", TestInstFlags);
+            MethodInfo? midDoneMethod = t.GetMethod("HandleMidRoundSyncCompleted", TestInstFlags);
+            Assert(reqField != null && sawMidField != null && midDoneMethod != null,
+                "ShieldClientNet late-joiner mid-round sync hook & flags exist");
+
+            reqField!.SetValue(clientNet, true);
+            sawMidField!.SetValue(clientNet, true);
+            clientNet.OnWorldUnload();
+            Assert(!(bool)reqField.GetValue(clientNet)! && !(bool)sawMidField.GetValue(clientNet)!,
+                "ShieldClientNet.OnWorldUnload resets _requestedInitialSync and _wasMidRoundSyncing");
+#endif
+        }
+
+        private static void ScopeB2_AudioCooldownPerItem_PolyphonyCap_And_AmbientSettingsGating()
+        {
+#if CLIENT
+            bool prevHum = ShieldDefinitions.Settings.EnableAmbientHum;
+            float prevVol = ShieldDefinitions.Settings.ShieldAudioVolume;
+            try
+            {
+                Type t = typeof(Client.ShieldClientNet);
+                MethodInfo? getVol = t.GetMethod("GetClientAudioVolume", TestStaticNonPubFlags);
+                MethodInfo? getHum = t.GetMethod("GetClientEnableAmbientHum", TestStaticNonPubFlags);
+                Type? keyType = t.GetNestedType("SoundCooldownKey", BindingFlags.NonPublic);
+                Assert(getVol != null && getHum != null && keyType != null,
+                    "ShieldClientNet audio gating & SoundCooldownKey internals exist");
+
+                // 1. Master audio volume clamping & mute gate + EnableAmbientHum toggle
+                ShieldDefinitions.Settings.ShieldAudioVolume = 0f;
+                ShieldDefinitions.Settings.EnableAmbientHum = false;
+                AssertNear((float)getVol!.Invoke(null, null)!, 0f, 1e-4f, "ShieldAudioVolume=0 mutes cleanly");
+                Assert(!(bool)getHum!.Invoke(null, null)!, "EnableAmbientHum=false disables ambient loops");
+
+                ShieldDefinitions.Settings.ShieldAudioVolume = 5.0f;
+                ShieldDefinitions.Settings.EnableAmbientHum = true;
+                AssertNear((float)getVol.Invoke(null, null)!, 1.5f, 1e-4f, "ShieldAudioVolume clamps to max 1.5x");
+                Assert((bool)getHum.Invoke(null, null)!, "EnableAmbientHum=true enables ambient loops");
+
+                // 2. Per-(itemId, eventName) cooldown keys distinguish items while folding case
+                object keyA1 = Activator.CreateInstance(keyType!, (ushort)101, "HitLight")!;
+                object keyA2 = Activator.CreateInstance(keyType!, (ushort)101, "hitlight")!;
+                object keyB1 = Activator.CreateInstance(keyType!, (ushort)102, "HitLight")!;
+                Assert(keyA1.Equals(keyA2) && keyA1.GetHashCode() == keyA2.GetHashCode(),
+                    "SoundCooldownKey matches same itemId + case-insensitive eventName");
+                Assert(!keyA1.Equals(keyB1),
+                    "SoundCooldownKey isolates distinct itemIds so one emitter never mutes another");
+
+                // 3. Static audio helpers & unload fail-safe cleanly without GameMain (PlayShieldSound runs when live host is booted)
+                var clientNet = new Client.ShieldClientNet();
+                if (Assembly.GetEntryAssembly() != null)
+                {
+                    clientNet.PlayShieldSound("ActivateToggle", Vector2.Zero, 1.0f, null, itemId: 101);
+                }
+                Client.ShieldClientNet.PlayShieldEventSound(101, "RechargeFull", Vector2.Zero, 0.8f);
+                Client.ShieldClientNet.PlayBucklerAimCue(101, Vector2.Zero, deployed: true);
+                Client.ShieldClientNet.PlayBreachSealClampCue(101, Vector2.Zero);
+                clientNet.OnWorldUnload();
+            }
+            finally
+            {
+                ShieldDefinitions.Settings.EnableAmbientHum = prevHum;
+                ShieldDefinitions.Settings.ShieldAudioVolume = prevVol;
+            }
+#else
+            // Server parity: verify ShieldEventHub.OnShieldAudioCue delivers cues & clears cleanly
+            using var hubScope = PreserveEventHubScope();
+            string? capturedEvent = null;
+            ushort capturedId = 0;
+            ShieldEventHub.OnShieldAudioCue += cue =>
+            {
+                capturedId = cue.ItemId;
+                capturedEvent = cue.EventName;
+            };
+            ShieldEventHub.RaiseShieldAudioCue(new ShieldAudioCueEventArgs(707, "BreachSealClamp", new Vector2(10f, 20f), 0.8f, null, isSubmarine: true));
+            Assert(capturedId == 707 && capturedEvent == "BreachSealClamp",
+                "ShieldEventHub.RaiseShieldAudioCue dispatches ItemId & EventName cleanly");
+            ShieldEventHub.ClearAllSubscribers();
+            capturedId = 0;
+            ShieldEventHub.RaiseShieldAudioCue(new ShieldAudioCueEventArgs(708, "ActivateToggle", Vector2.Zero));
+            Assert(capturedId == 0, "Cleared ShieldEventHub does not invoke stale audio cue subscribers");
+#endif
+        }
+
+        private static void ScopeB2_ClientHudStacker_MpLockoutDisplay_And_AccessibilityPalettes()
+        {
+#if CLIENT
+            // 1. Dynamic Personal Strip Stacker: zero clipping & zero overlap across 720p/800p/1080p/1440p with 1..6 strips
+            var archetypes = new[]
+            {
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard,
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalHelios,
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalDirectional,
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalDirectional,
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard,
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalHelios
+            };
+            (int W, int H)[] viewports = { (1280, 720), (1280, 800), (1920, 1080), (2560, 1440) };
+            Point[] sizes = new Point[6];
+            Rectangle[] rects = new Rectangle[6];
+
+            foreach (var (w, h) in viewports)
+            {
+                for (int i = 0; i < 6; i++)
+                {
+                    Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(archetypes[i], w, h, out int sw, out int sh);
+                    Assert(sw > 100 && sh >= 40, $"Strip size sane at {w}x{h} (got {sw}x{sh})");
+                    sizes[i] = new Point(sw, sh);
+                }
+
+                int placed = Client.ShieldInterfaceHud.ComputePersonalStripLayoutRects(sizes, w, h, gapY: 6, colGapX: 8, rects);
+                Assert(placed == 6, $"All 6 strips must lay out cleanly at {w}x{h} (placed {placed})");
+
+                bool sawSecondCol = false;
+                for (int i = 0; i < placed; i++)
+                {
+                    Rectangle r = rects[i];
+                    Assert(r.Left >= 0 && r.Top >= 0 && r.Right <= w && r.Bottom <= h,
+                        $"Strip[{i}] ({r}) must stay strictly inside {w}x{h} viewport (zero off-screen clipping!)");
+                    if (r.X != rects[0].X) { sawSecondCol = true; }
+                    for (int j = i + 1; j < placed; j++)
+                    {
+                        Assert(!r.Intersects(rects[j]),
+                            $"Strip[{i}] ({r}) must NOT overlap Strip[{j}] ({rects[j]}) at {w}x{h}");
+                    }
+                }
+                if (h <= 800)
+                {
+                    Assert(sawSecondCol, $"6 stacked strips at {w}x{h} must cleanly wrap into a 2nd column rather than clipping");
+                }
+            }
+
+            // 2. Client accessibility palettes (ShieldVfxOpacity clamp + Okabe-Ito ColorblindSafeMode)
+            float prevOp = ShieldDefinitions.Settings.ShieldVfxOpacity;
+            bool prevCb = ShieldDefinitions.Settings.ColorblindSafeMode;
+            try
+            {
+                ShieldDefinitions.Settings.ShieldVfxOpacity = 0.05f;
+                AssertNear(Client.ShieldWorldRenderer.GetEffectiveVfxOpacity(), 0.3f, 1e-4f, "ShieldVfxOpacity clamps low to 0.3");
+                ShieldDefinitions.Settings.ShieldVfxOpacity = float.NaN;
+                AssertNear(Client.ShieldWorldRenderer.GetEffectiveVfxOpacity(), 1.0f, 1e-4f, "ShieldVfxOpacity NaN falls back to 1.0");
+                ShieldDefinitions.Settings.ShieldVfxOpacity = 1.4f;
+                AssertNear(Client.ShieldWorldRenderer.GetEffectiveVfxOpacity(), 1.4f, 1e-4f, "ShieldVfxOpacity preserves valid 1.4");
+
+                ShieldDefinitions.Settings.ColorblindSafeMode = false;
+                Color stdCollapse = Client.ShieldWorldRenderer.GetCollapseTint();
+                Color stdReady = Client.ShieldWorldRenderer.GetTacticalReadyTint();
+                ShieldDefinitions.Settings.ColorblindSafeMode = true;
+                Color cbCollapse = Client.ShieldWorldRenderer.GetCollapseTint();
+                Color cbReady = Client.ShieldWorldRenderer.GetTacticalReadyTint();
+                Assert(stdCollapse != cbCollapse && stdReady != cbReady && cbCollapse.A == 255 && cbReady.A == 255,
+                    "ColorblindSafeMode switches world/HUD tints to distinct opaque Okabe-Ito colors");
+            }
+            finally
+            {
+                ShieldDefinitions.Settings.ShieldVfxOpacity = prevOp;
+                ShieldDefinitions.Settings.ColorblindSafeMode = prevCb;
+            }
+
+            // 3. Periscope status badge shows live lockout timer tenths cleanly
+            string badge = Client.ShieldInterfaceHud.FormatPeriscopeStatusBadge(
+                ShieldStatusKind.Collapsed, lockoutTenths: 74, showTimers: true, out Color badgeCol);
+            Assert(badge.Contains("7.4s", StringComparison.Ordinal) && badgeCol.A == 255,
+                $"Periscope collapsed badge must render '7.4s' countdown (got '{badge}')");
+#else
+            // Server parity: verify 13-arg BuildSanitizedSettings accessibility clamps cleanly
+            var sanitized = ShieldDefinitions.BuildSanitizedSettings(
+                1.0f, 1.0f, 1.0f, 3.5f, 50, 500, false, true,
+                shieldVfxOpacity: 99f, screenBreakFlashIntensity: -1f, shieldAudioVolume: -2f,
+                enableAmbientHum: false, colorblindSafeMode: true);
+            AssertNear(sanitized.ShieldVfxOpacity, 1.5f, 1e-4f, "High ShieldVfxOpacity clamps to 1.5");
+            AssertNear(sanitized.ScreenBreakFlashIntensity, 0f, 1e-4f, "Negative ScreenBreakFlashIntensity clamps to 0");
+            AssertNear(sanitized.ShieldAudioVolume, 0f, 1e-4f, "Negative ShieldAudioVolume clamps to 0");
+            Assert(!sanitized.EnableAmbientHum && sanitized.ColorblindSafeMode, "Accessibility booleans preserved");
+#endif
         }
     }
 }

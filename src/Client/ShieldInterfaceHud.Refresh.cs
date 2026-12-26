@@ -479,7 +479,7 @@ namespace AegisEnergyShields.Client
             return 0f;
         }
 
-        private static long ComputeStatusLineCacheKey(ShieldRuntimeState state, ShieldStatusKind status)
+        internal static long ComputeStatusLineCacheKey(ShieldRuntimeState state, ShieldStatusKind status)
         {
             float remSec = ResolveRemainingLockoutSec(state, status);
             int timerTenths = remSec > 0.05f ? (int)MathF.Ceiling(remSec * 10f) : 0;
@@ -490,6 +490,7 @@ namespace AegisEnergyShields.Client
                 : 0;
             return ((long)status << 40)
                 | ((long)(state.FocusMode ? 1 : 0) << 39)
+                | ((long)(ShieldDefinitions.Settings.ColorblindSafeMode ? 1 : 0) << 38)
                 | ((long)(timerTenths & 0xFFFF) << 20)
                 | ((long)(sealCount & 0x3FF) << 10)
                 | (long)(maxBreaches & 0x3FF);
@@ -1766,62 +1767,23 @@ namespace AegisEnergyShields.Client
             int count = PersonalStripLayoutScratch.Count;
             if (count == 0) { return; }
 
-            int leftMargin = Math.Max(8, (int)MathF.Round(screenW * 0.006f));
             int gapY = Math.Max(6, GUI.IntScale(6f));
             int colGapX = Math.Max(8, GUI.IntScale(8f));
-            int safeTop = Math.Max(52, (int)MathF.Round(screenH * 0.085f));
-            int safeBottom = Math.Min(screenH - 130, (int)MathF.Round(screenH * 0.76f));
-            if (safeBottom <= safeTop + 120)
-            {
-                safeTop = Math.Max(20, screenH / 16);
-                safeBottom = Math.Max(safeTop + 120, screenH - 100);
-            }
-
-            // Compute total height of strips that fit in Column 0 so bottom anchor stays stable
-            // while shifting smoothly downward only as needed to guarantee top >= safeTop at 720p/800p+.
-            int col0Height = 0;
-            int col0Count = 0;
-            int availH = safeBottom - safeTop;
+            Span<Point> stripSizes = stackalloc Point[count];
+            Span<Rectangle> layoutRects = stackalloc Rectangle[count];
             for (int i = 0; i < count; i++)
             {
-                int addH = PersonalStripLayoutScratch[i].Height + (col0Count > 0 ? gapY : 0);
-                if (col0Count > 0 && col0Height + addH > availH)
-                {
-                    break;
-                }
-                col0Height += addH;
-                col0Count++;
+                stripSizes[i] = new Point(PersonalStripLayoutScratch[i].Width, PersonalStripLayoutScratch[i].Height);
             }
 
-            int preferredBottom = (int)MathF.Round(screenH * 0.62f);
-            int baseBottom = Math.Clamp(Math.Max(preferredBottom, safeTop + col0Height), safeTop + col0Height, safeBottom);
-
-            int colX = leftMargin;
-            int colMaxW = 0;
-            int cursorBottomY = baseBottom;
-
-            for (int i = 0; i < count; i++)
+            int laidOut = ComputePersonalStripLayoutRects(stripSizes, screenW, screenH, gapY, colGapX, layoutRects);
+            for (int i = 0; i < laidOut; i++)
             {
                 var entry = PersonalStripLayoutScratch[i];
-                int topY = cursorBottomY - entry.Height;
-
-                // Overflow to a clean second column beside Column 0 if 5+ strips exceed available vertical span
-                if (i > 0 && topY < safeTop)
-                {
-                    colX += Math.Max(220, colMaxW) + colGapX;
-                    colMaxW = 0;
-                    cursorBottomY = baseBottom;
-                    topY = Math.Max(safeTop, cursorBottomY - entry.Height);
-                }
-
-                // Final viewport safety clamp
-                topY = Math.Clamp(topY, safeTop, Math.Max(safeTop, safeBottom - entry.Height));
-                colMaxW = Math.Max(colMaxW, entry.Width);
-                cursorBottomY = topY - gapY;
-
+                Rectangle rect = layoutRects[i];
                 RectTransform rt = entry.Ci.GuiFrame.RectTransform;
-                Point targetSize = new Point(entry.Width, entry.Height);
-                Point targetPos = new Point(colX, topY);
+                Point targetSize = new Point(rect.Width, rect.Height);
+                Point targetPos = new Point(rect.X, rect.Y);
                 bool changed = false;
 
                 if (rt.Anchor != Anchor.TopLeft)
@@ -1860,7 +1822,86 @@ namespace AegisEnergyShields.Client
             PersonalStripLayoutScratch.Clear();
         }
 
-        private static void ComputePersonalStripPixelSize(PanelArchetype archetype, int screenW, int screenH, out int width, out int height)
+        /// <summary>
+        /// Pure viewport-safe vertical stacker for active personal shield HUD strips.
+        /// Guarantees every strip stays inside screen-safe <c>[safeTop..safeBottom]</c> bounds
+        /// without overlapping, overflowing to a clean second column when 5+ strips exceed vertical span.
+        /// </summary>
+        internal static int ComputePersonalStripLayoutRects(
+            ReadOnlySpan<Point> stripSizes,
+            int screenW,
+            int screenH,
+            int gapY,
+            int colGapX,
+            Span<Rectangle> outRects)
+        {
+            int count = Math.Min(stripSizes.Length, outRects.Length);
+            if (count <= 0) { return 0; }
+
+            screenW = Math.Max(640, screenW);
+            screenH = Math.Max(480, screenH);
+            gapY = Math.Max(2, gapY);
+            colGapX = Math.Max(4, colGapX);
+
+            int leftMargin = Math.Max(8, (int)MathF.Round(screenW * 0.006f));
+            int safeTop = Math.Max(52, (int)MathF.Round(screenH * 0.085f));
+            int safeBottom = Math.Min(screenH - 130, (int)MathF.Round(screenH * 0.76f));
+            if (safeBottom <= safeTop + 120)
+            {
+                safeTop = Math.Max(20, screenH / 16);
+                safeBottom = Math.Max(safeTop + 120, screenH - 100);
+            }
+
+            // Compute total height of strips that fit in Column 0 so bottom anchor stays stable
+            // while shifting smoothly downward only as needed to guarantee top >= safeTop at 720p/800p+.
+            int col0Height = 0;
+            int col0Count = 0;
+            int availH = safeBottom - safeTop;
+            for (int i = 0; i < count; i++)
+            {
+                int addH = stripSizes[i].Y + (col0Count > 0 ? gapY : 0);
+                if (col0Count > 0 && col0Height + addH > availH)
+                {
+                    break;
+                }
+                col0Height += addH;
+                col0Count++;
+            }
+
+            int preferredBottom = (int)MathF.Round(screenH * 0.62f);
+            int baseBottom = Math.Clamp(Math.Max(preferredBottom, safeTop + col0Height), safeTop + col0Height, safeBottom);
+
+            int colX = leftMargin;
+            int colMaxW = 0;
+            int cursorBottomY = baseBottom;
+
+            for (int i = 0; i < count; i++)
+            {
+                int w = stripSizes[i].X;
+                int h = stripSizes[i].Y;
+                int topY = cursorBottomY - h;
+
+                // Overflow to a clean second column beside Column 0 if 5+ strips exceed available vertical span
+                if (i > 0 && topY < safeTop)
+                {
+                    colX += Math.Max(220, colMaxW) + colGapX;
+                    colMaxW = 0;
+                    cursorBottomY = baseBottom;
+                    topY = Math.Max(safeTop, cursorBottomY - h);
+                }
+
+                // Final viewport safety clamp
+                topY = Math.Clamp(topY, safeTop, Math.Max(safeTop, safeBottom - h));
+                colMaxW = Math.Max(colMaxW, w);
+                cursorBottomY = topY - gapY;
+
+                outRects[i] = new Rectangle(colX, topY, w, h);
+            }
+
+            return count;
+        }
+
+        internal static void ComputePersonalStripPixelSize(PanelArchetype archetype, int screenW, int screenH, out int width, out int height)
         {
             switch (archetype)
             {

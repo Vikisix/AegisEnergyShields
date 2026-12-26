@@ -282,6 +282,13 @@ namespace AegisEnergyShields
         public const float DomeFriendlyBleedStabilizePerSec = 1.5f;
         public const double DomeToggleSignalDebounceSec = 0.15;
 
+        public const string LocNotifyHeader = "aegis.notify.header";
+        public const string LocNotifyInterference360 = "aegis.notify.interference.personal360";
+        public const string LocNotifyInterferenceDirectional = "aegis.notify.interference.directional";
+        public const string LocNotifyProstheticLimit = "aegis.notify.prosthetic.limit";
+
+        private static readonly Color DefaultNotifyAmberColor = new Color(255, 175, 64, 255);
+
         internal const float AegisBashBatteryCost = 8.0f;
         internal const float AegisBashBonusStunSec = 0.8f;
         internal const float VanguardDischargeBatteryCost = 12.0f;
@@ -1008,7 +1015,10 @@ namespace AegisEnergyShields
                 rightItem.Drop(character, createNetworkEvent: true, setTransform: true);
             }
 
-            NotifyPlayer(character, "Only one Aegis-Link Cybernetic Shield Arm can be installed at a time.");
+            NotifyPlayer(
+                character,
+                LocNotifyProstheticLimit,
+                "Only one Aegis-Link Cybernetic Shield Arm can be installed at a time.");
         }
 
         /// <summary>
@@ -1329,7 +1339,10 @@ namespace AegisEnergyShields
             {
                 disabled360.NotifiedInterference = true;
                 disabled360.MarkDirty();
-                NotifyPlayer(character, "Field Interference: Multiple 360-deg shield emitters detected. Lower-priority shield disabled.");
+                NotifyPlayer(
+                    character,
+                    LocNotifyInterference360,
+                    "Field Interference: Multiple 360° shield emitters detected. Lower-priority shield disabled.");
             }
             for (int i = 0; i < _scratch360.Count; i++)
             {
@@ -1360,7 +1373,10 @@ namespace AegisEnergyShields
             {
                 disabledDir.NotifiedInterference = true;
                 disabledDir.MarkDirty();
-                NotifyPlayer(character, "Field Interference: Multiple directional shield barriers detected. Lower-capacity barrier disabled.");
+                NotifyPlayer(
+                    character,
+                    LocNotifyInterferenceDirectional,
+                    "Field Interference: Multiple directional shield barriers detected. Lower-capacity barrier disabled.");
             }
             for (int i = 0; i < _scratchDirectional.Count; i++)
             {
@@ -4697,10 +4713,73 @@ namespace AegisEnergyShields
             }
         }
 
-        private static void NotifyPlayer(Character character, string message)
+        internal static string ResolveNotifyText(string key, string englishFallback)
         {
             try
             {
+                if (!string.IsNullOrWhiteSpace(key))
+                {
+                    LocalizedString loc = TextManager.Get(key).Fallback(englishFallback);
+                    string resolved = loc?.Value ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(resolved))
+                    {
+                        return resolved;
+                    }
+                }
+            }
+            catch
+            {
+                // Headless runner fallback when TextManager tables are not initialized
+            }
+            return englishFallback;
+        }
+
+        private static Color ResolveSinglePlayerNotifyColor()
+        {
+#if CLIENT
+            try
+            {
+                var styled = GUIStyle.Orange;
+                if (styled != null && styled.Value.A > 0)
+                {
+                    return styled.Value;
+                }
+            }
+            catch
+            {
+                // Headless runner fallback when GUIStyle is not initialized
+            }
+#endif
+            return DefaultNotifyAmberColor;
+        }
+
+        /// <summary>
+        /// Constructs an opaque amber system alert <see cref="ChatMessage"/> (<see cref="ChatMessageType.Server"/>,
+        /// <c>Sender == null</c>, <c>Color.A == 255</c>) for Singleplayer delivery via
+        /// <c>CrewManager.AddSinglePlayerChatMessage(ChatMessage)</c>.
+        /// Avoids Barotrauma's <see cref="ChatMessageType.ServerMessageBoxInGame"/> Singleplayer trap where
+        /// <c>ChatMessage.MessageColor[11]</c> is unassigned <c>RGBA(0,0,0,0)</c> (rendering an empty box).
+        /// </summary>
+        internal static ChatMessage BuildSinglePlayerNotifyMessage(string header, string text)
+        {
+            string safeHeader = string.IsNullOrWhiteSpace(header) ? "Aegis Shield System" : header;
+            string safeText = text ?? string.Empty;
+            Color amber = ResolveSinglePlayerNotifyColor();
+            return ChatMessage.Create(
+                senderName: safeHeader,
+                text: safeText,
+                type: ChatMessageType.Server,
+                sender: null,
+                client: null,
+                changeType: PlayerConnectionChangeType.None,
+                textColor: amber);
+        }
+
+        private static void NotifyPlayer(Character character, string textKey, string fallbackMessage)
+        {
+            try
+            {
+                string message = ResolveNotifyText(textKey, fallbackMessage);
 #if SERVER
                 var server = GameMain.Server;
                 var clients = server?.ConnectedClients;
@@ -4725,11 +4804,9 @@ namespace AegisEnergyShields
 #if CLIENT
                 if (GameMain.IsSingleplayer && ReferenceEquals(Character.Controlled, character))
                 {
-                    GameMain.GameSession?.CrewManager?.AddSinglePlayerChatMessage(
-                        "Aegis Shield System",
-                        message,
-                        ChatMessageType.ServerMessageBoxInGame,
-                        character);
+                    string header = ResolveNotifyText(LocNotifyHeader, "Aegis Shield System");
+                    ChatMessage chatMsg = BuildSinglePlayerNotifyMessage(header, message);
+                    GameMain.GameSession?.CrewManager?.AddSinglePlayerChatMessage(chatMsg);
                 }
 #endif
             }

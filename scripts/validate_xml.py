@@ -42,6 +42,16 @@ REQUIRED_SETTING_KEYS = {
     "aegis.setting.allowdouble360stacking.tooltip",
     "aegis.setting.showsonaroverlay.name",
     "aegis.setting.showsonaroverlay.tooltip",
+    "aegis.setting.shieldvfxopacity.name",
+    "aegis.setting.shieldvfxopacity.tooltip",
+    "aegis.setting.screenbreakflashintensity.name",
+    "aegis.setting.screenbreakflashintensity.tooltip",
+    "aegis.setting.shieldaudiovolume.name",
+    "aegis.setting.shieldaudiovolume.tooltip",
+    "aegis.setting.enableambienthum.name",
+    "aegis.setting.enableambienthum.tooltip",
+    "aegis.setting.colorblindsafemode.name",
+    "aegis.setting.colorblindsafemode.tooltip",
 }
 
 EXPECTED_PLUGIN_ASSEMBLIES = [
@@ -95,12 +105,8 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.overcharge",
     "shield.ui.mode.360",
     "shield.ui.focusmode",
-    "shield.ui.steerable",
-    "shield.ui.fixedlock",
     "shield.ui.fixedbarrier",
     "shield.ui.clickdragaim",
-    "shield.ui.crushready",
-    "shield.ui.crush360only",
     "shield.ui.discharge",
     "shield.ui.phasecharge",
     "shield.ui.nosubshields",
@@ -108,13 +114,25 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.domecoverage",
     "shield.ui.domeradius",
     "shield.ui.domepower",
-    "shield.ui.breaches",
-    "shield.ui.empresist",
     "shield.ui.radius",
     "shield.ui.holdrmb",
     "shield.ui.holdrmb.anchor",
     "shield.ui.pressure.seal",
     "shield.ui.pressure.hull",
+    "shield.ui.fixeddeg",
+    "shield.ui.upgrade.capacity",
+    "shield.ui.upgrade.efficiency",
+    "shield.ui.upgrade.recharge",
+    "shield.ui.upgrade.reboot",
+    "shield.ui.upgrade.hardening",
+    "shield.ui.hppersec",
+    "shield.ui.only360",
+    "shield.ui.crushmeters",
+    "shield.ui.aim.bow",
+    "shield.ui.aim.stern",
+    "shield.ui.aim.dorsal",
+    "shield.ui.aim.ventral",
+    "shield.ui.aim.preaim",
     "shield.tooltip.domeradius",
     "shield.ui.target.none",
     "shield.ui.target.tooltip",
@@ -129,11 +147,69 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.periscope.stop",
     "shield.periscope.directgrid",
     "shield.periscope.capacitor",
+    "shield.periscope.lowcap",
     "aegis.retrofit.hud.idle",
     "aegis.retrofit.hud.ready",
     "aegis.retrofit.hud.inside",
     "aegis.retrofit.hud.hostile",
     "aegis.retrofit.hud.outofrange",
+    "aegis.retrofit.hud.limitreached",
+    "aegis.retrofit.hud.blockedbyoverlap",
+    "aegis.notify.header",
+    "aegis.notify.interference.personal360",
+    "aegis.notify.interference.directional",
+    "aegis.notify.prosthetic.limit",
+    "connection.powerloadout",
+}
+
+VANILLA_BAROTRAUMA_LOC_KEYS = {
+    "unlockedrecipe.true",
+    "unlockedrecipe.false",
+    "rechargerate",
+    "powerlabel",
+    "kilowatt",
+}
+
+EXPECTED_ITEM_ASSEMBLIES = {
+    "%ModDir%/Content/ItemAssemblies/AegisShieldAssemblies.xml",
+    "%ModDir%/Content/ItemAssemblies/Aegis720HeavyShieldBay.xml",
+    "%ModDir%/Content/ItemAssemblies/AegisAutoTrackFocusCircuit.xml",
+    "%ModDir%/Content/ItemAssemblies/AegisAutoBreachSealKit.xml",
+}
+
+ALLOWED_VANILLA_ASSEMBLY_ITEMS = {
+    "bluewire",
+    "redwire",
+    "greenwire",
+    "orangewire",
+    "blackwire",
+    "lever",
+    "relaycomponent",
+    "waterdetector",
+    "button",
+    "switch",
+    "memorycomponent",
+    "signalcheckcomponent",
+    "delaycomponent",
+    "textdisplay",
+    "junctionbox",
+}
+
+HOLDABLE_SUB_ITEMS_REQUIRING_PREFERRED_CONTAINER = {
+    "subshield_core_360",
+    "subshield_phase_emp",
+    "subshield_breachseal",
+    "subshield_capacitor",
+    "subshield_console",
+    "subshield_retrofit_small",
+    "subshield_retrofit_large",
+}
+
+EXTERIOR_NON_AI_REPAIRABLE_SHIELDS = {
+    "subshield_emitter_small",
+    "subshield_emitter_large",
+    "subshield_retrofit_small",
+    "subshield_retrofit_large",
 }
 
 EXPECTED_UPGRADE_CATEGORIES = {
@@ -896,6 +972,158 @@ def validate_prosthetic_kinematics(
                         )
 
 
+def validate_csharp_localization_keys(
+    repo_root: Path,
+    text_keys: set[str],
+    text_values: dict[str, str],
+    err: Callable[[str], None],
+) -> None:
+    """
+    Scan all non-test C# files under src/ for GetLoc*, TextManager.Get*, and mod-prefixed
+    localization string literals, verifying:
+      1. Every referenced key exists in mod/Content/Texts/English.xml (or explicit vanilla allowlist).
+      2. Every [placeholder] substituted by GetLocWithVar*, TextManager.GetWithVariable*, or chained
+         .Replace("[...]", ...) exists in the corresponding English.xml entry, and vice versa.
+    """
+    src_dir = repo_root / "src"
+    if not src_dir.is_dir():
+        return
+
+    comment_or_string_re = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?\*/')
+
+    def strip_cs_comments(code: str) -> str:
+        def repl(m: re.Match[str]) -> str:
+            tok = m.group(0)
+            if tok.startswith('"'):
+                return tok
+            return "\n" * tok.count("\n")
+
+        return comment_or_string_re.sub(repl, code)
+
+    direct_call_re = re.compile(
+        r'\b(?P<fn>GetLocWithThreeVars|GetLocWithVars|GetLocWithVar|GetLoc|'
+        r'TextManager\.GetWithVariables|TextManager\.GetWithVariable|TextManager\.Get)\s*\('
+    )
+    mod_prefix_lit_re = re.compile(
+        r'"((?:shield\.ui\.|shield\.periscope\.|aegis\.retrofit\.|aegis\.notify\.|aegis\.setting\.)[A-Za-z0-9_.-]+)"'
+    )
+    placeholder_lit_re = re.compile(r'"(\[[A-Za-z0-9_]+\])"')
+    replace_chain_re = re.compile(r'\.Replace\s*\(\s*"(\[[A-Za-z0-9_]+\])"')
+    single_bracket_placeholder_re = re.compile(r'(?<!\[)(\[[A-Za-z0-9_]+\])(?!\])')
+
+    def extract_balanced_call_args(text: str, open_paren_idx: int) -> tuple[str, int]:
+        depth = 0
+        in_str = False
+        esc = False
+        i = open_paren_idx
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        return text[open_paren_idx + 1 : i], i + 1
+            i += 1
+        return text[open_paren_idx + 1 :], n
+
+    checked_keys: set[str] = set()
+    vars_used_by_key: dict[str, set[str]] = {}
+
+    for cs_path in sorted(src_dir.rglob("*.cs")):
+        if "Tests" in cs_path.parts:
+            continue
+        rel_cs = cs_path.relative_to(repo_root)
+        raw = cs_path.read_text(encoding="utf-8", errors="ignore")
+        cleaned = strip_cs_comments(raw)
+
+        # 1. Direct GetLoc* / TextManager.Get* calls with string-literal keys
+        for m in direct_call_re.finditer(cleaned):
+            fn = m.group("fn")
+            args_str, end_idx = extract_balanced_call_args(cleaned, m.end() - 1)
+            first_arg_m = re.match(r'\s*"([^"]+)"', args_str)
+            if not first_arg_m:
+                continue
+            key_raw = first_arg_m.group(1)
+            key_lower = key_raw.lower()
+            line_no = cleaned.count("\n", 0, m.start()) + 1
+
+            if key_lower in VANILLA_BAROTRAUMA_LOC_KEYS:
+                continue
+            checked_keys.add(key_lower)
+            if key_lower not in text_keys or not text_values.get(key_lower):
+                err(
+                    f"C# localization drift in {rel_cs}:{line_no}: {fn}(\"{key_raw}\") "
+                    "references missing or empty key in mod/Content/Texts/English.xml"
+                )
+                continue
+
+            # Extract [placeholder] tokens passed to var helpers or chained .Replace(...)
+            rest_args = args_str[first_arg_m.end() :]
+            used_vars: set[str] = set()
+            if fn in (
+                "GetLocWithVar",
+                "GetLocWithVars",
+                "GetLocWithThreeVars",
+                "TextManager.GetWithVariable",
+                "TextManager.GetWithVariables",
+            ):
+                used_vars.update(placeholder_lit_re.findall(rest_args))
+            tail = cleaned[end_idx : end_idx + 260]
+            tail_stmt = tail.split(";", 1)[0]
+            used_vars.update(replace_chain_re.findall(tail_stmt))
+
+            if used_vars:
+                vars_used_by_key.setdefault(key_lower, set()).update(used_vars)
+                xml_val = text_values[key_lower]
+                for var_tok in sorted(used_vars):
+                    if var_tok not in xml_val:
+                        err(
+                            f"C# placeholder mismatch in {rel_cs}:{line_no}: {fn}(\"{key_raw}\") "
+                            f"substitutes '{var_tok}', which is missing from English.xml <{key_raw}>"
+                        )
+
+        # 2. Mod-prefixed localization string literals (catches helper indirections like CreateCardinalAimButton / NotifyPlayer)
+        for lm in mod_prefix_lit_re.finditer(cleaned):
+            key_raw = lm.group(1)
+            key_lower = key_raw.lower()
+            line_no = cleaned.count("\n", 0, lm.start()) + 1
+            if key_lower in VANILLA_BAROTRAUMA_LOC_KEYS:
+                continue
+            checked_keys.add(key_lower)
+            if key_lower not in text_keys or not text_values.get(key_lower):
+                err(
+                    f"C# localization drift in {rel_cs}:{line_no}: literal \"{key_raw}\" "
+                    "not found (or empty) in mod/Content/Texts/English.xml"
+                )
+
+    # 3. Reverse check: any single-bracket [placeholder] in English.xml for a C#-checked key must be substituted by C#
+    for key_lower in sorted(checked_keys):
+        if key_lower not in text_values:
+            continue
+        xml_placeholders = set(single_bracket_placeholder_re.findall(text_values[key_lower]))
+        if not xml_placeholders:
+            continue
+        supplied = vars_used_by_key.get(key_lower, set())
+        missing_in_cs = sorted(xml_placeholders - supplied)
+        if missing_in_cs:
+            err(
+                f"C# placeholder mismatch for English.xml <{key_lower}>: XML defines placeholder(s) "
+                f"{missing_in_cs} that are never substituted by C# GetLocWithVar*/.Replace()"
+            )
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print("Usage: python3 scripts/validate_xml.py <mod_dir>", file=sys.stderr)
@@ -951,6 +1179,20 @@ def main() -> int:
                 "Dead attribute regression in filelist.xml: non-DLC <contentpackage> must not set "
                 "ignored 'accentcolor' attribute"
             )
+
+        modicon_raw = fl_attrs_ci.get("modicon", "").strip()
+        if modicon_raw != "%ModDir%/Content/icon.png":
+            err(
+                f"filelist.xml must set modicon='%ModDir%/Content/icon.png' for Mod Menu/Workshop branding, "
+                f"got '{modicon_raw}'"
+            )
+        elif not case_sensitive_exists(mod_dir, "Content/icon.png"):
+            err("filelist.xml modicon references missing (or wrong-case) file: %ModDir%/Content/icon.png")
+
+        asm_entries = {a.attrib.get("file", "") for a in fl_root.findall("ItemAssembly")}
+        for expected_asm in sorted(EXPECTED_ITEM_ASSEMBLIES):
+            if expected_asm not in asm_entries:
+                err(f"filelist.xml missing <ItemAssembly file='{expected_asm}' /> under Base Content")
 
         deps = {d.attrib.get("identifier", "").lower(): d.attrib for d in fl_root.findall("Dependency")}
         for dep_el in fl_root.findall("Dependency"):
@@ -1333,7 +1575,74 @@ def main() -> int:
             if fab is not None and fab.attrib.get("requiresrecipe", "").lower() == "true":
                 recipe_required_item_ids.add(iid)
 
-            # Focus Mode ConnectionPanel pin regression checks
+            # Focus Mode & power_load_out ConnectionPanel pin regression checks
+            if iid in HARDWARE_ONLY_SUB_SHIELDS:
+                cp_sub = item.find("ConnectionPanel")
+                if cp_sub is None:
+                    err(f"{ipath.name} ({iid}) missing <ConnectionPanel>")
+                else:
+                    out_pin_map = {p.attrib.get("name", ""): p.attrib.get("displayname", "") for p in cp_sub.findall("output")}
+                    if "power_load_out" not in out_pin_map:
+                        err(f"Scope B pin regression in {ipath.name} ({iid}): missing <output name='power_load_out' displayname='connection.powerloadout' />")
+                    elif out_pin_map["power_load_out"] != "connection.powerloadout":
+                        err(
+                            f"Scope B pin regression in {ipath.name} ({iid}): power_load_out displayname "
+                            f"must be 'connection.powerloadout', got '{out_pin_map['power_load_out']}'"
+                        )
+
+            if iid in HOLDABLE_SUB_ITEMS_REQUIRING_PREFERRED_CONTAINER:
+                if item.find("PreferredContainer") is None:
+                    err(
+                        f"Scope B Bot AI regression in {ipath.name} ({iid}): holdable submarine item "
+                        "must define <PreferredContainer> so AI crew cleanup can stow unmounted units"
+                    )
+
+            if iid in EXTERIOR_NON_AI_REPAIRABLE_SHIELDS:
+                rep_ext = item.find("Repairable")
+                if rep_ext is None:
+                    err(f"Scope B upgrade regression in {ipath.name} ({iid}): missing <Repairable>")
+                else:
+                    rep_ci = {k.lower(): v for k, v in rep_ext.attrib.items()}
+                    if rep_ci.get("ignorebyai", "").lower() != "true":
+                        err(
+                            f"Scope B Bot AI regression in {ipath.name} ({iid}): exterior hull shield "
+                            "<Repairable> must set ignorebyai='true' to prevent suicidal EVA bot repairs"
+                        )
+                    try:
+                        det_spd = float(rep_ci.get("deteriorationspeed", "-1"))
+                    except ValueError:
+                        det_spd = -1.0
+                    if det_spd != 0.0:
+                        err(
+                            f"Scope B Bot AI regression in {ipath.name} ({iid}): exterior hull shield "
+                            f"<Repairable> must set deteriorationspeed='0' (got '{rep_ci.get('deteriorationspeed', '')}')"
+                        )
+
+            if iid in ("subshield_capacitor", "subshield_capacitor_loader"):
+                pc_cap = item.find("PowerContainer")
+                if pc_cap is None:
+                    err(f"{ipath.name} ({iid}) missing <PowerContainer>")
+                else:
+                    pc_ci = {k.lower(): v for k, v in pc_cap.attrib.items()}
+                    min_maxout = 7000.0 if iid == "subshield_capacitor" else 3500.0
+                    try:
+                        maxout_val = float(pc_ci.get("maxoutput", "0"))
+                    except ValueError:
+                        maxout_val = 0.0
+                    if maxout_val < min_maxout:
+                        err(
+                            f"Scope B P0-4 regression in {ipath.name} ({iid}): <PowerContainer maxoutput='{maxout_val}'> "
+                            f"must be >= {min_maxout:.0f} kW so Heavy Core / Bastion peaks never brown out"
+                        )
+
+            if iid == "aegis_directional_shield":
+                req_aim_buckler = item.attrib.get("RequireAimToUse", item.attrib.get("requireaimtouse", "")).lower()
+                if req_aim_buckler != "true":
+                    err(
+                        f"Scope B P0-8 regression in {ipath.name} ({iid}): must set RequireAimToUse='True' "
+                        "so dual-wielding a 1H sidearm never fires unintended buckler melee bashes"
+                    )
+
             if iid in ("subshield_core_360", "subshield_phase_emp", "subshield_console"):
                 cp = item.find("ConnectionPanel")
                 if cp is None:
@@ -1416,6 +1725,12 @@ def main() -> int:
                         )
                     if "radius" not in tkeys:
                         err(f"Bug #4 regression in {ipath.name} ({iid}): <TriggerComponent> missing circular radius")
+                dome_rep = item.find("Repairable")
+                if dome_rep is None:
+                    err(
+                        f"Scope B P0-7 regression in {ipath.name} ({iid}): sanctuary_dome_projector "
+                        "must define <Repairable> so wired wear/EMP/stray shots cannot permanently brick it"
+                    )
             elif iid in ("aegis_blade_arm", "aegis_arc_arm"):
                 expected_child = "aegis_energy_blade" if iid == "aegis_blade_arm" else "aegis_arc_emitter"
                 wearables = item.findall("Wearable")
@@ -1441,6 +1756,11 @@ def main() -> int:
                     ic_ci = {k.lower(): v for k, v in ic.attrib.items()}
                     if ic_ci.get("locked", "").lower() != "true" or ic_ci.get("spawnwithidonce", "").lower() != "true" or ic_ci.get("spawnwithid", "") != expected_child:
                         err(f"Prosthetic regression in {ipath.name} ({iid}): parent <ItemContainer> must set locked='true' SpawnWithIdOnce='true' spawnwithid='{expected_child}'")
+                    if ic_ci.get("removecontaineditemsondeconstruct", "").lower() != "false":
+                        err(
+                            f"Scope B prosthetic regression in {ipath.name} ({iid}): parent <ItemContainer> "
+                            "must set removecontaineditemsondeconstruct='false' so fuel rods aren't silently destroyed on deconstruct"
+                        )
                     if any(
                         tok in (c.attrib.get("items", "").lower())
                         for c in ic.findall("Containable")
@@ -1497,6 +1817,13 @@ def main() -> int:
                     else:
                         if rw.attrib.get("suitableprojectiles", "") != "aegis_no_projectile":
                             err(f"Prosthetic child regression in {ipath.name} ({iid}): <RangedWeapon> must set suitableprojectiles='aegis_no_projectile' to block nucleargunbolt launch")
+                        rw_ci = {k.lower(): v for k, v in rw.attrib.items()}
+                        if rw_ci.get("combatpriority", "") != "0":
+                            err(
+                                f"Scope B Bot AI regression in {ipath.name} ({iid}): <RangedWeapon> must set "
+                                f"combatPriority='0' so AI crew do not stall looking for 'aegis_no_projectile' ammo "
+                                f"(got '{rw_ci.get('combatpriority', '')}')"
+                            )
                         reqs = rw.findall("RequiredItems") + rw.findall("RequiredItem")
                         if not any(
                             "reactorfuel" in r.attrib.get("items", "").lower()
@@ -1506,6 +1833,30 @@ def main() -> int:
                             err(f"Prosthetic child regression in {ipath.name} ({iid}): <RangedWeapon> must require reactorfuel with excludebroken='true'")
             elif iid in ("aegis_combat_divingsuit", "aegis_abyss_divingsuit"):
                 is_abyss = (iid == "aegis_abyss_divingsuit")
+                expected_bot_prio = 0.85 if is_abyss else 1.5
+                try:
+                    actual_bot_prio = float(item.attrib.get("botpriority", "-1"))
+                except ValueError:
+                    actual_bot_prio = -1.0
+                if abs(actual_bot_prio - expected_bot_prio) > 1e-4:
+                    err(
+                        f"Scope B Bot AI regression in {ipath.name} ({iid}): botpriority={actual_bot_prio} "
+                        f"must equal {expected_bot_prio} so bots do not steal expensive Aegis suits over standard/respawn suits"
+                    )
+                expected_base_hull_depth = 6300.0 if is_abyss else 5000.0
+                wear_depth_vals: list[float] = []
+                for se_suit in item.iter("StatusEffect"):
+                    se_ci = {k.lower(): v for k, v in se_suit.attrib.items()}
+                    if "pressureprotection" in se_ci:
+                        try:
+                            wear_depth_vals.append(float(se_ci["pressureprotection"]))
+                        except ValueError:
+                            pass
+                if not any(abs(d - expected_base_hull_depth) < 1e-3 for d in wear_depth_vals):
+                    err(
+                        f"Scope B suit balance regression in {ipath.name} ({iid}): missing base hull "
+                        f"PressureProtection='{expected_base_hull_depth:.1f}' (found {wear_depth_vals})"
+                    )
                 inv_icon = item.find("InventoryIcon")
                 if inv_icon is None:
                     inv_icon = item.find("inventoryicon")
@@ -2196,37 +2547,72 @@ def main() -> int:
     if missing_dlc_unlocks:
         err(f"Items with requiresrecipe='true' missing DLC TechnologyRecipeUnlock: {sorted(missing_dlc_unlocks)}")
 
-    # 10. Cross-reference ItemAssembly
+    # 10. Cross-reference ALL ItemAssemblies
     item_assembly_ids: set[str] = set()
+    assembly_files_checked = 0
     for xf, root in parsed.items():
-        if root.tag == "ItemAssembly":
-            asm_id = root.attrib.get("identifier", "").strip()
-            if not asm_id:
-                err(
-                    f"ItemAssembly schema regression in {xf.relative_to(mod_dir)}: "
-                    "<ItemAssembly> missing required 'identifier' attribute"
-                )
-            else:
-                item_assembly_ids.add(asm_id)
+        if root.tag != "ItemAssembly":
+            continue
+        assembly_files_checked += 1
+        rel_asm = xf.relative_to(mod_dir)
+        asm_id = root.attrib.get("identifier", "").strip()
+        if not asm_id:
+            err(
+                f"ItemAssembly schema regression in {rel_asm}: "
+                "<ItemAssembly> missing required 'identifier' attribute"
+            )
+        else:
+            item_assembly_ids.add(asm_id)
+        if root.attrib.get("name", "") != "" or root.attrib.get("description", "") != "":
+            err(
+                f"ItemAssembly localization regression in {rel_asm} ({asm_id}): "
+                "must set name='' and description='' so Barotrauma resolves localized entityname/entitydescription keys"
+            )
 
-    asm_path = mod_dir / "Content/ItemAssemblies/AegisShieldAssemblies.xml"
-    if asm_path in parsed:
-        asm_root = parsed[asm_path]
-        asm_item_ids = {it.attrib.get("ID") for it in asm_root.findall("Item")}
-        for it in asm_root.findall("Item"):
+        seen_local_ids: set[str] = set()
+        asm_item_ids: set[str] = set()
+        for it in root.findall("Item"):
+            local_id = it.attrib.get("ID", "")
+            if not local_id:
+                err(f"ItemAssembly {rel_asm} contains <Item> missing ID attribute")
+            elif local_id in seen_local_ids:
+                err(f"ItemAssembly {rel_asm} contains duplicate item ID '{local_id}'")
+            else:
+                seen_local_ids.add(local_id)
+                asm_item_ids.add(local_id)
+
+        for it in root.findall("Item"):
             iid = it.attrib.get("identifier", "")
-            if iid not in ("bluewire", "redwire", "greenwire", "orangewire", "blackwire") and iid not in item_ids:
-                err(f"ItemAssembly references unknown item identifier '{iid}'")
+            if iid not in ALLOWED_VANILLA_ASSEMBLY_ITEMS and iid not in item_ids:
+                err(f"ItemAssembly {rel_asm} references unknown item identifier '{iid}'")
             asm_tags = {t.strip().lower() for t in it.attrib.get("Tags", it.attrib.get("tags", "")).split(",") if t.strip()}
             if "shieldcapacitor" in asm_tags and "supercapacitor" in asm_tags:
                 err(
-                    f"Upgrade category collision in ItemAssembly ({iid}): "
+                    f"Upgrade category collision in ItemAssembly {rel_asm} ({iid}): "
                     "items tagged 'shieldcapacitor' must NOT also carry 'supercapacitor'"
                 )
+            if iid == "subshield_capacitor":
+                pc_asm = it.find("PowerContainer")
+                if pc_asm is not None:
+                    pc_asm_ci = {k.lower(): v for k, v in pc_asm.attrib.items()}
+                    try:
+                        asm_maxout = float(pc_asm_ci.get("maxoutput", "0"))
+                    except ValueError:
+                        asm_maxout = 0.0
+                    if asm_maxout < 7000.0:
+                        err(
+                            f"Scope B P0-4 regression in ItemAssembly {rel_asm} ({iid}): "
+                            f"PowerContainer MaxOutput={asm_maxout} must be >= 7000"
+                        )
             for lk in it.iter("link"):
                 wid = lk.attrib.get("w")
                 if wid not in asm_item_ids:
-                    err(f"ItemAssembly wire link references missing item ID '{wid}'")
+                    err(f"ItemAssembly {rel_asm} wire link references missing item ID '{wid}'")
+
+    if assembly_files_checked < len(EXPECTED_ITEM_ASSEMBLIES):
+        err(
+            f"Expected at least {len(EXPECTED_ITEM_ASSEMBLIES)} <ItemAssembly> files, found {assembly_files_checked}"
+        )
 
     # 11. Cross-reference English.xml localization keys
     for asmid in sorted(item_assembly_ids):
@@ -2265,8 +2651,11 @@ def main() -> int:
     for key in sorted(custom_interface_keys | connection_keys | REQUIRED_UI_TELEMETRY_KEYS):
         if key not in text_keys:
             err(f"English.xml missing UI/connection key <{key}>")
-    if "[meters]" not in text_values.get("shield.ui.crushready", ""):
-        err("English.xml <shield.ui.crushready> must include '[meters]' variable placeholder")
+    if "[meters]" not in text_values.get("shield.ui.crushmeters", ""):
+        err("English.xml <shield.ui.crushmeters> must include '[meters]' variable placeholder")
+
+    # 11b. Automated C#-to-English.xml GetLoc / TextManager.Get key & [placeholder] scanner (src/**/*.cs excl. Tests/)
+    validate_csharp_localization_keys(repo_root, text_keys, text_values, err)
 
     for tkey in sorted(REQUIRED_TUTORIAL_KEYS):
         if tkey not in text_keys or not text_values.get(tkey):

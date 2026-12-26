@@ -241,12 +241,8 @@
   <shield.ui.overcharge>Overcharge</shield.ui.overcharge>
   <shield.ui.mode.360>360° Shield</shield.ui.mode.360>
   <shield.ui.focusmode>Focus Mode (30°)</shield.ui.focusmode>
-  <shield.ui.steerable>Steerable</shield.ui.steerable>
-  <shield.ui.fixedlock>Fixed Lock</shield.ui.fixedlock>
   <shield.ui.fixedbarrier>Fixed Barrier</shield.ui.fixedbarrier>
   <shield.ui.clickdragaim>Click or drag diagram to aim</shield.ui.clickdragaim>
-  <shield.ui.crushready>Crush Buffer (+[meters] m)</shield.ui.crushready>
-  <shield.ui.crush360only>Crush Buffer (360° only)</shield.ui.crush360only>
   <shield.ui.discharge>Discharge</shield.ui.discharge>
   <shield.ui.phasecharge>Phase Charge</shield.ui.phasecharge>
   <shield.ui.nosubshields>No shields connected</shield.ui.nosubshields>
@@ -254,8 +250,6 @@
   <shield.ui.domecoverage>Coverage: [radius] px ([scale]× power)</shield.ui.domecoverage>
   <shield.ui.domeradius>Dome Radius</shield.ui.domeradius>
   <shield.ui.domepower>Power Draw</shield.ui.domepower>
-  <shield.ui.breaches>Breaches</shield.ui.breaches>
-  <shield.ui.empresist>EMP Resistance: [pct]%</shield.ui.empresist>
   <shield.ui.emp>EMP Res</shield.ui.emp>
   <shield.ui.crush>Crush Buffer</shield.ui.crush>
   <shield.ui.target.none>No Shields Linked</shield.ui.target.none>
@@ -297,6 +291,12 @@
   <aegis.retrofit.hud.outofrange>Swim closer to a solid outer hull wall (within 140 px)</aegis.retrofit.hud.outofrange>
   <aegis.retrofit.hud.limitreached>Retrofit limit reached (max 2 hull retrofits per submarine)</aegis.retrofit.hud.limitreached>
   <aegis.retrofit.hud.blockedbyoverlap>Blocked — move clear of turrets, hatches, or other retrofit pods</aegis.retrofit.hud.blockedbyoverlap>
+
+  <!-- Player Chat / Field Interference Notifications -->
+  <aegis.notify.header>Aegis Shield System</aegis.notify.header>
+  <aegis.notify.interference.personal360>Field Interference: Multiple 360° shield emitters detected. Lower-priority shield disabled.</aegis.notify.interference.personal360>
+  <aegis.notify.interference.directional>Field Interference: Multiple directional shield barriers detected. Lower-capacity barrier disabled.</aegis.notify.interference.directional>
+  <aegis.notify.prosthetic.limit>Only one Aegis-Link Cybernetic Shield Arm can be installed at a time.</aegis.notify.prosthetic.limit>
 
   <!-- Tutorial Submarine Signage & Station Checklists (AEV-01 Aegis Proving Ground) -->
   <aegis.tutorial.header.1>STATION 1: BRIDGE &amp; SHIELD CONSOLE</aegis.tutorial.header.1>

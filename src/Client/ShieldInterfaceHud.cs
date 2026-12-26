@@ -49,7 +49,7 @@ namespace AegisEnergyShields.Client
         private const double HitTickFadeDurationSec = 3.5;
         private const int MaxDiagramArcSegments = 48;
 
-        private enum PanelArchetype : byte
+        internal enum PanelArchetype : byte
         {
             None = 0,
             SubConsole = 1,
