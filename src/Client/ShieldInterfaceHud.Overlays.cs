@@ -14,7 +14,6 @@ namespace AegisEnergyShields.Client
         private static int _periscopeCacheNameAvailW = int.MinValue;
         private static string _periscopeCacheRawName = string.Empty;
         private static string _periscopeCacheNameText = string.Empty;
-        private static byte _periscopeCacheNameFontTier = 1; // 0 = SubHeadingFont, 1 = Font, 2 = SmallFont
         private static int _periscopeCacheHpInt = int.MinValue;
         private static int _periscopeCacheMaxHpInt = int.MinValue;
         private static int _periscopeCachePctInt = int.MinValue;
@@ -40,6 +39,10 @@ namespace AegisEnergyShields.Client
         private static string _periscopeCacheHintRaw = string.Empty;
         private static string _periscopeCacheHintDisplay = string.Empty;
         private static Vector2 _periscopeCacheHintDisplaySize;
+        private static double _periscopeMountTime;
+        private static double _periscopeLastDrawTime;
+        private const double PeriscopeHintFadeStartSec = 3.2;
+        private const double PeriscopeHintFadeEndSec = 4.2;
 
         // Zero-allocation steady-state string caches for the EVA Retrofit Placement HUD
         private static ushort _retrofitHudCacheItemId;
@@ -61,7 +64,6 @@ namespace AegisEnergyShields.Client
             _periscopeCacheNameAvailW = int.MinValue;
             _periscopeCacheRawName = string.Empty;
             _periscopeCacheNameText = string.Empty;
-            _periscopeCacheNameFontTier = 1;
             _periscopeCacheHpInt = int.MinValue;
             _periscopeCacheMaxHpInt = int.MinValue;
             _periscopeCachePctInt = int.MinValue;
@@ -87,6 +89,8 @@ namespace AegisEnergyShields.Client
             _periscopeCacheHintRaw = string.Empty;
             _periscopeCacheHintDisplay = string.Empty;
             _periscopeCacheHintDisplaySize = Vector2.Zero;
+            _periscopeMountTime = 0.0;
+            _periscopeLastDrawTime = 0.0;
         }
 
         private static void ResetRetrofitHudCache()
@@ -197,9 +201,9 @@ namespace AegisEnergyShields.Client
                             _retrofitHudCacheAccentColor = UiMarineTeal;
                             rawTemplate = GetLoc(
                                     "aegis.retrofit.hud.ready",
-                                    "READY — [[shoot]] Mount to Outer Hull ([arc]° / [radius] px)")
+                                    "READY — [[shoot]] Mount to Outer Hull ([arc]° / [meters] m)")
                                 .Replace("[arc]", arcDeg.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-                                .Replace("[radius]", radiusPx.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+                                .Replace("[meters]", FormatMetersFromPx(radiusPx), StringComparison.Ordinal);
                             break;
                         case ExteriorMountPatches.ExteriorMountBlockReason.InsideSubmarine:
                             _retrofitHudCacheAccentColor = UiOrange;
@@ -229,7 +233,7 @@ namespace AegisEnergyShields.Client
                             _retrofitHudCacheAccentColor = UiOrange;
                             rawTemplate = GetLoc(
                                 "aegis.retrofit.hud.outofrange",
-                                "Swim closer to a solid outer hull wall (within 140 px)");
+                                "Swim closer to a solid outer hull wall (within 1.4 m)");
                             break;
                     }
                 }
@@ -277,32 +281,127 @@ namespace AegisEnergyShields.Client
             int pillW = Math.Min(maxScreenW, (int)MathF.Ceiling(textSz.X) + padX * 2 + indicatorW + indicatorGap);
             int pillH = (int)MathF.Ceiling(textSz.Y) + padY * 2 + 2;
 
-            // Anchor bottom-center cleanly above the equipment/inventory hotbar
+            // Anchor bottom-center cleanly above the equipment/inventory hotbar using native Vanilla GUIToolTip chrome
             int bottomMargin = Math.Max(118, GUI.IntScale(128f));
             int pillX = (GameMain.GraphicsWidth - pillW) / 2;
             int pillY = Math.Max(12, GameMain.GraphicsHeight - pillH - bottomMargin);
             var pillRect = new Rectangle(pillX, pillY, pillW, pillH);
 
-            DrawHudFilledRect(sb, pillRect, new Color(10, 16, 22, 222));
-            ClientShieldDrawUtils.DrawRectBorder(sb, pillRect, accentCol * (isAiming ? 0.85f : 0.65f), 1);
-            DrawHudFilledRect(sb, new Rectangle(pillRect.X + 1, pillRect.Y + 1, pillRect.Width - 2, 2), accentCol * (isAiming ? 0.90f : 0.68f));
+            DrawNativeStyledFrame(sb, ref Instance!._retrofitPromptFrame, pillRect, "GUIToolTip", Color.White);
 
-            // Left status accent pip
+            // Subtle left status accent pip
             int pipH = Math.Max(8, pillRect.Height - padY * 2);
             DrawHudFilledRect(
                 sb,
-                new Rectangle(pillRect.X + padX, pillRect.Y + (pillRect.Height - pipH) / 2 + 1, indicatorW, pipH),
+                new Rectangle(pillRect.X + padX, pillRect.Y + (pillRect.Height - pipH) / 2, indicatorW, pipH),
                 accentCol);
 
             Color textCol = !isAiming
-                ? UiTextBright
-                : (reason == ExteriorMountPatches.ExteriorMountBlockReason.Ready ? accentCol : Color.Lerp(UiTextBright, accentCol, 0.45f));
+                ? UiTextNormal
+                : (reason == ExteriorMountPatches.ExteriorMountBlockReason.Ready ? accentCol : Color.Lerp(UiTextNormal, accentCol, 0.50f));
 
             Vector2 textPos = new Vector2(
                 pillRect.X + padX + indicatorW + indicatorGap,
-                pillRect.Y + (pillRect.Height - textSz.Y) * 0.5f + 1f);
+                pillRect.Y + (pillRect.Height - textSz.Y) * 0.5f);
             GUI.DrawString(sb, textPos + Vector2.One, displayText, Color.Black * 0.85f, font: smallFont);
             GUI.DrawString(sb, textPos, displayText, textCol, font: smallFont);
+        }
+
+        private static void DrawNativeStyledFrame(
+            SpriteBatch sb,
+            ref GUIFrame? cachedFrame,
+            Rectangle rect,
+            string styleName,
+            Color tint)
+        {
+            if (rect.Width <= 0 || rect.Height <= 0) { return; }
+
+            if (cachedFrame == null)
+            {
+                try
+                {
+                    var rt = new RectTransform(new Point(rect.Width, rect.Height))
+                    {
+                        AbsoluteOffset = new Point(rect.X, rect.Y)
+                    };
+                    cachedFrame = new GUIFrame(rt, style: styleName, color: tint)
+                    {
+                        CanBeFocused = false
+                    };
+                }
+                catch
+                {
+                    cachedFrame = null;
+                }
+            }
+
+            if (cachedFrame != null)
+            {
+                var rt = cachedFrame.RectTransform;
+                if (rt.NonScaledSize.X != rect.Width || rt.NonScaledSize.Y != rect.Height ||
+                    rt.AbsoluteOffset.X != rect.X || rt.AbsoluteOffset.Y != rect.Y)
+                {
+                    rt.NonScaledSize = new Point(rect.Width, rect.Height);
+                    rt.AbsoluteOffset = new Point(rect.X, rect.Y);
+                }
+                cachedFrame.Color = tint;
+                cachedFrame.DrawManually(sb, alsoChildren: false, recursive: false);
+                return;
+            }
+
+            DrawHudFilledRect(sb, rect, new Color(10, 16, 22, 222));
+            ClientShieldDrawUtils.DrawRectBorder(sb, rect, new Color(85, 118, 136, 165), 1);
+        }
+
+        private static void DrawNativeProgressBar(
+            SpriteBatch sb,
+            ref GUIProgressBar? cachedBar,
+            Rectangle rect,
+            float barSize,
+            Color color)
+        {
+            if (rect.Width <= 0 || rect.Height <= 0) { return; }
+
+            if (cachedBar == null)
+            {
+                try
+                {
+                    var rt = new RectTransform(new Point(rect.Width, rect.Height))
+                    {
+                        AbsoluteOffset = new Point(rect.X, rect.Y)
+                    };
+                    cachedBar = new GUIProgressBar(rt, barSize: Math.Clamp(barSize, 0f, 1f), color: color, style: "GUIProgressBar", showFrame: true)
+                    {
+                        CanBeFocused = false
+                    };
+                }
+                catch
+                {
+                    cachedBar = null;
+                }
+            }
+
+            if (cachedBar != null)
+            {
+                var rt = cachedBar.RectTransform;
+                if (rt.NonScaledSize.X != rect.Width || rt.NonScaledSize.Y != rect.Height ||
+                    rt.AbsoluteOffset.X != rect.X || rt.AbsoluteOffset.Y != rect.Y)
+                {
+                    rt.NonScaledSize = new Point(rect.Width, rect.Height);
+                    rt.AbsoluteOffset = new Point(rect.X, rect.Y);
+                }
+                cachedBar.BarSize = Math.Clamp(barSize, 0f, 1f);
+                cachedBar.Color = color;
+                cachedBar.DrawManually(sb, alsoChildren: false, recursive: false);
+                return;
+            }
+
+            DrawHudFilledRect(sb, rect, new Color(8, 13, 18, 230));
+            int fillW = (int)MathF.Round((rect.Width - 2) * Math.Clamp(barSize, 0f, 1f));
+            if (fillW > 0)
+            {
+                DrawHudFilledRect(sb, new Rectangle(rect.X + 1, rect.Y + 1, fillW, rect.Height - 2), color * 0.85f);
+            }
         }
 
         // ---- Harmony Postfix: Controller.DrawHUD (Periscope Bastion Turret Gunner HUD) ----
@@ -342,16 +441,20 @@ namespace AegisEnergyShields.Client
             var titleFont = GUIStyle.SubHeadingFont ?? bodyFont;
             if (bodyFont == null || smallFont == null || titleFont == null || GUI.WhiteTexture == null) { return; }
 
+            double now = Timing.TotalTime;
             var status = state.GetStatusKind();
             float lockoutRem = ResolveRemainingLockoutSec(state, status);
             int lockoutTenths = lockoutRem > 0.05f ? (int)MathF.Ceiling(lockoutRem * 10f) : 0;
             bool showTimers = lockoutTenths > 0;
+            bool showNumeric = ShieldDefinitions.Settings.ShowNumericReadouts;
 
-            if (emitterItem.ID != _periscopeCacheItemId)
+            if (emitterItem.ID != _periscopeCacheItemId || (now - _periscopeLastDrawTime) > 0.5)
             {
                 ResetPeriscopeHudCache();
                 _periscopeCacheItemId = emitterItem.ID;
+                _periscopeMountTime = now;
             }
+            _periscopeLastDrawTime = now;
 
             if (status != _periscopeCacheStatus || lockoutTenths != _periscopeCacheLockoutTenths)
             {
@@ -412,7 +515,9 @@ namespace AegisEnergyShields.Client
             }
 
             float capPct = state.LinkedCapacitorChargePct;
-            int capInt = capPct >= 0f ? (int)Math.Round(Math.Clamp(capPct, 0f, 100f)) : -1;
+            bool hasCapacitor = capPct >= 0f;
+            float capNorm = hasCapacitor ? Math.Clamp(capPct / 100f, 0f, 1f) : 0f;
+            int capInt = hasCapacitor ? (int)Math.Round(Math.Clamp(capPct, 0f, 100f)) : -1;
             bool lowCapWarn = capInt >= 0 && capInt < 15;
             if (capInt != _periscopeCacheCapInt)
             {
@@ -434,203 +539,203 @@ namespace AegisEnergyShields.Client
                 _periscopeCacheKwText = $"{kwInt.ToString("N0", CultureInfo.InvariantCulture)} {kwUnit}";
             }
 
-            string hintText = GetLoc("shield.periscope.hint", "LMB: Toggle Shield · Hold: Overcharge");
+            // Annunciator badge shown ONLY on noteworthy/fault states (quietly silent when nominal Online/Recharging)
+            bool showStatusBadge =
+                status == ShieldStatusKind.Overcharged ||
+                status == ShieldStatusKind.Collapsed ||
+                status == ShieldStatusKind.EmpDisrupted ||
+                status == ShieldStatusKind.LowVoltage ||
+                status == ShieldStatusKind.Off ||
+                lowCapWarn;
 
-            // Dynamic resolution-safe panel sizing anchored bottom-center (~24% viewport width, 280..420 px at 1x scale)
-            int padX = Math.Max(10, GUI.IntScale(12f));
-            int padY = Math.Max(8, GUI.IntScale(8f));
-            int rowGap = Math.Max(4, GUI.IntScale(5f));
-            int badgePadX = Math.Max(6, GUI.IntScale(6f));
-            int badgePadY = Math.Max(2, GUI.IntScale(2f));
+            string badgeText = showStatusBadge
+                ? (lowCapWarn && (status == ShieldStatusKind.Online || status == ShieldStatusKind.Recharging)
+                    ? GetLoc("shield.periscope.lowcap", "LOW CAP")
+                    : _periscopeCacheStatusText)
+                : string.Empty;
+            Color badgeCol = lowCapWarn && (status == ShieldStatusKind.Online || status == ShieldStatusKind.Recharging)
+                ? UiOrange
+                : _periscopeCacheStatusColor;
 
-            Vector2 rawHintSz = smallFont.MeasureString(hintText);
-            int minHintW = (int)MathF.Ceiling(rawHintSz.X) + padX * 2 + 8;
-            int maxScreenW = Math.Max(280, GameMain.GraphicsWidth - 32);
-            int minPanelW = Math.Min(Math.Max(280, minHintW), maxScreenW);
-            int maxPanelW = Math.Min(Math.Max(420, minHintW), maxScreenW);
-            int panelW = Math.Clamp((int)(GameMain.GraphicsWidth * 0.24f), minPanelW, Math.Max(minPanelW, maxPanelW));
+            // Control hint fades cleanly after 4.2s on periscope mount (zero permanent tutorial text clutter)
+            double mountAge = Math.Max(0.0, now - _periscopeMountTime);
+            float hintAlpha = mountAge < PeriscopeHintFadeStartSec
+                ? 0.85f
+                : (mountAge < PeriscopeHintFadeEndSec
+                    ? 0.85f * (float)(1.0 - (mountAge - PeriscopeHintFadeStartSec) / (PeriscopeHintFadeEndSec - PeriscopeHintFadeStartSec))
+                    : 0f);
+            string hintText = hintAlpha > 0.02f ? GetLoc("shield.periscope.hint", "LMB: Toggle Shield · Hold: Overcharge") : string.Empty;
+
+            // Sleek Vanilla Turret.DrawHUD-inspired bottom-center instrument strip backed by native InnerFrameDark chrome
+            int padX = Math.Max(10, GUI.IntScale(11f));
+            int padY = Math.Max(7, GUI.IntScale(7f));
+            int rowGap = Math.Max(4, GUI.IntScale(4f));
+            int badgePadX = Math.Max(5, GUI.IntScale(5f));
+            int badgePadY = Math.Max(1, GUI.IntScale(2f));
+
+            int maxScreenW = Math.Max(240, GameMain.GraphicsWidth - 32);
+            int minPanelW = Math.Min(260, maxScreenW);
+            int maxPanelW = Math.Min(360, maxScreenW);
+            int panelW = Math.Clamp((int)(GameMain.GraphicsWidth * 0.20f), minPanelW, Math.Max(minPanelW, maxPanelW));
             int innerW = panelW - padX * 2;
 
             float smallLineH = MathF.Ceiling(smallFont.MeasureString("Ag").Y);
-            float titleLineH = MathF.Ceiling(titleFont.MeasureString("Ag").Y);
             int badgeH = (int)MathF.Ceiling(smallLineH) + badgePadY * 2;
-            int row1H = Math.Max((int)MathF.Ceiling(titleLineH), badgeH);
-            int barH = Math.Max((int)MathF.Ceiling(smallLineH) + 6, Math.Max(18, GUI.IntScale(20f)));
-            int row3H = (int)MathF.Ceiling(smallLineH) + 2;
-            int row4H = (int)MathF.Ceiling(smallLineH);
+            int row1H = Math.Max((int)MathF.Ceiling(smallLineH), badgeH);
+            int barH = Math.Max(14, GUI.IntScale(showNumeric ? 19f : 15f));
+            int capBarH = hasCapacitor ? Math.Max(7, GUI.IntScale(8f)) : 0;
+            int numRowH = showNumeric ? ((int)MathF.Ceiling(smallLineH) + 2) : 0;
 
-            int panelH = padY * 2 + row1H + barH + row3H + row4H + rowGap * 3 + 2;
+            int panelH = padY * 2 + row1H + rowGap + barH
+                + (hasCapacitor ? (Math.Max(2, rowGap - 1) + capBarH) : 0)
+                + (showNumeric ? (rowGap + numRowH) : 0);
+
             int bottomMargin = Math.Max(18, GUI.IntScale(20f));
             int panelX = (GameMain.GraphicsWidth - panelW) / 2;
             int panelY = Math.Max(8, GameMain.GraphicsHeight - panelH - bottomMargin);
             var panelRect = new Rectangle(panelX, panelY, panelW, panelH);
 
-            // Panel backdrop, border & top state accent stripe
-            Color statusCol = _periscopeCacheStatusColor;
-            Color borderCol = status switch
-            {
-                ShieldStatusKind.Overcharged => UiOverchargeIce * 0.84f,
-                ShieldStatusKind.Collapsed => UiRed * 0.85f,
-                ShieldStatusKind.EmpDisrupted => UiViolet * 0.85f,
-                ShieldStatusKind.LowVoltage => UiOrange * 0.85f,
-                _ => new Color(95, 145, 165, 185)
-            };
-
-            DrawHudFilledRect(sb, panelRect, new Color(10, 16, 22, 215));
-            ClientShieldDrawUtils.DrawRectBorder(sb, panelRect, borderCol, 1);
-            DrawHudFilledRect(sb, new Rectangle(panelRect.X + 1, panelRect.Y + 1, panelRect.Width - 2, 2), statusCol * 0.85f);
+            // Native Vanilla InnerFrameDark 9-slice bezel
+            DrawNativeStyledFrame(sb, ref Instance!._periscopeFrame, panelRect, "InnerFrameDark", Color.White);
 
             int innerLeft = panelRect.X + padX;
             int innerRight = panelRect.Right - padX;
-            int y = panelRect.Y + padY + 2;
+            int y = panelRect.Y + padY;
 
-            // Row 1: Emitter Name (left) + Color-Coded Status Badge Pill (right)
-            Vector2 badgeTextSz = smallFont.MeasureString(_periscopeCacheStatusText);
-            int badgeW = (int)MathF.Ceiling(badgeTextSz.X) + badgePadX * 2;
-            var badgeRect = new Rectangle(innerRight - badgeW, y + (row1H - badgeH) / 2, badgeW, badgeH);
-            DrawHudFilledRect(sb, badgeRect, statusCol * 0.16f);
-            ClientShieldDrawUtils.DrawRectBorder(sb, badgeRect, statusCol * 0.65f, 1);
+            // Row 1: Compact Emitter Name (left) + optional Fault/Mode Annunciator Badge + Bearing (right)
+            GUIFont bearingFont = IsAsciiTelemetry(_periscopeCacheBearingText)
+                ? (GUIStyle.MonospacedFont ?? smallFont)
+                : smallFont;
+            // Keep bearing compact relative to smallFont line height
+            if (bearingFont.Size > smallFont.Size + 2) { bearingFont = smallFont; }
+            Color bearingCol = cursorClamped ? UiOrange : (state.IsEnabled ? UiTextNormal : UiMutedWarm);
+            Vector2 bearingSz = bearingFont.MeasureString(_periscopeCacheBearingText);
+            float rightCursor = innerRight - bearingSz.X;
             GUI.DrawString(
                 sb,
-                new Vector2(badgeRect.X + badgePadX, badgeRect.Y + (badgeRect.Height - badgeTextSz.Y) * 0.5f),
-                _periscopeCacheStatusText,
-                statusCol,
-                font: smallFont);
+                new Vector2(rightCursor, y + (row1H - bearingSz.Y) * 0.5f),
+                _periscopeCacheBearingText,
+                bearingCol,
+                font: bearingFont);
 
-            int availNameW = Math.Max(40, innerW - badgeW - 10);
+            if (showStatusBadge && !string.IsNullOrEmpty(badgeText))
+            {
+                Vector2 badgeTextSz = smallFont.MeasureString(badgeText);
+                int badgeW = (int)MathF.Ceiling(badgeTextSz.X) + badgePadX * 2;
+                rightCursor -= badgeW + 6f;
+                var badgeRect = new Rectangle((int)rightCursor, y + (row1H - badgeH) / 2, badgeW, badgeH);
+                DrawHudFilledRect(sb, badgeRect, badgeCol * 0.16f);
+                ClientShieldDrawUtils.DrawRectBorder(sb, badgeRect, badgeCol * 0.65f, 1);
+                GUI.DrawString(
+                    sb,
+                    new Vector2(badgeRect.X + badgePadX, badgeRect.Y + (badgeRect.Height - badgeTextSz.Y) * 0.5f),
+                    badgeText,
+                    badgeCol,
+                    font: smallFont);
+            }
+
+            int availNameW = Math.Max(40, (int)(rightCursor - innerLeft - 8f));
             string rawName = emitterItem.Name ?? state.ShieldDef.Identifier;
             if (!string.Equals(rawName, _periscopeCacheRawName, StringComparison.Ordinal) ||
                 availNameW != _periscopeCacheNameAvailW)
             {
                 _periscopeCacheRawName = rawName;
                 _periscopeCacheNameAvailW = availNameW;
-                if (titleFont.MeasureString(rawName).X <= availNameW)
-                {
-                    _periscopeCacheNameFontTier = 0;
-                    _periscopeCacheNameText = rawName;
-                }
-                else if (bodyFont.MeasureString(rawName).X <= availNameW)
-                {
-                    _periscopeCacheNameFontTier = 1;
-                    _periscopeCacheNameText = rawName;
-                }
-                else
-                {
-                    _periscopeCacheNameFontTier = 2;
-                    _periscopeCacheNameText = TruncateToFitFont(smallFont, rawName, availNameW);
-                }
+                _periscopeCacheNameText = TruncateToFitFont(smallFont, rawName, availNameW);
             }
-
-            GUIFont resolvedNameFont = _periscopeCacheNameFontTier switch
-            {
-                0 => titleFont,
-                1 => bodyFont,
-                _ => smallFont
-            };
-            Vector2 nameSz = resolvedNameFont.MeasureString(_periscopeCacheNameText);
+            Vector2 nameSz = smallFont.MeasureString(_periscopeCacheNameText);
             GUI.DrawString(
                 sb,
                 new Vector2(innerLeft, y + (row1H - nameSz.Y) * 0.5f),
                 _periscopeCacheNameText,
-                UiTextBright,
-                font: resolvedNameFont);
+                UiTextNormal,
+                font: smallFont);
 
             y += row1H + rowGap;
 
-            // Row 2: Shield Integrity Progress Bar + centered CurrentHp / MaxHp (pct%)
+            // Row 2: Sleek Native Vanilla GUIProgressBar — Shield Integrity (pure bar by default; numeric overlay only if ShowNumericReadouts)
             var barRect = new Rectangle(innerLeft, y, innerW, barH);
-            DrawHudFilledRect(sb, barRect, new Color(8, 13, 18, 230));
-            ClientShieldDrawUtils.DrawRectBorder(sb, barRect, new Color(85, 118, 136, 165), 1);
-
             Color barColor = status == ShieldStatusKind.Overcharged
                 ? UiOverchargeIce
                 : GetIntegrityBarColor(state, status);
-            int fillW = (int)MathF.Round((barRect.Width - 2) * pct);
-            if (fillW > 0)
-            {
-                DrawHudFilledRect(sb, new Rectangle(barRect.X + 1, barRect.Y + 1, fillW, barRect.Height - 2), barColor * 0.80f);
-                DrawHudFilledRect(sb, new Rectangle(barRect.X + 1, barRect.Y + 1, fillW, Math.Min(2, barRect.Height - 2)), Color.White * 0.18f);
-            }
+            DrawNativeProgressBar(sb, ref Instance._periscopeIntegrityBar, barRect, pct, barColor);
 
-            // Subtle capacitor-starved (<15%) amber/red flicker hairline along the integrity bar bottom edge
             float lowCapPulse = lowCapWarn
-                ? (0.40f + 0.60f * (0.5f + 0.5f * MathF.Sin((float)(Timing.TotalTime * 14.0))))
+                ? (0.40f + 0.60f * (0.5f + 0.5f * MathF.Sin((float)(now * 14.0))))
                 : 0f;
-            if (lowCapWarn)
+
+            if (showNumeric)
             {
-                Color warnStripe = Color.Lerp(UiOrange, UiRed, lowCapPulse);
-                DrawHudFilledRect(sb, new Rectangle(barRect.X + 1, barRect.Bottom - 3, barRect.Width - 2, 2), warnStripe * (0.55f + 0.40f * lowCapPulse));
-            }
-
-            int availHpW = Math.Max(40, barRect.Width - 10);
-            if (availHpW != _periscopeCacheHpAvailW)
-            {
-                _periscopeCacheHpAvailW = availHpW;
-                _periscopeCacheHpDisplayText = TruncateToFitFont(smallFont, _periscopeCacheHpText, availHpW);
-                _periscopeCacheHpDisplaySize = smallFont.MeasureString(_periscopeCacheHpDisplayText);
-            }
-
-            Vector2 hpSz = _periscopeCacheHpDisplaySize;
-            var hpPos = new Vector2(
-                barRect.X + (barRect.Width - hpSz.X) * 0.5f,
-                barRect.Y + (barRect.Height - hpSz.Y) * 0.5f);
-            GUI.DrawString(sb, hpPos + Vector2.One, _periscopeCacheHpDisplayText, Color.Black * 0.85f, font: smallFont);
-            GUI.DrawString(sb, hpPos, _periscopeCacheHpDisplayText, UiTextBright, font: smallFont);
-
-            y += barH + rowGap;
-
-            // Row 3: Telemetry Strip — Capacitor Loader (left, width-clamped) | Live kW (center) | Bearing + STOP (right)
-            Color bearingCol = cursorClamped ? UiOrange : (state.IsEnabled ? UiBlue : UiMutedWarm);
-            Vector2 bearingSz = smallFont.MeasureString(_periscopeCacheBearingText);
-            float rightStart = innerRight - bearingSz.X;
-
-            int availCapW = Math.Max(40, (int)MathF.Floor(innerW - bearingSz.X - 8f));
-            if (availCapW != _periscopeCacheCapAvailW)
-            {
-                _periscopeCacheCapAvailW = availCapW;
-                _periscopeCacheCapDisplayText = TruncateToFitFont(smallFont, _periscopeCacheCapText, availCapW);
-                _periscopeCacheCapDisplaySize = smallFont.MeasureString(_periscopeCacheCapDisplayText);
-            }
-
-            Color capCol = capInt < 0
-                ? UiMutedWarm
-                : (lowCapWarn
-                    ? Color.Lerp(UiOrange, UiRed, lowCapPulse)
-                    : (capInt < 20 ? UiOrange : UiGreen));
-            float row3TextY = y + (row3H - _periscopeCacheCapDisplaySize.Y) * 0.5f;
-            GUI.DrawString(sb, new Vector2(innerLeft, row3TextY), _periscopeCacheCapDisplayText, capCol, font: smallFont);
-            GUI.DrawString(sb, new Vector2(rightStart, row3TextY), _periscopeCacheBearingText, bearingCol, font: smallFont);
-
-            float leftEnd = innerLeft + _periscopeCacheCapDisplaySize.X;
-            Vector2 kwSz = smallFont.MeasureString(_periscopeCacheKwText);
-            float gapW = rightStart - leftEnd;
-            if (gapW >= kwSz.X + 8f)
-            {
-                float kwX = panelRect.Center.X - kwSz.X * 0.5f;
-                if (kwX < leftEnd + 4f || kwX + kwSz.X > rightStart - 4f)
+                int availHpW = Math.Max(40, barRect.Width - 10);
+                if (availHpW != _periscopeCacheHpAvailW)
                 {
-                    kwX = leftEnd + (gapW - kwSz.X) * 0.5f;
+                    _periscopeCacheHpAvailW = availHpW;
+                    _periscopeCacheHpDisplayText = TruncateToFitFont(smallFont, _periscopeCacheHpText, availHpW);
+                    _periscopeCacheHpDisplaySize = smallFont.MeasureString(_periscopeCacheHpDisplayText);
                 }
-                Color kwCol = kw > 1f ? UiTextBright : UiMutedWarm;
-                GUI.DrawString(sb, new Vector2(kwX, row3TextY), _periscopeCacheKwText, kwCol, font: smallFont);
+
+                Vector2 hpSz = _periscopeCacheHpDisplaySize;
+                var hpPos = new Vector2(
+                    barRect.X + (barRect.Width - hpSz.X) * 0.5f,
+                    barRect.Y + (barRect.Height - hpSz.Y) * 0.5f);
+                GUI.DrawString(sb, hpPos + Vector2.One, _periscopeCacheHpDisplayText, Color.Black * 0.85f, font: smallFont);
+                GUI.DrawString(sb, hpPos, _periscopeCacheHpDisplayText, UiTextBright, font: smallFont);
             }
 
-            y += row3H + rowGap;
+            y += barH;
 
-            // Row 4: Dim Control Hint (cached truncation so long translations never overflow panelRect)
-            if (innerW != _periscopeCacheHintAvailW || !string.Equals(hintText, _periscopeCacheHintRaw, StringComparison.Ordinal))
+            // Row 3 (when capacitor linked): Thin Secondary Native Vanilla GUIProgressBar for Capacitor Charge (<15% amber flicker)
+            if (hasCapacitor)
             {
-                _periscopeCacheHintAvailW = innerW;
-                _periscopeCacheHintRaw = hintText;
-                _periscopeCacheHintDisplay = TruncateToFitFont(smallFont, hintText, innerW);
-                _periscopeCacheHintDisplaySize = smallFont.MeasureString(_periscopeCacheHintDisplay);
+                y += Math.Max(2, rowGap - 1);
+                var capRect = new Rectangle(innerLeft, y, innerW, capBarH);
+                Color capBarCol = lowCapWarn
+                    ? Color.Lerp(UiOrange, UiRed, lowCapPulse)
+                    : (capInt < 20 ? UiOrange : UiGreen);
+                DrawNativeProgressBar(sb, ref Instance._periscopeCapacitorBar, capRect, capNorm, capBarCol);
+                y += capBarH;
             }
-            GUI.DrawString(
-                sb,
-                new Vector2(panelRect.Center.X - _periscopeCacheHintDisplaySize.X * 0.5f, y),
-                _periscopeCacheHintDisplay,
-                UiMutedWarm * 0.88f,
-                font: smallFont);
+
+            // Optional Numeric Telemetry Row (strictly when ShowNumericReadouts == true)
+            if (showNumeric)
+            {
+                y += rowGap;
+                Color capCol = capInt < 0
+                    ? UiMutedWarm
+                    : (lowCapWarn
+                        ? Color.Lerp(UiOrange, UiRed, lowCapPulse)
+                        : (capInt < 20 ? UiOrange : UiGreen));
+                Vector2 kwSz = smallFont.MeasureString(_periscopeCacheKwText);
+                int availCapW = Math.Max(40, (int)MathF.Floor(innerW - kwSz.X - 10f));
+                if (availCapW != _periscopeCacheCapAvailW)
+                {
+                    _periscopeCacheCapAvailW = availCapW;
+                    _periscopeCacheCapDisplayText = TruncateToFitFont(smallFont, _periscopeCacheCapText, availCapW);
+                    _periscopeCacheCapDisplaySize = smallFont.MeasureString(_periscopeCacheCapDisplayText);
+                }
+
+                float row3TextY = y + (numRowH - _periscopeCacheCapDisplaySize.Y) * 0.5f;
+                GUI.DrawString(sb, new Vector2(innerLeft, row3TextY), _periscopeCacheCapDisplayText, capCol, font: smallFont);
+                Color kwCol = kw > 1f ? UiTextNormal : UiMutedWarm;
+                GUI.DrawString(sb, new Vector2(innerRight - kwSz.X, row3TextY), _periscopeCacheKwText, kwCol, font: smallFont);
+            }
+
+            // Transient Control Hint fading gently above the strip for the first ~4s after mounting the periscope
+            if (hintAlpha > 0.02f && !string.IsNullOrEmpty(hintText))
+            {
+                if (innerW != _periscopeCacheHintAvailW || !string.Equals(hintText, _periscopeCacheHintRaw, StringComparison.Ordinal))
+                {
+                    _periscopeCacheHintAvailW = innerW;
+                    _periscopeCacheHintRaw = hintText;
+                    _periscopeCacheHintDisplay = TruncateToFitFont(smallFont, hintText, Math.Max(innerW, 240));
+                    _periscopeCacheHintDisplaySize = smallFont.MeasureString(_periscopeCacheHintDisplay);
+                }
+                Vector2 hintPos = new Vector2(
+                    panelRect.Center.X - _periscopeCacheHintDisplaySize.X * 0.5f,
+                    Math.Max(4f, panelRect.Y - _periscopeCacheHintDisplaySize.Y - 6f));
+                GUI.DrawString(sb, hintPos + Vector2.One, _periscopeCacheHintDisplay, Color.Black * (0.75f * hintAlpha), font: smallFont);
+                GUI.DrawString(sb, hintPos, _periscopeCacheHintDisplay, UiMutedWarm * hintAlpha, font: smallFont);
+            }
         }
 
         internal static string FormatPeriscopeStatusBadge(

@@ -68,7 +68,7 @@ namespace AegisEnergyShields
             runCase("ScopeB_ToggleRisingEdgeDebounce_SubmarineAndSanctuaryDome", ScopeB_ToggleRisingEdgeDebounce_SubmarineAndSanctuaryDome);
             runCase("ScopeB_HarmonyPriorities_HighOnDamagePrefixes_And_AudioCatalog", ScopeB_HarmonyPriorities_HighOnDamagePrefixes_And_AudioCatalog);
 
-            // Group G: Interference Notification, Brownout, Fire/EVA/Dome, Mount Rollback, Aim, MP Sync, Audio & HUD Stacker (10 tests — total 146 tests)
+            // Group G: Interference Notification, Brownout, Fire/EVA/Dome, Mount Rollback, Aim, MP Sync, Audio, HUD Stacker & UI Authenticity (11 tests — total 147 tests)
             runCase("ScopeB2_NotifyPlayer_OpaqueChatColor_LocalizedInterference_And_ColorblindCacheKey", ScopeB2_NotifyPlayer_OpaqueChatColor_LocalizedInterference_And_ColorblindCacheKey);
             runCase("ScopeB2_GridBrownoutHysteresis_CoreSoftStart_And_LastHitChevron", ScopeB2_GridBrownoutHysteresis_CoreSoftStart_And_LastHitChevron);
             runCase("ScopeB2_ExplosionOnFireSuppression_EvaCrewProtection_And_SameSubDome", ScopeB2_ExplosionOnFireSuppression_EvaCrewProtection_And_SameSubDome);
@@ -79,6 +79,7 @@ namespace AegisEnergyShields
             runCase("ScopeB2_LateJoinerMidRoundSync_And_DiscreteCoalesce", ScopeB2_LateJoinerMidRoundSync_And_DiscreteCoalesce);
             runCase("ScopeB2_AudioCooldownPerItem_PolyphonyCap_And_AmbientSettingsGating", ScopeB2_AudioCooldownPerItem_PolyphonyCap_And_AmbientSettingsGating);
             runCase("ScopeB2_ClientHudStacker_MpLockoutDisplay_And_AccessibilityPalettes", ScopeB2_ClientHudStacker_MpLockoutDisplay_And_AccessibilityPalettes);
+            runCase("ScopeB2_BarotraumaUiAuthenticity_PureBars_Meters_And_SlimStrips", ScopeB2_BarotraumaUiAuthenticity_PureBars_Meters_And_SlimStrips);
         }
 
         // =========================================================================
@@ -3150,13 +3151,11 @@ namespace AegisEnergyShields
                 int placed = Client.ShieldInterfaceHud.ComputePersonalStripLayoutRects(sizes, w, h, gapY: 6, colGapX: 8, rects);
                 Assert(placed == 6, $"All 6 strips must lay out cleanly at {w}x{h} (placed {placed})");
 
-                bool sawSecondCol = false;
                 for (int i = 0; i < placed; i++)
                 {
                     Rectangle r = rects[i];
                     Assert(r.Left >= 0 && r.Top >= 0 && r.Right <= w && r.Bottom <= h,
                         $"Strip[{i}] ({r}) must stay strictly inside {w}x{h} viewport (zero off-screen clipping!)");
-                    if (r.X != rects[0].X) { sawSecondCol = true; }
                     for (int j = i + 1; j < placed; j++)
                     {
                         Assert(!r.Intersects(rects[j]),
@@ -3165,7 +3164,25 @@ namespace AegisEnergyShields
                 }
                 if (h <= 800)
                 {
-                    Assert(sawSecondCol, $"6 stacked strips at {w}x{h} must cleanly wrap into a 2nd column rather than clipping");
+                    // Stress overflow path with 6 Vanguard-height strips (exceeds 720p/800p safe vertical span -> clean 2nd column)
+                    Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(
+                        Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard, w, h, out int vw, out int vh);
+                    Point[] tallSizes = { new(vw, vh), new(vw, vh), new(vw, vh), new(vw, vh), new(vw, vh), new(vw, vh) };
+                    Rectangle[] tallRects = new Rectangle[6];
+                    int tallPlaced = Client.ShieldInterfaceHud.ComputePersonalStripLayoutRects(tallSizes, w, h, gapY: 6, colGapX: 8, tallRects);
+                    bool sawSecondCol = false;
+                    for (int i = 0; i < tallPlaced; i++)
+                    {
+                        Assert(tallRects[i].Left >= 0 && tallRects[i].Top >= 0 && tallRects[i].Right <= w && tallRects[i].Bottom <= h,
+                            $"Overflow strip[{i}] ({tallRects[i]}) must stay strictly inside {w}x{h}");
+                        if (tallRects[i].X != tallRects[0].X) { sawSecondCol = true; }
+                        for (int j = i + 1; j < tallPlaced; j++)
+                        {
+                            Assert(!tallRects[i].Intersects(tallRects[j]),
+                                $"Overflow strip[{i}] overlaps strip[{j}] at {w}x{h}");
+                        }
+                    }
+                    Assert(sawSecondCol, $"6 tall stacked strips at {w}x{h} must cleanly wrap into a 2nd column rather than clipping");
                 }
             }
 
@@ -3211,6 +3228,152 @@ namespace AegisEnergyShields
             AssertNear(sanitized.ScreenBreakFlashIntensity, 0f, 1e-4f, "Negative ScreenBreakFlashIntensity clamps to 0");
             AssertNear(sanitized.ShieldAudioVolume, 0f, 1e-4f, "Negative ShieldAudioVolume clamps to 0");
             Assert(!sanitized.EnableAmbientHum && sanitized.ColorblindSafeMode, "Accessibility booleans preserved");
+#endif
+        }
+
+        private static void ScopeB2_BarotraumaUiAuthenticity_PureBars_Meters_And_SlimStrips()
+        {
+            // 1. Default Barotrauma diegetic UI settings are OFF by default (pure bars, zero overhead bars)
+            var fresh = new ShieldModSettings();
+            Assert(!fresh.ShowNumericReadouts, "ShowNumericReadouts must default false for pure Barotrauma bars");
+            Assert(!fresh.ShowOverheadShieldBars, "ShowOverheadShieldBars must default false so MMO overhead bars stay hidden");
+
+            var compat13 = ShieldDefinitions.BuildSanitizedSettings(
+                1.0f, 1.0f, 1.0f, 3.5f, 50, 500, false, true,
+                1.0f, 1.0f, 1.0f, true, false);
+            Assert(!compat13.ShowNumericReadouts && !compat13.ShowOverheadShieldBars,
+                "13-arg BuildSanitizedSettings must default new UI authenticity flags to false");
+
+            var explicit15 = ShieldDefinitions.BuildSanitizedSettings(
+                1.0f, 1.0f, 1.0f, 3.5f, 50, 500, false, true,
+                1.0f, 1.0f, 1.0f, true, false,
+                showNumericReadouts: true, showOverheadShieldBars: true);
+            Assert(explicit15.ShowNumericReadouts && explicit15.ShowOverheadShieldBars,
+                "15-arg BuildSanitizedSettings must preserve explicit ShowNumericReadouts & ShowOverheadShieldBars");
+
+#if CLIENT
+            // 2. In-world meter formatting (100 px == 1.0 m) replaces all raw 'px' UI readouts cleanly
+            Assert(Client.ShieldInterfaceHud.FormatMetersFromPx(180f) == "1.8",
+                $"FormatMetersFromPx(180f) expected '1.8', got '{Client.ShieldInterfaceHud.FormatMetersFromPx(180f)}'");
+            Assert(Client.ShieldInterfaceHud.FormatMetersFromPx(300f) == "3.0",
+                $"FormatMetersFromPx(300f) expected '3.0', got '{Client.ShieldInterfaceHud.FormatMetersFromPx(300f)}'");
+            Assert(Client.ShieldInterfaceHud.FormatMetersFromPx(440f) == "4.4",
+                $"FormatMetersFromPx(440f) expected '4.4', got '{Client.ShieldInterfaceHud.FormatMetersFromPx(440f)}'");
+            Assert(Client.ShieldInterfaceHud.FormatMetersFromPx(140f) == "1.4",
+                $"FormatMetersFromPx(140f) expected '1.4', got '{Client.ShieldInterfaceHud.FormatMetersFromPx(140f)}'");
+            Assert(Client.ShieldInterfaceHud.FormatMetersFromPx(0f) == "0.0", "FormatMetersFromPx(0f) == '0.0'");
+            Assert(Client.ShieldInterfaceHud.FormatMetersFromPx(-50f) == "0.0", "FormatMetersFromPx(-50f) clamps to '0.0'");
+            Assert(Client.ShieldInterfaceHud.FormatMetersFromPx(float.NaN) == "0.0", "FormatMetersFromPx(NaN) clamps to '0.0'");
+            Assert(Client.ShieldInterfaceHud.FormatMetersFromPx(float.PositiveInfinity) == "0.0", "FormatMetersFromPx(+Inf) clamps to '0.0'");
+
+            // 3. Slimmed Personal Shield Strip dimensions (PersonalShields.xml minsize parity) & multi-viewport stacker bounds
+            Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalDirectional, 1280, 720, out int dirW, out int dirH);
+            Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalHelios, 1280, 720, out int helW, out int helH);
+            Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard, 1280, 720, out int vanW, out int vanH);
+            Assert(dirW == 196 && dirH == 58, $"720p PersonalDirectional strip expected 196x58, got {dirW}x{dirH}");
+            Assert(helW == 200 && helH == 64, $"720p PersonalHelios strip expected 200x64, got {helW}x{helH}");
+            Assert(vanW == 210 && vanH == 88, $"720p PersonalVanguard strip expected 210x88, got {vanW}x{vanH}");
+
+            var stripTypes = new[]
+            {
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard,
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalHelios,
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalDirectional,
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalDirectional,
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalHelios,
+                Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard
+            };
+            (int W, int H)[] viewports = { (1280, 720), (1280, 800), (1920, 1080), (2560, 1440) };
+            Point[] sizes = new Point[6];
+            Rectangle[] rects = new Rectangle[6];
+            foreach (var (vw, vh) in viewports)
+            {
+                for (int i = 0; i < stripTypes.Length; i++)
+                {
+                    Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(stripTypes[i], vw, vh, out int sw, out int sh);
+                    sizes[i] = new Point(sw, sh);
+                }
+
+                // Verify 5-strip and 6-strip layouts stay strictly within viewport with zero overlap
+                foreach (int count in new[] { 5, 6 })
+                {
+                    int placed = Client.ShieldInterfaceHud.ComputePersonalStripLayoutRects(
+                        sizes.AsSpan(0, count), vw, vh, gapY: 6, colGapX: 8, rects.AsSpan(0, count));
+                    Assert(placed == count, $"Expected {count} strips placed at {vw}x{vh}, got {placed}");
+                    for (int i = 0; i < placed; i++)
+                    {
+                        Rectangle r = rects[i];
+                        Assert(r.Left >= 0 && r.Top >= 0 && r.Right <= vw && r.Bottom <= vh,
+                            $"Slim strip[{i}] ({r}) must stay strictly inside {vw}x{vh}");
+                        for (int j = i + 1; j < placed; j++)
+                        {
+                            Assert(!r.Intersects(rects[j]),
+                                $"Slim strip[{i}] ({r}) overlaps strip[{j}] ({rects[j]}) at {vw}x{vh}");
+                        }
+                    }
+                }
+            }
+
+            // Overflow wrap check: 6 Vanguard strips at 720p (6*88 + 5*6 = 558 px > 486 px safe height) wrap cleanly to column 2
+            Point[] sixVanguard = { new(vanW, vanH), new(vanW, vanH), new(vanW, vanH), new(vanW, vanH), new(vanW, vanH), new(vanW, vanH) };
+            Rectangle[] vanRects = new Rectangle[6];
+            int vanPlaced = Client.ShieldInterfaceHud.ComputePersonalStripLayoutRects(sixVanguard, 1280, 720, gapY: 6, colGapX: 8, vanRects);
+            Assert(vanPlaced == 6, $"All 6 Vanguard strips laid out at 720p (got {vanPlaced})");
+            bool wrappedCol = false;
+            for (int i = 0; i < vanPlaced; i++)
+            {
+                Assert(vanRects[i].Left >= 0 && vanRects[i].Top >= 0 && vanRects[i].Right <= 1280 && vanRects[i].Bottom <= 720,
+                    $"720p Vanguard strip[{i}] ({vanRects[i]}) stays inside viewport");
+                if (vanRects[i].X != vanRects[0].X) { wrappedCol = true; }
+                for (int j = i + 1; j < vanPlaced; j++)
+                {
+                    Assert(!vanRects[i].Intersects(vanRects[j]), $"720p Vanguard strip[{i}] overlaps strip[{j}]");
+                }
+            }
+            Assert(wrappedCol, "6 Vanguard strips at 720p must wrap cleanly into a 2nd column without clipping");
+
+            // 4. Live ShowNumericReadouts toggle invalidates ComputeStatusLineCacheKey immediately
+            bool prevNumeric = ShieldDefinitions.Settings.ShowNumericReadouts;
+            try
+            {
+                var st = CreateTestShieldState(ShieldDefinitions.IdSubCore360, id: 6801, isEnabled: true, hasPower: true, currentHp: 810f);
+                ShieldDefinitions.Settings.ShowNumericReadouts = false;
+                long keyPureBars = Client.ShieldInterfaceHud.ComputeStatusLineCacheKey(st, ShieldStatusKind.Online);
+                ShieldDefinitions.Settings.ShowNumericReadouts = true;
+                long keyNumeric = Client.ShieldInterfaceHud.ComputeStatusLineCacheKey(st, ShieldStatusKind.Online);
+                Assert(keyPureBars != keyNumeric,
+                    "ComputeStatusLineCacheKey must change when ShowNumericReadouts toggles live so HUD strips/console refresh immediately");
+            }
+            finally
+            {
+                ShieldDefinitions.Settings.ShowNumericReadouts = prevNumeric;
+            }
+#else
+            // Server parity: verify both new ClientPermissiveDesync UI authenticity settings are registered with ShowInUI=true and default false
+            var settings = ShieldDefinitions.CreateNativeSettings();
+            bool sawNum = false;
+            bool sawOverhead = false;
+            for (int i = 0; i < settings.Count; i++)
+            {
+                var s = settings[i];
+                if (s.Identifier.Value == ShieldDefinitions.SettingShowNumericReadouts &&
+                    s is Barotrauma.Plugins.BooleanSetting bsNum && !bsNum.DefaultValue && bsNum.ShowInUI &&
+                    bsNum.SyncMode == Barotrauma.Plugins.SettingSyncMode.ClientPermissiveDesync)
+                {
+                    sawNum = true;
+                }
+                else if (s.Identifier.Value == ShieldDefinitions.SettingShowOverheadShieldBars &&
+                         s is Barotrauma.Plugins.BooleanSetting bsOver && !bsOver.DefaultValue && bsOver.ShowInUI &&
+                         bsOver.SyncMode == Barotrauma.Plugins.SettingSyncMode.ClientPermissiveDesync)
+                {
+                    sawOverhead = true;
+                }
+            }
+            Assert(sawNum && sawOverhead,
+                "Server CreateNativeSettings must register both ShowNumericReadouts and ShowOverheadShieldBars as ClientPermissiveDesync defaults=false");
 #endif
         }
     }

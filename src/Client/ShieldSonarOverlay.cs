@@ -28,6 +28,7 @@ namespace AegisEnergyShields.Client
         private readonly List<ushort> _staleIdsScratch = new List<ushort>(8);
 
         private float _pruneAccum;
+        private bool _hadActiveOverheadBars;
         private bool _initialized;
 
         public void Initialize(Harmony harmony)
@@ -72,6 +73,7 @@ namespace AegisEnergyShields.Client
             _hudScratch.Clear();
             _staleIdsScratch.Clear();
             _pruneAccum = 0f;
+            _hadActiveOverheadBars = false;
         }
 
         // ---- Harmony Patch Registration ----
@@ -506,6 +508,17 @@ namespace AegisEnergyShields.Client
                 return;
             }
 
+            // Default OFF for authentic Barotrauma immersion; immediately remove any active bars when toggled off live.
+            if (!ShieldDefinitions.Settings.ShowOverheadShieldBars)
+            {
+                if (_hadActiveOverheadBars)
+                {
+                    ClearActivePersonalOverheadBars(controlled);
+                    _hadActiveOverheadBars = false;
+                }
+                return;
+            }
+
             _hudScratch.Clear();
             CollectEquippedPersonalForHud(controlled, InvSlotType.OuterClothes, _hudScratch);
             CollectEquippedPersonalForHud(controlled, InvSlotType.Bag, _hudScratch);
@@ -648,6 +661,7 @@ namespace AegisEnergyShields.Client
                         emptyCol,
                         fullCol,
                         textTag);
+                    _hadActiveOverheadBars = true;
                 }
                 catch
                 {
@@ -656,6 +670,37 @@ namespace AegisEnergyShields.Client
             }
 
             _hudScratch.Clear();
+        }
+
+        private void ClearActivePersonalOverheadBars(Character controlled)
+        {
+            try
+            {
+                var bars = controlled.hudProgressBars;
+                if (bars == null || bars.Count == 0) { return; }
+
+                _hudScratch.Clear();
+                CollectEquippedPersonalForHud(controlled, InvSlotType.OuterClothes, _hudScratch);
+                CollectEquippedPersonalForHud(controlled, InvSlotType.Bag, _hudScratch);
+                CollectEquippedPersonalForHud(controlled, InvSlotType.LeftHand, _hudScratch);
+                CollectEquippedPersonalForHud(controlled, InvSlotType.RightHand, _hudScratch);
+                CollectEquippedPersonalForHud(controlled, InvSlotType.LeftHandProsthetic, _hudScratch);
+                CollectEquippedPersonalForHud(controlled, InvSlotType.RightHandProsthetic, _hudScratch);
+
+                for (int i = 0; i < _hudScratch.Count; i++)
+                {
+                    var item = _hudScratch[i]?.Item;
+                    if (item != null)
+                    {
+                        bars.Remove(item);
+                    }
+                }
+                _hudScratch.Clear();
+            }
+            catch
+            {
+                _hudScratch.Clear();
+            }
         }
 
         private void PruneStaleHudTracking()

@@ -26,7 +26,7 @@ export PATH="$PATH:/usr/local/share/dotnet"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 GAME_VERSION="1.15.41.0"
-MIN_SELF_TESTS="${AEGIS_MIN_TESTS:-146}"
+MIN_SELF_TESTS="${AEGIS_MIN_TESTS:-147}"
 HOST_OS="$(uname -s)"
 
 SMOKE_ONLY=0

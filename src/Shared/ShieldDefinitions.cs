@@ -197,6 +197,8 @@ namespace AegisEnergyShields
         public float ShieldAudioVolume { get; set; } = 1.0f;
         public bool EnableAmbientHum { get; set; } = true;
         public bool ColorblindSafeMode { get; set; } = false;
+        public bool ShowNumericReadouts { get; set; } = false;
+        public bool ShowOverheadShieldBars { get; set; } = false;
     }
 
     /// <summary>
@@ -224,6 +226,8 @@ namespace AegisEnergyShields
         public const string SettingShieldAudioVolume = "ShieldAudioVolume";
         public const string SettingEnableAmbientHum = "EnableAmbientHum";
         public const string SettingColorblindSafeMode = "ColorblindSafeMode";
+        public const string SettingShowNumericReadouts = "ShowNumericReadouts";
+        public const string SettingShowOverheadShieldBars = "ShowOverheadShieldBars";
 
         // Canonical Personal Shield identifiers
         public const string IdAegisDirectional = "aegis_directional_shield";
@@ -411,6 +415,8 @@ namespace AegisEnergyShields
         private static FloatSetting? _settingShieldAudioVolume;
         private static BooleanSetting? _settingEnableAmbientHum;
         private static BooleanSetting? _settingColorblindSafeMode;
+        private static BooleanSetting? _settingShowNumericReadouts;
+        private static BooleanSetting? _settingShowOverheadShieldBars;
 
         private static readonly ShieldModSettings DefaultSettingsSnapshot = new ShieldModSettings();
 
@@ -558,6 +564,8 @@ namespace AegisEnergyShields
             private readonly FloatSetting? _sAudioVolume;
             private readonly BooleanSetting? _sAmbientHum;
             private readonly BooleanSetting? _sColorblindSafe;
+            private readonly BooleanSetting? _sNumericReadouts;
+            private readonly BooleanSetting? _sOverheadBars;
 
             internal IsolatedTestScope(bool active)
             {
@@ -587,6 +595,8 @@ namespace AegisEnergyShields
                 _sAudioVolume = _settingShieldAudioVolume;
                 _sAmbientHum = _settingEnableAmbientHum;
                 _sColorblindSafe = _settingColorblindSafeMode;
+                _sNumericReadouts = _settingShowNumericReadouts;
+                _sOverheadBars = _settingShowOverheadShieldBars;
 
                 Definitions = new Dictionary<string, ShieldDefinition>(StringComparer.OrdinalIgnoreCase);
                 SoundDefs = new Dictionary<string, ShieldSoundDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -631,14 +641,16 @@ namespace AegisEnergyShields
                 _settingShieldAudioVolume = _sAudioVolume;
                 _settingEnableAmbientHum = _sAmbientHum;
                 _settingColorblindSafeMode = _sColorblindSafe;
+                _settingShowNumericReadouts = _sNumericReadouts;
+                _settingShowOverheadShieldBars = _sOverheadBars;
             }
         }
 
         internal static IsolatedTestScope BeginIsolatedTestScope() => new IsolatedTestScope(true);
 
         /// <summary>
-        /// Constructs the 13 native Barotrauma <see cref="ISetting"/> instances for Aegis Energy Shields
-        /// (7 server-authoritative gameplay settings + 6 client-local UI/audio/accessibility settings)
+        /// Constructs the 15 native Barotrauma <see cref="ISetting"/> instances for Aegis Energy Shields
+        /// (7 server-authoritative gameplay settings + 8 client-local UI/audio/accessibility settings)
         /// with explicit UI visibility (<c>ShowInUI = true</c>), slider mode on floats (<c>UseSlider = true</c>),
         /// localized labels/tooltips, and dedicated-server admin edit permissions (<c>ManageSettings</c>).
         /// </summary>
@@ -698,7 +710,15 @@ namespace AegisEnergyShields
             CreateBoolSetting(
                 SettingColorblindSafeMode, false, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
                 "aegis.setting.colorblindsafemode.name", "Colorblind-Safe Shield Palette",
-                "aegis.setting.colorblindsafemode.tooltip", "Switches shield health states, EMP warnings, and HUD/sonar indicators to an Okabe-Ito deuteranopia/protanopia-safe palette.")
+                "aegis.setting.colorblindsafemode.tooltip", "Switches shield health states, EMP warnings, and HUD/sonar indicators to an Okabe-Ito deuteranopia/protanopia-safe palette."),
+            CreateBoolSetting(
+                SettingShowNumericReadouts, false, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
+                "aegis.setting.shownumericreadouts.name", "Show Numeric Shield HP Readouts",
+                "aegis.setting.shownumericreadouts.tooltip", "Displays raw HP numbers on personal shield strips, periscope bars, and consoles instead of Barotrauma-style visual bars (exact values always appear in hover tooltips)."),
+            CreateBoolSetting(
+                SettingShowOverheadShieldBars, false, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
+                "aegis.setting.showoverheadshieldbars.name", "Show Overhead Personal Shield Bars",
+                "aegis.setting.showoverheadshieldbars.tooltip", "Displays floating world-space shield progress bars above the controlled character in addition to the diegetic hardlight aura and personal HUD strip.")
         };
 
         private static FloatSetting CreateFloatSetting(
@@ -756,7 +776,7 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Registers all 13 Aegis Energy Shields settings with Barotrauma's native <see cref="ISettingsService"/>.
+        /// Registers all 15 Aegis Energy Shields settings with Barotrauma's native <see cref="ISettingsService"/>.
         /// Must be called from <see cref="IBarotraumaPlugin.Init"/> so <c>PluginInfoFile.FinalizeLoad()</c>
         /// populates persisted values automatically.
         /// </summary>
@@ -778,6 +798,8 @@ namespace AegisEnergyShields
             _settingShieldAudioVolume = created[10] as FloatSetting;
             _settingEnableAmbientHum = created[11] as BooleanSetting;
             _settingColorblindSafeMode = created[12] as BooleanSetting;
+            _settingShowNumericReadouts = created[13] as BooleanSetting;
+            _settingShowOverheadShieldBars = created[14] as BooleanSetting;
 
             if (settingsService != null)
             {
@@ -814,6 +836,8 @@ namespace AegisEnergyShields
             float audioVolume = ReadNativeSetting(_settingShieldAudioVolume, SettingShieldAudioVolume, defaults.ShieldAudioVolume, static s => s.Value);
             bool enableAmbientHum = ReadNativeSetting(_settingEnableAmbientHum, SettingEnableAmbientHum, defaults.EnableAmbientHum, static s => s.Value);
             bool colorblindSafe = ReadNativeSetting(_settingColorblindSafeMode, SettingColorblindSafeMode, defaults.ColorblindSafeMode, static s => s.Value);
+            bool showNumericReadouts = ReadNativeSetting(_settingShowNumericReadouts, SettingShowNumericReadouts, defaults.ShowNumericReadouts, static s => s.Value);
+            bool showOverheadBars = ReadNativeSetting(_settingShowOverheadShieldBars, SettingShowOverheadShieldBars, defaults.ShowOverheadShieldBars, static s => s.Value);
 
             var target = Settings ?? (Settings = new ShieldModSettings());
             target.PersonalShieldHpScale = SanitizeFloat(personalHp, 1.0f, 0.25f, 3.0f);
@@ -829,6 +853,8 @@ namespace AegisEnergyShields
             target.ShieldAudioVolume = SanitizeFloat(audioVolume, 1.0f, 0.0f, 1.5f);
             target.EnableAmbientHum = enableAmbientHum;
             target.ColorblindSafeMode = colorblindSafe;
+            target.ShowNumericReadouts = showNumericReadouts;
+            target.ShowOverheadShieldBars = showOverheadBars;
         }
 
         internal static ShieldModSettings BuildSanitizedSettings(
@@ -854,7 +880,9 @@ namespace AegisEnergyShields
                 screenBreakFlashIntensity: 1.0f,
                 shieldAudioVolume: 1.0f,
                 enableAmbientHum: true,
-                colorblindSafeMode: false);
+                colorblindSafeMode: false,
+                showNumericReadouts: false,
+                showOverheadShieldBars: false);
         }
 
         internal static ShieldModSettings BuildSanitizedSettings(
@@ -872,6 +900,41 @@ namespace AegisEnergyShields
             bool enableAmbientHum,
             bool colorblindSafeMode)
         {
+            return BuildSanitizedSettings(
+                personalHpScale,
+                subHpScale,
+                subPowerScale,
+                empMultiplier,
+                outerPaddingPx,
+                crushDepthBufferMeters,
+                allowDouble360,
+                showSonarOverlay,
+                shieldVfxOpacity,
+                screenBreakFlashIntensity,
+                shieldAudioVolume,
+                enableAmbientHum,
+                colorblindSafeMode,
+                showNumericReadouts: false,
+                showOverheadShieldBars: false);
+        }
+
+        internal static ShieldModSettings BuildSanitizedSettings(
+            float personalHpScale,
+            float subHpScale,
+            float subPowerScale,
+            float empMultiplier,
+            int outerPaddingPx,
+            int crushDepthBufferMeters,
+            bool allowDouble360,
+            bool showSonarOverlay,
+            float shieldVfxOpacity,
+            float screenBreakFlashIntensity,
+            float shieldAudioVolume,
+            bool enableAmbientHum,
+            bool colorblindSafeMode,
+            bool showNumericReadouts,
+            bool showOverheadShieldBars)
+        {
             return new ShieldModSettings
             {
                 PersonalShieldHpScale = SanitizeFloat(personalHpScale, 1.0f, 0.25f, 3.0f),
@@ -886,7 +949,9 @@ namespace AegisEnergyShields
                 ScreenBreakFlashIntensity = SanitizeFloat(screenBreakFlashIntensity, 1.0f, 0.0f, 1.0f),
                 ShieldAudioVolume = SanitizeFloat(shieldAudioVolume, 1.0f, 0.0f, 1.5f),
                 EnableAmbientHum = enableAmbientHum,
-                ColorblindSafeMode = colorblindSafeMode
+                ColorblindSafeMode = colorblindSafeMode,
+                ShowNumericReadouts = showNumericReadouts,
+                ShowOverheadShieldBars = showOverheadShieldBars
             };
         }
 
@@ -1025,6 +1090,8 @@ namespace AegisEnergyShields
             _settingShieldAudioVolume = null;
             _settingEnableAmbientHum = null;
             _settingColorblindSafeMode = null;
+            _settingShowNumericReadouts = null;
+            _settingShowOverheadShieldBars = null;
         }
 
         public static bool IsBypassedAffliction(string? identifier, string? afflictionType = null, bool isBuff = false)

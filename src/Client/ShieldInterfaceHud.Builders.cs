@@ -42,7 +42,8 @@ namespace AegisEnergyShields.Client
                 Archetype = archetype,
                 RootFrame = rootFrame,
                 CachedGuiFrameSize = ci.GuiFrame.Rect.Size,
-                CachedLocVersion = _locVersion
+                CachedLocVersion = _locVersion,
+                CachedShowNumericReadouts = ShieldDefinitions.Settings.ShowNumericReadouts
             };
 
             if (isSub)
@@ -88,13 +89,13 @@ namespace AegisEnergyShields.Client
                 return;
             }
 
-            // Compact personal HUD strips: preserve tight 78..130 px height cleanly without clipping
-            int pw = Math.Max(150, frameSize.X - Math.Min(margin.X, 18));
-            int ph = Math.Max(48, frameSize.Y - Math.Min(margin.Y, 20));
+            // Compact personal HUD strips: preserve sleek 58..138 px micro-bar height cleanly without clipping
+            int pw = Math.Max(140, frameSize.X - Math.Min(margin.X, 14));
+            int ph = Math.Max(36, frameSize.Y - Math.Min(margin.Y, 14));
             innerSize = new Point(pw, ph);
             innerOffset = new Point(
                 Math.Clamp(offset.X, -8, 8),
-                Math.Clamp(offset.Y, -6, 10));
+                Math.Clamp(offset.Y, -6, 8));
         }
 
         // ---- Submarine Console Two-Column Standard Barotrauma Machine Panel ----
@@ -142,6 +143,16 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = true
             };
             panel.DiagramOverlay = overlay;
+
+            // Subtle Vanilla CRT ScanLines glass overlay (non-blocking, matching Barotrauma Sonar / StatusMonitor)
+            _ = new GUIFrame(
+                new RectTransform(Vector2.One, viewport.RectTransform, Anchor.Center),
+                style: "ScanLines",
+                color: new Color(255, 255, 255, 38))
+            {
+                CanBeFocused = false,
+                IgnoreLayoutGroups = true
+            };
 
             // Compact cardinal quick-aim bar anchored top-center inside the tactical viewport (Focus-capable cores only)
             var quickAimBar = new GUIFrame(
@@ -331,6 +342,16 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = false
             };
 
+            // Subtle Vanilla CRT ScanLines glass overlay on the Dome radius viewport
+            _ = new GUIFrame(
+                new RectTransform(Vector2.One, viewport.RectTransform, Anchor.Center),
+                style: "ScanLines",
+                color: new Color(255, 255, 255, 34))
+            {
+                CanBeFocused = false,
+                IgnoreLayoutGroups = true
+            };
+
             // RIGHT COLUMN (54%): Standard Barotrauma control deck
             var deckFrame = new GUIFrame(
                 new RectTransform(new Vector2(0.54f, 1.0f), splitLayout.RectTransform),
@@ -371,7 +392,9 @@ namespace AegisEnergyShields.Client
                 tileCaptions,
                 autoScaleBlocks,
                 out _,
-                out _);
+                out _,
+                leftBoxStyle: "InnerFrameDark",
+                rightBoxStyle: "DigitalFrameDark");
 
             // Row 3: Unobstructed Integrity progress block (0.155)
             BuildStandardProgressBlock(
@@ -380,13 +403,15 @@ namespace AegisEnergyShields.Client
                 GetLoc("shield.ui.integrity", "Integrity"),
                 autoScaleBlocks,
                 out panel.IntegrityBar,
-                out panel.IntegrityValueText);
+                out panel.IntegrityValueText,
+                hoverableBar: true);
 
             // Row 4: Dome Radius lever (0.195)
             ShieldDefinitions.TryGet(panel.Item, out var domeDef);
             ShieldDefinitions.ResolveDomeRadiusBounds(domeDef, out float minR, out float maxR, out float defR);
             panel.LocalDomeRadiusPx = defR;
-            string radiusTip = GetLoc("shield.tooltip.domeradius", "Adjusts dome radius (100-280 px). Larger domes draw more battery or grid power.");
+            string defMeters = FormatMetersFromPx(defR);
+            string radiusTip = GetLoc("shield.tooltip.domeradius", "Adjusts dome radius (1.0–2.8 m). Larger domes draw more battery or grid power.");
 
             BuildLabeledSliderRow(
                 panel,
@@ -394,7 +419,7 @@ namespace AegisEnergyShields.Client
                 heightFrac: 0.195f,
                 labelWidthFrac: 0.52f,
                 labelText: GetLoc("shield.ui.domeradius", "Dome Radius"),
-                initialValueText: $"{((int)Math.Round(defR)).ToString(CultureInfo.InvariantCulture)} px (1.00×)",
+                initialValueText: $"{GetLocWithVar("shield.ui.radiusmeters", "[meters]", defMeters, $"{defMeters} m")} (1.00×)",
                 accentColor: UiGreen,
                 minVal: minR,
                 maxVal: maxR,
@@ -421,7 +446,7 @@ namespace AegisEnergyShields.Client
                 panel,
                 deckLayout,
                 0.135f,
-                GetLocWithVars("shield.ui.domecoverage", "[radius]", "180", "[scale]", "1.00", "Coverage: 180 px (1.00× power)"),
+                GetLocWithVars("shield.ui.domecoverage", "[meters]", defMeters, "[scale]", "1.00", $"Coverage: {defMeters} m (1.00× power)"),
                 UiGreen,
                 autoScaleBlocks);
 
@@ -641,7 +666,9 @@ namespace AegisEnergyShields.Client
             List<GUITextBlock> autoScaleBlocks,
             out GUITextBlock leftCaption,
             out GUITextBlock rightCaption,
-            bool hoverableLeftTile = false)
+            bool hoverableLeftTile = false,
+            string leftBoxStyle = "DigitalFrameDark",
+            string rightBoxStyle = "DigitalFrameDark")
         {
             var row = new GUILayoutGroup(
                 new RectTransform(new Vector2(1.0f, heightFrac), parent.RectTransform),
@@ -653,12 +680,12 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = false
             };
 
-            leftCaption = BuildTelemetryTile(row, 0.50f, leftTitle, tileCaptions, autoScaleBlocks, out panel.GridValueText, out GUIFrame leftBox, hoverable: hoverableLeftTile);
+            leftCaption = BuildTelemetryTile(row, 0.50f, leftTitle, tileCaptions, autoScaleBlocks, out panel.GridValueText, out GUIFrame leftBox, hoverable: hoverableLeftTile, boxStyle: leftBoxStyle);
             if (hoverableLeftTile)
             {
                 panel.PowerLoadTileFrame = leftBox;
             }
-            rightCaption = BuildTelemetryTile(row, 0.50f, rightTitle, tileCaptions, autoScaleBlocks, out panel.CapValueText, out _, hoverable: false);
+            rightCaption = BuildTelemetryTile(row, 0.50f, rightTitle, tileCaptions, autoScaleBlocks, out panel.CapValueText, out _, hoverable: false, boxStyle: rightBoxStyle);
         }
 
         private static GUITextBlock BuildTelemetryTile(
@@ -671,11 +698,12 @@ namespace AegisEnergyShields.Client
             out GUIFrame box,
             bool hoverable = false,
             string initialValueText = "",
-            Color? initialValueColor = null)
+            Color? initialValueColor = null,
+            string boxStyle = "InnerFrameDark")
         {
             box = new GUIFrame(
                 new RectTransform(new Vector2(widthFrac, 1.0f), parent.RectTransform),
-                style: "InnerFrameDark")
+                style: boxStyle)
             {
                 CanBeFocused = hoverable
             };
@@ -922,7 +950,12 @@ namespace AegisEnergyShields.Client
                 out panel.AimValueText,
                 out _,
                 initialValueText: "000°",
-                initialValueColor: UiBlue);
+                initialValueColor: UiTextNormal,
+                boxStyle: "DigitalFrameDark");
+            if (panel.AimValueText != null && GUIStyle.MonospacedFont != null)
+            {
+                panel.AimValueText.Font = GUIStyle.MonospacedFont;
+            }
 
             string initialModeTitle = GetLoc("shield.ui.mode", "Mode");
             panel.ModeCaptionText = BuildTelemetryTile(
@@ -1161,7 +1194,7 @@ namespace AegisEnergyShields.Client
                 childAnchor: Anchor.TopCenter)
             {
                 Stretch = true,
-                AbsoluteSpacing = 3,
+                AbsoluteSpacing = 2,
                 CanBeFocused = false
             };
 
@@ -1173,14 +1206,14 @@ namespace AegisEnergyShields.Client
             {
                 case PanelArchetype.PersonalDirectional:
                 case PanelArchetype.PersonalHelios:
-                    BuildPersonalTopBarRow(panel, col, 0.54f, autoScaleBlocks);
+                    BuildPersonalTopBarRow(panel, col, 0.56f, autoScaleBlocks);
                     BuildPersonalFooterPillRow(panel, col, 0.40f, autoScaleBlocks);
                     break;
 
                 case PanelArchetype.PersonalVanguard:
-                    BuildPersonalTopBarRow(panel, col, 0.34f, autoScaleBlocks);
-                    BuildCompactProgressBarRow(col, 0.27f, autoScaleBlocks, out panel.SecondaryBar, out panel.SecondaryValueText);
-                    BuildVanguardDischargeRow(panel, col, 0.37f, autoScaleBlocks);
+                    BuildPersonalTopBarRow(panel, col, 0.36f, autoScaleBlocks);
+                    BuildCompactProgressBarRow(col, 0.22f, autoScaleBlocks, out panel.SecondaryBar, out panel.SecondaryValueText);
+                    BuildVanguardDischargeRow(panel, col, 0.38f, autoScaleBlocks);
                     break;
             }
 
@@ -1227,13 +1260,13 @@ namespace AegisEnergyShields.Client
             panel.PowerLed = pwrLed;
 
             panel.IntegrityBar = new GUIProgressBar(
-                new RectTransform(new Vector2(0.72f, 0.92f), row.RectTransform),
+                new RectTransform(new Vector2(0.72f, 0.88f), row.RectTransform),
                 barSize: 1.0f,
                 color: UiBlue,
-                style: "DeviceProgressBar",
+                style: "GUIProgressBar",
                 showFrame: true)
             {
-                CanBeFocused = false
+                CanBeFocused = true
             };
 
             panel.IntegrityValueText = new GUITextBlock(
@@ -1263,10 +1296,10 @@ namespace AegisEnergyShields.Client
                 new RectTransform(new Vector2(1.0f, heightFrac), parent.RectTransform),
                 barSize: 0.0f,
                 color: UiViolet,
-                style: "DeviceProgressBar",
+                style: "GUIProgressBar",
                 showFrame: true)
             {
-                CanBeFocused = false
+                CanBeFocused = true
             };
 
             valueText = new GUITextBlock(

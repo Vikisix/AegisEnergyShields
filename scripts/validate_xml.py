@@ -52,6 +52,10 @@ REQUIRED_SETTING_KEYS = {
     "aegis.setting.enableambienthum.tooltip",
     "aegis.setting.colorblindsafemode.name",
     "aegis.setting.colorblindsafemode.tooltip",
+    "aegis.setting.shownumericreadouts.name",
+    "aegis.setting.shownumericreadouts.tooltip",
+    "aegis.setting.showoverheadshieldbars.name",
+    "aegis.setting.showoverheadshieldbars.tooltip",
 }
 
 EXPECTED_PLUGIN_ASSEMBLIES = [
@@ -95,6 +99,7 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.status.nobattery",
     "shield.ui.status.anchored",
     "shield.ui.nobattery",
+    "shield.ui.lowbattery",
     "shield.ui.integrity",
     "shield.ui.powerload",
     "shield.ui.powersource",
@@ -113,6 +118,7 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.cell",
     "shield.ui.domecoverage",
     "shield.ui.domeradius",
+    "shield.ui.radiusmeters",
     "shield.ui.domepower",
     "shield.ui.radius",
     "shield.ui.holdrmb",
@@ -126,6 +132,7 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.upgrade.reboot",
     "shield.ui.upgrade.hardening",
     "shield.ui.hppersec",
+    "shield.ui.pctpersec",
     "shield.ui.only360",
     "shield.ui.crushmeters",
     "shield.ui.aim.bow",
@@ -1005,7 +1012,7 @@ def validate_csharp_localization_keys(
         r'TextManager\.GetWithVariables|TextManager\.GetWithVariable|TextManager\.Get)\s*\('
     )
     mod_prefix_lit_re = re.compile(
-        r'"((?:shield\.ui\.|shield\.periscope\.|aegis\.retrofit\.|aegis\.notify\.|aegis\.setting\.)[A-Za-z0-9_.-]+)"'
+        r'"((?:shield\.ui\.|shield\.tooltip\.|shield\.hud\.|shield\.periscope\.|aegis\.retrofit\.|aegis\.notify\.|aegis\.setting\.)[A-Za-z0-9_.-]+)"'
     )
     placeholder_lit_re = re.compile(r'"(\[[A-Za-z0-9_]+\])"')
     replace_chain_re = re.compile(r'\.Replace\s*\(\s*"(\[[A-Za-z0-9_]+\])"')
@@ -1663,6 +1670,26 @@ def main() -> int:
                         for dead_pin in ("set_state_out", "focus_mode_out", "overcharge_out", "angle_out"):
                             if dead_pin in out_pins:
                                 err(f"Dead console pin regression in {ipath.name} ({iid}): unexpected removed <output name='{dead_pin}' />")
+
+            # Barotrauma UI authenticity: slim personal strip GuiFrame minsize parity with ShieldInterfaceHud
+            expected_personal_strip_minsizes = {
+                "aegis_directional_shield": "196,58",
+                "aegis_prosthetic_arm": "196,58",
+                "helios_personal_shield": "200,64",
+                "aegis_combat_divingsuit": "200,64",
+                "aegis_abyss_divingsuit": "200,64",
+                "vanguard_phase_harness": "210,88",
+            }
+            if iid in expected_personal_strip_minsizes:
+                ci_strip = item.find("CustomInterface")
+                gf_strip = ci_strip.find("GuiFrame") if ci_strip is not None else None
+                actual_minsize = gf_strip.attrib.get("minsize", "") if gf_strip is not None else ""
+                if actual_minsize != expected_personal_strip_minsizes[iid]:
+                    err(
+                        f"Personal strip slim-size regression in {ipath.name} ({iid}): "
+                        f"<CustomInterface><GuiFrame minsize='{actual_minsize}'> must be "
+                        f"'{expected_personal_strip_minsizes[iid]}'"
+                    )
 
             # Playtest Bug #2, #4, #6 regression checks on PersonalShields.xml
             if iid == "helios_personal_shield":
@@ -2653,6 +2680,28 @@ def main() -> int:
             err(f"English.xml missing UI/connection key <{key}>")
     if "[meters]" not in text_values.get("shield.ui.crushmeters", ""):
         err("English.xml <shield.ui.crushmeters> must include '[meters]' variable placeholder")
+    if "[meters]" not in text_values.get("shield.ui.radiusmeters", ""):
+        err("English.xml <shield.ui.radiusmeters> must include '[meters]' variable placeholder")
+    if "[meters]" not in text_values.get("shield.ui.domecoverage", "") or "[scale]" not in text_values.get("shield.ui.domecoverage", ""):
+        err("English.xml <shield.ui.domecoverage> must include '[meters]' and '[scale]' variable placeholders")
+    if "[arc]" not in text_values.get("aegis.retrofit.hud.ready", "") or "[meters]" not in text_values.get("aegis.retrofit.hud.ready", ""):
+        err("English.xml <aegis.retrofit.hud.ready> must include '[arc]' and '[meters]' variable placeholders")
+    if "[rate]" not in text_values.get("shield.ui.pctpersec", ""):
+        err("English.xml <shield.ui.pctpersec> must include '[rate]' variable placeholder")
+    if "[rate]" not in text_values.get("shield.ui.hppersec", ""):
+        err("English.xml <shield.ui.hppersec> must include '[rate]' variable placeholder")
+
+    # Barotrauma UI authenticity: zero raw 'px' units in in-world UI/HUD/tooltip/item strings
+    # (only the numeric pixel mod setting aegis.setting.outerenvelopepaddingpx.* legitimately refers to px)
+    px_unit_re = re.compile(r"\bpx\b", re.IGNORECASE)
+    for tkey, tval in sorted(text_values.items()):
+        if tkey.startswith("aegis.setting.outerenvelopepaddingpx."):
+            continue
+        if px_unit_re.search(tval):
+            err(
+                f"Barotrauma UI unit regression in English.xml <{tkey}>: found raw 'px' unit "
+                "(convert in-world measurements to meters at 100 px = 1.0 m)"
+            )
 
     # 11b. Automated C#-to-English.xml GetLoc / TextManager.Get key & [placeholder] scanner (src/**/*.cs excl. Tests/)
     validate_csharp_localization_keys(repo_root, text_keys, text_values, err)

@@ -260,7 +260,7 @@ namespace AegisEnergyShields
         private static void TestNativeSettingsSchemaAndClamp()
         {
             IReadOnlyList<ISetting> settings = ShieldDefinitions.CreateNativeSettings();
-            Assert(settings.Count == 13, $"Expected exactly 13 native settings, got {settings.Count}");
+            Assert(settings.Count == 15, $"Expected exactly 15 native settings, got {settings.Count}");
 
             var byId = new Dictionary<string, ISetting>(StringComparer.Ordinal);
             for (int i = 0; i < settings.Count; i++)
@@ -270,7 +270,7 @@ namespace AegisEnergyShields
                 byId[s.Identifier.Value] = s;
             }
 
-            Assert(byId.Count == 13, "All 13 native setting identifiers must be unique");
+            Assert(byId.Count == 15, "All 15 native setting identifiers must be unique");
 
             // Verify 4 ServerAuthority FloatSettings (slider mode, exact ranges, admin permission)
             (string id, float def, float min, float max, float step)[] serverFloatSpecs =
@@ -333,7 +333,7 @@ namespace AegisEnergyShields
                 Assert(iv.IsAllowedToSet != null && iv.IsAllowedToSet(iv, null), $"{spec.id} must allow local/server null client");
             }
 
-            // Verify 4 BooleanSettings (1 ServerAuthority + 3 ClientPermissiveDesync)
+            // Verify 6 BooleanSettings (1 ServerAuthority + 5 ClientPermissiveDesync)
             Assert(byId[ShieldDefinitions.SettingAllowDouble360Stacking] is BooleanSetting dbl &&
                    !dbl.DefaultValue &&
                    dbl.SyncMode == SettingSyncMode.ServerAuthority &&
@@ -356,13 +356,29 @@ namespace AegisEnergyShields
                    cb.SyncMode == SettingSyncMode.ClientPermissiveDesync,
                 "ColorblindSafeMode must default false with ClientPermissiveDesync");
 
+            Assert(byId[ShieldDefinitions.SettingShowNumericReadouts] is BooleanSetting numReadouts &&
+                   !numReadouts.DefaultValue &&
+                   numReadouts.SyncMode == SettingSyncMode.ClientPermissiveDesync,
+                "ShowNumericReadouts must default false with ClientPermissiveDesync");
+
+            Assert(byId[ShieldDefinitions.SettingShowOverheadShieldBars] is BooleanSetting overheadBars &&
+                   !overheadBars.DefaultValue &&
+                   overheadBars.SyncMode == SettingSyncMode.ClientPermissiveDesync,
+                "ShowOverheadShieldBars must default false with ClientPermissiveDesync");
+
+            // Fresh ShieldModSettings defaults keep Barotrauma diegetic UI flags off
+            var freshDefaults = new ShieldModSettings();
+            Assert(!freshDefaults.ShowNumericReadouts && !freshDefaults.ShowOverheadShieldBars,
+                "Fresh ShieldModSettings must default ShowNumericReadouts and ShowOverheadShieldBars to false");
+
             // Non-finite + out-of-range sanitization (guards Barotrauma FloatSetting/IntSetting lack of clamping on Load/ReadMessage)
             var nonFinite = ShieldDefinitions.BuildSanitizedSettings(
                 float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.NaN,
                 outerPaddingPx: -999, crushDepthBufferMeters: 999999,
                 allowDouble360: true, showSonarOverlay: false,
                 shieldVfxOpacity: float.NaN, screenBreakFlashIntensity: float.PositiveInfinity,
-                shieldAudioVolume: float.NegativeInfinity, enableAmbientHum: false, colorblindSafeMode: true);
+                shieldAudioVolume: float.NegativeInfinity, enableAmbientHum: false, colorblindSafeMode: true,
+                showNumericReadouts: true, showOverheadShieldBars: true);
             AssertNear(nonFinite.PersonalShieldHpScale, 1.0f, 1e-4f, "NaN PersonalShieldHpScale fallback");
             AssertNear(nonFinite.SubShieldHpScale, 1.0f, 1e-4f, "+Inf SubShieldHpScale fallback");
             AssertNear(nonFinite.SubShieldPowerScale, 1.0f, 1e-4f, "-Inf SubShieldPowerScale fallback");
@@ -374,6 +390,7 @@ namespace AegisEnergyShields
             AssertNear(nonFinite.ScreenBreakFlashIntensity, 1.0f, 1e-4f, "+Inf ScreenBreakFlashIntensity fallback");
             AssertNear(nonFinite.ShieldAudioVolume, 1.0f, 1e-4f, "-Inf ShieldAudioVolume fallback");
             Assert(!nonFinite.EnableAmbientHum && nonFinite.ColorblindSafeMode, "Client bool accessibility values preserved");
+            Assert(nonFinite.ShowNumericReadouts && nonFinite.ShowOverheadShieldBars, "15-arg UI authenticity bool flags preserved");
 
             var clampedHigh = ShieldDefinitions.BuildSanitizedSettings(
                 12.0f, 0.01f, 99.0f, 0.1f,
@@ -390,6 +407,8 @@ namespace AegisEnergyShields
             AssertNear(clampedHigh.ShieldVfxOpacity, 0.3f, 1e-4f, "Low ShieldVfxOpacity clamps to 0.3");
             AssertNear(clampedHigh.ScreenBreakFlashIntensity, 1.0f, 1e-4f, "High ScreenBreakFlashIntensity clamps to 1.0");
             AssertNear(clampedHigh.ShieldAudioVolume, 1.5f, 1e-4f, "High ShieldAudioVolume clamps to 1.5");
+            Assert(!clampedHigh.ShowNumericReadouts && !clampedHigh.ShowOverheadShieldBars,
+                "Backward-compatible 13-arg BuildSanitizedSettings defaults UI authenticity flags to false");
         }
 
         private static void TestNativeNetPacketRoundTripAndBounds()

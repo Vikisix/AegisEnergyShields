@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using AegisEnergyShields.Patches;
 using Barotrauma.Items.Components;
@@ -156,6 +157,7 @@ namespace AegisEnergyShields.Client
 
             // String & integer key caches to avoid per-frame string/RichString/layout allocations
             public int CachedLocVersion = -1;
+            public bool CachedShowNumericReadouts;
             public string CacheTargetLabel = string.Empty;
             public string CacheTargetUnitName = string.Empty;
             public long CacheTargetSelectorKey = long.MinValue;
@@ -176,6 +178,8 @@ namespace AegisEnergyShields.Client
             public string CachePowerLoadTooltip = string.Empty;
             public string CacheRechargeTooltip = string.Empty;
             public string CacheFocusSwitchTooltip = string.Empty;
+            public string CachePersonalIntegrityTooltip = string.Empty;
+            public string CachePersonalPhaseTooltip = string.Empty;
 
             public int CacheHpInt = int.MinValue;
             public int CacheMaxHpInt = int.MinValue;
@@ -216,6 +220,11 @@ namespace AegisEnergyShields.Client
 
         private readonly List<WeakReference<GUIFrame>> _trackedRoots = new List<WeakReference<GUIFrame>>(32);
         private readonly List<WeakReference<CustomInterface>> _trackedHosts = new List<WeakReference<CustomInterface>>(32);
+        // Reusable Vanilla GUIStyle overlay widgets (instance-scoped & disposed on Stop/round-end for clean ALC unload)
+        private GUIFrame? _periscopeFrame;
+        private GUIProgressBar? _periscopeIntegrityBar;
+        private GUIProgressBar? _periscopeCapacitorBar;
+        private GUIFrame? _retrofitPromptFrame;
         private bool _initialized;
 
         public void Initialize(Harmony harmony)
@@ -285,6 +294,7 @@ namespace AegisEnergyShields.Client
             _trackedRoots.Clear();
             _trackedHosts.Clear();
             _panels.Clear();
+            DisposeOverlayWidgets();
             ClearScratchLists();
             ClearLocalizationCaches();
             ClientShieldDrawUtils.ResetLogThrottle();
@@ -379,6 +389,8 @@ namespace AegisEnergyShields.Client
                 panel.CachePowerLoadTooltip = string.Empty;
                 panel.CacheRechargeTooltip = string.Empty;
                 panel.CacheFocusSwitchTooltip = string.Empty;
+                panel.CachePersonalIntegrityTooltip = string.Empty;
+                panel.CachePersonalPhaseTooltip = string.Empty;
                 panel.TargetLabelFrame = null;
                 panel.PowerLoadTileFrame = null;
 
@@ -436,9 +448,30 @@ namespace AegisEnergyShields.Client
         {
             PruneDeadWeakRefs(_trackedRoots);
             PruneDeadWeakRefs(_trackedHosts);
+            DisposeOverlayWidgets();
             ClearScratchLists();
             ResetPeriscopeHudCache();
             ResetRetrofitHudCache();
+        }
+
+        private void DisposeOverlayWidgets()
+        {
+            DisposeSingleOverlayWidget(ref _periscopeFrame);
+            DisposeSingleOverlayWidget(ref _periscopeIntegrityBar);
+            DisposeSingleOverlayWidget(ref _periscopeCapacitorBar);
+            DisposeSingleOverlayWidget(ref _retrofitPromptFrame);
+
+            static void DisposeSingleOverlayWidget<T>(ref T? widget) where T : GUIComponent
+            {
+                if (widget == null) { return; }
+                try
+                {
+                    widget.ClearChildren();
+                    if (widget.RectTransform != null) { widget.RectTransform.Parent = null; }
+                }
+                catch { }
+                widget = null;
+            }
         }
 
         // ---- Harmony Patch Registration ----
@@ -603,9 +636,11 @@ namespace AegisEnergyShields.Client
                 }
 
                 EnsureLocCacheLanguageCurrent();
-                if (panel.CachedLocVersion != _locVersion)
+                bool showNumeric = ShieldDefinitions.Settings.ShowNumericReadouts;
+                if (panel.CachedLocVersion != _locVersion || panel.CachedShowNumericReadouts != showNumeric)
                 {
                     panel.CachedLocVersion = _locVersion;
+                    panel.CachedShowNumericReadouts = showNumeric;
                     InvalidateAllPanelCaches(panel);
                 }
 
@@ -745,6 +780,49 @@ namespace AegisEnergyShields.Client
             block.TextScale = baseNormalizedScale;
             block.AutoScaleHorizontal = true;
             block.AutoScaleVertical = true;
+        }
+
+        /// <summary>
+        /// Converts Barotrauma display pixels (<c>100 px = 1.0 m</c>, matching <c>Physics.DisplayToSimUnit</c>)
+        /// into a clean in-world meter readout formatted to one decimal place (e.g. <c>180 -&gt; "1.8"</c>).
+        /// </summary>
+        internal static string FormatMetersFromPx(float px)
+        {
+            if (!float.IsFinite(px) || px < 0f) { px = 0f; }
+            return (px * 0.01f).ToString("F1", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// Returns true when <paramref name="text"/> consists strictly of printable ASCII characters
+        /// (plus degree/middle-dot/multiply/minus glyphs safe in <c>SourceCodePro-Semibold</c>).
+        /// Prevents applying <see cref="GUIStyle.MonospacedFont"/> to Cyrillic/CJK/localized prose.
+        /// </summary>
+        private static bool IsAsciiTelemetry(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) { return true; }
+            for (int i = 0; i < text.Length; i++)
+            {
+                char ch = text[i];
+                if (ch <= 0x7F || ch == '°' || ch == '×' || ch == '–' || ch == '—' || ch == '·')
+                {
+                    continue;
+                }
+                return false;
+            }
+            return true;
+        }
+
+        private static void SetNumericTextIfChanged(GUITextBlock? block, ref string cache, string nextText, Color nextColor)
+        {
+            if (block == null) { return; }
+            GUIFont targetFont = IsAsciiTelemetry(nextText)
+                ? (GUIStyle.MonospacedFont ?? GUIStyle.Font)
+                : GUIStyle.Font;
+            if (targetFont != null && !ReferenceEquals(block.Font, targetFont))
+            {
+                block.Font = targetFont;
+            }
+            SetTextIfChanged(block, ref cache, nextText, nextColor);
         }
 
         private static void SetTextIfChanged(GUITextBlock? block, ref string cache, string nextText, Color nextColor)

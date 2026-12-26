@@ -432,7 +432,9 @@ namespace AegisEnergyShields.Client
                 if (radInt != panel.CacheSchematicRadInt)
                 {
                     panel.CacheSchematicRadInt = radInt;
-                    panel.CacheSchematicRadText = $"{GetLoc("shield.ui.radius", "Radius")}: {radInt.ToString(CultureInfo.InvariantCulture)} px";
+                    string metersStr = FormatMetersFromPx(radInt);
+                    string radMeters = GetLocWithVar("shield.ui.radiusmeters", "[meters]", metersStr, $"{metersStr} m");
+                    panel.CacheSchematicRadText = $"{GetLoc("shield.ui.radius", "Radius")}: {radMeters}";
                 }
                 Vector2 radSz = font.MeasureString(panel.CacheSchematicRadText);
                 GUI.DrawString(
