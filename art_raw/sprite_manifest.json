@@ -500,6 +500,12 @@
       128,
       128
     ],
+    "upgrade_aegis_capacitor_overhaul" : [
+      384,
+      384,
+      128,
+      128
+    ],
     "upgrade_aegis_shield_capacity" : [
       256,
       256,

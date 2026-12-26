@@ -22,12 +22,21 @@ namespace AegisEnergyShields.Server
     public sealed class ShieldServerNet
     {
         private const float DeltaSyncIntervalSec = 0.125f; // 8 Hz continuous telemetry cap
+        private const float DiscreteFlushMinIntervalSec = 0.05f; // 20 Hz max discrete flush coalesce cap (0 ms latency when idle)
         private const float NewClientSyncDelaySec = 0.75f;
         private const int MaxHitsPerSecPerBucket = 15;
         private const int MaxCyberVfxPerSecPerItem = 20;
         private const int MaxControlPacketsPerSecPerClient = 30;
         private const double SyncRequestCooldownSec = 2.0;
         private const double EntityPruneIntervalSec = 10.0;
+
+        // Generous spatial broadcast cull radii (beyond max camera zoom & audio range) for transient VFX packets
+        private const float SubHitVfxCullDistancePx = 5500f;
+        private const float PersonalHitVfxCullDistancePx = 3200f;
+        private const float SubBreakVfxCullDistancePx = 6500f;
+        private const float PersonalBreakVfxCullDistancePx = 3600f;
+        private const float MinDischargeVfxCullDistancePx = 3200f;
+        private const float CyberArcVfxCullDistancePx = 3200f;
 
         private struct BroadcastSnapshot
         {
@@ -41,6 +50,8 @@ namespace AegisEnergyShields.Server
             public byte RechargePctQuant;
             public byte MountCenterQuant;
             public byte MountSweepQuant;
+            public ushort LockoutTenths;
+            public ushort EmpLockoutTenths;
         }
 
         private readonly Dictionary<ushort, BroadcastSnapshot> _lastSent = new Dictionary<ushort, BroadcastSnapshot>();
@@ -60,6 +71,7 @@ namespace AegisEnergyShields.Server
         private readonly AegisShieldStateRecord[]?[] _chunkBufferCache = new AegisShieldStateRecord[AegisStateBatchPacket.MaxEntries + 1][];
 
         private float _deltaAccum;
+        private float _discreteFlushAccum = DiscreteFlushMinIntervalSec;
         private double _lastEntityPruneTime;
         private bool _hasDiscreteDirty;
         private bool _initialized;
@@ -134,6 +146,15 @@ namespace AegisEnergyShields.Server
             if (!_initialized || sender?.Connection == null || !sender.InGame) { return; }
 
             double now = Timing.TotalTime;
+            // Defer initial snapshots while Barotrauma is still streaming mid-round entities to this client;
+            // do not consume cooldown or mark synced until mid-round sync finishes.
+            if (sender.NeedsMidRoundSync)
+            {
+                _syncedClientSessions.Remove(sender.SessionId);
+                _pendingClientFullSync[sender.SessionId] = now + 0.1;
+                return;
+            }
+
             if (_lastSyncRequestByClient.TryGetValue(sender.SessionId, out double lastReq) &&
                 now - lastReq < SyncRequestCooldownSec)
             {
@@ -262,6 +283,7 @@ namespace AegisEnergyShields.Server
             _staleItemIdScratch.Clear();
             _staleIntBucketScratch.Clear();
             _deltaAccum = 0f;
+            _discreteFlushAccum = DiscreteFlushMinIntervalSec;
             _lastEntityPruneTime = 0.0;
             _hasDiscreteDirty = false;
         }
@@ -309,16 +331,20 @@ namespace AegisEnergyShields.Server
             PruneStaleEntityTrackingIfDue(now);
 
             _deltaAccum += deltaTime;
+            _discreteFlushAccum = Math.Min(_discreteFlushAccum + deltaTime, DiscreteFlushMinIntervalSec);
             bool flushContinuous = _deltaAccum >= DeltaSyncIntervalSec;
+            bool flushDiscrete = _hasDiscreteDirty && _discreteFlushAccum >= DiscreteFlushMinIntervalSec;
             if (flushContinuous)
             {
                 _deltaAccum = 0f;
             }
 
-            // Flush discrete state changes immediately while strictly capping continuous HP/angle/power scans to ~8 Hz
-            if (flushContinuous || _hasDiscreteDirty)
+            // Flush discrete state changes with 0 ms idle latency & 20 Hz burst coalescing,
+            // while strictly capping continuous HP/angle/power scans to ~8 Hz.
+            if (flushContinuous || flushDiscrete)
             {
                 _hasDiscreteDirty = false;
+                _discreteFlushAccum = 0f;
                 BroadcastDirtyStates(net, clients, flushContinuous);
             }
 #endif
@@ -353,6 +379,13 @@ namespace AegisEnergyShields.Server
                 if (c == null || c.Connection == null) { continue; }
                 _activeSessionScratch.Add(c.SessionId);
 
+                if (c.NeedsMidRoundSync)
+                {
+                    // Mid-round sync still streaming entities: ensure this client gets a fresh full snapshot once finished
+                    _syncedClientSessions.Remove(c.SessionId);
+                    continue;
+                }
+
                 if (c.InGame && !_syncedClientSessions.Contains(c.SessionId) && !_pendingClientFullSync.ContainsKey(c.SessionId))
                 {
                     _pendingClientFullSync[c.SessionId] = now + NewClientSyncDelaySec;
@@ -369,9 +402,19 @@ namespace AegisEnergyShields.Server
             _expiredPendingScratch.Clear();
             foreach (var kv in _pendingClientFullSync)
             {
-                if (!_activeSessionScratch.Contains(kv.Key) || now >= kv.Value)
+                if (!_activeSessionScratch.Contains(kv.Key))
                 {
                     _expiredPendingScratch.Add(kv.Key);
+                    continue;
+                }
+
+                if (now >= kv.Value)
+                {
+                    NetClient? candidate = FindClientBySessionId(clients, kv.Key);
+                    if (candidate == null || !candidate.NeedsMidRoundSync)
+                    {
+                        _expiredPendingScratch.Add(kv.Key);
+                    }
                 }
             }
 
@@ -382,7 +425,7 @@ namespace AegisEnergyShields.Server
                 if (!_activeSessionScratch.Contains(sid)) { continue; }
 
                 NetClient? target = FindClientBySessionId(clients, sid);
-                if (target != null && target.InGame && target.Connection != null)
+                if (target != null && target.InGame && !target.NeedsMidRoundSync && target.Connection != null)
                 {
                     SendFullSnapshotToClient(target);
                     _syncedClientSessions.Add(sid);
@@ -597,7 +640,9 @@ namespace AegisEnergyShields.Server
                         CapPctQuant = snap.CapPctQuant,
                         RechargePctQuant = snap.RechargePctQuant,
                         MountCenterQuant = snap.MountCenterQuant,
-                        MountSweepQuant = snap.MountSweepQuant
+                        MountSweepQuant = snap.MountSweepQuant,
+                        LockoutTenths = snap.LockoutTenths,
+                        EmpLockoutTenths = snap.EmpLockoutTenths
                     };
                 }
 
@@ -664,7 +709,8 @@ namespace AegisEnergyShields.Server
                 HitFlags = hitFlags
             };
 
-            SendToInGameClients(net, clients, AegisNetHeader.Hit, packet);
+            float cullDist = args.IsSubmarine ? SubHitVfxCullDistancePx : PersonalHitVfxCullDistancePx;
+            SendToNearbyInGameClients(net, clients, AegisNetHeader.Hit, packet, args.HitWorldPos, cullDist, args.IsSubmarine ? item.Submarine : null);
 #endif
         }
 
@@ -688,7 +734,9 @@ namespace AegisEnergyShields.Server
                 ShieldColor = args.ShieldColor
             };
 
-            SendToInGameClients(net, clients, AegisNetHeader.Break, packet);
+            Submarine? sub = args.IsSubmarine ? (ShieldStateStore.FindByItemId(args.ItemId)?.Item?.Submarine) : null;
+            float cullDist = args.IsSubmarine ? SubBreakVfxCullDistancePx : PersonalBreakVfxCullDistancePx;
+            SendToNearbyInGameClients(net, clients, AegisNetHeader.Break, packet, args.WorldPos, cullDist, sub);
 #endif
         }
 
@@ -711,7 +759,8 @@ namespace AegisEnergyShields.Server
                 ShieldColor = args.ShieldColor
             };
 
-            SendToInGameClients(net, clients, AegisNetHeader.Discharge, packet);
+            float cullDist = Math.Max(MinDischargeVfxCullDistancePx, args.RadiusPx + 2800f);
+            SendToNearbyInGameClients(net, clients, AegisNetHeader.Discharge, packet, args.WorldPos, cullDist, eventSubmarine: null);
 #endif
         }
 
@@ -726,14 +775,19 @@ namespace AegisEnergyShields.Server
             }
 
             byte safeChainCount = (byte)Math.Min((int)args.ChainCount, ProstheticWeaponManager.ArcMaxChainHops);
+            float startX = float.IsFinite(args.StartWorld.X) ? args.StartWorld.X : 0f;
+            float startY = float.IsFinite(args.StartWorld.Y) ? args.StartWorld.Y : 0f;
+            float endX = float.IsFinite(args.EndWorld.X) ? args.EndWorld.X : 0f;
+            float endY = float.IsFinite(args.EndWorld.Y) ? args.EndWorld.Y : 0f;
+
             var packet = new AegisCyberArcPacket
             {
                 ItemId = args.ItemId,
                 Flags = args.Flags,
-                StartX = float.IsFinite(args.StartWorld.X) ? args.StartWorld.X : 0f,
-                StartY = float.IsFinite(args.StartWorld.Y) ? args.StartWorld.Y : 0f,
-                EndX = float.IsFinite(args.EndWorld.X) ? args.EndWorld.X : 0f,
-                EndY = float.IsFinite(args.EndWorld.Y) ? args.EndWorld.Y : 0f,
+                StartX = startX,
+                StartY = startY,
+                EndX = endX,
+                EndY = endY,
                 ChainCount = safeChainCount,
                 Chain1X = float.IsFinite(args.Chain1World.X) ? args.Chain1World.X : 0f,
                 Chain1Y = float.IsFinite(args.Chain1World.Y) ? args.Chain1World.Y : 0f,
@@ -742,7 +796,8 @@ namespace AegisEnergyShields.Server
                 ArcColor = args.ArcColor
             };
 
-            SendToInGameClients(net, clients, AegisNetHeader.CyberArc, packet);
+            Vector2 cullOrigin = new Vector2((startX + endX) * 0.5f, (startY + endY) * 0.5f);
+            SendToNearbyInGameClients(net, clients, AegisNetHeader.CyberArc, packet, cullOrigin, CyberArcVfxCullDistancePx, eventSubmarine: null);
 #endif
         }
 
@@ -772,6 +827,23 @@ namespace AegisEnergyShields.Server
             return true;
         }
 
+        internal static bool ShouldReceiveSpatialVfx(
+            Vector2 eventWorldPos,
+            Vector2? clientWorldPos,
+            bool sameSubmarine,
+            float maxDistancePx)
+        {
+            if (sameSubmarine) { return true; }
+            if (!clientWorldPos.HasValue) { return true; }
+            if (!float.IsFinite(eventWorldPos.X) || !float.IsFinite(eventWorldPos.Y) ||
+                !float.IsFinite(clientWorldPos.Value.X) || !float.IsFinite(clientWorldPos.Value.Y))
+            {
+                return true;
+            }
+            float maxDist = float.IsFinite(maxDistancePx) && maxDistancePx > 0f ? maxDistancePx : 3200f;
+            return Vector2.DistanceSquared(eventWorldPos, clientWorldPos.Value) <= maxDist * maxDist;
+        }
+
 #if SERVER
         private static void SendToInGameClients<TData>(
             IGameNetwork net,
@@ -782,7 +854,35 @@ namespace AegisEnergyShields.Server
             for (int i = 0; i < clients.Count; i++)
             {
                 var c = clients[i];
-                if (c != null && c.InGame && c.Connection != null)
+                if (c != null && c.InGame && !c.NeedsMidRoundSync && c.Connection != null)
+                {
+                    net.SendToClient(c, header, packet);
+                }
+            }
+        }
+
+        private static void SendToNearbyInGameClients<TData>(
+            IGameNetwork net,
+            IReadOnlyList<NetClient> clients,
+            AegisNetHeader header,
+            TData packet,
+            Vector2 eventWorldPos,
+            float maxDistancePx,
+            Submarine? eventSubmarine) where TData : struct, INetSerializableStruct
+        {
+            for (int i = 0; i < clients.Count; i++)
+            {
+                var c = clients[i];
+                if (c == null || !c.InGame || c.NeedsMidRoundSync || c.Connection == null) { continue; }
+
+                Character? ch = c.Character;
+                bool hasLiveChar = ch != null && !ch.Removed;
+                bool sameSub = eventSubmarine != null && hasLiveChar && ReferenceEquals(ch!.Submarine, eventSubmarine);
+                Vector2? clientPos = hasLiveChar
+                    ? ch!.WorldPosition
+                    : c.SpectatePos;
+
+                if (ShouldReceiveSpatialVfx(eventWorldPos, clientPos, sameSub, maxDistancePx))
                 {
                     net.SendToClient(c, header, packet);
                 }
@@ -801,7 +901,9 @@ namespace AegisEnergyShields.Server
                 cur.AngleQuant,
                 category) ||
                 prev.MountCenterQuant != cur.MountCenterQuant ||
-                prev.MountSweepQuant != cur.MountSweepQuant;
+                prev.MountSweepQuant != cur.MountSweepQuant ||
+                cur.LockoutTenths > prev.LockoutTenths + 2 ||
+                cur.EmpLockoutTenths > prev.EmpLockoutTenths + 2;
         }
 
         private static BroadcastSnapshot BuildSnapshot(ShieldRuntimeState state)
@@ -844,7 +946,9 @@ namespace AegisEnergyShields.Server
                 CapPctQuant = AegisShieldStateRecord.EncodeCapacitorPct(state.LinkedCapacitorChargePct),
                 RechargePctQuant = ShieldRuntimeState.QuantizeRechargePct(state.RechargeRatePct),
                 MountCenterQuant = mountCenterQuant,
-                MountSweepQuant = mountSweepQuant
+                MountSweepQuant = mountSweepQuant,
+                LockoutTenths = AegisShieldStateRecord.EncodeLockoutTenths(state.LockoutTimer),
+                EmpLockoutTenths = AegisShieldStateRecord.EncodeLockoutTenths(state.EmpLockoutTimer)
             };
         }
 
@@ -864,7 +968,9 @@ namespace AegisEnergyShields.Server
                    capChanged ||
                    prev.RechargePctQuant != cur.RechargePctQuant ||
                    prev.MountCenterQuant != cur.MountCenterQuant ||
-                   prev.MountSweepQuant != cur.MountSweepQuant;
+                   prev.MountSweepQuant != cur.MountSweepQuant ||
+                   Math.Abs((int)prev.LockoutTenths - (int)cur.LockoutTenths) >= 5 ||
+                   Math.Abs((int)prev.EmpLockoutTenths - (int)cur.EmpLockoutTenths) >= 5;
         }
 
         private static bool HasAnyChange(BroadcastSnapshot prev, BroadcastSnapshot cur)
@@ -878,7 +984,9 @@ namespace AegisEnergyShields.Server
                    prev.CapPctQuant != cur.CapPctQuant ||
                    prev.RechargePctQuant != cur.RechargePctQuant ||
                    prev.MountCenterQuant != cur.MountCenterQuant ||
-                   prev.MountSweepQuant != cur.MountSweepQuant;
+                   prev.MountSweepQuant != cur.MountSweepQuant ||
+                   prev.LockoutTenths != cur.LockoutTenths ||
+                   prev.EmpLockoutTenths != cur.EmpLockoutTenths;
         }
     }
 }

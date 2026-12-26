@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ItemAssembly name="Aegis-360 Shield Bay" identifier="aegis_360_shield_bay" description="A pre-wired Aegis-360 Shield Core paired with a Shield Capacitor Bank and Aegis Control Console." hideinmenus="false">
+<ItemAssembly name="" identifier="aegis_360_shield_bay" description="" hideinmenus="false">
   <Item name="" identifier="subshield_core_360" ID="101" markedfordeconstruction="false" rect="0,128,128,128" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="255,255,255,255" InventoryIconColor="255,255,255,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="shieldgenerator,aegis_sub_shield,aegis_full360" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100">
     <Holdable Attached="True" PickingTime="10" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect" />
     <Powered PowerConsumption="1200" MinVoltage="0.5" IsActive="False" VulnerableToEMP="True" />
@@ -20,13 +20,14 @@
       <output name="hit_detected_out" />
       <output name="impact_angle_out" />
       <output name="overload_out" />
+      <output name="power_load_out" />
       <output name="condition_out" />
     </ConnectionPanel>
   </Item>
 
   <Item name="" identifier="subshield_capacitor" ID="102" markedfordeconstruction="false" rect="-112,96,64,80" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="255,255,255,255" InventoryIconColor="255,255,255,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="shieldcapacitor,aegis_shield_capacitor" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100">
     <Holdable Attached="True" PickingTime="8" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect" />
-    <PowerContainer Capacity="900" Charge="225" MaxOutput="2800" MaxRechargeSpeed="800" RechargeSpeed="400" ExponentialRechargeSpeed="False" Efficiency="0.8" />
+    <PowerContainer Capacity="900" Charge="225" MaxOutput="7500" MaxRechargeSpeed="800" RechargeSpeed="400" ExponentialRechargeSpeed="False" Efficiency="0.8" />
     <ConnectionPanel Locked="False" AllowInGameEditing="True" Msg="ItemMsgRewireScrewdriver">
       <output name="power_out">
         <link w="104" i="0" />

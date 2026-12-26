@@ -31,6 +31,10 @@ namespace AegisEnergyShields
     {
         public const byte NoCapacitorByte = 255;
 
+        /// <summary>Bits 12..13 of <see cref="Flags"/> carry the 2-bit <see cref="CharacterTeamType"/> for DeployableDome sync (0=unset, 1=Team1, 2=Team2, 3=FriendlyNPC).</summary>
+        public const ushort FlagOwnerTeamShift = ShieldRuntimeState.FlagOwnerTeamShift;
+        public const ushort FlagOwnerTeamMask = ShieldRuntimeState.FlagOwnerTeamMask;
+
         [NetworkSerialize]
         public ushort ItemId;
 
@@ -66,7 +70,45 @@ namespace AegisEnergyShields
         [NetworkSerialize]
         public byte MountSweepQuant;
 
+        /// <summary>Remaining collapse lockout timer in tenths of a second (0 = none, max 6553.5 s).</summary>
+        [NetworkSerialize]
+        public ushort LockoutTenths;
+
+        /// <summary>Remaining EMP disruption lockout timer in tenths of a second (0 = none, max 6553.5 s).</summary>
+        [NetworkSerialize]
+        public ushort EmpLockoutTenths;
+
         private const int MountAngleSteps = 252; // 252 / 360 = 0.7 exact for all multiples of 10° (0, 90, 160, 180, 270, 360)
+
+        public static ushort PackOwnerTeamFlags(
+            ushort baseFlags,
+            CharacterTeamType ownerTeam,
+            bool hasExplicitOwnerTeam = true)
+        {
+            ushort cleared = (ushort)(baseFlags & ~FlagOwnerTeamMask);
+            return (ushort)(cleared | ShieldRuntimeState.EncodeOwnerTeamBits(ownerTeam, hasExplicitOwnerTeam));
+        }
+
+        public static CharacterTeamType DecodeOwnerTeam(ushort flags, out bool hasExplicitOwnerTeam)
+        {
+            hasExplicitOwnerTeam = ShieldRuntimeState.TryDecodeOwnerTeamBits(flags, out CharacterTeamType team);
+            return team;
+        }
+
+        public static CharacterTeamType DecodeOwnerTeam(ushort flags) => DecodeOwnerTeam(flags, out _);
+
+        public static ushort EncodeLockoutTenths(float seconds)
+        {
+            if (!float.IsFinite(seconds) || seconds <= 0f) { return 0; }
+            double tenths = Math.Ceiling(seconds * 10.0 - 1e-4);
+            if (!double.IsFinite(tenths) || tenths <= 0.0) { return 1; }
+            return tenths >= ushort.MaxValue ? ushort.MaxValue : (ushort)Math.Max(1, (int)tenths);
+        }
+
+        public static float DecodeLockoutTenths(ushort tenths)
+        {
+            return tenths * 0.1f;
+        }
 
         public static byte EncodeCapacitorPct(float pct)
         {

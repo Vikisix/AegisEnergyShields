@@ -57,6 +57,6 @@
     <MaxLevel tier="2" level="2" />
     <MaxLevel class="transport" level="+1" />
     <PowerContainer capacity="+10%" maxrechargespeed="+10%" />
-    <Sprite texture="Content/UI/CampaignUIAtlas2.png" sourcerect="512,768,128,128" origin="0.5,0.5" />
+    <Sprite texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,384,128,128" origin="0.5,0.5" />
   </UpgradeModule>
 </UpgradeModules>

@@ -236,10 +236,10 @@ namespace AegisEnergyShields
             var rechStep = ShieldMath.StepRechargeState(buckler.MaxHp * 0.5f, buckler.MaxHp, 0f, 0f, 0f, bucklerDef.RechargeRate, 100f, 1.0f);
             Assert(rechStep.HpRestored > 15f, "Retracted shield must still recharge depleted HP");
 
-            // Aiming (IsAimProjecting=true): absorbs hits, burns tuned active drain (1.00/s Aegis-IV), bit 9 = 1
+            // Aiming (IsAimProjecting=true): absorbs hits, burns tuned active drain (0.40/s Aegis-IV), bit 9 = 1
             buckler.IsAimProjecting = true;
             Assert(PersonalShieldManager.CanAbsorbPersonalHit(buckler), "Aiming Aegis-IV must absorb hits");
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(buckler), 1.00f, 1e-4f, "Aiming Aegis-IV active drain = 1.00/s");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(buckler), 0.40f, 1e-4f, "Aiming Aegis-IV active drain = 0.40/s");
             ushort flagsAiming = buckler.PackStateFlags();
             Assert((flagsAiming & (1 << 9)) != 0, "Bit 9 must be set when IsAimProjecting=true");
 
@@ -250,7 +250,7 @@ namespace AegisEnergyShields
             rx.ApplySyncedState(buckler.CurrentHp, buckler.MaxHp, flagsRetracted, 35f, 0f, 0f, -1f, 1.0f);
             Assert(!rx.IsAimProjecting, "Synced client must clear IsAimProjecting=false when bit 9 is 0");
 
-            // Prosthetic arm uses 140 deg Heavy Bulwark curved arc and matches exact RMB-only drain rules (0/s retracted, 1.50/s aiming after 0.35s ramp-up)
+            // Prosthetic arm uses 140 deg Heavy Bulwark curved arc and matches exact RMB-only drain rules (0/s retracted, 0.40/s aiming after 0.35s ramp-up)
             AssertNear(prostDef.ArcWidthDegrees, 140f, 0.01f, "Aegis-Link prosthetic arm uses 140 deg Heavy Bulwark arc");
             var prost = CreateTestShieldState(ShieldDefinitions.IdAegisProsthetic, isEnabled: true, hasPower: true);
             prost.IsAimProjecting = false;
@@ -258,7 +258,7 @@ namespace AegisEnergyShields
             AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), 0f, 1e-4f, "Retracted Aegis-Link idle drain must be 0");
             PersonalShieldManager.StepProstheticProjectionTimers(prost, isCharAiming: true, dt: PersonalShieldManager.ProstheticProjectionRampUpSec);
             Assert(PersonalShieldManager.CanAbsorbPersonalHit(prost), "Aiming Aegis-Link after 0.35s ramp-up must absorb hits");
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), 1.50f, 1e-4f, "Aiming Aegis-Link active drain = 1.50/s");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(prost), 0.40f, 1e-4f, "Aiming Aegis-Link active drain = 0.40/s");
 
             // MP sync round-trip for non-immobilizing ramp-up prosthetic restores/clears AimProjectElapsedSec from bit 9
             ushort prostFlagsAiming = prost.PackStateFlags();
@@ -300,41 +300,41 @@ namespace AegisEnergyShields
             var abyssSuitDef = RequireDef(ShieldDefinitions.IdAegisAbyssDivingSuit);
 
             // 1. Verify tuned continuous active drain & immediate impact battery cost across all 7 battery items
-            AssertNear(aegisDef.IdleBatteryDrainPerSec, 1.00f, 1e-4f, "Aegis-IV active drain 1.00/s");
+            AssertNear(aegisDef.IdleBatteryDrainPerSec, 0.40f, 1e-4f, "Aegis-IV active drain 0.40/s");
             AssertNear(aegisDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Aegis-IV impact cost 0.05/HP");
-            AssertNear(prostDef.IdleBatteryDrainPerSec, 1.50f, 1e-4f, "Aegis-Link active drain 1.50/s");
+            AssertNear(prostDef.IdleBatteryDrainPerSec, 0.40f, 1e-4f, "Aegis-Link active drain 0.40/s");
             AssertNear(prostDef.ImpactBatteryCostPerHp, 0.04f, 1e-4f, "Aegis-Link impact cost 0.04/HP");
-            AssertNear(heliosDef.IdleBatteryDrainPerSec, 1.00f, 1e-4f, "Helios-360 active drain 1.00/s");
+            AssertNear(heliosDef.IdleBatteryDrainPerSec, 0.25f, 1e-4f, "Helios-360 active drain 0.25/s");
             AssertNear(heliosDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Helios-360 impact cost 0.05/HP");
-            AssertNear(vanguardDef.IdleBatteryDrainPerSec, 1.40f, 1e-4f, "Vanguard active drain 1.40/s");
+            AssertNear(vanguardDef.IdleBatteryDrainPerSec, 0.35f, 1e-4f, "Vanguard active drain 0.35/s");
             AssertNear(vanguardDef.ImpactBatteryCostPerHp, 0.05f, 1e-4f, "Vanguard impact cost 0.05/HP");
-            AssertNear(domeDef.IdleBatteryDrainPerSec, 1.40f, 1e-4f, "Sanctuary Dome active drain 1.40/s");
+            AssertNear(domeDef.IdleBatteryDrainPerSec, 0.40f, 1e-4f, "Sanctuary Dome active drain 0.40/s");
             AssertNear(domeDef.ImpactBatteryCostPerHp, 0.04f, 1e-4f, "Sanctuary Dome impact cost 0.04/HP");
-            AssertNear(combatSuitDef.IdleBatteryDrainPerSec, 1.15f, 1e-4f, "Combat Diving Suit active drain 1.15/s");
+            AssertNear(combatSuitDef.IdleBatteryDrainPerSec, 0.28f, 1e-4f, "Combat Diving Suit active drain 0.28/s");
             AssertNear(combatSuitDef.ImpactBatteryCostPerHp, 0.04f, 1e-4f, "Combat Diving Suit impact cost 0.04/HP");
-            AssertNear(abyssSuitDef.IdleBatteryDrainPerSec, 1.25f, 1e-4f, "Abyssal Diving Suit active drain 1.25/s");
+            AssertNear(abyssSuitDef.IdleBatteryDrainPerSec, 0.32f, 1e-4f, "Abyssal Diving Suit active drain 0.32/s");
             AssertNear(abyssSuitDef.ImpactBatteryCostPerHp, 0.04f, 1e-4f, "Abyssal Diving Suit impact cost 0.04/HP");
 
             // 2. Verify active continuous idle drain rules (RMB-only for directional, always-on for 360)
             var heliosState = CreateTestShieldState(ShieldDefinitions.IdHelios360, isEnabled: true, hasPower: true);
             heliosState.IsUnderwater = false;
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(heliosState), 1.00f, 1e-4f, "Helios active dry drain 1.00/s");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(heliosState), 0.25f, 1e-4f, "Helios active dry drain 0.25/s");
             heliosState.IsUnderwater = true;
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(heliosState), 1.25f, 1e-4f, "Helios underwater drain 1.25/s");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(heliosState), 0.25f * 1.25f, 1e-4f, "Helios underwater drain 0.3125/s");
             heliosState.IsEnabled = false;
             AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(heliosState), 0f, 1e-4f, "Helios disabled drain 0/s");
 
             var vanguardState = CreateTestShieldState(ShieldDefinitions.IdVanguardHarness, isEnabled: true, hasPower: true);
             vanguardState.IsUnderwater = false;
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(vanguardState), 1.40f, 1e-4f, "Vanguard active dry drain 1.40/s");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(vanguardState), 0.35f, 1e-4f, "Vanguard active dry drain 0.35/s");
             vanguardState.IsUnderwater = true;
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(vanguardState), 1.75f, 1e-4f, "Vanguard underwater drain 1.75/s");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(vanguardState), 0.35f * 1.25f, 1e-4f, "Vanguard underwater drain 0.4375/s");
 
             var aegisState = CreateTestShieldState(ShieldDefinitions.IdAegisDirectional, isEnabled: true, hasPower: true);
             aegisState.IsAimProjecting = false;
             AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(aegisState), 0f, 1e-4f, "Aegis-IV retracted drain 0/s");
             aegisState.IsAimProjecting = true;
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(aegisState), 1.00f, 1e-4f, "Aegis-IV raised drain 1.00/s");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(aegisState), 0.40f, 1e-4f, "Aegis-IV raised drain 0.40/s");
 
             // 3. Immediate impact & ability battery costs (0 when on wired grid power)
             AssertNear(PersonalShieldManager.AegisBashBatteryCost, 8.0f, 1e-4f, "AegisBashBatteryCost == 8.0");
@@ -425,7 +425,7 @@ namespace AegisEnergyShields
             AssertNear(prostDef.RechargeDelay, 5.0f, 0.01f, "aegis_prosthetic_arm recharge delay == 5.0s");
             AssertNear(prostDef.CollapseLockout, 8.5f, 0.01f, "aegis_prosthetic_arm collapse lockout == 8.5s");
             AssertNear(prostDef.EmpLockoutDuration, 8.0f, 0.01f, "aegis_prosthetic_arm EMP lockout == 8.0s");
-            AssertNear(prostDef.IdleBatteryDrainPerSec, 1.50f, 1e-4f, "aegis_prosthetic_arm idle drain == 1.50/s");
+            AssertNear(prostDef.IdleBatteryDrainPerSec, 0.40f, 1e-4f, "aegis_prosthetic_arm idle drain == 0.40/s");
             AssertNear(prostDef.RechargeBatteryCostPerHp, 0.20f, 1e-4f, "aegis_prosthetic_arm recharge cost == 0.20/HP");
             AssertNear(prostDef.ImpactBatteryCostPerHp, 0.04f, 1e-4f, "aegis_prosthetic_arm impact cost == 0.04/HP");
             Assert(Patches.PersonalDamagePatches.FindAnimUpdateAfterPhysicsMethod() != null,
@@ -1383,15 +1383,15 @@ namespace AegisEnergyShields
             // 1. Underwater idle drain: diving suits stay at 1.0x underwater while unsealed shields pay 1.25x
             var combatState = CreateTestShieldState(ShieldDefinitions.IdAegisCombatDivingSuit, isEnabled: true, hasPower: true);
             combatState.IsUnderwater = false;
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(combatState), 1.15f, 1e-4f, "Combat suit dry drain == 1.15/s");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(combatState), 0.28f, 1e-4f, "Combat suit dry drain == 0.28/s");
             combatState.IsUnderwater = true;
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(combatState), 1.15f, 1e-4f, "Combat suit underwater drain stays 1.15/s (no 1.25x penalty)");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(combatState), 0.28f, 1e-4f, "Combat suit underwater drain stays 0.28/s (no 1.25x penalty)");
 
             var abyssState = CreateTestShieldState(ShieldDefinitions.IdAegisAbyssDivingSuit, isEnabled: true, hasPower: true);
             abyssState.IsUnderwater = false;
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(abyssState), 1.25f, 1e-4f, "Abyssal suit dry drain == 1.25/s");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(abyssState), 0.32f, 1e-4f, "Abyssal suit dry drain == 0.32/s");
             abyssState.IsUnderwater = true;
-            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(abyssState), 1.25f, 1e-4f, "Abyssal suit underwater drain stays 1.25/s (no 1.25x penalty)");
+            AssertNear(PersonalShieldManager.ComputePersonalIdleDrainPerSec(abyssState), 0.32f, 1e-4f, "Abyssal suit underwater drain stays 0.32/s (no 1.25x penalty)");
 
             // 2. Underwater EMP & Energy damage bypass underwater 1.25x/1.15x penalties, while KEEPING -0.5s water-cooling recharge delay bonus
             using var hubScope = PreserveEventHubScope();
@@ -1420,8 +1420,16 @@ namespace AegisEnergyShields
             var abyssEmpRes = mgr.ApplyDamageToShieldState(abyssEmpState, rawDamage: 20f, isEmp: true, isEnergy: false, Vector2.Zero, 0f, 1.0f, emitHitVfx: false);
             AssertNear(abyssEmpRes.Absorbed, 55f, 0.01f, "Abyssal suit underwater EMP uses hardened 2.75x without 1.25x penalty (55 dmg)");
             AssertNear(abyssEmpState.CurrentHp, 165f, 0.01f, "Abyssal suit HP after underwater EMP == 165");
-            AssertNear(abyssEmpState.EmpLockoutTimer, 6.0f, 0.01f, "Abyssal suit underwater EMP lockout stays 6.0s");
-            AssertNear(abyssEmpState.RechargeDelayTimer, 5.0f, 0.01f, "Abyssal suit underwater water-cooling keeps -0.5s bonus (5.5 -> 5.0s)");
+            AssertNear(abyssEmpState.EmpLockoutTimer, 0f, 0.01f, "EMP-hardened Abyssal suit non-breaking EMP hit must NOT trigger full offline EMP lockout");
+            AssertNear(abyssEmpState.RechargeDelayTimer, 5.0f * 1.25f, 0.05f, "Abyssal suit non-breaking EMP hit stalls recharge delay by 1.25x");
+
+            // Breaking EMP hit on Abyssal suit DOES trigger full 6.0s EMP lockout (without underwater 1.25x penalty)
+            var abyssEmpBreakState = CreateTestShieldState(ShieldDefinitions.IdAegisAbyssDivingSuit, isEnabled: true, hasPower: true, currentHp: 220f);
+            abyssEmpBreakState.IsUnderwater = true;
+            abyssEmpBreakState.MaxHp = 220f;
+            var abyssEmpBreakRes = mgr.ApplyDamageToShieldState(abyssEmpBreakState, rawDamage: 90f, isEmp: true, isEnergy: false, Vector2.Zero, 0f, 1.0f, emitHitVfx: false);
+            Assert(abyssEmpBreakRes.Broke, "90 raw EMP (247.5 eff) breaks 220 HP Abyssal suit");
+            AssertNear(abyssEmpBreakState.EmpLockoutTimer, 6.0f, 0.01f, "Broken Abyssal suit underwater EMP lockout stays 6.0s (no 1.25x penalty)");
 
             var abyssFrontState = CreateTestShieldState(ShieldDefinitions.IdAegisAbyssDivingSuit, isEnabled: true, hasPower: true, currentHp: 220f);
             abyssFrontState.IsUnderwater = true;
@@ -1430,13 +1438,20 @@ namespace AegisEnergyShields
             AssertNear(abyssFrontRes.Absorbed, 75f, 0.01f, "Abyssal suit 180-deg frontal arc takes 0.75x damage (75 dmg)");
             AssertNear(abyssFrontState.CurrentHp, 145f, 0.01f, "Abyssal suit HP after frontal hit == 145");
 
-            // 3. Contrast unsealed Vanguard underwater: still pays 1.25x EMP damage & 1.25x EMP lockout duration
+            // 3. Contrast unsealed Vanguard underwater: still pays 1.25x EMP damage & 1.25x EMP lockout on collapse (collapse-only threshold)
             var vangEmpState = CreateTestShieldState(ShieldDefinitions.IdVanguardHarness, isEnabled: true, hasPower: true, currentHp: 260f);
             vangEmpState.IsUnderwater = true;
             vangEmpState.MaxHp = 260f;
             var vangEmpRes = mgr.ApplyDamageToShieldState(vangEmpState, rawDamage: 20f, isEmp: true, isEnergy: false, Vector2.Zero, 0f, 1.0f, emitHitVfx: false);
             AssertNear(vangEmpRes.Absorbed, 87.5f, 0.01f, "Unsealed Vanguard still pays 1.25x underwater EMP (20 * 3.5 * 1.25 = 87.5)");
-            AssertNear(vangEmpState.EmpLockoutTimer, 10.0f, 0.01f, "Unsealed Vanguard underwater EMP lockout pays 1.25x (8.0 * 1.25 = 10.0s)");
+            AssertNear(vangEmpState.EmpLockoutTimer, 0f, 0.01f, "Phase-hardened Vanguard non-breaking EMP hit must NOT trigger full offline EMP lockout");
+
+            var vangEmpBreakState = CreateTestShieldState(ShieldDefinitions.IdVanguardHarness, isEnabled: true, hasPower: true, currentHp: 260f);
+            vangEmpBreakState.IsUnderwater = true;
+            vangEmpBreakState.MaxHp = 260f;
+            var vangEmpBreakRes = mgr.ApplyDamageToShieldState(vangEmpBreakState, rawDamage: 80f, isEmp: true, isEnergy: false, Vector2.Zero, 0f, 1.0f, emitHitVfx: false);
+            Assert(vangEmpBreakRes.Broke, "80 raw underwater EMP breaks 260 HP Vanguard");
+            AssertNear(vangEmpBreakState.EmpLockoutTimer, 10.0f, 0.01f, "Broken unsealed Vanguard underwater EMP lockout pays 1.25x (8.0 * 1.25 = 10.0s)");
         }
 
         private static void TestPersonalDivingSuitPressureBoostAndInstantClampOnCollapse()

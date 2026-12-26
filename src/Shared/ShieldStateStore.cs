@@ -75,6 +75,8 @@ namespace AegisEnergyShields
         public Character? OwnerCharacter { get; set; }
         public double LastSyncTime { get; set; } = -999.0;
         public double LastSignalEmitTime { get; set; } = -999.0;
+        /// <summary>Last timestamp a continuous truthy signal toggled a DeployableDome via wiring (rising-edge debounce).</summary>
+        public double LastToggleSignalTime { get; set; } = -999.0;
         public float GridBrownoutTimer { get; set; }
         /// <summary>Elapsed seconds of continuous RMB aim projection on ramp-up shields (e.g. Prosthetic Bulwark 0.35 s windup).</summary>
         public float AimProjectElapsedSec { get; set; }
@@ -222,11 +224,52 @@ namespace AegisEnergyShields
             return safeMin + (q / 255f) * span;
         }
 
+        /// <summary>Bit offset for DeployableDome OwnerTeam encoding inside 16-bit packed state flags (bits 12..13).</summary>
+        public const int FlagOwnerTeamShift = 12;
+
+        /// <summary>Bit mask for DeployableDome OwnerTeam encoding inside 16-bit packed state flags (bits 12..13).</summary>
+        public const ushort FlagOwnerTeamMask = 0x3000;
+
+        /// <summary>Encodes DeployableDome <see cref="OwnerTeam"/> into bits 12..13 (0=unset, 1=Team1, 2=Team2, 3=FriendlyNPC).</summary>
+        public static ushort EncodeOwnerTeamBits(CharacterTeamType team, bool hasExplicitOwnerTeam)
+        {
+            if (!hasExplicitOwnerTeam) { return 0; }
+            return team switch
+            {
+                CharacterTeamType.Team1 => (ushort)(1 << FlagOwnerTeamShift),
+                CharacterTeamType.Team2 => (ushort)(2 << FlagOwnerTeamShift),
+                CharacterTeamType.FriendlyNPC => (ushort)(3 << FlagOwnerTeamShift),
+                _ => 0
+            };
+        }
+
+        /// <summary>Decodes DeployableDome <see cref="OwnerTeam"/> from bits 12..13 of packed state flags.</summary>
+        public static bool TryDecodeOwnerTeamBits(ushort flags, out CharacterTeamType team)
+        {
+            int code = (flags >> FlagOwnerTeamShift) & 0x3;
+            switch (code)
+            {
+                case 1:
+                    team = CharacterTeamType.Team1;
+                    return true;
+                case 2:
+                    team = CharacterTeamType.Team2;
+                    return true;
+                case 3:
+                    team = CharacterTeamType.FriendlyNPC;
+                    return true;
+                default:
+                    team = CharacterTeamType.None;
+                    return false;
+            }
+        }
+
         /// <summary>
         /// Packs boolean mode &amp; status flags into a 16-bit bitmask
         /// (bit 0 IsEnabled, bit 1 reserved, bit 2 FixedMode, bit 3 reserved, bit 4 OverchargeMode,
         /// bit 5 IsInterferenceDisabled, bit 6 EmpLockout, bit 7 Collapsed, bit 8 FocusMode,
-        /// bit 9 IsAimProjecting, bit 10 NoPower, bit 11 IsRecharging, bits 12..15 reserved).
+        /// bit 9 IsAimProjecting, bit 10 NoPower, bit 11 IsRecharging,
+        /// bits 12..13 DeployableDome OwnerTeam [0=unset,1=Team1,2=Team2,3=FriendlyNPC], bits 14..15 reserved).
         /// </summary>
         public ushort PackStateFlags()
         {
@@ -246,6 +289,10 @@ namespace AegisEnergyShields
                 CurrentHp < MaxHp - 0.5f && RechargeDelayTimer <= 0f)
             {
                 f |= 1 << 11;
+            }
+            if (ShieldDef != null && ShieldDef.Category == ShieldCategory.DeployableDome && HasExplicitOwnerTeam)
+            {
+                f |= EncodeOwnerTeamBits(OwnerTeam, true);
             }
             return f;
         }
@@ -306,6 +353,19 @@ namespace AegisEnergyShields
             bool noPowerFlag = (flags & (1 << 10)) != 0;
             SyncedIsRecharging = (flags & (1 << 11)) != 0;
 
+            if (ShieldDef != null && ShieldDef.Category == ShieldCategory.DeployableDome)
+            {
+                if (TryDecodeOwnerTeamBits(flags, out var syncedOwnerTeam))
+                {
+                    OwnerTeam = syncedOwnerTeam;
+                    HasExplicitOwnerTeam = true;
+                }
+                else
+                {
+                    HasExplicitOwnerTeam = false;
+                }
+            }
+
             bool empActive = (flags & (1 << 6)) != 0;
             bool collapsed = (flags & (1 << 7)) != 0;
             if (empActive && EmpLockoutTimer <= 0f) { EmpLockoutTimer = 1f; }
@@ -318,6 +378,13 @@ namespace AegisEnergyShields
             LinkedCapacitorChargePct = (!float.IsFinite(linkedCapPct) || linkedCapPct < 0f) ? -1f : Math.Clamp(linkedCapPct, 0f, 100f);
             RechargeRatePct = float.IsFinite(rechargeRatePct) ? Math.Clamp(rechargeRatePct, 0.1f, 1.0f) : 1.0f;
             HasPower = IsEnabled && !noPowerFlag;
+        }
+
+        /// <summary>Applies authoritative server-synced lockout countdown seconds (e.g. from LockoutTenths / EmpLockoutTenths) on MP clients.</summary>
+        public void ApplySyncedLockoutTimers(float lockoutSec, float empLockoutSec)
+        {
+            LockoutTimer = float.IsFinite(lockoutSec) ? Math.Max(0f, lockoutSec) : 0f;
+            EmpLockoutTimer = float.IsFinite(empLockoutSec) ? Math.Max(0f, empLockoutSec) : 0f;
         }
 
         public void MarkDirty()

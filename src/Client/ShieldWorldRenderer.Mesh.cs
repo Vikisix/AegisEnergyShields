@@ -15,6 +15,33 @@ namespace AegisEnergyShields.Client
         internal static readonly Color TacticalAmber = new Color(224, 148, 68, 255);
         internal static readonly Color TacticalCrimson = new Color(218, 70, 78, 255);
 
+        // Okabe-Ito colorblind-safe high-contrast state tints (protanopia / deuteranopia safe)
+        private static readonly Color CbEmpMagenta = new Color(212, 122, 224, 255);
+        private static readonly Color CbCollapseVermilion = new Color(230, 104, 34, 255);
+        private static readonly Color CbLowGoldYellow = new Color(245, 204, 68, 255);
+        private static readonly Color CbReadySkyBlue = new Color(86, 196, 240, 255);
+
+        internal static float GetEffectiveVfxOpacity()
+        {
+            float raw = ShieldDefinitions.Settings.ShieldVfxOpacity;
+            return float.IsFinite(raw) ? Math.Clamp(raw, 0.3f, 1.5f) : 1.0f;
+        }
+
+        internal static Color GetCollapseTint() =>
+            ShieldDefinitions.Settings.ColorblindSafeMode ? CbCollapseVermilion : CollapseCrimson;
+
+        internal static Color GetEmpTint() =>
+            ShieldDefinitions.Settings.ColorblindSafeMode ? CbEmpMagenta : EmpDisruptedPlum;
+
+        internal static Color GetTacticalReadyTint() =>
+            ShieldDefinitions.Settings.ColorblindSafeMode ? CbReadySkyBlue : TacticalMarineTeal;
+
+        internal static Color GetTacticalWarnTint() =>
+            ShieldDefinitions.Settings.ColorblindSafeMode ? CbLowGoldYellow : TacticalAmber;
+
+        internal static Color GetTacticalBlockedTint() =>
+            ShieldDefinitions.Settings.ColorblindSafeMode ? CbCollapseVermilion : TacticalCrimson;
+
         internal readonly struct HardlightPalette
         {
             public readonly Color UnderVeilRgb;
@@ -147,9 +174,14 @@ namespace AegisEnergyShields.Client
             return nomBody;
         }
 
-        internal static HardlightPalette ApplyBaroHardlightPalette(ShieldRuntimeState state, ushort itemId, double now)
+        internal static HardlightPalette ApplyBaroHardlightPalette(
+            ShieldRuntimeState state,
+            ushort itemId,
+            double now,
+            bool applyWorldOpacity = true)
         {
             float pct = state.NormalizedCharge;
+            bool colorblindSafe = ShieldDefinitions.Settings.ColorblindSafeMode;
             ResolveNominalBaroPalette(
                 state.ShieldDef.ShieldColor,
                 out Color nomUnder,
@@ -167,10 +199,20 @@ namespace AegisEnergyShields.Client
 
             if (pct < 0.15f)
             {
-                under = new Color(46, 12, 16, 255);
-                outer = new Color(188, 44, 54, 255);
-                body = CollapseCrimson;
-                crest = new Color(248, 196, 198, 255);
+                if (colorblindSafe)
+                {
+                    under = new Color(52, 22, 8, 255);
+                    outer = new Color(204, 86, 22, 255);
+                    body = CbCollapseVermilion;
+                    crest = new Color(255, 222, 186, 255);
+                }
+                else
+                {
+                    under = new Color(46, 12, 16, 255);
+                    outer = new Color(188, 44, 54, 255);
+                    body = CollapseCrimson;
+                    crest = new Color(248, 196, 198, 255);
+                }
                 tremorAmp = 1.35f;
 
                 // Unstable critical sputter + deterministic partial dropouts (still legible in combat)
@@ -183,10 +225,14 @@ namespace AegisEnergyShields.Client
             {
                 float t = (pct - 0.15f) / 0.25f;
                 float blend = t * 0.55f;
-                under = Color.Lerp(new Color(42, 22, 10, 255), nomUnder, blend);
-                outer = Color.Lerp(new Color(206, 114, 38, 255), nomOuter, blend);
-                body = Color.Lerp(LowIndustrialAmber, nomBody, blend);
-                crest = Color.Lerp(new Color(250, 222, 178, 255), nomCrest, blend);
+                Color lowUnder = colorblindSafe ? new Color(46, 36, 10, 255) : new Color(42, 22, 10, 255);
+                Color lowOuter = colorblindSafe ? new Color(218, 174, 44, 255) : new Color(206, 114, 38, 255);
+                Color lowBody = colorblindSafe ? CbLowGoldYellow : LowIndustrialAmber;
+                Color lowCrest = colorblindSafe ? new Color(255, 244, 196, 255) : new Color(250, 222, 178, 255);
+                under = Color.Lerp(lowUnder, nomUnder, blend);
+                outer = Color.Lerp(lowOuter, nomOuter, blend);
+                body = Color.Lerp(lowBody, nomBody, blend);
+                crest = Color.Lerp(lowCrest, nomCrest, blend);
                 tremorAmp = MathHelper.Lerp(0.85f, 0.25f, t);
             }
             else
@@ -209,6 +255,11 @@ namespace AegisEnergyShields.Client
             if (hitBoost > 0f)
             {
                 body = Color.Lerp(body, nomCrest, hitBoost * 0.30f);
+            }
+
+            if (applyWorldOpacity)
+            {
+                alphaMult *= GetEffectiveVfxOpacity();
             }
 
             return new HardlightPalette(under, outer, body, crest, alphaMult, hitBoost, tremorAmp, sputter);
@@ -1368,7 +1419,7 @@ namespace AegisEnergyShields.Client
 
         internal static Color GetShieldDisplayColor(ShieldRuntimeState state, double now, out float alphaMult, out float hitBoost)
         {
-            HardlightPalette pal = ApplyBaroHardlightPalette(state, state.Item?.ID ?? 0, now);
+            HardlightPalette pal = ApplyBaroHardlightPalette(state, state.Item?.ID ?? 0, now, applyWorldOpacity: false);
             alphaMult = pal.AlphaMult;
             hitBoost = pal.HitBoost;
             return pal.BodyPlasmaRgb;

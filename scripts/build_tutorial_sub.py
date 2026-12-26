@@ -950,7 +950,7 @@ class SubBuilder:
                 "tags": "HideInMenus",
                 "outposttags": "",
                 "triggeroutpostmissionevents": "",
-                "gameversion": "1.15.40.0",
+                "gameversion": "1.15.41.0",
                 "dimensions": f"{dims_w},{dims_h}",
                 "cargocapacity": "8",
                 "recommendedcrewsizemin": "1",
@@ -1373,6 +1373,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
             ("out", "hit_detected_out"),
             ("out", "impact_angle_out"),
             ("out", "overload_out"),
+            ("out", "power_load_out"),
             ("out", "condition_out"),
         ],
         marker_color=(215, 145, 255),
@@ -1389,7 +1390,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         tags="shieldcapacitor,aegis_shield_capacitor",
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
-            ET.Element("PowerContainer", {"Capacity": "900", "Charge": "225", "MaxOutput": "2800", "MaxRechargeSpeed": "800", "RechargeSpeed": "400", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
+            ET.Element("PowerContainer", {"Capacity": "900", "Charge": "225", "MaxOutput": "7500", "MaxRechargeSpeed": "800", "RechargeSpeed": "400", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
         ],
         pins=[
             ("out", "power_out"),
@@ -1416,7 +1417,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         depth="0.78",
         tags="turretammosource,shieldcapacitor,aegis_shield_capacitor",
         components=[
-            ET.Element("PowerContainer", {"Capacity": "500", "Charge": "125", "MaxOutput": "2200", "MaxRechargeSpeed": "700", "RechargeSpeed": "350", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
+            ET.Element("PowerContainer", {"Capacity": "500", "Charge": "125", "MaxOutput": "3500", "MaxRechargeSpeed": "700", "RechargeSpeed": "350", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
         ],
         pins=[("in", "power_in"), ("out", "power_out"), ("out", "charge_%"), ("in", "set_rate"), ("out", "condition_out")],
     )
@@ -1434,7 +1435,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         depth="0.78",
         tags="turretammosource,shieldcapacitor,aegis_shield_capacitor",
         components=[
-            ET.Element("PowerContainer", {"Capacity": "500", "Charge": "125", "MaxOutput": "2200", "MaxRechargeSpeed": "700", "RechargeSpeed": "350", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
+            ET.Element("PowerContainer", {"Capacity": "500", "Charge": "125", "MaxOutput": "3500", "MaxRechargeSpeed": "700", "RechargeSpeed": "350", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
         ],
         pins=[("in", "power_in"), ("out", "power_out"), ("out", "charge_%"), ("in", "set_rate"), ("out", "condition_out")],
     )
@@ -1533,7 +1534,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         tags="shieldcapacitor,aegis_shield_capacitor",
         components=[
             ET.Element("Holdable", {"Attached": "True", "CanBePicked": "False", "AllowInGameEditing": "True", "Msg": "ItemMsgDetachWrench", "MsgWhenDropped": "ItemMsgPickUpSelect"}),
-            ET.Element("PowerContainer", {"Capacity": "900", "Charge": "225", "MaxOutput": "2800", "MaxRechargeSpeed": "800", "RechargeSpeed": "400", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
+            ET.Element("PowerContainer", {"Capacity": "900", "Charge": "225", "MaxOutput": "7500", "MaxRechargeSpeed": "800", "RechargeSpeed": "400", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
         ],
         pins=[
             ("out", "power_out"),
@@ -1582,6 +1583,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
             ("out", "hit_detected_out"),
             ("out", "impact_angle_out"),
             ("out", "overload_out"),
+            ("out", "power_load_out"),
             ("out", "condition_out"),
         ],
         marker_color=(126, 242, 255),
@@ -1884,6 +1886,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
             ("out", "state_out"),
             ("out", "hit_detected_out"),
             ("out", "overload_out"),
+            ("out", "power_load_out"),
             ("out", "condition_out"),
         ],
         marker_color=(79, 224, 176),
@@ -2033,6 +2036,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
             ("out", "hit_detected_out"),
             ("out", "impact_angle_out"),
             ("out", "overload_out"),
+            ("out", "power_load_out"),
             ("out", "condition_out"),
         ],
         marker_color=(126, 242, 255),
@@ -2066,6 +2070,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
             ("out", "hit_detected_out"),
             ("out", "impact_angle_out"),
             ("out", "overload_out"),
+            ("out", "power_load_out"),
             ("out", "condition_out"),
         ],
         marker_color=(126, 242, 255),
@@ -2098,6 +2103,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
             ("out", "hit_detected_out"),
             ("out", "impact_angle_out"),
             ("out", "overload_out"),
+            ("out", "power_load_out"),
             ("out", "condition_out"),
         ],
         marker_color=(126, 242, 255),

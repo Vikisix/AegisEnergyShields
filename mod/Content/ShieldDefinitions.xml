@@ -20,7 +20,7 @@
     UpgradeEfficiencyReductionPerLevel="0.06"
     UpgradeHardeningReductionPerLevel="0.08"
     UnderwaterEnergyMultiplier="1.15"
-    BypassedAfflictions="oxygenlow,pressure,radiationsickness,jovianradiation,hawkingradiation,radiation,poison,morbusinepoisoning,cyanidepoisoning,sufforinpoisoning,deliriuminepoisoning,huskinfection,bloodloss,organdamage,nausea,psychosis,drunk,opiateaddiction,opiatewithdrawal,opiateoverdose,chemaddiction,chemwithdrawal,paralysis,hallucinating,energyshield_active,energyshield_emp_disrupted,energyshield_anchored"
+    BypassedAfflictions="oxygenlow,pressure,radiationsickness,jovianradiation,hawkingradiation,radiation,poison,morbusinepoisoning,cyanidepoisoning,sufforinpoisoning,deliriuminepoisoning,huskinfection,bloodloss,organdamage,nausea,psychosis,drunk,opiateaddiction,opiatewithdrawal,opiateoverdose,chemaddiction,chemwithdrawal,paralysis,hallucinating,infection,watchersgaze,gaze,invertcontrols,hallucinatingshortduration,hallucinating_mindsunraveled,doomofjove,reaperstax,amputation,amputationtrauma,drunkweakness,drunknodebuff,energyshield_active,energyshield_emp_disrupted,energyshield_anchored"
     EnergyAfflictions="burn,electricshock,electricalburn"
     EnergyWeaponTags="energyweapon,pulselaser,laser,stunbaton,electrical" />
 
@@ -36,7 +36,7 @@
       collapseLockout="7.0"
       empLockout="6.0"
       rechargeRate="20.0"
-      idleBatteryDrainPerSec="1.00"
+      idleBatteryDrainPerSec="0.40"
       rechargeBatteryCostPerHp="0.25"
       impactBatteryCostPerHp="0.05"
       empMultiplier="3.5"
@@ -60,7 +60,7 @@
       collapseLockout="10.0"
       empLockout="8.0"
       rechargeRate="18.0"
-      idleBatteryDrainPerSec="1.00"
+      idleBatteryDrainPerSec="0.25"
       rechargeBatteryCostPerHp="0.25"
       impactBatteryCostPerHp="0.05"
       empMultiplier="3.5"
@@ -85,7 +85,7 @@
       collapseLockout="12.0"
       empLockout="8.0"
       rechargeRate="30.0"
-      idleBatteryDrainPerSec="1.40"
+      idleBatteryDrainPerSec="0.40"
       rechargeBatteryCostPerHp="0.20"
       impactBatteryCostPerHp="0.04"
       wiredIdlePowerKw="180"
@@ -113,7 +113,7 @@
       collapseLockout="10.0"
       empLockout="8.0"
       rechargeRate="24.0"
-      idleBatteryDrainPerSec="1.40"
+      idleBatteryDrainPerSec="0.35"
       rechargeBatteryCostPerHp="0.25"
       impactBatteryCostPerHp="0.05"
       empMultiplier="3.5"
@@ -146,7 +146,7 @@
       collapseLockout="8.5"
       empLockout="8.0"
       rechargeRate="16.0"
-      idleBatteryDrainPerSec="1.50"
+      idleBatteryDrainPerSec="0.40"
       rechargeBatteryCostPerHp="0.20"
       impactBatteryCostPerHp="0.04"
       empMultiplier="3.5"
@@ -168,7 +168,7 @@
       collapseLockout="9.0"
       empLockout="7.5"
       rechargeRate="16.0"
-      idleBatteryDrainPerSec="1.15"
+      idleBatteryDrainPerSec="0.28"
       rechargeBatteryCostPerHp="0.22"
       impactBatteryCostPerHp="0.04"
       empMultiplier="3.5"
@@ -193,7 +193,7 @@
       collapseLockout="10.0"
       empLockout="6.0"
       rechargeRate="20.0"
-      idleBatteryDrainPerSec="1.25"
+      idleBatteryDrainPerSec="0.32"
       rechargeBatteryCostPerHp="0.20"
       impactBatteryCostPerHp="0.04"
       empMultiplier="2.75"
@@ -310,7 +310,7 @@
       rechargeRate="18.0"
       idlePowerKw="550"
       maxRechargePowerKw="1200"
-      activeWearPerSec="0.05"
+      activeWearPerSec="0.0"
       empMultiplier="3.5"
       energyMultiplier="1.5"
       bufferCrushDepth="false"
@@ -338,7 +338,7 @@
       rechargeRate="32.0"
       idlePowerKw="950"
       maxRechargePowerKw="1950"
-      activeWearPerSec="0.05"
+      activeWearPerSec="0.0"
       empMultiplier="3.5"
       energyMultiplier="1.5"
       bufferCrushDepth="false"
@@ -432,5 +432,8 @@
     <Sound event="EnergyBladeIgnite" vanilla="Content/Items/Weapons/WEAPONS_chargeUp.ogg;Content/Items/Tools/FlareIgnite.ogg" dlc="" gain="0.42" range="450" loop="false" />
     <Sound event="EnergyBladeCrackle" vanilla="Content/Items/Electricity/Zap1.ogg;Content/Items/Electricity/Zap2.ogg;Content/Items/Electricity/Zap3.ogg;Content/Items/Electricity/Zap4.ogg;Content/Items/Electricity/Zap5.ogg" dlc="" gain="0.26" range="350" loop="false" />
     <Sound event="ArcDisruptorFire" vanilla="Content/Items/Weapons/WEAPONS_electricalDischarge1.ogg;Content/Items/Weapons/WEAPONS_electricalDischarge2.ogg;Content/Items/Weapons/Emp.ogg" dlc="%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire1.ogg;%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire2.ogg;%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire3.ogg" gain="0.95" range="1400" loop="false" />
+    <Sound event="BucklerDeploy" vanilla="Content/Items/Weapons/WEAPONS_chargeUp.ogg;Content/Items/Alien/AlienDoorOpen1.ogg" dlc="" gain="0.48" range="400" loop="false" />
+    <Sound event="BucklerRetract" vanilla="Content/Items/Button/Switch1.ogg;Content/Items/Alien/AlienButton.ogg" dlc="" gain="0.40" range="350" loop="false" />
+    <Sound event="BreachSealClamp" vanilla="Content/Items/Alien/AlienDoorOpen1.ogg;Content/Items/Electricity/Zap1.ogg" dlc="" gain="0.62" range="700" loop="false" />
   </Sounds>
 </ShieldDefinitions>

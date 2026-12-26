@@ -1390,8 +1390,13 @@ namespace AegisEnergyShields
                 Assert(!cont && isEnabled && !overcharge, "Holding from OFF must keep shield ON without triggering overcharge");
             }
 
-            // Release (> 0.12 s without signal) -> stays ON cleanly
-            bool relFromOff = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 10.75, true, ref isEnabled, ref overcharge);
+            // Brief lag gap (0.15 s <= 0.24 s timeout) must NOT prematurely release TriggerHeld
+            bool midLagHold = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 10.75, true, ref isEnabled, ref overcharge);
+            Assert(!midLagHold && isEnabled && !overcharge && ts.TriggerHeld,
+                "Short 0.15s lag spike (< 0.24s TriggerSignalTimeoutSec) must keep TriggerHeld active");
+
+            // Release (> 0.24 s without signal) -> stays ON cleanly
+            bool relFromOff = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 10.86, true, ref isEnabled, ref overcharge);
             Assert(!relFromOff && isEnabled && !overcharge && !ts.TriggerHeld,
                 "Releasing press that started from OFF must keep shield ON and clear TriggerHeld");
 
@@ -1405,13 +1410,13 @@ namespace AegisEnergyShields
                 bool tapMid = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, t, true, ref isEnabled, ref overcharge);
                 Assert(!tapMid && isEnabled && !overcharge, "Short hold (< 0.45 s) stays ON without overcharge");
             }
-            bool tapRelease = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 12.35, true, ref isEnabled, ref overcharge);
+            bool tapRelease = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 12.46, true, ref isEnabled, ref overcharge);
             Assert(tapRelease && !isEnabled && !overcharge && !ts.TriggerHeld,
                 "Releasing quick tap (< 0.45 s) while ON must toggle shield OFF");
 
             // 3. Hold (>= 0.45 s) when ON -> engages Overcharge Surge until release, keeping shield ON!
             SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 14.00, true, ref isEnabled, ref overcharge);
-            SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 14.15, true, ref isEnabled, ref overcharge);
+            SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 14.26, true, ref isEnabled, ref overcharge);
             Assert(isEnabled && !overcharge && !ts.TriggerHeld, "Re-enabled for hold-overcharge test");
 
             SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 15.00, true, ref isEnabled, ref overcharge);
@@ -1428,8 +1433,8 @@ namespace AegisEnergyShields
             Assert(hitThreshold && isEnabled && overcharge && ts.TriggerHoldOverchargeActive,
                 "Holding >= 0.45 s while ON must engage Overcharge Surge");
 
-            // Tick release after holding Overcharge -> disengages Overcharge while keeping shield ON
-            bool releaseOc = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 15.65, true, ref isEnabled, ref overcharge);
+            // Tick release (> 0.24 s) after holding Overcharge -> disengages Overcharge while keeping shield ON
+            bool releaseOc = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 15.72, true, ref isEnabled, ref overcharge);
             Assert(releaseOc && isEnabled && !overcharge && !ts.TriggerHeld && !ts.TriggerHoldOverchargeActive,
                 "Releasing after Overcharge Surge must drop Overcharge and keep turret shield ON");
 
@@ -1453,14 +1458,14 @@ namespace AegisEnergyShields
             Assert(explicitTapOff && !isEnabled && !overcharge && !ts.TriggerHeld,
                 "Explicit '0' after short press while ON turns shield OFF immediately");
 
-            // 5. Vanilla single-frame button pulse toggles cleanly ON -> OFF
+            // 5. Vanilla single-frame button pulse toggles cleanly ON -> OFF (timeout > 0.24 s)
             bool btnOn = SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 22.00, true, ref isEnabled, ref overcharge);
             Assert(btnOn && isEnabled, "Single button pulse while OFF turns shield ON");
-            SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 22.15, true, ref isEnabled, ref overcharge);
+            SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 22.26, true, ref isEnabled, ref overcharge);
             Assert(isEnabled && !ts.TriggerHeld, "Single button pulse release timeout preserves ON");
 
             SubmarineShieldManager.StepPeriscopeTriggerSignal(ref ts, true, 24.00, true, ref isEnabled, ref overcharge);
-            bool btnOff = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 24.15, true, ref isEnabled, ref overcharge);
+            bool btnOff = SubmarineShieldManager.StepPeriscopeTriggerTick(ref ts, 24.26, true, ref isEnabled, ref overcharge);
             Assert(btnOff && !isEnabled && !ts.TriggerHeld, "Second single button pulse turns shield OFF");
 
             // 6. supportsOvercharge=false never enables Overcharge even when held >= 0.45 s

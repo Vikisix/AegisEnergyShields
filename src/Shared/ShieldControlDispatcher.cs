@@ -1,4 +1,5 @@
 using System;
+using Barotrauma.Items.Components;
 
 namespace AegisEnergyShields
 {
@@ -120,18 +121,87 @@ namespace AegisEnergyShields
         /// <summary>
         /// Server-authoritative aim check using <see cref="Character.IsKeyDown(InputType)"/> with
         /// <see cref="InputType.Aim"/> (synced over MP via <c>InputNetFlags.Aim</c>).
+        /// Excludes locked hands, climbing, CPR, dragging/picking, pose-locking controllers (beds, periscopes,
+        /// turrets, helm/steering consoles, shield console), and <c>!CanAim</c> states.
         /// Never reads <c>HumanoidAnimController.aiming</c>, which Barotrauma clears at the end of
         /// <c>UpdateAnim()</c> before <c>OnServerTick</c> and <c>Character.Draw</c> run.
         /// </summary>
         public static bool IsCharacterAiming(Character? c)
         {
-            return c != null &&
-                   !c.Removed &&
-                   !c.IsDead &&
-                   !c.IsIncapacitated &&
-                   !c.IsRagdolled &&
-                   c.Stun <= 0f &&
-                   c.IsKeyDown(InputType.Aim);
+            if (c == null ||
+                c.Removed ||
+                c.IsDead ||
+                c.IsIncapacitated ||
+                c.IsRagdolled ||
+                c.Stun > 0f ||
+                c.LockHands ||
+                c.IsClimbing ||
+                c.SelectedCharacter != null ||
+                c.PickingItem != null ||
+                !c.IsKeyDown(InputType.Aim))
+            {
+                return false;
+            }
+
+            var anim = c.AnimController;
+            if (anim != null && (!c.CanAim || anim.Anim == AnimController.Animation.CPR))
+            {
+                return false;
+            }
+
+            if (IsItemBlockingAim(c.SelectedItem) || IsItemBlockingAim(c.SelectedSecondaryItem))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool IsItemBlockingAim(Item? item)
+        {
+            if (item == null || item.Removed) { return false; }
+
+            var ctrl = item.GetComponent<Controller>();
+            if (ctrl != null && (ctrl.ControlCharacterPose || !ctrl.AllowAiming))
+            {
+                return true;
+            }
+
+            if (item.GetComponent<Steering>() != null || item.GetComponent<Turret>() != null)
+            {
+                return true;
+            }
+
+            if (item.Prefab != null &&
+                item.Prefab.Identifier.Value.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Pure testable authorization rule for deployed Sanctuary Dome control:
+        /// rejects carried/stowed domes (<c>ParentInventory != null</c>) and rejects hostile teams once
+        /// <see cref="ShieldRuntimeState.HasExplicitOwnerTeam"/> is established.
+        /// </summary>
+        public static bool CanCharacterControlDome(Character? actor, ShieldRuntimeState? domeState)
+        {
+            if (actor == null || actor.Removed || actor.IsDead || actor.IsIncapacitated)
+            {
+                return false;
+            }
+            if (domeState?.Item == null || domeState.Item.Removed || domeState.Item.ParentInventory != null)
+            {
+                return false;
+            }
+            if (domeState.HasExplicitOwnerTeam &&
+                !ShieldManagerHelpers.IsCharacterFriendlyToTeam(actor, domeState.OwnerTeam))
+            {
+                return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -189,6 +259,10 @@ namespace AegisEnergyShields
 
             if (id.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase))
             {
+                if (!SubmarineShieldManager.IsMountedForConsoleDiscovery(item))
+                {
+                    return false;
+                }
                 return ch.IsAnySelectedItem(item) || ch.CanInteractWith(item);
             }
 
@@ -199,10 +273,20 @@ namespace AegisEnergyShields
 
             if (def.Category == ShieldCategory.PersonalDirectional || def.Category == ShieldCategory.Personal360)
             {
-                return ch.HasEquippedItem(item);
+                return PersonalShieldManager.IsItemInValidActiveEquipSlot(ch, item, def);
             }
 
-            // Deployed Sanctuary Dome Projectors
+            // Deployed Sanctuary Dome Projectors: must be placed in world (not in any inventory)
+            // and never controllable by hostile teams once owned.
+            if (item.ParentInventory != null)
+            {
+                return false;
+            }
+            if (ShieldStateStore.TryGet(item, out var domeState) && domeState != null &&
+                !CanCharacterControlDome(ch, domeState))
+            {
+                return false;
+            }
             return ch.IsAnySelectedItem(item) || ch.CanInteractWith(item);
         }
 

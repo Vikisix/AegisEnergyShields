@@ -7,6 +7,7 @@
         damagedbyexplosions="true" explosiondamagemultiplier="0.25"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
+    <PreferredContainer primary="engcab" secondary="locker,storagecab" />
     <Price baseprice="2400" canbespecial="false" sold="true" minleveldifficulty="15">
       <Price storeidentifier="merchantoutpost" sold="false" />
       <Price storeidentifier="merchantcity" multiplier="1.1" minavailable="1" maxavailable="2" />
@@ -64,9 +65,10 @@
       <output name="hit_detected_out" displayname="connection.shieldhitout" />
       <output name="impact_angle_out" displayname="connection.shieldimpactangleout" />
       <output name="overload_out" displayname="connection.shieldoverloadout" />
+      <output name="power_load_out" displayname="connection.powerloadout" />
       <output name="condition_out" displayname="connection.conditionout" />
     </ConnectionPanel>
-    <Repairable selectkey="Action" header="electricalrepairsheader" deteriorationspeed="0.12" mindeteriorationdelay="120" maxdeteriorationdelay="300" mindeteriorationcondition="0" RepairThreshold="75" fixDurationHighSkill="5" fixDurationLowSkill="20" msg="ItemMsgRepairScrewdriver" hudpriority="10">
+    <Repairable selectkey="Action" header="electricalrepairsheader" deteriorationspeed="0" mindeteriorationdelay="0" maxdeteriorationdelay="0" mindeteriorationcondition="100" RepairThreshold="75" fixDurationHighSkill="5" fixDurationLowSkill="20" ignorebyai="true" msg="ItemMsgRepairScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.2,0.16" minsize="400,180" maxsize="480,280" anchor="Center" relativeoffset="0.0,0.28" style="ItemUI" />
       <RequiredSkill identifier="electrical" level="45" />
       <RequiredItem items="screwdriver" type="Equipped" />
@@ -80,6 +82,7 @@
         damagedbyexplosions="true" explosiondamagemultiplier="0.2"
         cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_heavy"
         linkable="true" allowedlinks="shieldcapacitor,aegis_shield_console">
+    <PreferredContainer primary="engcab" secondary="locker,storagecab" />
     <Price baseprice="3800" canbespecial="false" sold="true" minleveldifficulty="35">
       <Price storeidentifier="merchantoutpost" sold="false" />
       <Price storeidentifier="merchantcity" multiplier="1.15" minavailable="0" maxavailable="1" />
@@ -137,9 +140,10 @@
       <output name="hit_detected_out" displayname="connection.shieldhitout" />
       <output name="impact_angle_out" displayname="connection.shieldimpactangleout" />
       <output name="overload_out" displayname="connection.shieldoverloadout" />
+      <output name="power_load_out" displayname="connection.powerloadout" />
       <output name="condition_out" displayname="connection.conditionout" />
     </ConnectionPanel>
-    <Repairable selectkey="Action" header="electricalrepairsheader" deteriorationspeed="0.12" mindeteriorationdelay="120" maxdeteriorationdelay="300" mindeteriorationcondition="0" RepairThreshold="75" fixDurationHighSkill="6" fixDurationLowSkill="25" msg="ItemMsgRepairScrewdriver" hudpriority="10">
+    <Repairable selectkey="Action" header="electricalrepairsheader" deteriorationspeed="0" mindeteriorationdelay="0" maxdeteriorationdelay="0" mindeteriorationcondition="100" RepairThreshold="75" fixDurationHighSkill="6" fixDurationLowSkill="25" ignorebyai="true" msg="ItemMsgRepairScrewdriver" hudpriority="10">
       <GuiFrame relativesize="0.2,0.16" minsize="400,180" maxsize="480,280" anchor="Center" relativeoffset="0.0,0.28" style="ItemUI" />
       <RequiredSkill identifier="electrical" level="55" />
       <RequiredItem items="screwdriver" type="Equipped" />

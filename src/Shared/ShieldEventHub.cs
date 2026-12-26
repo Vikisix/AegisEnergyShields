@@ -84,6 +84,36 @@ namespace AegisEnergyShields
     }
 
     /// <summary>
+    /// Payload emitted for discrete gameplay audio cues (toggle on/off, full recharge chime,
+    /// Buckler/Bulwark aim deploy &amp; retract, breach-seal clamp) from authoritative Shared managers.
+    /// </summary>
+    public readonly struct ShieldAudioCueEventArgs
+    {
+        public ushort ItemId { get; }
+        public string EventName { get; }
+        public Vector2 WorldPos { get; }
+        public float VolumeScale { get; }
+        public float? FreqOverride { get; }
+        public bool IsSubmarine { get; }
+
+        public ShieldAudioCueEventArgs(
+            ushort itemId,
+            string eventName,
+            Vector2 worldPos,
+            float volumeScale = 1.0f,
+            float? freqOverride = null,
+            bool isSubmarine = false)
+        {
+            ItemId = itemId;
+            EventName = eventName ?? string.Empty;
+            WorldPos = worldPos;
+            VolumeScale = volumeScale;
+            FreqOverride = freqOverride;
+            IsSubmarine = isSubmarine;
+        }
+    }
+
+    /// <summary>
     /// Shared event bus linking core shield managers, Client rendering/HUD, and Server networking
     /// inside <c>AegisEnergyShieldsClient.dll</c> and <c>AegisEnergyShieldsServer.dll</c>.
     /// All events are raised safely and cleared on <c>Stop()</c>.
@@ -122,6 +152,11 @@ namespace AegisEnergyShields
         private static volatile Action<CyberWeaponVfxEventArgs>[] _onCyberWeaponVfxCache = Array.Empty<Action<CyberWeaponVfxEventArgs>>();
         private static double _onCyberWeaponVfxErrTime = -999.0;
         private static int _onCyberWeaponVfxErrSuppressed;
+
+        private static Action<ShieldAudioCueEventArgs>? _onShieldAudioCue;
+        private static volatile Action<ShieldAudioCueEventArgs>[] _onShieldAudioCueCache = Array.Empty<Action<ShieldAudioCueEventArgs>>();
+        private static double _onShieldAudioCueErrTime = -999.0;
+        private static int _onShieldAudioCueErrSuppressed;
 
         private static Action<ShieldRuntimeState>? _onShieldStateChanged;
         private static volatile Action<ShieldRuntimeState>[] _onShieldStateChangedCache = Array.Empty<Action<ShieldRuntimeState>>();
@@ -178,6 +213,13 @@ namespace AegisEnergyShields
         {
             add { if (value != null) { lock (EventLock) { _onCyberWeaponVfxCache = CombineAndSnapshot(ref _onCyberWeaponVfx, value); } } }
             remove { if (value != null) { lock (EventLock) { _onCyberWeaponVfxCache = RemoveAndSnapshot(ref _onCyberWeaponVfx, value); } } }
+        }
+
+        /// <summary>Fired for discrete shield audio cues (toggle, full recharge, Buckler deploy/retract, breach-seal clamp).</summary>
+        public static event Action<ShieldAudioCueEventArgs>? OnShieldAudioCue
+        {
+            add { if (value != null) { lock (EventLock) { _onShieldAudioCueCache = CombineAndSnapshot(ref _onShieldAudioCue, value); } } }
+            remove { if (value != null) { lock (EventLock) { _onShieldAudioCueCache = RemoveAndSnapshot(ref _onShieldAudioCue, value); } } }
         }
 
         /// <summary>Fired when a tracked shield's networked runtime state changes materially.</summary>
@@ -300,6 +342,9 @@ namespace AegisEnergyShields
         public static void RaiseCyberWeaponVfx(in CyberWeaponVfxEventArgs args) =>
             Dispatch(_onCyberWeaponVfxCache, args, nameof(OnCyberWeaponVfx), ref _onCyberWeaponVfxErrTime, ref _onCyberWeaponVfxErrSuppressed);
 
+        public static void RaiseShieldAudioCue(in ShieldAudioCueEventArgs args) =>
+            Dispatch(_onShieldAudioCueCache, args, nameof(OnShieldAudioCue), ref _onShieldAudioCueErrTime, ref _onShieldAudioCueErrSuppressed);
+
         public static void RaiseShieldStateChanged(ShieldRuntimeState state) =>
             Dispatch(_onShieldStateChangedCache, state, nameof(OnShieldStateChanged), ref _onShieldStateChangedErrTime, ref _onShieldStateChangedErrSuppressed);
 
@@ -328,6 +373,8 @@ namespace AegisEnergyShields
             private readonly Action<ShieldDischargeEventArgs>[] _dischargeVfxCache;
             private readonly Action<CyberWeaponVfxEventArgs>? _cyberVfx;
             private readonly Action<CyberWeaponVfxEventArgs>[] _cyberVfxCache;
+            private readonly Action<ShieldAudioCueEventArgs>? _audioCue;
+            private readonly Action<ShieldAudioCueEventArgs>[] _audioCueCache;
             private readonly Action<ShieldRuntimeState>? _stateChanged;
             private readonly Action<ShieldRuntimeState>[] _stateChangedCache;
             private readonly Action? _roundStarted;
@@ -352,6 +399,8 @@ namespace AegisEnergyShields
                     _dischargeVfxCache = _onShieldDischargeVfxCache;
                     _cyberVfx = _onCyberWeaponVfx;
                     _cyberVfxCache = _onCyberWeaponVfxCache;
+                    _audioCue = _onShieldAudioCue;
+                    _audioCueCache = _onShieldAudioCueCache;
                     _stateChanged = _onShieldStateChanged;
                     _stateChangedCache = _onShieldStateChangedCache;
                     _roundStarted = _onRoundStarted;
@@ -380,6 +429,8 @@ namespace AegisEnergyShields
                     _onShieldDischargeVfxCache = _dischargeVfxCache;
                     _onCyberWeaponVfx = _cyberVfx;
                     _onCyberWeaponVfxCache = _cyberVfxCache;
+                    _onShieldAudioCue = _audioCue;
+                    _onShieldAudioCueCache = _audioCueCache;
                     _onShieldStateChanged = _stateChanged;
                     _onShieldStateChangedCache = _stateChangedCache;
                     _onRoundStarted = _roundStarted;
@@ -415,6 +466,8 @@ namespace AegisEnergyShields
             _onShieldDischargeVfxCache = Array.Empty<Action<ShieldDischargeEventArgs>>();
             _onCyberWeaponVfx = null;
             _onCyberWeaponVfxCache = Array.Empty<Action<CyberWeaponVfxEventArgs>>();
+            _onShieldAudioCue = null;
+            _onShieldAudioCueCache = Array.Empty<Action<ShieldAudioCueEventArgs>>();
             _onShieldStateChanged = null;
             _onShieldStateChangedCache = Array.Empty<Action<ShieldRuntimeState>>();
             _onRoundStarted = null;
@@ -438,6 +491,8 @@ namespace AegisEnergyShields
             _onShieldDischargeVfxErrSuppressed = 0;
             _onCyberWeaponVfxErrTime = -999.0;
             _onCyberWeaponVfxErrSuppressed = 0;
+            _onShieldAudioCueErrTime = -999.0;
+            _onShieldAudioCueErrSuppressed = 0;
             _onShieldStateChangedErrTime = -999.0;
             _onShieldStateChangedErrSuppressed = 0;
             _onRoundStartedErrTime = -999.0;

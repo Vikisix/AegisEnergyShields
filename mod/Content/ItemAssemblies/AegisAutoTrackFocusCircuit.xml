@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ItemAssembly name="" identifier="aegis_autotrack_focus_circuit" description="" hideinmenus="false">
+  <Item name="" identifier="lever" ID="301" markedfordeconstruction="false" rect="-32,32,32,31" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="255,255,255,255" InventoryIconColor="255,255,255,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="smallitem,switch" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100">
+    <Controller IsToggle="True" Output="1" FalseOutput="0" State="False" CanBePicked="True" Msg="ItemMsgPressSelect" />
+    <Holdable Attached="True" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect" />
+    <ConnectionPanel Locked="False" AllowInGameEditing="True" Msg="ItemMsgRewireScrewdriver">
+      <output name="signal_out">
+        <link w="303" i="0" />
+      </output>
+    </ConnectionPanel>
+  </Item>
+
+  <Item name="" identifier="relaycomponent" ID="302" markedfordeconstruction="false" rect="24,28,24,24" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="255,255,255,255" InventoryIconColor="255,255,255,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="smallitem,signal" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100">
+    <RelayComponent IsOn="False" MaxPower="1000" AllowInGameEditing="True" />
+    <Holdable Attached="True" CanBePicked="False" AllowInGameEditing="True" Msg="ItemMsgDetachWrench" MsgWhenDropped="ItemMsgPickUpSelect" />
+    <ConnectionPanel Locked="False" AllowInGameEditing="True" Msg="ItemMsgRewireScrewdriver">
+      <input name="power_in" />
+      <output name="power_out" />
+      <input name="toggle" />
+      <input name="set_state">
+        <link w="303" i="1" />
+      </input>
+      <input name="signal_in1" />
+      <output name="signal_out1" />
+      <input name="signal_in2" />
+      <output name="signal_out2" />
+      <output name="state_out" />
+    </ConnectionPanel>
+  </Item>
+
+  <Item name="" identifier="greenwire" ID="303" markedfordeconstruction="false" rect="-50981,-14728,42,16" NonInteractable="False" NonPlayerTeamInteractable="False" AllowSwapping="True" Rotation="0" Scale="0.5" SpriteColor="86,184,116,255" InventoryIconColor="86,184,116,255" ContainerColor="255,255,255,255" HasBeenInstantiatedOnce="True" InvulnerableToDamage="False" Tags="smallitem,electricalwire,wire" DisplaySideBySideWhenLinked="False" DisallowedUpgrades="" SpriteDepth="0.8" HiddenInGame="False" conditionpercentage="100" hideinassemblypreview="true">
+    <Holdable CanBePicked="True" AllowInGameEditing="True" Msg="ItemMsgPickUpSelect" />
+    <Wire Width="0.3" NoAutoLock="False" UseSpriteDepth="False" nodes="-16;16;36;16" />
+  </Item>
+</ItemAssembly>

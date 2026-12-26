@@ -171,7 +171,7 @@ namespace AegisEnergyShields.Client
                     st.EmberSpawnAccum = 0f;
 
                     float ignitePitch = Math.Clamp(0.95f + profile.Instability * 0.22f, 0.85f, 1.35f);
-                    ShieldClientNet.Instance?.PlayShieldSound("EnergyBladeIgnite", emitterWorld, volumeScale: 1.0f, freqOverride: ignitePitch);
+                    ShieldClientNet.PlayShieldEventSound(id, "EnergyBladeIgnite", emitterWorld, volumeScale: 1.0f, freqOverride: ignitePitch);
 
                     bool allowIgniteBurst = ShieldMath.ShouldSpawnIdleBladeEmbers(
                         isRightHand,
@@ -292,7 +292,7 @@ namespace AegisEnergyShields.Client
 
                     float volScale = Math.Clamp(0.65f + normUnstable * 0.45f, 0.55f, 1.15f);
                     float pitch = Math.Clamp(0.92f + agitation.EffectiveInstability * 0.16f, 0.88f, 1.28f);
-                    ShieldClientNet.Instance?.PlayShieldSound("EnergyBladeCrackle", Vector2.Lerp(hiltWorld, tipWorld, 0.5f), volScale, freqOverride: pitch);
+                    ShieldClientNet.PlayShieldEventSound(id, "EnergyBladeCrackle", Vector2.Lerp(hiltWorld, tipWorld, 0.5f), volScale, freqOverride: pitch);
                 }
             }
 

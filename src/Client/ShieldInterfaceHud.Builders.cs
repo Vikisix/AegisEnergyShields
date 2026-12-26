@@ -143,6 +143,48 @@ namespace AegisEnergyShields.Client
             };
             panel.DiagramOverlay = overlay;
 
+            // Compact cardinal quick-aim bar anchored top-center inside the tactical viewport (Focus-capable cores only)
+            var quickAimBar = new GUIFrame(
+                new RectTransform(
+                    new Vector2(0.92f, 0.075f),
+                    viewport.RectTransform,
+                    Anchor.TopCenter,
+                    minSize: new Point(160, 22),
+                    maxSize: new Point(440, 30))
+                {
+                    RelativeOffset = new Vector2(0f, 0.018f)
+                },
+                style: null)
+            {
+                CanBeFocused = false,
+                Visible = false
+            };
+            panel.QuickAimBar = quickAimBar;
+
+            var quickAimRow = new GUILayoutGroup(
+                new RectTransform(Vector2.One, quickAimBar.RectTransform, Anchor.Center),
+                isHorizontal: true,
+                childAnchor: Anchor.CenterLeft)
+            {
+                Stretch = true,
+                AbsoluteSpacing = 4,
+                CanBeFocused = false
+            };
+
+            panel.AutoScaledTextBlocks.Clear();
+            panel.TileCaptionBlocks.Clear();
+            var tileCaptions = panel.TileCaptionBlocks;
+            var autoScaleBlocks = panel.AutoScaledTextBlocks;
+
+            panel.AimSternButton = BuildCardinalQuickAimButton(
+                panel, quickAimRow, "shield.ui.aim.stern", "Stern", CardinalAimDirection.Stern, autoScaleBlocks);
+            panel.AimDorsalButton = BuildCardinalQuickAimButton(
+                panel, quickAimRow, "shield.ui.aim.dorsal", "Dorsal", CardinalAimDirection.Dorsal, autoScaleBlocks);
+            panel.AimVentralButton = BuildCardinalQuickAimButton(
+                panel, quickAimRow, "shield.ui.aim.ventral", "Ventral", CardinalAimDirection.Ventral, autoScaleBlocks);
+            panel.AimBowButton = BuildCardinalQuickAimButton(
+                panel, quickAimRow, "shield.ui.aim.bow", "Bow", CardinalAimDirection.Bow, autoScaleBlocks);
+
             // RIGHT COLUMN: Standard Barotrauma machine control deck
             var deckFrame = new GUIFrame(
                 new RectTransform(new Vector2(rightFrac, 1.0f), splitLayout.RectTransform),
@@ -161,9 +203,6 @@ namespace AegisEnergyShields.Client
                 AbsoluteSpacing = Math.Max(4, GUI.IntScale(5f)),
                 CanBeFocused = false
             };
-
-            var tileCaptions = new List<GUITextBlock>(8);
-            var autoScaleBlocks = new List<GUITextBlock>(16);
 
             // Row 0: Item Title Header + 2px HorizontalLine (0.052 + 0.004)
             BuildDeviceTitleHeader(deckLayout, panel.Item.Name, 0.052f, autoScaleBlocks);
@@ -311,8 +350,10 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = false
             };
 
-            var tileCaptions = new List<GUITextBlock>(4);
-            var autoScaleBlocks = new List<GUITextBlock>(12);
+            panel.AutoScaledTextBlocks.Clear();
+            panel.TileCaptionBlocks.Clear();
+            var tileCaptions = panel.TileCaptionBlocks;
+            var autoScaleBlocks = panel.AutoScaledTextBlocks;
 
             // Row 0: Title + HorizontalLine (0.070 + 0.005)
             BuildDeviceTitleHeader(deckLayout, panel.Item.Name, 0.070f, autoScaleBlocks);
@@ -1124,7 +1165,9 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = false
             };
 
-            var autoScaleBlocks = new List<GUITextBlock>(6);
+            panel.AutoScaledTextBlocks.Clear();
+            panel.TileCaptionBlocks.Clear();
+            var autoScaleBlocks = panel.AutoScaledTextBlocks;
 
             switch (panel.Archetype)
             {
@@ -1136,8 +1179,8 @@ namespace AegisEnergyShields.Client
 
                 case PanelArchetype.PersonalVanguard:
                     BuildPersonalTopBarRow(panel, col, 0.34f, autoScaleBlocks);
-                    BuildCompactProgressBarRow(col, 0.24f, autoScaleBlocks, out panel.SecondaryBar, out panel.SecondaryValueText);
-                    BuildVanguardDischargeRow(panel, col, 0.36f, autoScaleBlocks);
+                    BuildCompactProgressBarRow(col, 0.27f, autoScaleBlocks, out panel.SecondaryBar, out panel.SecondaryValueText);
+                    BuildVanguardDischargeRow(panel, col, 0.37f, autoScaleBlocks);
                     break;
             }
 
@@ -1329,6 +1372,62 @@ namespace AegisEnergyShields.Client
                 CanBeFocused = false
             };
             autoScaleBlocks.Add(panel.StatusValueText);
+        }
+
+        private enum CardinalAimDirection : byte
+        {
+            Bow = 0,
+            Dorsal = 1,
+            Stern = 2,
+            Ventral = 3
+        }
+
+        private static GUIButton BuildCardinalQuickAimButton(
+            DiegeticPanel panel,
+            GUILayoutGroup parent,
+            string locKey,
+            string fallback,
+            CardinalAimDirection direction,
+            List<GUITextBlock> autoScaleBlocks)
+        {
+            var btn = new GUIButton(
+                new RectTransform(new Vector2(0.25f, 1.0f), parent.RectTransform),
+                GetLoc(locKey, fallback),
+                textAlignment: Alignment.Center,
+                style: "DeviceButton")
+            {
+                ClickSound = GUISoundType.UISwitch,
+                CanBeFocused = true
+            };
+            if (btn.TextBlock != null)
+            {
+                btn.TextBlock.Font = GUIStyle.SmallFont;
+                btn.TextBlock.Padding = new Vector4(3f, 0f, 3f, 0f);
+                btn.TextBlock.AutoScaleHorizontal = true;
+                btn.TextBlock.AutoScaleVertical = true;
+                autoScaleBlocks.Add(btn.TextBlock);
+            }
+            btn.OnClicked = (_, _) =>
+            {
+                ApplyCardinalQuickAim(panel, direction);
+                return true;
+            };
+            return btn;
+        }
+
+        private static void ApplyCardinalQuickAim(DiegeticPanel panel, CardinalAimDirection direction)
+        {
+            if (panel.Item == null || panel.Item.Removed || panel.SelectedTargetItemId == 0) { return; }
+            bool flippedX = panel.Item.Submarine?.FlippedX ?? false;
+            float bearingDeg = direction switch
+            {
+                CardinalAimDirection.Bow => flippedX ? 180f : 0f,
+                CardinalAimDirection.Stern => flippedX ? 0f : 180f,
+                CardinalAimDirection.Dorsal => 90f,
+                CardinalAimDirection.Ventral => 270f,
+                _ => 0f
+            };
+            ApplyConsoleBearing(panel, bearingDeg, isContinuousDrag: false, isDragEnd: true);
         }
 
         private static GUITickBox CreateIndicatorLed(RectTransform rt, string style)

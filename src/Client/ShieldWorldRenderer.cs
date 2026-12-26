@@ -261,6 +261,66 @@ namespace AegisEnergyShields.Client
             }
         }
 
+        // Per-frame scratch structs shared between Pass 0 (Under-Veils) and Pass 1 (Additive Shields)
+        // so limb scans, submarine rounded-box bounds, turret limits, and palettes are computed once per frame.
+        private readonly struct FrameSubOperationalCache
+        {
+            public readonly ushort ItemId;
+            public readonly bool IsDirectional;
+            public readonly HardlightPalette Palette;
+            public readonly ShieldMath.SubmarineEnvelope Envelope;
+            public readonly float MountCenterDeg;
+            public readonly float MountSweepDeg;
+            public readonly float EffectiveArcDeg;
+            public readonly float LocalRadiusPx;
+
+            public FrameSubOperationalCache(
+                ushort itemId,
+                bool isDirectional,
+                in HardlightPalette palette,
+                in ShieldMath.SubmarineEnvelope envelope,
+                float mountCenterDeg,
+                float mountSweepDeg,
+                float effectiveArcDeg,
+                float localRadiusPx)
+            {
+                ItemId = itemId;
+                IsDirectional = isDirectional;
+                Palette = palette;
+                Envelope = envelope;
+                MountCenterDeg = mountCenterDeg;
+                MountSweepDeg = mountSweepDeg;
+                EffectiveArcDeg = effectiveArcDeg;
+                LocalRadiusPx = localRadiusPx;
+            }
+        }
+
+        private readonly struct FramePersonal360Cache
+        {
+            public readonly Character Character;
+            public readonly ShieldMath.OrientedBodyEnvelope BodyEnv;
+            public readonly ShieldRuntimeState? Outer360;
+            public readonly ShieldRuntimeState? Bag360;
+            public readonly HardlightPalette OuterPal;
+            public readonly HardlightPalette BagPal;
+
+            public FramePersonal360Cache(
+                Character character,
+                in ShieldMath.OrientedBodyEnvelope bodyEnv,
+                ShieldRuntimeState? outer360,
+                ShieldRuntimeState? bag360,
+                in HardlightPalette outerPal,
+                in HardlightPalette bagPal)
+            {
+                Character = character;
+                BodyEnv = bodyEnv;
+                Outer360 = outer360;
+                Bag360 = bag360;
+                OuterPal = outerPal;
+                BagPal = bagPal;
+            }
+        }
+
         private readonly List<ActiveRipple> _ripples = new List<ActiveRipple>(MaxRipples);
         private readonly List<ActiveDischargeRing> _dischargeRings = new List<ActiveDischargeRing>(MaxDischargeRings);
         private readonly List<ActiveCyberArcBolt> _cyberArcBolts = new List<ActiveCyberArcBolt>(MaxCyberArcBolts);
@@ -281,6 +341,8 @@ namespace AegisEnergyShields.Client
         private readonly List<Item> _staleLitProsthetics = new List<Item>(8);
         private readonly List<DarkCoreHandDrawRef> _darkCoreHandsScratch = new List<DarkCoreHandDrawRef>(4);
         private readonly List<BucklerUnderlayDrawRef> _bucklerUnderlayScratch = new List<BucklerUnderlayDrawRef>(4);
+        private readonly List<FrameSubOperationalCache> _frameSubOperationalScratch = new List<FrameSubOperationalCache>(8);
+        private readonly List<FramePersonal360Cache> _framePersonal360Scratch = new List<FramePersonal360Cache>(8);
         private uint _cyberVfxSeedCounter = 1u;
 
         private Texture2D? _hexGridTexture;
@@ -355,6 +417,8 @@ namespace AegisEnergyShields.Client
             _staleLitProsthetics.Clear();
             _darkCoreHandsScratch.Clear();
             _bucklerUnderlayScratch.Clear();
+            _frameSubOperationalScratch.Clear();
+            _framePersonal360Scratch.Clear();
             _screenBreakFlashTimer = 0f;
             _screenBreakFlashStrength = 0f;
             _screenBreakFlashIsEmp = false;
@@ -378,7 +442,7 @@ namespace AegisEnergyShields.Client
                 _ripples.RemoveAt(0);
             }
 
-            Color col = isEmp ? EmpDisruptedPlum : GradeAtmosphericColor(shieldColor);
+            Color col = isEmp ? GetEmpTint() : GradeAtmosphericColor(shieldColor);
             float clampedInt = Math.Clamp(intensity, 0.25f, 1.8f);
 
             _ripples.Add(new ActiveRipple
@@ -428,7 +492,7 @@ namespace AegisEnergyShields.Client
                 _ripples.RemoveAt(0);
             }
 
-            Color col = isEmp ? new Color(174, 112, 204, 255) : CollapseCrimson;
+            Color col = isEmp ? GetEmpTint() : GetCollapseTint();
             _ripples.Add(new ActiveRipple
             {
                 WorldPos = worldPos,
@@ -1070,7 +1134,7 @@ namespace AegisEnergyShields.Client
 
                     float pct = state.NormalizedCharge;
                     bool recentHit = (now - state.LastHitTime) < 0.35;
-                    HardlightPalette lightPal = ApplyBaroHardlightPalette(state, item.ID, now);
+                    HardlightPalette lightPal = ApplyBaroHardlightPalette(state, item.ID, now, applyWorldOpacity: false);
                     Color targetColor;
                     float pulseFreq;
                     float pulseAmt;
@@ -1533,6 +1597,8 @@ namespace AegisEnergyShields.Client
             bool hasDarkCore = false;
             inst._darkCoreHandsScratch.Clear();
             inst._bucklerUnderlayScratch.Clear();
+            inst._frameSubOperationalScratch.Clear();
+            inst._framePersonal360Scratch.Clear();
 
             // Pass 0: Draw smoked dark-slate contrast under-veils for ALL operational shields
             // (Submarine 360/Focus/Turrets, Breach-Seals, Sanctuary Domes, Buckler, Prosthetic & Personal 360°)
@@ -1624,6 +1690,8 @@ namespace AegisEnergyShields.Client
             {
                 inst._darkCoreHandsScratch.Clear();
                 inst._bucklerUnderlayScratch.Clear();
+                inst._frameSubOperationalScratch.Clear();
+                inst._framePersonal360Scratch.Clear();
             }
         }
 
@@ -1633,11 +1701,15 @@ namespace AegisEnergyShields.Client
         {
             var inst = Instance;
             if (inst == null || spriteBatch == null || inst._screenBreakFlashTimer <= 0f) { return; }
+            if (GUI.DisableHUD) { return; }
             if (!ReferenceEquals(character, Character.Controlled)) { return; }
             if (GUI.WhiteTexture == null) { return; }
 
+            float intensitySetting = Math.Clamp(ShieldDefinitions.Settings.ScreenBreakFlashIntensity, 0f, 1f);
+            if (intensitySetting <= 0.005f) { return; }
+
             float norm = Math.Clamp(inst._screenBreakFlashTimer / Math.Max(0.01f, inst._screenBreakFlashDuration), 0f, 1f);
-            float alpha = norm * norm * 0.42f * inst._screenBreakFlashStrength;
+            float alpha = norm * norm * 0.42f * inst._screenBreakFlashStrength * intensitySetting;
             if (alpha <= 0.005f) { return; }
 
             int w = GameMain.GraphicsWidth;
@@ -1645,8 +1717,8 @@ namespace AegisEnergyShields.Client
             if (w <= 0 || h <= 0) { return; }
 
             Color baseCol = inst._screenBreakFlashIsEmp
-                ? EmpDisruptedPlum
-                : CollapseCrimson;
+                ? GetEmpTint()
+                : GetCollapseTint();
 
             var screenRect = new Rectangle(0, 0, w, h);
             // Layered soft edge vignette (outer dense strip + wider subtle inner bleed)

@@ -10,7 +10,7 @@
 #      - ShieldDefinitions.Load() + mod/Content/ShieldDefinitions.xml parse (strict bool + XML content)
 #      - Real Barotrauma.SubmarineInfo load for AegisProvingGround.sub (Client pass, dynamic XML dims)
 #      - SelfTests.RunAll() (>= AEGIS_MIN_TESTS passed, 0 failed)
-#      - Live 0Harmony Patch + UnpatchSelf gate (52 Client / 43 Server targets, 0 missing, 0 remaining)
+#      - Live 0Harmony Patch + UnpatchSelf gate (57 Client / 49 Server targets, 0 missing, 0 remaining)
 #      - Native Dispose() static-root verification + Collectible AssemblyLoadContext unload gate
 #   3. Static XML, Sprite, and Submarine validators
 #
@@ -25,8 +25,8 @@ export PATH="$PATH:/usr/local/share/dotnet"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-GAME_VERSION="1.15.40.0"
-MIN_SELF_TESTS="${AEGIS_MIN_TESTS:-128}"
+GAME_VERSION="1.15.41.0"
+MIN_SELF_TESTS="${AEGIS_MIN_TESTS:-136}"
 HOST_OS="$(uname -s)"
 
 SMOKE_ONLY=0
@@ -140,6 +140,7 @@ fi
 
 # Stage compiled DLLs on the same filesystem so mod/bin/ is NEVER wiped before build/verify succeeds
 STAGE_BIN_DIR="$(mktemp -d "$REPO_ROOT/.mod_bin_stage.XXXXXX")"
+chmod 755 "$STAGE_BIN_DIR"
 BACKUP_BIN_DIR=""
 cleanup_staging() {
     local rc=$?
@@ -186,6 +187,7 @@ if [[ -d "$REPO_ROOT/mod/bin" ]]; then
     rm -rf "$BACKUP_BIN_DIR"
     mv "$REPO_ROOT/mod/bin" "$BACKUP_BIN_DIR"
 fi
+chmod 755 "$STAGE_BIN_DIR"
 mv "$STAGE_BIN_DIR" "$REPO_ROOT/mod/bin"
 STAGE_BIN_DIR=""
 if [[ -n "$BACKUP_BIN_DIR" && -d "$BACKUP_BIN_DIR" ]]; then

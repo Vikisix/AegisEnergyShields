@@ -62,13 +62,24 @@ namespace AegisEnergyShields.Client
 
             if (!panel.IsDraggingAim)
             {
-                if (PlayerInput.PrimaryMouseButtonDown() &&
-                    GUI.MouseOn == comp &&
-                    comp.Rect.Contains(mousePos))
+                if (GUI.MouseOn == comp && comp.Rect.Contains(mousePos))
                 {
-                    panel.IsDraggingAim = true;
-                    panel.LastSentAimDeg = float.NaN;
-                    ApplyDiagramAimFromMouse(panel, aimOrigin, mousePos, isDragEnd: false);
+                    if (PlayerInput.PrimaryMouseButtonDown())
+                    {
+                        panel.IsDraggingAim = true;
+                        panel.LastSentAimDeg = float.NaN;
+                        ApplyDiagramAimFromMouse(panel, aimOrigin, mousePos, isDragEnd: false);
+                    }
+                    else
+                    {
+                        int scroll = PlayerInput.ScrollWheelSpeed;
+                        if (scroll != 0)
+                        {
+                            float stepDeg = Math.Sign(scroll) * 5f;
+                            float nextDeg = ShieldMath.NormalizeAngleDeg(panel.LocalAimAngleDeg + stepDeg);
+                            ApplyConsoleBearing(panel, nextDeg, isContinuousDrag: false, isDragEnd: true);
+                        }
+                    }
                 }
             }
             else
@@ -85,20 +96,16 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        private static void ApplyDiagramAimFromMouse(
+        private static void ApplyConsoleBearing(
             DiegeticPanel panel,
-            Vector2 aimOrigin,
-            Vector2 mousePos,
+            float bearingDeg,
+            bool isContinuousDrag,
             bool isDragEnd)
         {
-            Vector2 delta = mousePos - aimOrigin;
-            if (delta.LengthSquared() >= 16f)
-            {
-                panel.LocalAimAngleDeg = ShieldMath.ScreenDeltaToWorldBearingDeg(delta);
-            }
+            panel.LocalAimAngleDeg = ShieldMath.NormalizeAngleDeg(bearingDeg);
             panel.AimLockUntil = Timing.TotalTime + 0.45;
 
-            if (!isDragEnd && !float.IsNaN(panel.LastSentAimDeg) &&
+            if (isContinuousDrag && !isDragEnd && !float.IsNaN(panel.LastSentAimDeg) &&
                 Math.Abs(ShieldMath.DeltaAngleDeg(panel.LocalAimAngleDeg, panel.LastSentAimDeg)) < 0.5f)
             {
                 return;
@@ -113,13 +120,28 @@ namespace AegisEnergyShields.Client
                 panel.Item,
                 ShieldControlOp.SetFacingAngle,
                 panel.LocalAimAngleDeg,
-                isContinuousDrag: true,
+                isContinuousDrag: isContinuousDrag,
                 isDragEnd: isDragEnd,
                 targetItemId: panel.SelectedTargetItemId);
-            if (isDragEnd || sent)
+            if (!isContinuousDrag || isDragEnd || sent)
             {
                 panel.LastSentAimDeg = panel.LocalAimAngleDeg;
             }
+        }
+
+        private static void ApplyDiagramAimFromMouse(
+            DiegeticPanel panel,
+            Vector2 aimOrigin,
+            Vector2 mousePos,
+            bool isDragEnd)
+        {
+            Vector2 delta = mousePos - aimOrigin;
+            float nextDeg = panel.LocalAimAngleDeg;
+            if (delta.LengthSquared() >= 16f)
+            {
+                nextDeg = ShieldMath.ScreenDeltaToWorldBearingDeg(delta);
+            }
+            ApplyConsoleBearing(panel, nextDeg, isContinuousDrag: true, isDragEnd: isDragEnd);
         }
 
         // ---- Shared Scissored SpriteBatch Wrapper (Zero-Alloc Generic State Callback) ----
@@ -271,7 +293,10 @@ namespace AegisEnergyShields.Client
             }
 
             // Match vanilla MiniMap.CreateMiniMap / MiniMap.DrawHUDFront coordinate space
-            Rectangle dockedBorders = sub.GetDockedBorders(allowDifferentTeam: false);
+            // Reuse panel.CachedDockedBorders from Refresh to avoid per-frame Submarine.GetDockedBorders heap allocations.
+            Rectangle dockedBorders = panel.HasCachedDockedBorders && ReferenceEquals(panel.CachedSub, sub)
+                ? panel.CachedDockedBorders
+                : sub.GetDockedBorders(allowDifferentTeam: false);
             dockedBorders.Location += sub.WorldPosition.ToPoint();
             RectangleF worldBorders = dockedBorders;
             RectangleF parentUiRect = panel.MiniMapFrame != null && panel.MiniMapFrame.Rect.Width > 8 && panel.MiniMapFrame.Rect.Height > 8
@@ -602,12 +627,20 @@ namespace AegisEnergyShields.Client
                     return selectedState;
                 }
 
-                // Show live dashed aim vector around hull center when dragging OR when a focused Core is selected
+                // Show live dashed aim vector (+ faint dashed Focus pre-aim wedge when Focus Mode is OFF)
                 if (isAimPreviewActive && selectedState != null && selectedState.ShieldDef.SupportsFocusMode)
                 {
                     SampleCoreContourUi(in coreEnv, panel.LocalAimAngleDeg, out Vector2 aimSurfUi, out _);
                     float aimR = Vector2.Distance(envCenterUi, aimSurfUi) + 12f;
                     DrawDashedAimVector(sb, envCenterUi, panel.LocalAimAngleDeg, aimR, UiBlue * 0.90f);
+
+                    if (!selectedState.FocusMode)
+                    {
+                        float preArcDeg = Math.Clamp(ShieldMath.ComputeEffectiveArcWidthDeg(selectedState.ShieldDef, true), 15f, 359f);
+                        DrawUiCoreArcBand(sb, in coreEnv, 8f, 2f, panel.LocalAimAngleDeg, preArcDeg, 20, UiBlue * 0.16f, 0.024f);
+                        DrawUiCoreArcOutline(sb, in coreEnv, 2f, panel.LocalAimAngleDeg, preArcDeg, 20, UiBlue * 0.45f, 1.4f, dashed: true);
+                        DrawUiCoreSectorEndTicks(sb, in coreEnv, 10f, 2f, 5f, panel.LocalAimAngleDeg, preArcDeg, UiBlue * 0.48f);
+                    }
                 }
                 else if (selectedState != null && selectedState.ShieldDef.SupportsFocusMode && selectedState.FocusMode)
                 {
@@ -615,6 +648,13 @@ namespace AegisEnergyShields.Client
                     SampleCoreContourUi(in coreEnv, aimDeg, out Vector2 aimSurfUi, out _);
                     float aimR = Vector2.Distance(envCenterUi, aimSurfUi) + 10f;
                     DrawDashedAimVector(sb, envCenterUi, aimDeg, aimR, UiBlue * 0.55f);
+                }
+                else if (selectedState != null && selectedState.ShieldDef.SupportsFocusMode && !selectedState.FocusMode && selectedState.IsEnabled)
+                {
+                    // Subtle resting pre-aim preview wedge showing where Focus Mode will snap when toggled ON
+                    float aimDeg = ShieldMath.NormalizeAngleDeg(selectedState.FacingAngleDeg);
+                    float preArcDeg = Math.Clamp(ShieldMath.ComputeEffectiveArcWidthDeg(selectedState.ShieldDef, true), 15f, 359f);
+                    DrawUiCoreArcOutline(sb, in coreEnv, 3.5f, aimDeg, preArcDeg, 18, UiBlue * 0.28f, 1.2f, dashed: true);
                 }
 
                 return selectedState;
@@ -681,7 +721,8 @@ namespace AegisEnergyShields.Client
                 }
 
                 DrawUiCoreContourOutline(sb, in coreEnv, stackOffsetPx + 2f, col * (alpha * 0.26f), 6.0f, dashed: false);
-                DrawUiCoreContourOutline(sb, in coreEnv, stackOffsetPx, col * (alpha * 0.88f), 2.2f, dashed: false);
+                bool cbDashedCritical = IsColorblindSafe && state.NormalizedCharge < 0.40f;
+                DrawUiCoreContourOutline(sb, in coreEnv, stackOffsetPx, col * (alpha * 0.88f), 2.2f, dashed: cbDashedCritical);
             }
         }
 
@@ -795,7 +836,13 @@ namespace AegisEnergyShields.Client
                 Color gapCol = sealedByAny ? UiGreen : UiRed;
                 DrawGlowDot(sb, gapUi, 6.5f + pulse * 3f, gapCol * markerAlpha);
                 float markerR = 6f + pulse * 4f;
-                DrawUiEllipseOutline(sb, gapUi, markerR, markerR, 16, gapCol * (0.85f * markerAlpha), 1.6f, dashed: false);
+                DrawUiEllipseOutline(sb, gapUi, markerR, markerR, 16, gapCol * (0.85f * markerAlpha), 1.6f, dashed: !sealedByAny && IsColorblindSafe);
+                if (!sealedByAny && IsColorblindSafe)
+                {
+                    float xArm = markerR * 0.65f;
+                    GUI.DrawLine(sb, gapUi + new Vector2(-xArm, -xArm), gapUi + new Vector2(xArm, xArm), gapCol * (0.95f * markerAlpha), width: 1.8f);
+                    GUI.DrawLine(sb, gapUi + new Vector2(-xArm, xArm), gapUi + new Vector2(xArm, -xArm), gapCol * (0.95f * markerAlpha), width: 1.8f);
+                }
             }
         }
 
@@ -808,20 +855,17 @@ namespace AegisEnergyShields.Client
             double now,
             float alphaScale = 1.0f)
         {
-            double age = now - state.LastHitTime;
-            if (age < 0.0 || age > HitTickFadeDurationSec) { return; }
+            if (!TryResolveLastHitAngleAndAge(state, now, out float angleDeg, out float ageSec)) { return; }
 
-            float fade = 1f - (float)(age / HitTickFadeDurationSec);
-            float alpha = fade * fade * alphaScale;
-            float angleDeg = ShieldMath.NormalizeAngleDeg(state.LastImpactAngleDeg);
+            float fade = 1f - Math.Clamp(ageSec / (float)HitTickFadeDurationSec, 0f, 1f);
+            float pulse = 0.65f + 0.35f * (0.5f + 0.5f * MathF.Sin((float)(now * 16.0)));
+            float alpha = fade * fade * pulse * alphaScale;
             float radDraw = -angleDeg * ShieldMath.DegToRad;
             Vector2 dir = new Vector2((float)Math.Cos(radDraw), (float)Math.Sin(radDraw));
             float r = ShieldMath.ComputeEllipseRadiusAtAngle(uiRx, uiRy, angleDeg);
+            Vector2 surfUi = centerUi + dir * r;
 
-            Vector2 pInner = centerUi + dir * Math.Max(4f, r - 6f);
-            Vector2 pOuter = centerUi + dir * (r + 12f);
-            GUI.DrawLine(sb, pInner, pOuter, UiRed * alpha, width: 3.0f);
-            DrawGlowDot(sb, centerUi + dir * (r + 3f), 7f * (0.6f + 0.4f * fade), UiRed * alpha);
+            DrawDirectionalImpactChevron(sb, surfUi, dir, UiRed, alpha, fade);
         }
 
         private static void DrawCoreRecentHitTick(
@@ -831,18 +875,79 @@ namespace AegisEnergyShields.Client
             double now,
             float alphaScale = 1.0f)
         {
-            double age = now - state.LastHitTime;
-            if (age < 0.0 || age > HitTickFadeDurationSec) { return; }
+            if (!TryResolveLastHitAngleAndAge(state, now, out float angleDeg, out float ageSec)) { return; }
 
-            float fade = 1f - (float)(age / HitTickFadeDurationSec);
-            float alpha = fade * fade * alphaScale;
-            float angleDeg = ShieldMath.NormalizeAngleDeg(state.LastImpactAngleDeg);
+            float fade = 1f - Math.Clamp(ageSec / (float)HitTickFadeDurationSec, 0f, 1f);
+            float pulse = 0.65f + 0.35f * (0.5f + 0.5f * MathF.Sin((float)(now * 16.0)));
+            float alpha = fade * fade * pulse * alphaScale;
             SampleCoreContourUi(in coreEnv, angleDeg, out Vector2 surfUi, out Vector2 normUi);
 
-            Vector2 pInner = surfUi - normUi * 6f;
-            Vector2 pOuter = surfUi + normUi * 12f;
-            GUI.DrawLine(sb, pInner, pOuter, UiRed * alpha, width: 3.0f);
-            DrawGlowDot(sb, surfUi + normUi * 3f, 7f * (0.6f + 0.4f * fade), UiRed * alpha);
+            DrawDirectionalImpactChevron(sb, surfUi, normUi, UiRed, alpha, fade);
+        }
+
+        private static bool TryResolveLastHitAngleAndAge(
+            ShieldRuntimeState state,
+            double now,
+            out float angleDeg,
+            out float ageSec)
+        {
+            if (state.Item != null &&
+                SubmarineShieldManager.TryGetLastSubmarineImpact(state.Item, out float worldAngleRad, out float mgrAge))
+            {
+                angleDeg = ShieldMath.NormalizeAngleDeg(worldAngleRad * ShieldMath.RadToDeg);
+                ageSec = mgrAge;
+                return ageSec >= 0f && ageSec <= (float)HitTickFadeDurationSec;
+            }
+
+            double age = now - state.LastHitTime;
+            if (state.LastHitTime > 0.0 && age >= 0.0 && age <= HitTickFadeDurationSec)
+            {
+                angleDeg = ShieldMath.NormalizeAngleDeg(state.LastImpactAngleDeg);
+                ageSec = (float)age;
+                return true;
+            }
+
+            angleDeg = 0f;
+            ageSec = 0f;
+            return false;
+        }
+
+        /// <summary>
+        /// Draws a crisp flashing inward-pointing directional impact chevron along the struck hull contour
+        /// so the Console operator can immediately snap Focus Mode toward incoming threats.
+        /// </summary>
+        private static void DrawDirectionalImpactChevron(
+            SpriteBatch sb,
+            Vector2 surfUi,
+            Vector2 outNormUi,
+            Color baseCol,
+            float alpha,
+            float fade)
+        {
+            if (alpha <= 0.01f) { return; }
+
+            Vector2 tangent = new Vector2(-outNormUi.Y, outNormUi.X);
+            Color col = baseCol * Math.Clamp(alpha, 0f, 1f);
+            Color hotCol = Color.Lerp(baseCol, UiTextBright, 0.45f) * Math.Clamp(alpha, 0f, 1f);
+
+            // Radial strike tick piercing the shield contour + glow dot
+            GUI.DrawLine(sb, surfUi - outNormUi * 5f, surfUi + outNormUi * 10f, col, width: 2.6f);
+            DrawGlowDot(sb, surfUi + outNormUi * 2f, 6.5f * (0.65f + 0.35f * fade), col);
+
+            // Inward-pointing tactical chevron outside the contour (pointing toward the impacted sector)
+            float slide = (1f - fade) * 3.5f;
+            Vector2 tip = surfUi + outNormUi * (7f + slide);
+            Vector2 leftWing = tip + outNormUi * 8.5f - tangent * 7.5f;
+            Vector2 rightWing = tip + outNormUi * 8.5f + tangent * 7.5f;
+            GUI.DrawLine(sb, leftWing, tip, hotCol, width: 2.4f);
+            GUI.DrawLine(sb, rightWing, tip, hotCol, width: 2.4f);
+
+            // Secondary fainter outer chevron echo for immediate threat-direction readability
+            Vector2 tip2 = tip + outNormUi * 6.5f;
+            Vector2 leftWing2 = tip2 + outNormUi * 6.5f - tangent * 6.0f;
+            Vector2 rightWing2 = tip2 + outNormUi * 6.5f + tangent * 6.0f;
+            GUI.DrawLine(sb, leftWing2, tip2, col * 0.60f, width: 1.8f);
+            GUI.DrawLine(sb, rightWing2, tip2, col * 0.60f, width: 1.8f);
         }
 
         private static void DrawDiagramCaptions(
@@ -878,7 +983,13 @@ namespace AegisEnergyShields.Client
                     backgroundPadding: 4,
                     font: font);
 
-                string hint = GetLoc("shield.ui.clickdragaim", "Click or drag diagram to aim");
+                bool isPreAiming = !selectedState!.FocusMode && (panel.IsDraggingAim || Timing.TotalTime < panel.AimLockUntil);
+                string hint = isPreAiming
+                    ? GetLoc("shield.ui.aim.preaim", "Pre-aiming Focus bearing (enable Focus Mode to project)")
+                    : GetLoc("shield.ui.clickdragaim", "Click or drag diagram to aim");
+                Color hintCol = isPreAiming
+                    ? UiOrange
+                    : UiMutedWarm;
                 Vector2 hintSz = font.MeasureString(hint);
                 if (clipRect.Width > aimSz.X + hintSz.X + inset * 2 + 12f)
                 {
@@ -886,7 +997,7 @@ namespace AegisEnergyShields.Client
                         sb,
                         new Vector2(clipRect.Right - hintSz.X - inset, clipRect.Bottom - hintSz.Y - inset),
                         hint,
-                        UiMutedWarm,
+                        hintCol,
                         backgroundColor: Color.Black * 0.75f,
                         backgroundPadding: 4,
                         font: font);
@@ -1152,7 +1263,8 @@ namespace AegisEnergyShields.Client
             float arcWidthDeg,
             int segments,
             Color color,
-            float thickness)
+            float thickness,
+            bool dashed = false)
         {
             int segs = Math.Max(4, segments);
             float startDeg = facingDegWorld - arcWidthDeg * 0.5f;
@@ -1164,7 +1276,10 @@ namespace AegisEnergyShields.Client
             {
                 SampleCoreContourUi(in coreEnv, startDeg + i * stepDeg, out Vector2 s1, out Vector2 n1);
                 Vector2 next = s1 + n1 * outerOffsetPx;
-                GUI.DrawLine(sb, prev, next, color, width: thickness);
+                if (!dashed || (i & 1) == 1)
+                {
+                    GUI.DrawLine(sb, prev, next, color, width: thickness);
+                }
                 prev = next;
             }
         }

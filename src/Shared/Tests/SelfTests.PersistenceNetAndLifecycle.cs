@@ -260,7 +260,7 @@ namespace AegisEnergyShields
         private static void TestNativeSettingsSchemaAndClamp()
         {
             IReadOnlyList<ISetting> settings = ShieldDefinitions.CreateNativeSettings();
-            Assert(settings.Count == 8, $"Expected exactly 8 native settings, got {settings.Count}");
+            Assert(settings.Count == 13, $"Expected exactly 13 native settings, got {settings.Count}");
 
             var byId = new Dictionary<string, ISetting>(StringComparer.Ordinal);
             for (int i = 0; i < settings.Count; i++)
@@ -270,10 +270,10 @@ namespace AegisEnergyShields
                 byId[s.Identifier.Value] = s;
             }
 
-            Assert(byId.Count == 8, "All 8 native setting identifiers must be unique");
+            Assert(byId.Count == 13, "All 13 native setting identifiers must be unique");
 
-            // Verify 4 FloatSettings (slider mode, exact ranges, ServerAuthority, admin permission)
-            (string id, float def, float min, float max, float step)[] floatSpecs =
+            // Verify 4 ServerAuthority FloatSettings (slider mode, exact ranges, admin permission)
+            (string id, float def, float min, float max, float step)[] serverFloatSpecs =
             {
                 (ShieldDefinitions.SettingPersonalShieldHpScale, 1.0f, 0.25f, 3.0f, 0.05f),
                 (ShieldDefinitions.SettingSubShieldHpScale, 1.0f, 0.25f, 3.0f, 0.05f),
@@ -281,7 +281,7 @@ namespace AegisEnergyShields
                 (ShieldDefinitions.SettingEmpDamageMultiplier, 3.5f, 1.0f, 8.0f, 0.25f)
             };
 
-            foreach (var spec in floatSpecs)
+            foreach (var spec in serverFloatSpecs)
             {
                 Assert(byId.TryGetValue(spec.id, out var raw) && raw is FloatSetting, $"Missing FloatSetting '{spec.id}'");
                 var f = (FloatSetting)byId[spec.id];
@@ -293,6 +293,26 @@ namespace AegisEnergyShields
                 Assert(f.SyncMode == SettingSyncMode.ServerAuthority, $"{spec.id} must be ServerAuthority");
                 Assert(f.IsAllowedToSet != null && f.IsAllowedToSet(f, null), $"{spec.id} must allow local/server null client");
                 Assert(f.LabelFunc != null && f.LabelFunc(1.5f).Contains("1.50", StringComparison.Ordinal), $"{spec.id} LabelFunc formats multiplier");
+            }
+
+            // Verify 3 ClientPermissiveDesync FloatSettings (accessibility & audio sliders)
+            (string id, float def, float min, float max, float step)[] clientFloatSpecs =
+            {
+                (ShieldDefinitions.SettingShieldVfxOpacity, 1.0f, 0.3f, 1.5f, 0.05f),
+                (ShieldDefinitions.SettingScreenBreakFlashIntensity, 1.0f, 0.0f, 1.0f, 0.05f),
+                (ShieldDefinitions.SettingShieldAudioVolume, 1.0f, 0.0f, 1.5f, 0.05f)
+            };
+
+            foreach (var spec in clientFloatSpecs)
+            {
+                Assert(byId.TryGetValue(spec.id, out var raw) && raw is FloatSetting, $"Missing client FloatSetting '{spec.id}'");
+                var f = (FloatSetting)byId[spec.id];
+                Assert(f.UseSlider, $"{spec.id} must enable UseSlider=true");
+                AssertNear(f.DefaultValue, spec.def, 1e-4f, $"{spec.id} default");
+                AssertNear(f.Range.X, spec.min, 1e-4f, $"{spec.id} min");
+                AssertNear(f.Range.Y, spec.max, 1e-4f, $"{spec.id} max");
+                AssertNear(f.StepValue, spec.step, 1e-4f, $"{spec.id} step");
+                Assert(f.SyncMode == SettingSyncMode.ClientPermissiveDesync, $"{spec.id} must be ClientPermissiveDesync");
             }
 
             // Verify 2 IntSettings
@@ -313,7 +333,7 @@ namespace AegisEnergyShields
                 Assert(iv.IsAllowedToSet != null && iv.IsAllowedToSet(iv, null), $"{spec.id} must allow local/server null client");
             }
 
-            // Verify 2 BooleanSettings (ServerAuthority vs ClientPermissiveDesync)
+            // Verify 4 BooleanSettings (1 ServerAuthority + 3 ClientPermissiveDesync)
             Assert(byId[ShieldDefinitions.SettingAllowDouble360Stacking] is BooleanSetting dbl &&
                    !dbl.DefaultValue &&
                    dbl.SyncMode == SettingSyncMode.ServerAuthority &&
@@ -326,11 +346,23 @@ namespace AegisEnergyShields
                    sonar.SyncMode == SettingSyncMode.ClientPermissiveDesync,
                 "ShowSonarOverlay must default true with ClientPermissiveDesync");
 
+            Assert(byId[ShieldDefinitions.SettingEnableAmbientHum] is BooleanSetting hum &&
+                   hum.DefaultValue &&
+                   hum.SyncMode == SettingSyncMode.ClientPermissiveDesync,
+                "EnableAmbientHum must default true with ClientPermissiveDesync");
+
+            Assert(byId[ShieldDefinitions.SettingColorblindSafeMode] is BooleanSetting cb &&
+                   !cb.DefaultValue &&
+                   cb.SyncMode == SettingSyncMode.ClientPermissiveDesync,
+                "ColorblindSafeMode must default false with ClientPermissiveDesync");
+
             // Non-finite + out-of-range sanitization (guards Barotrauma FloatSetting/IntSetting lack of clamping on Load/ReadMessage)
             var nonFinite = ShieldDefinitions.BuildSanitizedSettings(
                 float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.NaN,
                 outerPaddingPx: -999, crushDepthBufferMeters: 999999,
-                allowDouble360: true, showSonarOverlay: false);
+                allowDouble360: true, showSonarOverlay: false,
+                shieldVfxOpacity: float.NaN, screenBreakFlashIntensity: float.PositiveInfinity,
+                shieldAudioVolume: float.NegativeInfinity, enableAmbientHum: false, colorblindSafeMode: true);
             AssertNear(nonFinite.PersonalShieldHpScale, 1.0f, 1e-4f, "NaN PersonalShieldHpScale fallback");
             AssertNear(nonFinite.SubShieldHpScale, 1.0f, 1e-4f, "+Inf SubShieldHpScale fallback");
             AssertNear(nonFinite.SubShieldPowerScale, 1.0f, 1e-4f, "-Inf SubShieldPowerScale fallback");
@@ -338,17 +370,26 @@ namespace AegisEnergyShields
             AssertNear(nonFinite.OuterEnvelopePaddingPx, 20f, 1e-4f, "Low OuterEnvelopePaddingPx clamps to 20");
             AssertNear(nonFinite.CrushDepthBufferMeters, 1500f, 1e-4f, "High CrushDepthBufferMeters clamps to 1500");
             Assert(nonFinite.AllowDouble360Stacking && !nonFinite.ShowSonarOverlay, "Bool values preserved");
+            AssertNear(nonFinite.ShieldVfxOpacity, 1.0f, 1e-4f, "NaN ShieldVfxOpacity fallback");
+            AssertNear(nonFinite.ScreenBreakFlashIntensity, 1.0f, 1e-4f, "+Inf ScreenBreakFlashIntensity fallback");
+            AssertNear(nonFinite.ShieldAudioVolume, 1.0f, 1e-4f, "-Inf ShieldAudioVolume fallback");
+            Assert(!nonFinite.EnableAmbientHum && nonFinite.ColorblindSafeMode, "Client bool accessibility values preserved");
 
             var clampedHigh = ShieldDefinitions.BuildSanitizedSettings(
                 12.0f, 0.01f, 99.0f, 0.1f,
                 outerPaddingPx: 800, crushDepthBufferMeters: -25,
-                allowDouble360: false, showSonarOverlay: true);
+                allowDouble360: false, showSonarOverlay: true,
+                shieldVfxOpacity: 0.05f, screenBreakFlashIntensity: 5.0f,
+                shieldAudioVolume: 9.0f, enableAmbientHum: true, colorblindSafeMode: false);
             AssertNear(clampedHigh.PersonalShieldHpScale, 3.0f, 1e-4f, "High PersonalShieldHpScale clamps to 3.0");
             AssertNear(clampedHigh.SubShieldHpScale, 0.25f, 1e-4f, "Low SubShieldHpScale clamps to 0.25");
             AssertNear(clampedHigh.SubShieldPowerScale, 3.0f, 1e-4f, "High SubShieldPowerScale clamps to 3.0");
             AssertNear(clampedHigh.EmpDamageMultiplier, 1.0f, 1e-4f, "Low EmpDamageMultiplier clamps to 1.0");
             AssertNear(clampedHigh.OuterEnvelopePaddingPx, 200f, 1e-4f, "High OuterEnvelopePaddingPx clamps to 200");
             AssertNear(clampedHigh.CrushDepthBufferMeters, 0f, 1e-4f, "Negative CrushDepthBufferMeters clamps to 0");
+            AssertNear(clampedHigh.ShieldVfxOpacity, 0.3f, 1e-4f, "Low ShieldVfxOpacity clamps to 0.3");
+            AssertNear(clampedHigh.ScreenBreakFlashIntensity, 1.0f, 1e-4f, "High ScreenBreakFlashIntensity clamps to 1.0");
+            AssertNear(clampedHigh.ShieldAudioVolume, 1.5f, 1e-4f, "High ShieldAudioVolume clamps to 1.5");
         }
 
         private static void TestNativeNetPacketRoundTripAndBounds()
@@ -385,6 +426,7 @@ namespace AegisEnergyShields
             // Real Barotrauma INetSerializableStruct wire round-trip for all 7 packet types
             try
             {
+                ushort domeFlagsTeam2 = AegisShieldStateRecord.PackOwnerTeamFlags(0x0401, CharacterTeamType.Team2, hasExplicitOwnerTeam: true);
                 var batchIn = AegisStateBatchPacket.CreateSafe(new[]
                 {
                     new AegisShieldStateRecord
@@ -399,21 +441,25 @@ namespace AegisEnergyShields
                         CapPctQuant = 84,
                         RechargePctQuant = 65,
                         MountCenterQuant = AegisShieldStateRecord.EncodeMountCenter(90f, true),
-                        MountSweepQuant = AegisShieldStateRecord.EncodeMountSweep(180f, true)
+                        MountSweepQuant = AegisShieldStateRecord.EncodeMountSweep(180f, true),
+                        LockoutTenths = AegisShieldStateRecord.EncodeLockoutTenths(8.42f),
+                        EmpLockoutTenths = AegisShieldStateRecord.EncodeLockoutTenths(5.15f)
                     },
                     new AegisShieldStateRecord
                     {
                         ItemId = 999,
                         Hp = 150f,
                         MaxHp = 150f,
-                        Flags = 0x0401,
+                        Flags = domeFlagsTeam2,
                         AngleQuant = 113,
                         PhaseQuant = 0,
                         PowerKwQuant = 0,
                         CapPctQuant = AegisShieldStateRecord.NoCapacitorByte,
                         RechargePctQuant = 100,
                         MountCenterQuant = 0,
-                        MountSweepQuant = 0
+                        MountSweepQuant = 0,
+                        LockoutTenths = 0,
+                        EmpLockoutTenths = 0
                     }
                 });
                 var batchOut = NetRoundTrip(batchIn);
@@ -421,6 +467,8 @@ namespace AegisEnergyShields
                 Assert(outEntries.Length == 2, "StateBatch entry count round-trip");
                 Assert(outEntries[0].ItemId == 412 && outEntries[0].Flags == 0x0315 && outEntries[0].CapPctQuant == 84,
                     "StateBatch[0] fields round-trip");
+                Assert(outEntries[0].LockoutTenths == 85 && outEntries[0].EmpLockoutTenths == 52,
+                    "StateBatch[0] LockoutTenths & EmpLockoutTenths round-trip");
                 Assert(AegisShieldStateRecord.TryDecodeMountLimits(outEntries[0].MountCenterQuant, outEntries[0].MountSweepQuant, out float rtMc, out float rtMs),
                     "StateBatch[0] mount limits decode");
                 AssertNear(rtMc, 90f, 0.01f, "StateBatch[0] MountCenter 90 deg");
@@ -429,6 +477,8 @@ namespace AegisEnergyShields
                 Assert(outEntries[1].ItemId == 999 && outEntries[1].CapPctQuant == 255 && outEntries[1].AngleQuant == 113 &&
                        outEntries[1].MountCenterQuant == 0 && outEntries[1].MountSweepQuant == 0,
                     "StateBatch[1] fields round-trip");
+                Assert(AegisShieldStateRecord.DecodeOwnerTeam(outEntries[1].Flags, out bool rtHasOwner) == CharacterTeamType.Team2 && rtHasOwner,
+                    "StateBatch[1] packed OwnerTeam bits 12..13 round-trip as Team2");
 
                 var hitOut = NetRoundTrip(new AegisHitPacket { ItemId = 77, RelX = -320, RelY = 145, IntensityQuant = 190, HitFlags = 0x57 });
                 Assert(hitOut.ItemId == 77 && hitOut.RelX == -320 && hitOut.RelY == 145 && hitOut.IntensityQuant == 190 && hitOut.HitFlags == 0x57,
@@ -562,6 +612,9 @@ namespace AegisEnergyShields
 
             // Execute exact Dispose/Stop teardown sequence
             Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
+            Patches.SubmarineDamagePatches.ClearRuntimeCaches();
+            Patches.PersonalDamagePatches.ClearRuntimeCaches();
+            Patches.ExteriorMountPatches.ClearRuntimeCaches();
             SubmarineShieldManager.ClearRuntimeCaches();
             PersonalShieldManager.ClearRuntimeCaches();
             ProstheticWeaponManager.ClearRuntimeCaches();
@@ -581,8 +634,9 @@ namespace AegisEnergyShields
                    AegisServices.GameNetwork == null &&
                    AegisServices.Settings == null &&
                    AegisServices.DebugConsole == null &&
-                   AegisServices.ContentPackages == null,
-                "All 5 AegisServices properties must be null after Reset");
+                   AegisServices.ContentPackages == null &&
+                   AegisServices.SimpleHooks == null,
+                "All 6 AegisServices properties must be null after Reset");
             Assert(ShieldStateStore.AllTrackedStates.Count == 0, "AllTrackedStates empty after ResetAll");
             Assert(!ShieldStateStore.TryGet(dummyItem, out _), "Weak table empty after ResetAll");
 
@@ -612,8 +666,11 @@ namespace AegisEnergyShields
             // Verify Patches static caches & active target guards are cleared
             Assert(typeof(Patches.PersonalDamagePatches).GetField("_applyAttackTarget", TestStaticNonPubFlags)?.GetValue(null) == null,
                 "PersonalDamagePatches._applyAttackTarget must be null after ClearRuntimeCaches");
-            Assert(typeof(Patches.SubmarineDamagePatches).GetField("_activeStructureAttackTarget", TestStaticNonPubFlags)?.GetValue(null) == null,
-                "SubmarineDamagePatches._activeStructureAttackTarget must be null");
+            object? subAttackCtx = typeof(Patches.SubmarineDamagePatches).GetField("_activeStructureAttack", TestStaticNonPubFlags)?.GetValue(null);
+            Assert(subAttackCtx != null && subAttackCtx.GetType().GetField("Target")?.GetValue(subAttackCtx) == null,
+                "SubmarineDamagePatches._activeStructureAttack.Target must be null after ClearRuntimeCaches");
+            Assert(!(bool)(typeof(Patches.SubmarineDamagePatches).GetField("_inUpdateDepthDamage", TestStaticNonPubFlags)?.GetValue(null) ?? true),
+                "SubmarineDamagePatches._inUpdateDepthDamage must be false after ClearRuntimeCaches");
 
 #if CLIENT
             // Verify Client HUD static scratch collections are empty after ClearScratchLists
@@ -752,16 +809,62 @@ namespace AegisEnergyShields
             Assert(client.IsEnabled && !client.HasPower, "NoPower bit 10 must clear HasPower");
         }
 
+        private sealed class FakeDlcTierRow
+        {
+            public int Index { get; }
+            public System.Collections.Immutable.ImmutableHashSet<Identifier> Prefabs { get; }
+            public FakeDlcTierRow(int index, System.Collections.Immutable.ImmutableHashSet<Identifier> prefabs)
+            {
+                Index = index;
+                Prefabs = prefabs;
+            }
+        }
+
+        private sealed class FakeDlcTechnologyTier
+        {
+            public Identifier Identifier { get; }
+            public Color Color { get; }
+            public string UnlockText { get; }
+            public System.Collections.Immutable.ImmutableArray<FakeDlcTierRow> Rows { get; }
+
+            public FakeDlcTechnologyTier(
+                Identifier identifier,
+                Color color,
+                string unlockText,
+                System.Collections.Immutable.ImmutableArray<FakeDlcTierRow> rows)
+            {
+                Identifier = identifier;
+                Color = color;
+                UnlockText = unlockText;
+                Rows = rows;
+            }
+        }
+
+        private sealed class FakeDlcTechnologyTreePrefab
+        {
+            public System.Collections.Immutable.ImmutableArray<FakeDlcTechnologyTier> Tiers;
+        }
+
         private static void TestAuditDlcTechTreeNoGridCollision()
         {
-            // Verify DlcInteropPatches.TechTreeInjections matches expected rows and never collides with
-            // vanilla Home & Harbor's advancedguidancesystems at (tier="alien", category="science", row=3).
+            // 1. Verify DlcInteropPatches.TechTreeInjections matches expected rows and never collides with ANY
+            // of the 32 vanilla Home & Harbor TechnologyTree.xml (tier:category:row) slots (including alien:power:1 descendantturrets!).
             FieldInfo? field = typeof(Patches.DlcInteropPatches).GetField(
                 "TechTreeInjections",
                 TestStaticNonPubFlags);
             Assert(field != null, "DlcInteropPatches.TechTreeInjections field exists");
             var injections = field!.GetValue(null) as (string TierId, int RowIndex, string TechId)[];
             Assert(injections != null && injections.Length == 3, "Expected 3 DLC TechTreeInjections");
+
+            bool phaseAtAlienRow2 = false;
+            for (int i = 0; i < injections!.Length; i++)
+            {
+                if (injections[i].TechId == "aegis_phase_shielding")
+                {
+                    phaseAtAlienRow2 = injections[i].TierId == "alien" && injections[i].RowIndex == 2;
+                }
+            }
+            Assert(phaseAtAlienRow2, "aegis_phase_shielding must be placed at ('alien', 2) to avoid colliding with descendantturrets at ('alien', 1)");
 
             var expectedCategories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -784,13 +887,49 @@ namespace AegisEnergyShields
             Assert(expectedCategories.Count >= 3,
                 $"Expected >= 3 <Technology> nodes in ShieldTechnologies.xml, found {expectedCategories.Count}");
 
+            // Complete table of all 32 occupied vanilla Home & Harbor TechnologyTree.xml (tier:category:row) slots
             var occupiedSlots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
-                // Vanilla Home & Harbor TechnologyTree.xml row-3 alien science node
-                "alien:science:3"
+                // Basic tier (11 tree nodes)
+                "basic:habitation:0", // outpostessentials
+                "basic:power:1",      // powergrid
+                "basic:materials:1",  // mining
+                "basic:habitation:1", // dwellerfacilities
+                "basic:farming:1",    // basicfarming
+                "basic:security:1",   // militia
+                "basic:power:2",      // engineering
+                "basic:science:2",    // sterilefacilities
+                "basic:farming:2",    // biofuel
+                "basic:security:2",   // basicsecurity
+                "basic:materials:3",  // materialprocessing
+
+                // Advanced tier (11 tree nodes)
+                "advanced:power:0",      // advancedengineering
+                "advanced:materials:0",  // constructionmaterials
+                "advanced:habitation:0", // dwellerutilities
+                "advanced:farming:0",    // ranching
+                "advanced:materials:1",  // shipyard
+                "advanced:farming:1",    // aquafarming
+                "advanced:security:1",   // professionalsecurity
+                "advanced:science:2",    // alienresearch
+                "advanced:materials:2",  // computersystems
+                "advanced:habitation:2", // leisure
+                "advanced:farming:2",    // faunacontainment
+
+                // Alien tier (10 tree nodes)
+                "alien:materials:0", // alienmaterialprocessing
+                "alien:security:0",  // gloopweaponry
+                "alien:power:1",     // descendantturrets (former P0 collision!)
+                "alien:science:1",   // cyberneticenhancement
+                "alien:materials:1", // rocketlaunchinfrastructure
+                "alien:security:1",  // experimentalweaponry
+                "alien:materials:2", // advancedsolidstatefuels
+                "alien:farming:2",   // cyberraptors
+                "alien:security:2",  // combatimplants
+                "alien:science:3"    // advancedguidancesystems
             };
 
-            for (int i = 0; i < injections!.Length; i++)
+            for (int i = 0; i < injections.Length; i++)
             {
                 var (tierId, rowIdx, techId) = injections[i];
                 Assert(expectedCategories.TryGetValue(techId, out string? cat) && !string.IsNullOrEmpty(cat),
@@ -798,6 +937,73 @@ namespace AegisEnergyShields
                 string slotKey = $"{tierId}:{cat}:{rowIdx}";
                 Assert(occupiedSlots.Add(slotKey), $"DLC tech '{techId}' collides on TechTree grid slot '{slotKey}'!");
             }
+
+            // 2. Verify Home & Harbor devicecatalog core limits are aligned to maxPerOutpost=1, maxPerModule=1
+            FieldInfo? catalogEntriesField = typeof(Patches.DlcInteropPatches).GetField("DeviceCatalogEntries", TestStaticNonPubFlags);
+            Assert(catalogEntriesField != null, "DlcInteropPatches.DeviceCatalogEntries field exists");
+            var catalogEntries = catalogEntriesField!.GetValue(null) as Array;
+            Assert(catalogEntries != null && catalogEntries.Length == 6, "Expected 6 DeviceCatalogEntries");
+            int checkedCores = 0;
+            foreach (object? entry in catalogEntries!)
+            {
+                Assert(entry != null, "CatalogEntrySpec non-null");
+                Type et = entry!.GetType();
+                string itemId = (string)et.GetField("ItemId")!.GetValue(entry)!;
+                if (itemId == ShieldDefinitions.IdSubCore360 || itemId == ShieldDefinitions.IdSubPhaseEmp)
+                {
+                    int maxOutpost = (int)et.GetField("MaxPerOutpost")!.GetValue(entry)!;
+                    int maxModule = (int)et.GetField("MaxPerModule")!.GetValue(entry)!;
+                    Assert(maxOutpost == 1 && maxModule == 1,
+                        $"Core '{itemId}' must have maxPerOutpost=1 & maxPerModule=1 (got {maxOutpost}/{maxModule})");
+                    checkedCores++;
+                }
+            }
+            Assert(checkedCores == 2, "Verified outpost/module limits on both submarine shield cores");
+
+            // 3. Verify surgical unload removes ONLY Aegis's 3 tech IDs while preserving a third-party mod's injected tech
+            var fakeTree = new FakeDlcTechnologyTreePrefab
+            {
+                Tiers = System.Collections.Immutable.ImmutableArray.Create(
+                    new FakeDlcTechnologyTier(
+                        new Identifier("advanced"), Color.White, "adv",
+                        System.Collections.Immutable.ImmutableArray.Create(
+                            new FakeDlcTierRow(1, System.Collections.Immutable.ImmutableHashSet.Create(
+                                new Identifier("shipyard"),
+                                new Identifier("aegis_hull_containment"),
+                                new Identifier("other_mod_tech_a"))),
+                            new FakeDlcTierRow(2, System.Collections.Immutable.ImmutableHashSet.Create(
+                                new Identifier("alienresearch"),
+                                new Identifier("aegis_personal_shielding"))))),
+                    new FakeDlcTechnologyTier(
+                        new Identifier("alien"), Color.White, "alien",
+                        System.Collections.Immutable.ImmutableArray.Create(
+                            new FakeDlcTierRow(2, System.Collections.Immutable.ImmutableHashSet.Create(
+                                new Identifier("combatimplants"),
+                                new Identifier("aegis_phase_shielding"),
+                                new Identifier("other_mod_tech_b"))))))
+            };
+
+            FieldInfo tiersField = typeof(FakeDlcTechnologyTreePrefab).GetField(nameof(FakeDlcTechnologyTreePrefab.Tiers))!;
+            int removed = Patches.DlcInteropPatches.SurgicallyRemoveAegisTechNodes(
+                fakeTree,
+                tiersField,
+                typeof(FakeDlcTechnologyTier),
+                typeof(FakeDlcTierRow),
+                createdTierRows: null);
+
+            Assert(removed == 3, $"SurgicallyRemoveAegisTechNodes must remove all 3 Aegis tech IDs (removed {removed})");
+            var advRow1 = fakeTree.Tiers[0].Rows[0].Prefabs;
+            var advRow2 = fakeTree.Tiers[0].Rows[1].Prefabs;
+            var alienRow2 = fakeTree.Tiers[1].Rows[0].Prefabs;
+            Assert(!advRow1.Contains(new Identifier("aegis_hull_containment")), "aegis_hull_containment removed");
+            Assert(advRow1.Contains(new Identifier("shipyard")) && advRow1.Contains(new Identifier("other_mod_tech_a")),
+                "Surgical removal preserves vanilla 'shipyard' and third-party 'other_mod_tech_a'");
+            Assert(!advRow2.Contains(new Identifier("aegis_personal_shielding")) && advRow2.Contains(new Identifier("alienresearch")),
+                "aegis_personal_shielding removed while preserving 'alienresearch'");
+            Assert(!alienRow2.Contains(new Identifier("aegis_phase_shielding")) &&
+                   alienRow2.Contains(new Identifier("combatimplants")) &&
+                   alienRow2.Contains(new Identifier("other_mod_tech_b")),
+                "aegis_phase_shielding removed while preserving 'combatimplants' and third-party 'other_mod_tech_b'");
         }
 
         private static string? ResolveModContentFile(params string[] relativeContentParts)
@@ -1239,8 +1445,18 @@ namespace AegisEnergyShields
                 Patches.PersonalDamagePatches.FindRangedWeaponFindProjectileMethod(),
                 typeof(Patches.PersonalDamagePatches),
                 "RangedWeaponFindProjectilePrefix");
+            VerifyHook(
+                "MeleeWeapon.Use(float, Character)",
+                Patches.PersonalDamagePatches.FindMeleeWeaponUseMethod(),
+                typeof(Patches.PersonalDamagePatches),
+                "MeleeWeaponUsePrefix");
+            VerifyHook(
+                "StatusEffect.Apply(float, Entity, IReadOnlyList<ISerializableEntity>, Vector2?)",
+                Patches.PersonalDamagePatches.FindStatusEffectApplyMethod(),
+                typeof(Patches.PersonalDamagePatches),
+                "StatusEffectApplyPrefix", "StatusEffectApplyFinalizer");
 
-            // 4. SubmarineShieldManager hooks (8 distinct targets, 9 handlers)
+            // 4. SubmarineShieldManager hooks (10 Client / 11 Server distinct targets, 12 Client / 14 Server handlers)
             VerifyHook(
                 "Powered.GetCurrentPowerConsumption(Connection)",
                 AccessTools.Method(typeof(Powered), nameof(Powered.GetCurrentPowerConsumption), new[] { typeof(Connection) }),
@@ -1272,6 +1488,27 @@ namespace AegisEnergyShields
                 typeof(SubmarineShieldManager),
                 "GapGetWaterFlowPostfix");
             VerifyHook(
+                "Gap.UpdateRoomToOut(float, Hull)",
+                AccessTools.Method(typeof(Gap), "UpdateRoomToOut", new[] { typeof(float), typeof(Hull) }),
+                typeof(SubmarineShieldManager),
+                "GapUpdateRoomToOutPrefix", "GapUpdateRoomToOutFinalizer");
+            VerifyHook(
+                "Hull.set_LethalPressure",
+                AccessTools.PropertySetter(typeof(Hull), nameof(Hull.LethalPressure)),
+                typeof(SubmarineShieldManager),
+                "HullSetLethalPressurePrefix");
+#if SERVER
+            VerifyHook(
+                "CustomInterface.ServerEventRead(IReadMessage, Client)",
+                Patches.HarmonyTargetResolver.FindMethodByPrefix(
+                    typeof(CustomInterface),
+                    nameof(CustomInterface.ServerEventRead),
+                    new[] { typeof(IReadMessage), typeof(Barotrauma.Networking.Client) },
+                    preferredExactLength: 2),
+                typeof(SubmarineShieldManager),
+                "CustomInterfaceServerEventReadPrefix", "CustomInterfaceServerEventReadFinalizer");
+#endif
+            VerifyHook(
                 "Controller.Pick(Character)",
                 AccessTools.Method(typeof(Controller), nameof(Controller.Pick), new[] { typeof(Character) }),
                 typeof(SubmarineShieldManager),
@@ -1282,7 +1519,7 @@ namespace AegisEnergyShields
                 typeof(SubmarineShieldManager),
                 "SubmarineFlipXPostfix");
 
-            // 5. SubmarineDamagePatches hooks (8 distinct targets, 12 handlers)
+            // 5. SubmarineDamagePatches hooks (9 distinct targets, 14 handlers)
             VerifyHook(
                 "Structure.AddDamage(int, float, Character, ...)",
                 Patches.SubmarineDamagePatches.FindStructureAddDamageIndexMethod(),
@@ -1319,10 +1556,15 @@ namespace AegisEnergyShields
                 typeof(Patches.SubmarineDamagePatches),
                 "PowerContainerSetChargePrefix");
             VerifyHook(
+                "Item.ApplyStatusEffects(ActionType, float, Character, Limb, ...)",
+                Patches.SubmarineDamagePatches.FindItemApplyStatusEffectsMethod(),
+                typeof(Patches.SubmarineDamagePatches),
+                "ItemApplyStatusEffectsPrefix");
+            VerifyHook(
                 "SubmarineBody.UpdateDepthDamage(float)",
                 AccessTools.Method(typeof(SubmarineBody), "UpdateDepthDamage", new[] { typeof(float) }),
                 typeof(Patches.SubmarineDamagePatches),
-                "SubmarineBodyUpdateDepthDamagePrefix");
+                "SubmarineBodyUpdateDepthDamagePrefix", "SubmarineBodyUpdateDepthDamageFinalizer");
 
             // 6. ProjectileInterceptPatches hooks (5 distinct targets, 6 handlers)
             VerifyHook(
@@ -1439,11 +1681,11 @@ namespace AegisEnergyShields
                 typeof(Client.BlueprintShopTooltipPatch),
                 "ItemPrefabGetTooltipPostfix");
 
-            Assert(distinctTargets.Count == 52, $"Expected 52 distinct Client Harmony target methods, validated {distinctTargets.Count}");
-            Assert(totalHandlersValidated == 63, $"Expected 63 Client Harmony patch handlers, validated {totalHandlersValidated}");
+            Assert(distinctTargets.Count == 57, $"Expected 57 distinct Client Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 71, $"Expected 71 Client Harmony patch handlers, validated {totalHandlersValidated}");
 #else
-            Assert(distinctTargets.Count == 43, $"Expected 43 distinct Server Harmony target methods, validated {distinctTargets.Count}");
-            Assert(totalHandlersValidated == 54, $"Expected 54 Server Harmony patch handlers, validated {totalHandlersValidated}");
+            Assert(distinctTargets.Count == 49, $"Expected 49 distinct Server Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 64, $"Expected 64 Server Harmony patch handlers, validated {totalHandlersValidated}");
 #endif
 
             // Negative validator checks: confirm misspelled parameter name and incompatible type are rejected

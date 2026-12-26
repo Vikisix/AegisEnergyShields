@@ -26,10 +26,81 @@ namespace AegisEnergyShields.Client
         private const int MaxPendingUnmatchedStates = 256;
         private const byte ProtocolVersion = 2;
 
+        // Per-item cooldown & global one-shot polyphony cap
+        private const double PolyphonyWindowSec = 0.15;
+        private const int MaxSimultaneousOneShots = 12;
+        private const int MaxCooldownCacheEntries = 512;
+
+        // Spatial looping ambient audio tuning (subtle by default, gated by EnableAmbientHum & ShieldAudioVolume)
+        private const float AmbientUpdateIntervalSec = 0.10f;
+        private const int MaxAmbientLoopChannels = 8;
+        private const float SubHumSubtleScale = 0.36f;
+        private const float DomeHumSubtleScale = 0.40f;
+        private const float Personal360HumSubtleScale = 0.22f;
+        private const float LowAlarmSubtleScale = 0.34f;
+        private const float LowAlarmEnterThreshold = 0.25f;
+        private const float LowAlarmExitThreshold = 0.28f;
+
+        private readonly struct SoundCooldownKey : IEquatable<SoundCooldownKey>
+        {
+            public readonly ushort ItemId;
+            public readonly string EventName;
+
+            public SoundCooldownKey(ushort itemId, string eventName)
+            {
+                ItemId = itemId;
+                EventName = eventName ?? string.Empty;
+            }
+
+            public bool Equals(SoundCooldownKey other) =>
+                ItemId == other.ItemId &&
+                string.Equals(EventName, other.EventName, StringComparison.OrdinalIgnoreCase);
+
+            public override bool Equals(object? obj) => obj is SoundCooldownKey other && Equals(other);
+
+            public override int GetHashCode() =>
+                HashCode.Combine(ItemId, StringComparer.OrdinalIgnoreCase.GetHashCode(EventName));
+        }
+
+        private struct ObservedAudioState
+        {
+            public bool IsEnabled;
+            public float Hp;
+            public float MaxHp;
+            public bool IsAimProjecting;
+            public int SealedBreaches;
+            public bool BreachSealBurstActive;
+        }
+
+        private struct AmbientLoopCandidate
+        {
+            public SoundCooldownKey Key;
+            public Vector2 WorldPos;
+            public float VolumeScale;
+            public float FreqMult;
+            public float DistSq;
+        }
+
         private static bool IsMultiplayerClient => GameMain.NetworkMember != null && GameMain.NetworkMember.IsClient;
 
         private readonly Dictionary<string, Sound?> _soundCache = new Dictionary<string, Sound?>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, double> _lastSoundPlayTime = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<SoundCooldownKey, double> _lastSoundPlayTime = new Dictionary<SoundCooldownKey, double>();
+        private readonly Queue<double> _recentOneShotTimes = new Queue<double>(MaxSimultaneousOneShots + 4);
+        private readonly Dictionary<ushort, ObservedAudioState> _observedAudio = new Dictionary<ushort, ObservedAudioState>();
+        private readonly Dictionary<SoundCooldownKey, SoundChannel> _activeLoops = new Dictionary<SoundCooldownKey, SoundChannel>();
+        private readonly HashSet<ushort> _lowAlarmLatchedItems = new HashSet<ushort>();
+        private readonly List<AmbientLoopCandidate> _ambientCandidatesScratch = new List<AmbientLoopCandidate>(16);
+        private readonly HashSet<SoundCooldownKey> _ambientDesiredKeysScratch = new HashSet<SoundCooldownKey>();
+        private readonly List<SoundCooldownKey> _ambientStaleKeysScratch = new List<SoundCooldownKey>();
+        private readonly List<ushort> _staleObservedKeysScratch = new List<ushort>();
+        private readonly HashSet<ushort> _liveObservedIdsScratch = new HashSet<ushort>();
+
+        private readonly Dictionary<ushort, (float Lockout, float EmpLockout)> _clientLockouts =
+            new Dictionary<ushort, (float, float)>();
+        private readonly List<ushort> _lockoutTickKeysScratch = new List<ushort>();
+        private readonly Dictionary<ushort, CharacterTeamType> _clientDomeOwnerTeams =
+            new Dictionary<ushort, CharacterTeamType>();
+
         private readonly Dictionary<ulong, double> _lastContinuousCtrlSend = new Dictionary<ulong, double>();
         private readonly Dictionary<ushort, (AegisShieldStateRecord Record, double ExpireTime)> _pendingUnmatchedStates =
             new Dictionary<ushort, (AegisShieldStateRecord, double)>();
@@ -38,8 +109,11 @@ namespace AegisEnergyShields.Client
 
         private bool _initialized;
         private bool _receiversRegistered;
+        private bool _midRoundSyncHookRegistered;
         private bool _requestedInitialSync;
+        private bool _wasMidRoundSyncing;
         private double _lastClientScanTime = -999.0;
+        private float _ambientUpdateAccum;
         private string? _cachedDlcDir;
         private bool _dlcDirResolved;
 
@@ -54,6 +128,7 @@ namespace AegisEnergyShields.Client
             ShieldEventHub.OnShieldBreakVfx += HandleLocalBreakVfx;
             ShieldEventHub.OnShieldDischargeVfx += HandleLocalDischargeVfx;
             ShieldEventHub.OnCyberWeaponVfx += HandleLocalCyberWeaponVfx;
+            ShieldEventHub.OnShieldAudioCue += HandleLocalAudioCue;
             ShieldEventHub.OnRoundStarted += HandleRoundStarted;
             ShieldEventHub.OnRoundEnded += HandleRoundEnded;
 
@@ -67,6 +142,7 @@ namespace AegisEnergyShields.Client
             _dlcDirResolved = false;
             _cachedDlcDir = null;
             // Clear cached sound lookups (including any early negative null entries) after content reloads
+            StopAllLoopingChannels(immediate: true);
             _soundCache.Clear();
 #if CLIENT
             RegisterNetworkReceivers();
@@ -75,11 +151,25 @@ namespace AegisEnergyShields.Client
 
         internal void OnWorldUnload()
         {
+            StopAllLoopingChannels(immediate: true);
             _requestedInitialSync = false;
+            _wasMidRoundSyncing = false;
             _lastClientScanTime = -999.0;
+            _ambientUpdateAccum = 0f;
             _pendingUnmatchedStates.Clear();
             _expiredPendingKeys.Clear();
             _lastContinuousCtrlSend.Clear();
+            _clientLockouts.Clear();
+            _lockoutTickKeysScratch.Clear();
+            _clientDomeOwnerTeams.Clear();
+            _observedAudio.Clear();
+            _lowAlarmLatchedItems.Clear();
+            _ambientCandidatesScratch.Clear();
+            _ambientDesiredKeysScratch.Clear();
+            _ambientStaleKeysScratch.Clear();
+            _staleObservedKeysScratch.Clear();
+            _liveObservedIdsScratch.Clear();
+            _recentOneShotTimes.Clear();
         }
 
         public void Stop()
@@ -88,18 +178,32 @@ namespace AegisEnergyShields.Client
             _initialized = false;
             _receiversRegistered = false;
 
+#if CLIENT
+            if (_midRoundSyncHookRegistered)
+            {
+                _midRoundSyncHookRegistered = false;
+                try
+                {
+                    AegisServices.SimpleHooks?.DeregisterHook<PluginMidRoundSyncReceiveCompletedDelegate>(HandleMidRoundSyncCompleted);
+                }
+                catch { }
+            }
+#endif
+
             ShieldEventHub.OnClientTick -= HandleClientTick;
             ShieldEventHub.OnShieldHitVfx -= HandleLocalHitVfx;
             ShieldEventHub.OnShieldBreakVfx -= HandleLocalBreakVfx;
             ShieldEventHub.OnShieldDischargeVfx -= HandleLocalDischargeVfx;
             ShieldEventHub.OnCyberWeaponVfx -= HandleLocalCyberWeaponVfx;
+            ShieldEventHub.OnShieldAudioCue -= HandleLocalAudioCue;
             ShieldEventHub.OnRoundStarted -= HandleRoundStarted;
             ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
 
             // Do NOT Dispose Sound instances here: Barotrauma's SoundManager owns and shares cached Sounds.
+            // Looping SoundChannels ARE owned by this manager and MUST be disposed cleanly.
+            OnWorldUnload();
             _soundCache.Clear();
             _lastSoundPlayTime.Clear();
-            OnWorldUnload();
 
             if (ReferenceEquals(Instance, this))
             {
@@ -117,6 +221,106 @@ namespace AegisEnergyShields.Client
         {
             _lastSoundPlayTime.Clear();
             OnWorldUnload();
+        }
+
+        // ---- Cross-Lane Client Lockout, Dome Ownership & Audio Helpers ----
+
+        /// <summary>
+        /// Returns remaining collapse lockout seconds for <paramref name="itemId"/> on both
+        /// Singleplayer/Host (live authoritative timer) and MP Client (smoothly ticked synced timer).
+        /// </summary>
+        public static float GetClientLockoutRemaining(ushort itemId)
+        {
+            if (itemId == 0) { return 0f; }
+
+            if (AegisShieldsMod.IsAuthoritative)
+            {
+                var authState = ShieldStateStore.FindByItemId(itemId);
+                return authState != null && float.IsFinite(authState.LockoutTimer)
+                    ? Math.Max(0f, authState.LockoutTimer)
+                    : 0f;
+            }
+
+            var inst = Instance;
+            if (inst != null && inst._clientLockouts.TryGetValue(itemId, out var entry))
+            {
+                return float.IsFinite(entry.Lockout) ? Math.Max(0f, entry.Lockout) : 0f;
+            }
+
+            var state = ShieldStateStore.FindByItemId(itemId);
+            return state != null && float.IsFinite(state.LockoutTimer) ? Math.Max(0f, state.LockoutTimer) : 0f;
+        }
+
+        /// <summary>
+        /// Returns remaining EMP disruption lockout seconds for <paramref name="itemId"/> on both
+        /// Singleplayer/Host (live authoritative timer) and MP Client (smoothly ticked synced timer).
+        /// </summary>
+        public static float GetClientEmpLockoutRemaining(ushort itemId)
+        {
+            if (itemId == 0) { return 0f; }
+
+            if (AegisShieldsMod.IsAuthoritative)
+            {
+                var authState = ShieldStateStore.FindByItemId(itemId);
+                return authState != null && float.IsFinite(authState.EmpLockoutTimer)
+                    ? Math.Max(0f, authState.EmpLockoutTimer)
+                    : 0f;
+            }
+
+            var inst = Instance;
+            if (inst != null && inst._clientLockouts.TryGetValue(itemId, out var entry))
+            {
+                return float.IsFinite(entry.EmpLockout) ? Math.Max(0f, entry.EmpLockout) : 0f;
+            }
+
+            var state = ShieldStateStore.FindByItemId(itemId);
+            return state != null && float.IsFinite(state.EmpLockoutTimer) ? Math.Max(0f, state.EmpLockoutTimer) : 0f;
+        }
+
+        /// <summary>
+        /// Returns the authoritative/synced <see cref="CharacterTeamType"/> for a DeployableDome item.
+        /// </summary>
+        public static CharacterTeamType GetClientDomeOwnerTeam(ushort itemId)
+        {
+            if (itemId == 0) { return CharacterTeamType.None; }
+
+            var state = ShieldStateStore.FindByItemId(itemId);
+            if (state != null)
+            {
+                return PersonalShieldManager.ResolveDomeOwnerTeam(state);
+            }
+
+            var inst = Instance;
+            if (inst != null && inst._clientDomeOwnerTeams.TryGetValue(itemId, out var cachedTeam))
+            {
+                return cachedTeam;
+            }
+
+            return CharacterTeamType.None;
+        }
+
+        /// <summary>Plays a named Aegis shield sound event keyed by <paramref name="itemId"/> cooldown.</summary>
+        public static void PlayShieldEventSound(ushort itemId, string eventName, Vector2 worldPos, float volumeScale = 1f)
+        {
+            Instance?.PlayShieldSound(eventName, worldPos, volumeScale, freqOverride: null, itemId: itemId);
+        }
+
+        /// <summary>Plays a named Aegis shield sound event with an explicit pitch multiplier override.</summary>
+        public static void PlayShieldEventSound(ushort itemId, string eventName, Vector2 worldPos, float volumeScale, float? freqOverride)
+        {
+            Instance?.PlayShieldSound(eventName, worldPos, volumeScale, freqOverride: freqOverride, itemId: itemId);
+        }
+
+        /// <summary>Plays the subtle Buckler / Bulwark RMB deploy or retract sound cue.</summary>
+        public static void PlayBucklerAimCue(ushort itemId, Vector2 worldPos, bool deployed)
+        {
+            Instance?.PlayShieldSound(deployed ? "BucklerDeploy" : "BucklerRetract", worldPos, 1.0f, freqOverride: null, itemId: itemId);
+        }
+
+        /// <summary>Plays the Hardlight Breach-Seal clamp engagement cue.</summary>
+        public static void PlayBreachSealClampCue(ushort itemId, Vector2 worldPos)
+        {
+            Instance?.PlayShieldSound("BreachSealClamp", worldPos, 1.0f, freqOverride: null, itemId: itemId);
         }
 
         /// <summary>
@@ -202,6 +406,23 @@ namespace AegisEnergyShields.Client
 #if CLIENT
         private void RegisterNetworkReceivers()
         {
+            if (!_midRoundSyncHookRegistered)
+            {
+                try
+                {
+                    var hooks = AegisServices.SimpleHooks;
+                    if (hooks != null)
+                    {
+                        hooks.RegisterHook<PluginMidRoundSyncReceiveCompletedDelegate>(HandleMidRoundSyncCompleted);
+                        _midRoundSyncHookRegistered = true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AegisShieldsMod.LogWarning($"ShieldClientNet failed to register MidRoundSync hook: {ex.Message}");
+                }
+            }
+
             if (_receiversRegistered) { return; }
             try
             {
@@ -220,65 +441,166 @@ namespace AegisEnergyShields.Client
                 AegisShieldsMod.LogWarning($"ShieldClientNet failed to register receivers: {ex.Message}");
             }
         }
+
+        private void HandleMidRoundSyncCompleted()
+        {
+            if (!_initialized || !IsMultiplayerClient) { return; }
+
+            // Mid-round entity streaming just completed: reset sync flag and request a fresh full snapshot
+            // so late-joiners immediately receive every shield's state, retrofit limits, dome OwnerTeam, and lockouts.
+            _requestedInitialSync = false;
+            _wasMidRoundSyncing = false;
+            TrySendInitialSyncRequest();
+        }
+
+        private void TrySendInitialSyncRequest()
+        {
+            try
+            {
+                var gc = GameMain.Client;
+                var net = AegisServices.GameNetwork;
+                if (gc == null || gc.ClientPeer == null || !gc.GameStarted || gc.MidRoundSyncing || net == null)
+                {
+                    return;
+                }
+
+                net.Send(AegisNetHeader.RequestSync, new AegisRequestSyncPacket { Version = ProtocolVersion });
+                _requestedInitialSync = true;
+            }
+            catch
+            {
+                // Retry on next tick
+            }
+        }
 #endif
 
         private void HandleClientTick(float deltaTime)
         {
-            if (!IsMultiplayerClient)
+            if (IsMultiplayerClient)
             {
-                if (_requestedInitialSync || _pendingUnmatchedStates.Count > 0)
-                {
-                    _requestedInitialSync = false;
-                    _pendingUnmatchedStates.Clear();
-                }
-                return;
-            }
+                TickClientLockouts(deltaTime);
 
 #if CLIENT
-            if (!_receiversRegistered)
-            {
-                RegisterNetworkReceivers();
-            }
-
-            var gc = GameMain.Client;
-            if (gc == null || gc.ClientPeer == null || !gc.GameStarted)
-            {
-                _requestedInitialSync = false;
-                _pendingUnmatchedStates.Clear();
-                return;
-            }
-
-            // Once the native multiplayer client peer has finished round/mid-round entity streaming, request a full snapshot
-            if (!_requestedInitialSync && !gc.MidRoundSyncing)
-            {
-                try
+                if (!_receiversRegistered || !_midRoundSyncHookRegistered)
                 {
-                    var net = AegisServices.GameNetwork;
-                    if (net != null)
-                    {
-                        net.Send(AegisNetHeader.RequestSync, new AegisRequestSyncPacket { Version = ProtocolVersion });
-                        _requestedInitialSync = true;
-                    }
+                    RegisterNetworkReceivers();
                 }
-                catch
-                {
-                    // Retry on next tick
-                }
-            }
 
-            // Mirror shield-boosted depth seals (Vanguard 4,000 m, Combat Suit 6,000 m, Abyssal Suit 7,000 m)
-            // locally on MP clients because Character.PressureProtection is not networked and expires 0.1 s after last set.
-            ApplyClientPressureProtection();
+                var gc = GameMain.Client;
+                if (gc == null || gc.ClientPeer == null || !gc.GameStarted)
+                {
+                    _requestedInitialSync = false;
+                    _wasMidRoundSyncing = false;
+                    _pendingUnmatchedStates.Clear();
+                    StopAllLoopingChannels(immediate: true);
+                    return;
+                }
+
+                bool midRoundSyncing = gc.MidRoundSyncing;
+                if (midRoundSyncing)
+                {
+                    _wasMidRoundSyncing = true;
+                    _requestedInitialSync = false;
+                }
+                else if (_wasMidRoundSyncing)
+                {
+                    // Fallback edge detector in case SimpleHooks delegate did not fire
+                    _wasMidRoundSyncing = false;
+                    _requestedInitialSync = false;
+                }
+
+                // Request a full snapshot once native round/mid-round entity streaming is complete
+                if (!_requestedInitialSync && !midRoundSyncing)
+                {
+                    TrySendInitialSyncRequest();
+                }
+
+                // Mirror shield-boosted depth seals (Vanguard 4,000 m, Combat Suit 6,000 m, Abyssal Suit 7,000 m)
+                // locally on MP clients because Character.PressureProtection is not networked and expires 0.1 s after last set.
+                ApplyClientPressureProtection();
 #endif
 
-            // Ensure newly streamed/spawned shield items on remote clients are registered in ShieldStateStore
-            // (poll faster while pending StateBatch records await EntitySpawner arrival).
-            double now = Timing.TotalTime;
-            double scanInterval = _pendingUnmatchedStates.Count > 0 ? 0.25 : 2.0;
-            if (now - _lastClientScanTime >= scanInterval)
+                // Ensure newly streamed/spawned shield items on remote clients are registered in ShieldStateStore
+                // (poll faster while pending StateBatch records await EntitySpawner arrival).
+                double now = Timing.TotalTime;
+                double scanInterval = _pendingUnmatchedStates.Count > 0 ? 0.25 : 2.0;
+                if (now - _lastClientScanTime >= scanInterval)
+                {
+                    _lastClientScanTime = now;
+                    ScanClientShieldItems(now);
+                }
+            }
+            else
             {
-                _lastClientScanTime = now;
-                ScanClientShieldItems(now);
+                if (_requestedInitialSync || _pendingUnmatchedStates.Count > 0 || _clientLockouts.Count > 0)
+                {
+                    _requestedInitialSync = false;
+                    _wasMidRoundSyncing = false;
+                    _pendingUnmatchedStates.Clear();
+                    _clientLockouts.Clear();
+                }
+            }
+
+            // Unified audio transitions & spatial ambient hums run identically in Singleplayer, Listen-Server Host, and MP Client
+            ObserveClientAudioTransitions();
+            UpdateAmbientLoopChannels(deltaTime);
+        }
+
+        internal void TickClientLockouts(float deltaTime)
+        {
+            if (!float.IsFinite(deltaTime) || deltaTime <= 0f || _clientLockouts.Count == 0) { return; }
+
+            _lockoutTickKeysScratch.Clear();
+            foreach (ushort key in _clientLockouts.Keys)
+            {
+                _lockoutTickKeysScratch.Add(key);
+            }
+
+            for (int i = 0; i < _lockoutTickKeysScratch.Count; i++)
+            {
+                ushort itemId = _lockoutTickKeysScratch[i];
+                var (lockout, empLockout) = _clientLockouts[itemId];
+                float nextLockout = lockout > 0f ? Math.Max(0f, lockout - deltaTime) : 0f;
+                float nextEmp = empLockout > 0f ? Math.Max(0f, empLockout - deltaTime) : 0f;
+
+                var state = ShieldStateStore.FindByItemId(itemId);
+                if (state != null)
+                {
+                    // Keep state.LockoutTimer / EmpLockoutTimer >= 0.01f while server flag is still active
+                    // so HUD status badges do not flicker back to Online before server confirms recovery.
+                    if (state.LockoutTimer > 0f)
+                    {
+                        state.LockoutTimer = Math.Max(0.01f, nextLockout);
+                    }
+                    if (state.EmpLockoutTimer > 0f)
+                    {
+                        state.EmpLockoutTimer = Math.Max(0.01f, nextEmp);
+                    }
+                }
+
+                if (nextLockout <= 0f && nextEmp <= 0f)
+                {
+                    _clientLockouts.Remove(itemId);
+                }
+                else
+                {
+                    _clientLockouts[itemId] = (nextLockout, nextEmp);
+                }
+            }
+        }
+
+        private void SetClientLockout(ushort itemId, float lockoutSec, float empLockoutSec)
+        {
+            if (itemId == 0) { return; }
+            float safeLock = float.IsFinite(lockoutSec) ? Math.Max(0f, lockoutSec) : 0f;
+            float safeEmp = float.IsFinite(empLockoutSec) ? Math.Max(0f, empLockoutSec) : 0f;
+            if (safeLock <= 0f && safeEmp <= 0f)
+            {
+                _clientLockouts.Remove(itemId);
+            }
+            else
+            {
+                _clientLockouts[itemId] = (safeLock, safeEmp);
             }
         }
 
@@ -379,13 +701,8 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        private void ApplyStateRecord(ShieldRuntimeState state, in AegisShieldStateRecord rec, double now)
+        internal void ApplyStateRecord(ShieldRuntimeState state, in AegisShieldStateRecord rec, double now)
         {
-            bool hadPriorSync = state.LastSyncTime > 0.0;
-            float prevHp = state.CurrentHp;
-            float prevMax = state.MaxHp;
-            bool prevEnabled = state.IsEnabled;
-
             bool isDome = state.ShieldDef.Category == ShieldCategory.DeployableDome;
             float facingDeg = isDome ? state.FacingAngleDeg : (rec.AngleQuant / 255f) * 360f;
             float phaseCharge = (rec.PhaseQuant / 255f) * Math.Max(1f, state.ShieldDef.PhaseDischargeThreshold);
@@ -394,6 +711,19 @@ namespace AegisEnergyShields.Client
             float rechargeRatePct = ShieldRuntimeState.DequantizeRechargePct(rec.RechargePctQuant);
 
             state.ApplySyncedState(rec.Hp, rec.MaxHp, rec.Flags, facingDeg, phaseCharge, livePowerKw, linkedCapPct, rechargeRatePct);
+
+            // Apply exact server-synced collapse & EMP lockout countdown timers (smoothly ticked client-side between batches)
+            bool empFlag = (rec.Flags & (1 << 6)) != 0;
+            bool collapsedFlag = (rec.Flags & (1 << 7)) != 0;
+            float syncedLockout = collapsedFlag
+                ? (rec.LockoutTenths > 0 ? AegisShieldStateRecord.DecodeLockoutTenths(rec.LockoutTenths) : Math.Max(state.LockoutTimer, 0.1f))
+                : 0f;
+            float syncedEmpLockout = empFlag
+                ? (rec.EmpLockoutTenths > 0 ? AegisShieldStateRecord.DecodeLockoutTenths(rec.EmpLockoutTenths) : Math.Max(state.EmpLockoutTimer, 0.1f))
+                : 0f;
+            state.ApplySyncedLockoutTimers(syncedLockout, syncedEmpLockout);
+            SetClientLockout(rec.ItemId, syncedLockout, syncedEmpLockout);
+
             if (AegisShieldStateRecord.TryDecodeMountLimits(
                 rec.MountCenterQuant,
                 rec.MountSweepQuant,
@@ -408,6 +738,7 @@ namespace AegisEnergyShields.Client
             {
                 ShieldDefinitions.ResolveDomeRadiusBounds(state.ShieldDef, out float minR, out float maxR, out _);
                 state.DomeRadiusPx = ShieldRuntimeState.DequantizeDomeRadius(rec.AngleQuant, minR, maxR);
+                _clientDomeOwnerTeams[rec.ItemId] = PersonalShieldManager.ResolveDomeOwnerTeam(state);
             }
             state.LastSyncTime = now;
 
@@ -418,22 +749,6 @@ namespace AegisEnergyShields.Client
                 ClearUnequippedClientPressureBoost(prevOwner, state);
             }
             state.OwnerCharacter = newOwner;
-
-            // Suppress transition audio on initial snapshot (hadPriorSync == false) to avoid join-time sound spam
-            if (hadPriorSync)
-            {
-                if (prevEnabled != state.IsEnabled && state.Item != null)
-                {
-                    PlayShieldSound("ActivateToggle", state.Item.WorldPosition, 0.7f);
-                }
-                else if (prevMax > 1f && prevHp < prevMax * 0.96f && state.CurrentHp >= state.MaxHp * 0.995f && state.Item != null)
-                {
-                    if (IsLocalPlayerRelevant(state))
-                    {
-                        PlayShieldSound("RechargeFull", state.Item.WorldPosition, 0.65f);
-                    }
-                }
-            }
         }
 
         // ---- Network Packet Handlers (MP Client) ----
@@ -698,6 +1013,14 @@ namespace AegisEnergyShields.Client
             DispatchCyberWeaponVfx(in args);
         }
 
+        private void HandleLocalAudioCue(ShieldAudioCueEventArgs args)
+        {
+            // Consumes authoritative SP/Host cues from Shared managers and client-predicted cues
+            // (e.g. BucklerDeploy/BucklerRetract from ShieldWorldRenderer). Per-(itemId, eventName)
+            // cooldown automatically deduplicates any same-tick overlap with ObserveClientAudioTransitions.
+            PlayShieldSound(args.EventName, args.WorldPos, args.VolumeScale, args.FreqOverride, args.ItemId);
+        }
+
         // ---- Unified Local VFX + Distortion + Audio Dispatch ----
 
         private void DispatchHitVfx(ShieldHitEventArgs args)
@@ -716,7 +1039,7 @@ namespace AegisEnergyShields.Client
                 ? "EmpDisrupt"
                 : ((args.IsSubmarine && args.Intensity >= 0.45f) ? "HitHeavy" : "HitLight");
             float volScale = Math.Clamp(0.65f + args.Intensity * 0.3f, 0.5f, 1.15f);
-            PlayShieldSound(soundEvent, args.HitWorldPos, volScale);
+            PlayShieldSound(soundEvent, args.HitWorldPos, volScale, freqOverride: null, itemId: args.ItemId);
         }
 
         private void DispatchBreakVfx(ShieldBreakEventArgs args)
@@ -732,10 +1055,10 @@ namespace AegisEnergyShields.Client
             // Crimson screen-edge flash if the local player's personal shield broke (or softer alert if inside a collapsing sub/dome)
             CheckAndTriggerLocalBreakFlash(args, renderer);
 
-            PlayShieldSound(args.IsEmp ? "EmpDisrupt" : "Collapse", args.WorldPos, 1.0f);
+            PlayShieldSound(args.IsEmp ? "EmpDisrupt" : "Collapse", args.WorldPos, 1.0f, freqOverride: null, itemId: args.ItemId);
             if (args.IsEmp)
             {
-                PlayShieldSound("Collapse", args.WorldPos, 0.85f, freqOverride: 0.88f);
+                PlayShieldSound("Collapse", args.WorldPos, 0.85f, freqOverride: 0.88f, itemId: args.ItemId);
             }
         }
 
@@ -748,7 +1071,7 @@ namespace AegisEnergyShields.Client
                 args.ShieldColor,
                 args.Intensity);
 
-            PlayShieldSound("KineticDischarge", args.WorldPos, Math.Clamp(0.8f + args.Intensity * 0.25f, 0.7f, 1.1f));
+            PlayShieldSound("KineticDischarge", args.WorldPos, Math.Clamp(0.8f + args.Intensity * 0.25f, 0.7f, 1.1f), freqOverride: null, itemId: args.ItemId);
         }
 
         private void DispatchCyberWeaponVfx(in CyberWeaponVfxEventArgs args)
@@ -776,7 +1099,7 @@ namespace AegisEnergyShields.Client
                     isDarkCore);
 
                 Vector2 soundPos = args.EndWorld != Vector2.Zero ? args.EndWorld : args.StartWorld;
-                PlayShieldSound("EnergyBladeSlash", soundPos, isOverloadOrDisrupt ? 1.05f : 0.92f);
+                PlayShieldSound("EnergyBladeSlash", soundPos, isOverloadOrDisrupt ? 1.05f : 0.92f, freqOverride: null, itemId: args.ItemId);
             }
             else
             {
@@ -791,7 +1114,7 @@ namespace AegisEnergyShields.Client
                     isFulgurium,
                     isDarkCore);
 
-                PlayShieldSound("ArcDisruptorFire", args.StartWorld, isOverloadOrDisrupt ? 1.08f : 0.95f);
+                PlayShieldSound("ArcDisruptorFire", args.StartWorld, isOverloadOrDisrupt ? 1.08f : 0.95f, freqOverride: null, itemId: args.ItemId);
             }
         }
 
@@ -831,37 +1154,427 @@ namespace AegisEnergyShields.Client
             }
         }
 
+        // ---- Unified SP & MP Audio Transitions + Spatial Looping Ambient Channels ----
+
+        private static float GetClientAudioVolume()
+        {
+            var settings = ShieldDefinitions.Settings;
+            if (settings == null || !float.IsFinite(settings.ShieldAudioVolume)) { return 1.0f; }
+            return Math.Clamp(settings.ShieldAudioVolume, 0f, 1.5f);
+        }
+
+        private static bool GetClientEnableAmbientHum()
+        {
+            var settings = ShieldDefinitions.Settings;
+            return settings == null || settings.EnableAmbientHum;
+        }
+
+        private void ObserveClientAudioTransitions()
+        {
+            var all = ShieldStateStore.AllTrackedStates;
+            if (all.Count == 0)
+            {
+                if (_observedAudio.Count > 0) { _observedAudio.Clear(); }
+                return;
+            }
+
+            bool isMpClient = IsMultiplayerClient;
+            _liveObservedIdsScratch.Clear();
+
+            for (int i = 0; i < all.Count; i++)
+            {
+                var st = all[i];
+                if (st?.Item == null || st.Item.Removed || st.ShieldDef == null) { continue; }
+
+                // On MP clients wait until at least one authoritative state batch has arrived for this item
+                if (isMpClient && st.LastSyncTime <= 0.0) { continue; }
+
+                ushort id = st.Item.ID;
+                _liveObservedIdsScratch.Add(id);
+
+                bool breachBurst = st.ShieldDef.Category == ShieldCategory.SubmarineBreachSeal &&
+                    (st.ActiveSealedBreachCount > 0 ||
+                     st.LivePowerDemandKw >= st.ShieldDef.IdlePowerConsumptionKw + 250f);
+
+                var current = new ObservedAudioState
+                {
+                    IsEnabled = st.IsEnabled,
+                    Hp = st.CurrentHp,
+                    MaxHp = st.MaxHp,
+                    IsAimProjecting = st.IsAimProjecting,
+                    SealedBreaches = st.ActiveSealedBreachCount,
+                    BreachSealBurstActive = breachBurst
+                };
+
+                if (!_observedAudio.TryGetValue(id, out var prev))
+                {
+                    // Initial observation: seed silently to avoid round-start / late-join sound spam
+                    _observedAudio[id] = current;
+                    continue;
+                }
+
+                _observedAudio[id] = current;
+                Vector2 pos = ResolveAudioPosition(st);
+
+                if (prev.IsEnabled != current.IsEnabled)
+                {
+                    PlayShieldSound("ActivateToggle", pos, 0.7f, freqOverride: null, itemId: id);
+                }
+                else if (prev.MaxHp > 1f &&
+                         prev.Hp < prev.MaxHp * 0.96f &&
+                         current.Hp >= current.MaxHp * 0.995f &&
+                         IsLocalPlayerRelevant(st))
+                {
+                    PlayShieldSound("RechargeFull", pos, 0.65f, freqOverride: null, itemId: id);
+                }
+
+                if (st.ShieldDef.Category == ShieldCategory.PersonalDirectional &&
+                    prev.IsAimProjecting != current.IsAimProjecting)
+                {
+                    PlayShieldSound(
+                        current.IsAimProjecting ? "BucklerDeploy" : "BucklerRetract",
+                        pos,
+                        1.0f,
+                        freqOverride: null,
+                        itemId: id);
+                }
+
+                if (st.ShieldDef.Category == ShieldCategory.SubmarineBreachSeal &&
+                    (current.SealedBreaches > prev.SealedBreaches ||
+                     (!prev.BreachSealBurstActive && current.BreachSealBurstActive)))
+                {
+                    PlayShieldSound("BreachSealClamp", pos, 1.0f, freqOverride: null, itemId: id);
+                }
+            }
+
+            if (_observedAudio.Count > _liveObservedIdsScratch.Count)
+            {
+                _staleObservedKeysScratch.Clear();
+                foreach (ushort key in _observedAudio.Keys)
+                {
+                    if (!_liveObservedIdsScratch.Contains(key))
+                    {
+                        _staleObservedKeysScratch.Add(key);
+                    }
+                }
+                for (int i = 0; i < _staleObservedKeysScratch.Count; i++)
+                {
+                    ushort staleId = _staleObservedKeysScratch[i];
+                    _observedAudio.Remove(staleId);
+                    _lowAlarmLatchedItems.Remove(staleId);
+                }
+            }
+        }
+
+        private static Vector2 ResolveAudioPosition(ShieldRuntimeState state)
+        {
+            if (state.OwnerCharacter != null && !state.OwnerCharacter.Removed)
+            {
+                return state.OwnerCharacter.WorldPosition;
+            }
+            if (state.Item?.ParentInventory?.Owner is Entity owner && !owner.Removed)
+            {
+                return owner.WorldPosition;
+            }
+            return state.Item != null ? state.Item.WorldPosition : Vector2.Zero;
+        }
+
+        private void UpdateAmbientLoopChannels(float deltaTime)
+        {
+            if (!float.IsFinite(deltaTime) || deltaTime <= 0f) { return; }
+
+            _ambientUpdateAccum += deltaTime;
+            if (_ambientUpdateAccum < AmbientUpdateIntervalSec) { return; }
+            _ambientUpdateAccum = 0f;
+
+            try
+            {
+                float audioVol = GetClientAudioVolume();
+                if (GameMain.SoundManager == null ||
+                    GameMain.GameSession == null ||
+                    !GetClientEnableAmbientHum() ||
+                    audioVol <= 0.001f)
+                {
+                    if (_activeLoops.Count > 0)
+                    {
+                        StopAllLoopingChannels(immediate: false);
+                    }
+                    return;
+                }
+
+                Vector3 listener3 = GameMain.SoundManager.ListenerPosition;
+                Vector2 listenerPos = new Vector2(listener3.X, listener3.Y);
+                Character? controlled = Character.Controlled;
+
+                _ambientCandidatesScratch.Clear();
+                var all = ShieldStateStore.AllTrackedStates;
+
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var st = all[i];
+                    if (st?.Item == null || st.Item.Removed || st.ShieldDef == null) { continue; }
+
+                    ushort id = st.Item.ID;
+                    if (!st.IsOperational)
+                    {
+                        _lowAlarmLatchedItems.Remove(id);
+                        continue;
+                    }
+
+                    Vector2 pos = ResolveAudioPosition(st);
+                    if (!float.IsFinite(pos.X) || !float.IsFinite(pos.Y)) { continue; }
+
+                    float distSq = Vector2.DistanceSquared(listenerPos, pos);
+                    var cat = st.ShieldDef.Category;
+
+                    if (cat == ShieldCategory.Submarine360 ||
+                        cat == ShieldCategory.SubmarinePhaseEmp ||
+                        cat == ShieldCategory.SubmarineDirectional)
+                    {
+                        TryAddAmbientCandidate(id, "SubActiveHum", pos, distSq,
+                            SubHumSubtleScale * (st.OverchargeMode ? 1.18f : (st.FocusMode ? 0.92f : 1.0f)),
+                            st.OverchargeMode ? 1.08f : 1.0f);
+
+                        // Subtle LowShieldAlarm with hysteresis when operational submarine shield drops below 25% HP
+                        float normHp = st.NormalizedCharge;
+                        bool alarmActive = _lowAlarmLatchedItems.Contains(id)
+                            ? (normHp > 0f && normHp < LowAlarmExitThreshold)
+                            : (normHp > 0f && normHp < LowAlarmEnterThreshold);
+                        if (alarmActive)
+                        {
+                            _lowAlarmLatchedItems.Add(id);
+                            bool onSameSub = controlled != null && !controlled.Removed &&
+                                controlled.Submarine != null && ReferenceEquals(st.Item.Submarine, controlled.Submarine);
+                            if (onSameSub || distSq <= 1200f * 1200f)
+                            {
+                                TryAddAmbientCandidate(id, "LowShieldAlarm", pos, distSq, LowAlarmSubtleScale, 1.0f);
+                            }
+                        }
+                        else
+                        {
+                            _lowAlarmLatchedItems.Remove(id);
+                        }
+                    }
+                    else if (cat == ShieldCategory.SubmarineBreachSeal)
+                    {
+                        bool sealing = st.ActiveSealedBreachCount > 0 ||
+                            st.LivePowerDemandKw >= st.ShieldDef.IdlePowerConsumptionKw + 250f;
+                        if (sealing)
+                        {
+                            TryAddAmbientCandidate(id, "SubActiveHum", pos, distSq, SubHumSubtleScale * 0.85f, 1.12f);
+                        }
+                    }
+                    else if (cat == ShieldCategory.DeployableDome && st.Item.ParentInventory == null)
+                    {
+                        TryAddAmbientCandidate(id, "PersonalDomeHum", pos, distSq, DomeHumSubtleScale, 1.0f);
+                    }
+                    else if (cat == ShieldCategory.Personal360 &&
+                             st.OwnerCharacter != null && !st.OwnerCharacter.Removed && !st.OwnerCharacter.IsDead)
+                    {
+                        TryAddAmbientCandidate(id, "PersonalDomeHum", pos, distSq, Personal360HumSubtleScale, 1.05f);
+                    }
+                }
+
+                // Cap simultaneous ambient loops to closest emitters
+                if (_ambientCandidatesScratch.Count > MaxAmbientLoopChannels)
+                {
+                    _ambientCandidatesScratch.Sort(static (a, b) => a.DistSq.CompareTo(b.DistSq));
+                    _ambientCandidatesScratch.RemoveRange(
+                        MaxAmbientLoopChannels,
+                        _ambientCandidatesScratch.Count - MaxAmbientLoopChannels);
+                }
+
+                _ambientDesiredKeysScratch.Clear();
+                for (int i = 0; i < _ambientCandidatesScratch.Count; i++)
+                {
+                    var cand = _ambientCandidatesScratch[i];
+                    _ambientDesiredKeysScratch.Add(cand.Key);
+                    EnsureOrUpdateLoopChannel(in cand, audioVol);
+                }
+
+                if (_activeLoops.Count > 0)
+                {
+                    _ambientStaleKeysScratch.Clear();
+                    foreach (var key in _activeLoops.Keys)
+                    {
+                        if (!_ambientDesiredKeysScratch.Contains(key))
+                        {
+                            _ambientStaleKeysScratch.Add(key);
+                        }
+                    }
+                    for (int i = 0; i < _ambientStaleKeysScratch.Count; i++)
+                    {
+                        var staleKey = _ambientStaleKeysScratch[i];
+                        if (_activeLoops.Remove(staleKey, out var ch))
+                        {
+                            FadeOrDisposeChannel(ch, immediate: false);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ambient audio must never interrupt gameplay or rendering
+            }
+        }
+
+        private void TryAddAmbientCandidate(
+            ushort itemId,
+            string eventName,
+            Vector2 worldPos,
+            float distSq,
+            float volumeScale,
+            float freqMult)
+        {
+            if (!ShieldDefinitions.TryGetSound(eventName, out var def)) { return; }
+            float maxRange = Math.Max(200f, def.Range) * 1.15f;
+            if (distSq > maxRange * maxRange) { return; }
+
+            _ambientCandidatesScratch.Add(new AmbientLoopCandidate
+            {
+                Key = new SoundCooldownKey(itemId, eventName),
+                WorldPos = worldPos,
+                VolumeScale = volumeScale,
+                FreqMult = freqMult,
+                DistSq = distSq
+            });
+        }
+
+        private void EnsureOrUpdateLoopChannel(in AmbientLoopCandidate cand, float audioVol)
+        {
+            if (!ShieldDefinitions.TryGetSound(cand.Key.EventName, out var soundDef)) { return; }
+
+            float gain = Math.Clamp(soundDef.Gain * cand.VolumeScale * audioVol, 0.01f, 1.0f);
+            float range = Math.Max(200f, soundDef.Range);
+
+            if (_activeLoops.TryGetValue(cand.Key, out var existing))
+            {
+                if (existing != null && existing.IsPlaying && !existing.FadingOutAndDisposing)
+                {
+                    existing.Position = new Vector3(cand.WorldPos.X, cand.WorldPos.Y, 0f);
+                    existing.Gain = gain;
+                    existing.Far = range;
+                    existing.Near = range * 0.4f;
+                    existing.FrequencyMultiplier = cand.FreqMult;
+                    return;
+                }
+
+                _activeLoops.Remove(cand.Key);
+                FadeOrDisposeChannel(existing, immediate: true);
+            }
+
+            Sound? sound = LoadSoundForDefinition(soundDef);
+            if (sound == null || sound.Disposed) { return; }
+
+            SoundChannel? ch = SoundPlayer.PlaySound(sound, cand.WorldPos, gain, range, cand.FreqMult);
+            if (ch != null)
+            {
+                ch.Looping = true;
+                _activeLoops[cand.Key] = ch;
+            }
+        }
+
+        private void StopAllLoopingChannels(bool immediate)
+        {
+            if (_activeLoops.Count == 0) { return; }
+            foreach (var ch in _activeLoops.Values)
+            {
+                FadeOrDisposeChannel(ch, immediate);
+            }
+            _activeLoops.Clear();
+        }
+
+        private static void FadeOrDisposeChannel(SoundChannel? ch, bool immediate)
+        {
+            if (ch == null) { return; }
+            try
+            {
+                if (immediate)
+                {
+                    ch.Dispose();
+                }
+                else if (!ch.FadingOutAndDisposing)
+                {
+                    ch.FadeOutAndDispose();
+                }
+            }
+            catch
+            {
+                // Ignore OpenAL teardown errors on shutdown/unload
+            }
+        }
+
+        private Sound? LoadSoundForDefinition(ShieldSoundDefinition soundDef)
+        {
+            bool dlcActive = ShieldDefinitions.IsHomeAndHarborActive();
+            string[] primaryPaths = soundDef.GetActivePaths(dlcActive);
+            Sound? sound = PickAndLoadSound(primaryPaths);
+
+            // Graceful fallback to guaranteed vanilla paths if DLC audio path was unavailable
+            if (sound == null && dlcActive && soundDef.VanillaPaths.Length > 0 && !ReferenceEquals(primaryPaths, soundDef.VanillaPaths))
+            {
+                sound = PickAndLoadSound(soundDef.VanillaPaths);
+            }
+            return sound;
+        }
+
         // ---- Audio Playback Helper (Vanilla + Optional Home & Harbor DLC Fallback) ----
 
-        public void PlayShieldSound(string eventName, Vector2 worldPos, float volumeScale = 1.0f, float? freqOverride = null)
+        public void PlayShieldSound(
+            string eventName,
+            Vector2 worldPos,
+            float volumeScale = 1.0f,
+            float? freqOverride = null,
+            ushort itemId = 0)
         {
             try
             {
                 if (GameMain.SoundManager == null || string.IsNullOrEmpty(eventName)) { return; }
+
+                float masterVol = GetClientAudioVolume();
+                if (masterVol <= 0.001f) { return; }
+
                 if (!ShieldDefinitions.TryGetSound(eventName, out var soundDef)) { return; }
 
-                // Gentle per-event cooldown prevents audio clipping under rapid automatic fire
+                // Per-(itemId, eventName) cooldown prevents rapid-fire clipping on one emitter without muting distinct emitters
                 double now = Timing.TotalTime;
-                double minInterval = eventName.StartsWith("Hit", StringComparison.OrdinalIgnoreCase) ? 0.045 : 0.08;
-                if (_lastSoundPlayTime.TryGetValue(eventName, out double lastPlay) && now - lastPlay < minInterval)
+                double minInterval = eventName.StartsWith("Hit", StringComparison.OrdinalIgnoreCase)
+                    ? 0.045
+                    : (string.Equals(eventName, "RechargeFull", StringComparison.OrdinalIgnoreCase) ? 0.25 : 0.08);
+
+                var cooldownKey = new SoundCooldownKey(itemId, eventName);
+                if (_lastSoundPlayTime.TryGetValue(cooldownKey, out double lastPlay) &&
+                    now >= lastPlay &&
+                    now - lastPlay < minInterval)
                 {
                     return;
                 }
-                _lastSoundPlayTime[eventName] = now;
 
-                bool dlcActive = ShieldDefinitions.IsHomeAndHarborActive();
-                string[] primaryPaths = soundDef.GetActivePaths(dlcActive);
-                Sound? sound = PickAndLoadSound(primaryPaths);
-
-                // Graceful fallback to guaranteed vanilla paths if DLC audio path was unavailable
-                if (sound == null && dlcActive && soundDef.VanillaPaths.Length > 0 && !ReferenceEquals(primaryPaths, soundDef.VanillaPaths))
+                // Global one-shot polyphony cap (high-priority Collapse / EmpDisrupt / KineticDischarge bypass cap)
+                while (_recentOneShotTimes.Count > 0 && now - _recentOneShotTimes.Peek() >= PolyphonyWindowSec)
                 {
-                    sound = PickAndLoadSound(soundDef.VanillaPaths);
+                    _recentOneShotTimes.Dequeue();
+                }
+                bool isCriticalCue =
+                    string.Equals(eventName, "Collapse", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(eventName, "EmpDisrupt", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(eventName, "KineticDischarge", StringComparison.OrdinalIgnoreCase);
+                if (!isCriticalCue && _recentOneShotTimes.Count >= MaxSimultaneousOneShots)
+                {
+                    return;
                 }
 
+                if (_lastSoundPlayTime.Count >= MaxCooldownCacheEntries && !_lastSoundPlayTime.ContainsKey(cooldownKey))
+                {
+                    _lastSoundPlayTime.Clear();
+                }
+                _lastSoundPlayTime[cooldownKey] = now;
+                _recentOneShotTimes.Enqueue(now);
+
+                Sound? sound = LoadSoundForDefinition(soundDef);
                 if (sound == null || sound.Disposed) { return; }
 
-                float gain = Math.Clamp(soundDef.Gain * volumeScale, 0.05f, 1.5f);
+                float gain = Math.Clamp(soundDef.Gain * volumeScale * masterVol, 0.02f, 1.5f);
                 float range = Math.Max(200f, soundDef.Range);
                 float freqMult = freqOverride ?? (0.94f + (float)_rng.NextDouble() * 0.12f);
 

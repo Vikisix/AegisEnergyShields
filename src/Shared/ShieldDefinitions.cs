@@ -190,6 +190,13 @@ namespace AegisEnergyShields
         public float CrushDepthBufferMeters { get; set; } = 500f;
         public bool AllowDouble360Stacking { get; set; } = false;
         public bool ShowSonarOverlay { get; set; } = true;
+
+        // Client-local visual, audio & accessibility settings (ClientPermissiveDesync)
+        public float ShieldVfxOpacity { get; set; } = 1.0f;
+        public float ScreenBreakFlashIntensity { get; set; } = 1.0f;
+        public float ShieldAudioVolume { get; set; } = 1.0f;
+        public bool EnableAmbientHum { get; set; } = true;
+        public bool ColorblindSafeMode { get; set; } = false;
     }
 
     /// <summary>
@@ -212,6 +219,11 @@ namespace AegisEnergyShields
         public const string SettingCrushDepthBufferMeters = "CrushDepthBufferMeters";
         public const string SettingAllowDouble360Stacking = "AllowDouble360Stacking";
         public const string SettingShowSonarOverlay = "ShowSonarOverlay";
+        public const string SettingShieldVfxOpacity = "ShieldVfxOpacity";
+        public const string SettingScreenBreakFlashIntensity = "ScreenBreakFlashIntensity";
+        public const string SettingShieldAudioVolume = "ShieldAudioVolume";
+        public const string SettingEnableAmbientHum = "EnableAmbientHum";
+        public const string SettingColorblindSafeMode = "ColorblindSafeMode";
 
         // Canonical Personal Shield identifiers
         public const string IdAegisDirectional = "aegis_directional_shield";
@@ -283,6 +295,9 @@ namespace AegisEnergyShields
             "nausea",
             "psychosis",
             "drunk",
+            "drunkweakness",
+            "drunknodebuffs",
+            "drunknodebuff",
             "opiateaddiction",
             "opiatewithdrawal",
             "opiateoverdose",
@@ -290,6 +305,20 @@ namespace AegisEnergyShields
             "chemwithdrawal",
             "paralysis",
             "hallucinating",
+            "hallucinatingshortduration",
+            "hallucinating_mindsunraveled",
+            "infection",
+            "watchersgaze",
+            "invertcontrols",
+            "doomofjove",
+            "reaperstax",
+            "amputation",
+            "amputationtrauma",
+            "electricshockwearoff",
+            "acidreaction",
+            "spaceherpes",
+            "blind",
+            "blind_hard",
             "energyshield_active",
             "energyshield_emp_disrupted",
             "energyshield_anchored"
@@ -325,13 +354,20 @@ namespace AegisEnergyShields
             {
                 "poison",
                 "alieninfection",
+                "infection",
                 "paralysis",
                 "psychosis",
                 "hallucinating",
+                "gaze",
+                "invertcontrols",
+                "doomofjove",
+                "respawnpenalty",
+                "spaceherpes",
                 "nausea",
                 "drunk",
                 "addiction",
                 "withdrawal",
+                "debuff",
                 "talentbuff",
                 "buff",
                 "haste",
@@ -370,6 +406,11 @@ namespace AegisEnergyShields
         private static IntSetting? _settingCrushDepthBuffer;
         private static BooleanSetting? _settingAllowDouble360;
         private static BooleanSetting? _settingShowSonarOverlay;
+        private static FloatSetting? _settingShieldVfxOpacity;
+        private static FloatSetting? _settingScreenBreakFlashIntensity;
+        private static FloatSetting? _settingShieldAudioVolume;
+        private static BooleanSetting? _settingEnableAmbientHum;
+        private static BooleanSetting? _settingColorblindSafeMode;
 
         private static readonly ShieldModSettings DefaultSettingsSnapshot = new ShieldModSettings();
 
@@ -512,6 +553,11 @@ namespace AegisEnergyShields
             private readonly IntSetting? _sCrushBuf;
             private readonly BooleanSetting? _sDouble360;
             private readonly BooleanSetting? _sShowSonar;
+            private readonly FloatSetting? _sVfxOpacity;
+            private readonly FloatSetting? _sBreakFlash;
+            private readonly FloatSetting? _sAudioVolume;
+            private readonly BooleanSetting? _sAmbientHum;
+            private readonly BooleanSetting? _sColorblindSafe;
 
             internal IsolatedTestScope(bool active)
             {
@@ -536,6 +582,11 @@ namespace AegisEnergyShields
                 _sCrushBuf = _settingCrushDepthBuffer;
                 _sDouble360 = _settingAllowDouble360;
                 _sShowSonar = _settingShowSonarOverlay;
+                _sVfxOpacity = _settingShieldVfxOpacity;
+                _sBreakFlash = _settingScreenBreakFlashIntensity;
+                _sAudioVolume = _settingShieldAudioVolume;
+                _sAmbientHum = _settingEnableAmbientHum;
+                _sColorblindSafe = _settingColorblindSafeMode;
 
                 Definitions = new Dictionary<string, ShieldDefinition>(StringComparer.OrdinalIgnoreCase);
                 SoundDefs = new Dictionary<string, ShieldSoundDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -575,13 +626,19 @@ namespace AegisEnergyShields
                 _settingCrushDepthBuffer = _sCrushBuf;
                 _settingAllowDouble360 = _sDouble360;
                 _settingShowSonarOverlay = _sShowSonar;
+                _settingShieldVfxOpacity = _sVfxOpacity;
+                _settingScreenBreakFlashIntensity = _sBreakFlash;
+                _settingShieldAudioVolume = _sAudioVolume;
+                _settingEnableAmbientHum = _sAmbientHum;
+                _settingColorblindSafeMode = _sColorblindSafe;
             }
         }
 
         internal static IsolatedTestScope BeginIsolatedTestScope() => new IsolatedTestScope(true);
 
         /// <summary>
-        /// Constructs the 8 native Barotrauma <see cref="ISetting"/> instances for Aegis Energy Shields
+        /// Constructs the 13 native Barotrauma <see cref="ISetting"/> instances for Aegis Energy Shields
+        /// (7 server-authoritative gameplay settings + 6 client-local UI/audio/accessibility settings)
         /// with explicit UI visibility (<c>ShowInUI = true</c>), slider mode on floats (<c>UseSlider = true</c>),
         /// localized labels/tooltips, and dedicated-server admin edit permissions (<c>ManageSettings</c>).
         /// </summary>
@@ -618,23 +675,55 @@ namespace AegisEnergyShields
             CreateBoolSetting(
                 SettingShowSonarOverlay, true, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
                 "aegis.setting.showsonaroverlay.name", "Show Shield Sonar Overlay",
-                "aegis.setting.showsonaroverlay.tooltip", "Draws live submarine shield arcs and charge health on navigation sonar monitors.")
+                "aegis.setting.showsonaroverlay.tooltip", "Draws live submarine shield arcs and charge health on navigation sonar monitors."),
+            CreateFloatSetting(
+                SettingShieldVfxOpacity, 1.0f, 0.3f, 1.5f, 0.05f,
+                "aegis.setting.shieldvfxopacity.name", "Shield VFX Opacity",
+                "aegis.setting.shieldvfxopacity.tooltip", "Scales the visibility and brightness of personal, dome, and submarine shield visual overlays.",
+                SettingSyncMode.ClientPermissiveDesync, requireAdmin: false, FormatPercent),
+            CreateFloatSetting(
+                SettingScreenBreakFlashIntensity, 1.0f, 0.0f, 1.0f, 0.05f,
+                "aegis.setting.screenbreakflashintensity.name", "Screen Break Flash Intensity",
+                "aegis.setting.screenbreakflashintensity.tooltip", "Controls the intensity of peripheral crimson/violet screen flashes when your shield collapses (0% disables flashes).",
+                SettingSyncMode.ClientPermissiveDesync, requireAdmin: false, FormatPercent),
+            CreateFloatSetting(
+                SettingShieldAudioVolume, 1.0f, 0.0f, 1.5f, 0.05f,
+                "aegis.setting.shieldaudiovolume.name", "Shield Audio Volume",
+                "aegis.setting.shieldaudiovolume.tooltip", "Master volume multiplier for all Aegis shield impacts, toggles, alarms, and ambient hums.",
+                SettingSyncMode.ClientPermissiveDesync, requireAdmin: false, FormatPercent),
+            CreateBoolSetting(
+                SettingEnableAmbientHum, true, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
+                "aegis.setting.enableambienthum.name", "Enable Ambient Shield Hum",
+                "aegis.setting.enableambienthum.tooltip", "Plays subtle spatial looping hums near active submarine cores and Sanctuary Domes, plus low-shield warnings."),
+            CreateBoolSetting(
+                SettingColorblindSafeMode, false, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
+                "aegis.setting.colorblindsafemode.name", "Colorblind-Safe Shield Palette",
+                "aegis.setting.colorblindsafemode.tooltip", "Switches shield health states, EMP warnings, and HUD/sonar indicators to an Okabe-Ito deuteranopia/protanopia-safe palette.")
         };
 
         private static FloatSetting CreateFloatSetting(
             string id, float defaultValue, float min, float max, float step,
-            string nameTag, string nameFallback, string tipTag, string tipFallback) =>
-            new FloatSetting(new Identifier(id), defaultValue, GetLocalizedOrFallback(nameTag, nameFallback))
+            string nameTag, string nameFallback, string tipTag, string tipFallback,
+            SettingSyncMode syncMode = SettingSyncMode.ServerAuthority,
+            bool requireAdmin = true,
+            Func<float, string>? labelFunc = null)
+        {
+            var setting = new FloatSetting(new Identifier(id), defaultValue, GetLocalizedOrFallback(nameTag, nameFallback))
             {
                 ToolTip = GetLocalizedOrFallback(tipTag, tipFallback),
                 Range = new Vector2(min, max),
                 StepValue = step,
                 UseSlider = true,
                 ShowInUI = true,
-                SyncMode = SettingSyncMode.ServerAuthority,
-                IsAllowedToSet = AllowServerAdminOrLocal,
-                LabelFunc = FormatMultiplier
+                SyncMode = syncMode,
+                LabelFunc = labelFunc ?? FormatMultiplier
             };
+            if (requireAdmin)
+            {
+                setting.IsAllowedToSet = AllowServerAdminOrLocal;
+            }
+            return setting;
+        }
 
         private static IntSetting CreateIntSetting(
             string id, int defaultValue, int min, int max, int step,
@@ -667,7 +756,7 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Registers all 8 Aegis Energy Shields settings with Barotrauma's native <see cref="ISettingsService"/>.
+        /// Registers all 13 Aegis Energy Shields settings with Barotrauma's native <see cref="ISettingsService"/>.
         /// Must be called from <see cref="IBarotraumaPlugin.Init"/> so <c>PluginInfoFile.FinalizeLoad()</c>
         /// populates persisted values automatically.
         /// </summary>
@@ -684,6 +773,11 @@ namespace AegisEnergyShields
             _settingCrushDepthBuffer = created[5] as IntSetting;
             _settingAllowDouble360 = created[6] as BooleanSetting;
             _settingShowSonarOverlay = created[7] as BooleanSetting;
+            _settingShieldVfxOpacity = created[8] as FloatSetting;
+            _settingScreenBreakFlashIntensity = created[9] as FloatSetting;
+            _settingShieldAudioVolume = created[10] as FloatSetting;
+            _settingEnableAmbientHum = created[11] as BooleanSetting;
+            _settingColorblindSafeMode = created[12] as BooleanSetting;
 
             if (settingsService != null)
             {
@@ -715,6 +809,11 @@ namespace AegisEnergyShields
             int crushBuffer = ReadNativeSetting(_settingCrushDepthBuffer, SettingCrushDepthBufferMeters, (int)defaults.CrushDepthBufferMeters, static s => s.Value);
             bool allowDouble360 = ReadNativeSetting(_settingAllowDouble360, SettingAllowDouble360Stacking, defaults.AllowDouble360Stacking, static s => s.Value);
             bool showSonar = ReadNativeSetting(_settingShowSonarOverlay, SettingShowSonarOverlay, defaults.ShowSonarOverlay, static s => s.Value);
+            float vfxOpacity = ReadNativeSetting(_settingShieldVfxOpacity, SettingShieldVfxOpacity, defaults.ShieldVfxOpacity, static s => s.Value);
+            float breakFlash = ReadNativeSetting(_settingScreenBreakFlashIntensity, SettingScreenBreakFlashIntensity, defaults.ScreenBreakFlashIntensity, static s => s.Value);
+            float audioVolume = ReadNativeSetting(_settingShieldAudioVolume, SettingShieldAudioVolume, defaults.ShieldAudioVolume, static s => s.Value);
+            bool enableAmbientHum = ReadNativeSetting(_settingEnableAmbientHum, SettingEnableAmbientHum, defaults.EnableAmbientHum, static s => s.Value);
+            bool colorblindSafe = ReadNativeSetting(_settingColorblindSafeMode, SettingColorblindSafeMode, defaults.ColorblindSafeMode, static s => s.Value);
 
             var target = Settings ?? (Settings = new ShieldModSettings());
             target.PersonalShieldHpScale = SanitizeFloat(personalHp, 1.0f, 0.25f, 3.0f);
@@ -725,6 +824,11 @@ namespace AegisEnergyShields
             target.CrushDepthBufferMeters = Math.Clamp(crushBuffer, 0, 1500);
             target.AllowDouble360Stacking = allowDouble360;
             target.ShowSonarOverlay = showSonar;
+            target.ShieldVfxOpacity = SanitizeFloat(vfxOpacity, 1.0f, 0.3f, 1.5f);
+            target.ScreenBreakFlashIntensity = SanitizeFloat(breakFlash, 1.0f, 0.0f, 1.0f);
+            target.ShieldAudioVolume = SanitizeFloat(audioVolume, 1.0f, 0.0f, 1.5f);
+            target.EnableAmbientHum = enableAmbientHum;
+            target.ColorblindSafeMode = colorblindSafe;
         }
 
         internal static ShieldModSettings BuildSanitizedSettings(
@@ -737,6 +841,37 @@ namespace AegisEnergyShields
             bool allowDouble360,
             bool showSonarOverlay)
         {
+            return BuildSanitizedSettings(
+                personalHpScale,
+                subHpScale,
+                subPowerScale,
+                empMultiplier,
+                outerPaddingPx,
+                crushDepthBufferMeters,
+                allowDouble360,
+                showSonarOverlay,
+                shieldVfxOpacity: 1.0f,
+                screenBreakFlashIntensity: 1.0f,
+                shieldAudioVolume: 1.0f,
+                enableAmbientHum: true,
+                colorblindSafeMode: false);
+        }
+
+        internal static ShieldModSettings BuildSanitizedSettings(
+            float personalHpScale,
+            float subHpScale,
+            float subPowerScale,
+            float empMultiplier,
+            int outerPaddingPx,
+            int crushDepthBufferMeters,
+            bool allowDouble360,
+            bool showSonarOverlay,
+            float shieldVfxOpacity,
+            float screenBreakFlashIntensity,
+            float shieldAudioVolume,
+            bool enableAmbientHum,
+            bool colorblindSafeMode)
+        {
             return new ShieldModSettings
             {
                 PersonalShieldHpScale = SanitizeFloat(personalHpScale, 1.0f, 0.25f, 3.0f),
@@ -746,7 +881,12 @@ namespace AegisEnergyShields
                 OuterEnvelopePaddingPx = Math.Clamp(outerPaddingPx, 20, 200),
                 CrushDepthBufferMeters = Math.Clamp(crushDepthBufferMeters, 0, 1500),
                 AllowDouble360Stacking = allowDouble360,
-                ShowSonarOverlay = showSonarOverlay
+                ShowSonarOverlay = showSonarOverlay,
+                ShieldVfxOpacity = SanitizeFloat(shieldVfxOpacity, 1.0f, 0.3f, 1.5f),
+                ScreenBreakFlashIntensity = SanitizeFloat(screenBreakFlashIntensity, 1.0f, 0.0f, 1.0f),
+                ShieldAudioVolume = SanitizeFloat(shieldAudioVolume, 1.0f, 0.0f, 1.5f),
+                EnableAmbientHum = enableAmbientHum,
+                ColorblindSafeMode = colorblindSafeMode
             };
         }
 
@@ -880,6 +1020,11 @@ namespace AegisEnergyShields
             _settingCrushDepthBuffer = null;
             _settingAllowDouble360 = null;
             _settingShowSonarOverlay = null;
+            _settingShieldVfxOpacity = null;
+            _settingScreenBreakFlashIntensity = null;
+            _settingShieldAudioVolume = null;
+            _settingEnableAmbientHum = null;
+            _settingColorblindSafeMode = null;
         }
 
         public static bool IsBypassedAffliction(string? identifier, string? afflictionType = null, bool isBuff = false)
@@ -1114,6 +1259,11 @@ namespace AegisEnergyShields
             return float.IsFinite(value) ? $"{value:0.00}x" : "1.00x";
         }
 
+        private static string FormatPercent(float value)
+        {
+            return float.IsFinite(value) ? $"{MathF.Round(value * 100f):0}%" : "100%";
+        }
+
         private static LocalizedString GetLocalizedOrFallback(string tag, string englishFallback)
         {
             try
@@ -1168,7 +1318,7 @@ namespace AegisEnergyShields
                 CollapseLockout = 7.0f,
                 EmpLockoutDuration = 6.0f,
                 RechargeRate = 20f,
-                IdleBatteryDrainPerSec = 1.00f,
+                IdleBatteryDrainPerSec = 0.40f,
                 RechargeBatteryCostPerHp = 0.25f,
                 ImpactBatteryCostPerHp = 0.05f,
                 EmpMultiplier = 3.5f,
@@ -1191,7 +1341,7 @@ namespace AegisEnergyShields
                 CollapseLockout = 10.0f,
                 EmpLockoutDuration = 8.0f,
                 RechargeRate = 18f,
-                IdleBatteryDrainPerSec = 1.00f,
+                IdleBatteryDrainPerSec = 0.25f,
                 RechargeBatteryCostPerHp = 0.25f,
                 ImpactBatteryCostPerHp = 0.05f,
                 EmpMultiplier = 3.5f,
@@ -1216,7 +1366,7 @@ namespace AegisEnergyShields
                 CollapseLockout = 12.0f,
                 EmpLockoutDuration = 8.0f,
                 RechargeRate = 30f,
-                IdleBatteryDrainPerSec = 1.40f,
+                IdleBatteryDrainPerSec = 0.40f,
                 RechargeBatteryCostPerHp = 0.20f,
                 ImpactBatteryCostPerHp = 0.04f,
                 IdlePowerConsumptionKw = 180f,
@@ -1243,7 +1393,7 @@ namespace AegisEnergyShields
                 CollapseLockout = 10.0f,
                 EmpLockoutDuration = 8.0f,
                 RechargeRate = 24f,
-                IdleBatteryDrainPerSec = 1.40f,
+                IdleBatteryDrainPerSec = 0.35f,
                 RechargeBatteryCostPerHp = 0.25f,
                 ImpactBatteryCostPerHp = 0.05f,
                 EmpMultiplier = 3.5f,
@@ -1275,7 +1425,7 @@ namespace AegisEnergyShields
                 CollapseLockout = 8.5f,
                 EmpLockoutDuration = 8.0f,
                 RechargeRate = 16f,
-                IdleBatteryDrainPerSec = 1.50f,
+                IdleBatteryDrainPerSec = 0.40f,
                 RechargeBatteryCostPerHp = 0.20f,
                 ImpactBatteryCostPerHp = 0.04f,
                 EmpMultiplier = 3.5f,
@@ -1296,7 +1446,7 @@ namespace AegisEnergyShields
                 CollapseLockout = 9.0f,
                 EmpLockoutDuration = 7.5f,
                 RechargeRate = 16.0f,
-                IdleBatteryDrainPerSec = 1.15f,
+                IdleBatteryDrainPerSec = 0.28f,
                 RechargeBatteryCostPerHp = 0.22f,
                 ImpactBatteryCostPerHp = 0.04f,
                 EmpMultiplier = 3.5f,
@@ -1322,7 +1472,7 @@ namespace AegisEnergyShields
                 CollapseLockout = 10.0f,
                 EmpLockoutDuration = 6.0f,
                 RechargeRate = 20.0f,
-                IdleBatteryDrainPerSec = 1.25f,
+                IdleBatteryDrainPerSec = 0.32f,
                 RechargeBatteryCostPerHp = 0.20f,
                 ImpactBatteryCostPerHp = 0.04f,
                 EmpMultiplier = 2.75f,
@@ -1547,6 +1697,9 @@ namespace AegisEnergyShields
             AddSound("EnergyBladeIgnite", "Content/Items/Weapons/WEAPONS_chargeUp.ogg;Content/Items/Tools/FlareIgnite.ogg", "", 0.42f, 450f, false);
             AddSound("EnergyBladeCrackle", "Content/Items/Electricity/Zap1.ogg;Content/Items/Electricity/Zap2.ogg;Content/Items/Electricity/Zap3.ogg;Content/Items/Electricity/Zap4.ogg;Content/Items/Electricity/Zap5.ogg", "", 0.26f, 350f, false);
             AddSound("ArcDisruptorFire", "Content/Items/Weapons/WEAPONS_electricalDischarge1.ogg;Content/Items/Weapons/WEAPONS_electricalDischarge2.ogg;Content/Items/Weapons/Emp.ogg", "%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire1.ogg;%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire2.ogg;%ModDir:homeandharbor%/Content/Items/Weapons/Sounds/WEAPON_arcCannonFire3.ogg", 0.95f, 1400f, false);
+            AddSound("BucklerDeploy", "Content/Items/Weapons/WEAPONS_chargeUp.ogg;Content/Items/Alien/AlienDoorOpen1.ogg", "", 0.48f, 400f, false);
+            AddSound("BucklerRetract", "Content/Items/Button/Switch1.ogg;Content/Items/Alien/AlienButton.ogg", "", 0.40f, 350f, false);
+            AddSound("BreachSealClamp", "Content/Items/Alien/AlienDoorOpen1.ogg;Content/Items/Electricity/Zap1.ogg", "", 0.62f, 700f, false);
         }
 
         private static void AddSound(string eventName, string vanillaCsv, string dlcCsv, float gain, float range, bool loop)

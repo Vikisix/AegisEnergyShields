@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using FarseerPhysics;
 using Microsoft.Xna.Framework;
 
@@ -1972,8 +1973,58 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
+        /// Smooth soft-start electrical load ramp applied when a 360° Submarine Shield Core toggles ON,
+        /// ramping from <paramref name="startFraction"/> (20%) to 100% over <paramref name="rampDurationSec"/> (1.5 s)
+        /// to prevent sudden reactor grid voltage shocks and junction-box fires on vanilla fission submarines.
+        /// </summary>
+        public static float ComputeCoreSoftStartMultiplier(
+            double elapsedSec,
+            double rampDurationSec = 1.5,
+            float startFraction = 0.20f)
+        {
+            float floor = float.IsFinite(startFraction) ? Math.Clamp(startFraction, 0.05f, 1.0f) : 0.20f;
+            if (!double.IsFinite(elapsedSec) || elapsedSec <= 0.0) { return floor; }
+            if (!double.IsFinite(rampDurationSec) || rampDurationSec <= 1e-4) { return 1.0f; }
+            double t = Math.Clamp(elapsedSec / rampDurationSec, 0.0, 1.0);
+            return Math.Clamp(floor + (1.0f - floor) * (float)t, floor, 1.0f);
+        }
+
+        private sealed class CachedRoundedBoxEntry
+        {
+            public Rectangle Borders;
+            public int HullVertCount;
+            public bool FlippedX;
+            public float PaddingPx;
+            public float LocalCenterX;
+            public float LocalCenterY;
+            public float HalfW;
+            public float HalfH;
+            public float CornerR;
+            public bool Valid;
+        }
+
+        private static readonly ConditionalWeakTable<Submarine, CachedRoundedBoxEntry> RoundedBoxCache =
+            new ConditionalWeakTable<Submarine, CachedRoundedBoxEntry>();
+
+        /// <summary>Invalidates cached local rounded-box geometry for <paramref name="sub"/> (e.g. after <c>Submarine.FlipX</c>).</summary>
+        internal static void InvalidateSubmarineEnvelopeCache(Submarine? sub)
+        {
+            if (sub != null)
+            {
+                RoundedBoxCache.Remove(sub);
+            }
+        }
+
+        /// <summary>Clears all cached submarine rounded-box envelope entries on world unload / plugin teardown.</summary>
+        internal static void ClearSubmarineEnvelopeCache()
+        {
+            RoundedBoxCache.Clear();
+        }
+
+        /// <summary>
         /// Computes a submarine's tight hull-conformal adaptive rounded-box 360° shield envelope.
-        /// Uses zero-allocation <c>stackalloc</c> for convex hulls up to 64 vertices.
+        /// Caches static local hull bounds per <see cref="Submarine"/> (invalidated on <c>FlipX</c> or dimension/padding changes)
+        /// for O(1) zero-allocation lookups even on custom submarines with &gt;64 hull vertices.
         /// Pass <paramref name="useDrawPosition"/> = <c>true</c> from client renderers so the shield
         /// tracks <c>sub.DrawPosition</c> smoothly without sub-motion jitter.
         /// </summary>
@@ -1983,31 +2034,64 @@ namespace AegisEnergyShields
             out SubmarineEnvelope env,
             bool useDrawPosition = false)
         {
-            if (!TryGetSubmarineBounds(sub, useDrawPosition, out Vector2 subOrigin, out _, out _, out Vector2 centerWorld, out Rectangle borders))
+            if (!TryGetSubmarineBounds(sub, useDrawPosition, out Vector2 subOrigin, out float localCenterX, out float localCenterY, out Vector2 centerWorld, out Rectangle borders))
             {
                 env = default;
                 return false;
             }
 
+            float pad = float.IsFinite(paddingPx) ? Math.Max(16f, paddingPx) : 50f;
+            var hullVerts = sub!.SubBody.HullVertices;
+            int vertCount = hullVerts?.Count ?? 0;
+            bool flippedX = sub.FlippedX;
+
+            if (RoundedBoxCache.TryGetValue(sub, out var cached) &&
+                cached.Valid &&
+                cached.Borders == borders &&
+                cached.HullVertCount == vertCount &&
+                cached.FlippedX == flippedX &&
+                MathF.Abs(cached.PaddingPx - pad) <= 0.01f)
+            {
+                env = new SubmarineEnvelope(
+                    subOrigin + new Vector2(cached.LocalCenterX, cached.LocalCenterY),
+                    cached.HalfW,
+                    cached.HalfH,
+                    cached.CornerR);
+                return true;
+            }
+
             float halfW = Math.Max(64f, borders.Width * 0.5f);
             float halfH = Math.Max(48f, borders.Height * 0.5f);
+            Vector2 localCenter = new Vector2(localCenterX, localCenterY);
 
-            var hullVerts = sub!.SubBody.HullVertices;
-            if (hullVerts != null && hullVerts.Count > 0)
+            SubmarineEnvelope localEnv;
+            if (hullVerts != null && vertCount > 0)
             {
-                int count = hullVerts.Count;
-                Span<Vector2> worldVerts = count <= 64 ? stackalloc Vector2[count] : new Vector2[count];
-                for (int i = 0; i < count; i++)
+                Span<Vector2> localVerts = vertCount <= 64 ? stackalloc Vector2[vertCount] : new Vector2[vertCount];
+                for (int i = 0; i < vertCount; i++)
                 {
-                    worldVerts[i] = subOrigin + ConvertUnits.ToDisplayUnits(hullVerts[i]);
+                    localVerts[i] = ConvertUnits.ToDisplayUnits(hullVerts[i]);
                 }
-                env = FitAdaptiveRoundedBox(centerWorld, halfW, halfH, worldVerts, paddingPx);
+                localEnv = FitAdaptiveRoundedBox(localCenter, halfW, halfH, localVerts, pad);
             }
             else
             {
-                env = FitAdaptiveRoundedBox(centerWorld, halfW, halfH, ReadOnlySpan<Vector2>.Empty, paddingPx);
+                localEnv = FitAdaptiveRoundedBox(localCenter, halfW, halfH, ReadOnlySpan<Vector2>.Empty, pad);
             }
 
+            var entry = RoundedBoxCache.GetOrCreateValue(sub);
+            entry.Borders = borders;
+            entry.HullVertCount = vertCount;
+            entry.FlippedX = flippedX;
+            entry.PaddingPx = pad;
+            entry.LocalCenterX = localEnv.Center.X;
+            entry.LocalCenterY = localEnv.Center.Y;
+            entry.HalfW = localEnv.HalfW;
+            entry.HalfH = localEnv.HalfH;
+            entry.CornerR = localEnv.CornerR;
+            entry.Valid = true;
+
+            env = new SubmarineEnvelope(centerWorld, localEnv.HalfW, localEnv.HalfH, localEnv.CornerR);
             return true;
         }
 

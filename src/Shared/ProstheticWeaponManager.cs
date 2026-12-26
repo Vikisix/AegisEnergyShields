@@ -468,6 +468,7 @@ namespace AegisEnergyShields
         private readonly Dictionary<uint, Character> _scratchCharLookup = new Dictionary<uint, Character>(32);
         private readonly Dictionary<uint, Item> _scratchItemLookup = new Dictionary<uint, Item>(32);
         private readonly Dictionary<ushort, BladeSwingPrevState> _prevBladeSwingByItemId = new Dictionary<ushort, BladeSwingPrevState>(8);
+        private readonly Random _arcSpreadRng = new Random();
         private readonly Func<Fixture, Vector2, Vector2, float, float> _arcRayCallback;
         private Item? _activeRayEmitter;
         private Character? _activeRayUser;
@@ -1119,14 +1120,15 @@ namespace AegisEnergyShields
 
             if (overloadKind == ArcTargetOverloadKind.PartialEmpVulnerable)
             {
+                float partialMult = ArcPartialOverloadMult * dmgMult;
                 float overloadInternal = (profile.IsPowered ? profile.ArcOverloadInternal : ArcOverloadInternalStd) * ArcPartialOverloadInternalScale;
                 float overloadEmp = (profile.IsPowered ? profile.ArcOverloadEmp : ArcOverloadEmpStd) * ArcPartialOverloadEmpScale;
                 float scale = safeRanged * safeHop;
                 return new ArcDamageParams(
                     batteryCost: fuelCost,
-                    overloadMultiplier: ArcPartialOverloadMult,
-                    electricShock: ArcBaseShock * ArcPartialOverloadMult * scale,
-                    burn: ArcBaseBurn * ArcPartialOverloadMult * scale,
+                    overloadMultiplier: partialMult,
+                    electricShock: ArcBaseShock * partialMult * scale,
+                    burn: ArcBaseBurn * partialMult * scale,
                     internalDamage: overloadInternal * scale,
                     stun: ArcBaseStun * safeHop,
                     emp: overloadEmp * safeHop,
@@ -1169,6 +1171,25 @@ namespace AegisEnergyShields
         {
             FuelRodProfile profile = isFulgurium ? ProfileFulgurium : ProfileUranium;
             return ComputeArcDamageParams(isAlienOrMachine, profile, hopMultiplier, rangedScaleMult, isPrimary);
+        }
+
+        /// <summary>
+        /// Pure testable helper computing signed angular spread offset in radians for an Arc Disruptor shot
+        /// from XML <c>spread</c> / <c>unskilledspread</c> degrees, skill <paramref name="degreeOfSuccess"/> [0..1],
+        /// and a signed unit sample in [-1, 1].
+        /// </summary>
+        public static float ComputeArcSpreadRad(
+            float baseSpreadDeg,
+            float unskilledSpreadDeg,
+            float degreeOfSuccess,
+            float signedUnitRandom)
+        {
+            float safeBase = float.IsFinite(baseSpreadDeg) ? Math.Max(0f, baseSpreadDeg) : 0f;
+            float safeUnskilled = float.IsFinite(unskilledSpreadDeg) ? Math.Max(safeBase, unskilledSpreadDeg) : safeBase;
+            float safeSuccess = float.IsFinite(degreeOfSuccess) ? Math.Clamp(degreeOfSuccess, 0f, 1f) : 1f;
+            float spreadDeg = MathHelper.Lerp(safeUnskilled, safeBase, safeSuccess);
+            float clampedSample = float.IsFinite(signedUnitRandom) ? Math.Clamp(signedUnitRandom, -1f, 1f) : 0f;
+            return MathHelper.ToRadians(spreadDeg) * 0.5f * clampedSample;
         }
 
         /// <summary>
@@ -1760,6 +1781,14 @@ namespace AegisEnergyShields
             else
             {
                 aimAngleRad = 0f;
+            }
+
+            // Honor XML spread / unskilledspread via vanilla RangedWeapon.GetSpread(user) (returns cone width in radians)
+            float spreadRad = weapon.GetSpread(user);
+            if (float.IsFinite(spreadRad) && spreadRad > 1e-4f)
+            {
+                float signedUnit = (float)(_arcSpreadRng.NextDouble() * 2.0 - 1.0);
+                aimAngleRad += spreadRad * 0.5f * signedUnit;
             }
 
             Vector2 unitDir = new Vector2(MathF.Cos(aimAngleRad), MathF.Sin(aimAngleRad));

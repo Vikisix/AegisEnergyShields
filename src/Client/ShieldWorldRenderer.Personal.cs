@@ -95,8 +95,9 @@ namespace AegisEnergyShields.Client
             {
                 if (!anim.WasProjecting)
                 {
-                    // Instant 0-latency light wakeup on RMB press + emitter cap deploy spark burst
+                    // Instant 0-latency light wakeup on RMB press + emitter cap deploy spark burst + deploy audio cue
                     _lightSyncAccum = 0.10f;
+                    ShieldEventHub.RaiseShieldAudioCue(new ShieldAudioCueEventArgs(id, "BucklerDeploy", shieldWorld, 0.72f));
                     if (pm != null && inView)
                     {
                         HardlightPalette pal = ApplyBaroHardlightPalette(state, id, now);
@@ -144,7 +145,15 @@ namespace AegisEnergyShields.Client
                     anim.DeployProgress = Math.Max(0f, anim.DeployProgress - dt / BucklerRetractDurationSec);
                 }
 
-                if (anim.WasProjecting || (prevProgress > 0f && anim.DeployProgress <= 0f))
+                if (anim.WasProjecting)
+                {
+                    _lightSyncAccum = 0.10f;
+                    if (operational)
+                    {
+                        ShieldEventHub.RaiseShieldAudioCue(new ShieldAudioCueEventArgs(id, "BucklerRetract", shieldWorld, 0.55f));
+                    }
+                }
+                else if (prevProgress > 0f && anim.DeployProgress <= 0f)
                 {
                     _lightSyncAccum = 0.10f;
                 }
@@ -314,13 +323,28 @@ namespace AegisEnergyShields.Client
                 {
                     ShieldMath.OrientedBodyEnvelope bodyEnv = ResolvePersonal360Envelope(c, now);
                     bool dualStacked = drawOuter360 && drawBag360;
+                    HardlightPalette bagPal = drawBag360
+                        ? ApplyBaroHardlightPalette(bag360!, bag360!.Item?.ID ?? 0, now)
+                        : default;
+                    HardlightPalette outerPal = drawOuter360
+                        ? ApplyBaroHardlightPalette(outer360!, outer360!.Item?.ID ?? 0, now)
+                        : default;
+
+                    _framePersonal360Scratch.Add(new FramePersonal360Cache(
+                        c,
+                        in bodyEnv,
+                        drawOuter360 ? outer360 : null,
+                        drawBag360 ? bag360 : null,
+                        in outerPal,
+                        in bagPal));
+
                     if (drawBag360)
                     {
-                        DrawSinglePersonal360UnderVeil(sb, bag360!, bodyEnv, now, 0f, 0f, dualStacked ? 0.78f : 1.0f);
+                        DrawSinglePersonal360UnderVeil(sb, bag360!, in bagPal, bodyEnv, 0f, 0f, dualStacked ? 0.78f : 1.0f);
                     }
                     if (drawOuter360)
                     {
-                        DrawSinglePersonal360UnderVeil(sb, outer360!, bodyEnv, now, dualStacked ? 9f : 0f, dualStacked ? 8f : 0f, 1.0f);
+                        DrawSinglePersonal360UnderVeil(sb, outer360!, in outerPal, bodyEnv, dualStacked ? 9f : 0f, dualStacked ? 8f : 0f, 1.0f);
                     }
                 }
 
@@ -369,13 +393,12 @@ namespace AegisEnergyShields.Client
         private void DrawSinglePersonal360UnderVeil(
             SpriteBatch sb,
             ShieldRuntimeState state,
+            in HardlightPalette pal,
             ShieldMath.OrientedBodyEnvelope bodyEnv,
-            double now,
             float majorOffsetPx,
             float minorOffsetPx,
             float idleAlphaScale)
         {
-            HardlightPalette pal = ApplyBaroHardlightPalette(state, state.Item?.ID ?? 0, now);
             if (pal.AlphaMult <= 0.02f) { return; }
 
             Vector2 centerDraw = WorldToDraw(bodyEnv.CenterWorld);
@@ -392,7 +415,7 @@ namespace AegisEnergyShields.Client
             Span<float> bearings = stackalloc float[bodySegments + 1];
             SampleOrientedEllipseDraw(centerDraw, axisMajorDraw, axisMinorDraw, majorR, minorR, pts, norms, bearings);
 
-            float veilPeak = Math.Clamp((0.15f * idleAlphaScale + pal.HitBoost * 0.06f) * Math.Min(1.05f, pal.AlphaMult), 0f, 0.25f);
+            float veilPeak = Math.Clamp((0.15f * idleAlphaScale + pal.HitBoost * 0.06f) * Math.Min(1.35f, pal.AlphaMult), 0f, 0.30f);
             DrawContourUnderVeil(
                 sb, pts, norms, bearings,
                 innerOffset: -14f,
@@ -469,6 +492,20 @@ namespace AegisEnergyShields.Client
             return IsDirectionalShieldAimProjecting(character, state) ? 1f : 0f;
         }
 
+        private bool TryFindFramePersonal360Cache(Character character, out FramePersonal360Cache cached)
+        {
+            for (int i = 0; i < _framePersonal360Scratch.Count; i++)
+            {
+                if (ReferenceEquals(_framePersonal360Scratch[i].Character, character))
+                {
+                    cached = _framePersonal360Scratch[i];
+                    return true;
+                }
+            }
+            cached = default;
+            return false;
+        }
+
         private bool DrawPersonalShieldsAndProstheticWeapons(SpriteBatch sb, Camera cam, double now)
         {
             var chars = Character.CharacterList;
@@ -487,36 +524,62 @@ namespace AegisEnergyShields.Client
 
                 if (!IsBoundsNearWorldView(c.DrawPosition, 260f, 260f, worldView)) { continue; }
 
-                // Check OuterClothes & Bag 360° personal shields (read-only TryGet)
-                ShieldRuntimeState? outer360 = TryGetRenderable360Slot(inv.GetItemInLimbSlot(InvSlotType.OuterClothes));
-                ShieldRuntimeState? bag360 = TryGetRenderable360Slot(inv.GetItemInLimbSlot(InvSlotType.Bag));
-                if (bag360 != null && ReferenceEquals(bag360, outer360))
+                // Reuse Pass 0 precomputed body envelope + palettes when available (avoids duplicate 24-limb scan per character)
+                if (TryFindFramePersonal360Cache(c, out FramePersonal360Cache cached360))
                 {
-                    bag360 = null;
-                }
-
-                bool drawOuter360 = outer360 != null;
-                bool drawBag360 = bag360 != null && (outer360 == null || allowDouble360);
-                if (drawOuter360 || drawBag360)
-                {
-                    ShieldMath.OrientedBodyEnvelope bodyEnv = ResolvePersonal360Envelope(c, now);
-                    bool dualStacked = drawOuter360 && drawBag360;
-
-                    if (drawBag360)
+                    bool dualStacked = cached360.Outer360 != null && cached360.Bag360 != null;
+                    if (cached360.Bag360 != null)
                     {
                         DrawPersonal360Shield(
-                            sb, c, bag360!, bodyEnv, now,
+                            sb, c, cached360.Bag360, cached360.BodyEnv, now,
                             majorOffsetPx: 0f,
                             minorOffsetPx: 0f,
-                            idleAlphaScale: dualStacked ? 0.78f : 1.0f);
+                            idleAlphaScale: dualStacked ? 0.78f : 1.0f,
+                            precomputedPal: cached360.BagPal);
                     }
-                    if (drawOuter360)
+                    if (cached360.Outer360 != null)
                     {
                         DrawPersonal360Shield(
-                            sb, c, outer360!, bodyEnv, now,
+                            sb, c, cached360.Outer360, cached360.BodyEnv, now,
                             majorOffsetPx: dualStacked ? 9f : 0f,
                             minorOffsetPx: dualStacked ? 8f : 0f,
-                            idleAlphaScale: 1.0f);
+                            idleAlphaScale: 1.0f,
+                            precomputedPal: cached360.OuterPal);
+                    }
+                }
+                else if (GUI.WhiteTexture == null)
+                {
+                    // Fallback if Pass 0 skipped when GUI.WhiteTexture was null
+                    ShieldRuntimeState? outer360 = TryGetRenderable360Slot(inv.GetItemInLimbSlot(InvSlotType.OuterClothes));
+                    ShieldRuntimeState? bag360 = TryGetRenderable360Slot(inv.GetItemInLimbSlot(InvSlotType.Bag));
+                    if (bag360 != null && ReferenceEquals(bag360, outer360))
+                    {
+                        bag360 = null;
+                    }
+
+                    bool drawOuter360 = outer360 != null;
+                    bool drawBag360 = bag360 != null && (outer360 == null || allowDouble360);
+                    if (drawOuter360 || drawBag360)
+                    {
+                        ShieldMath.OrientedBodyEnvelope bodyEnv = ResolvePersonal360Envelope(c, now);
+                        bool dualStacked = drawOuter360 && drawBag360;
+
+                        if (drawBag360)
+                        {
+                            DrawPersonal360Shield(
+                                sb, c, bag360!, bodyEnv, now,
+                                majorOffsetPx: 0f,
+                                minorOffsetPx: 0f,
+                                idleAlphaScale: dualStacked ? 0.78f : 1.0f);
+                        }
+                        if (drawOuter360)
+                        {
+                            DrawPersonal360Shield(
+                                sb, c, outer360!, bodyEnv, now,
+                                majorOffsetPx: dualStacked ? 9f : 0f,
+                                minorOffsetPx: dualStacked ? 8f : 0f,
+                                idleAlphaScale: 1.0f);
+                        }
                     }
                 }
 
@@ -1540,10 +1603,11 @@ namespace AegisEnergyShields.Client
             double now,
             float majorOffsetPx = 0f,
             float minorOffsetPx = 0f,
-            float idleAlphaScale = 1.0f)
+            float idleAlphaScale = 1.0f,
+            HardlightPalette? precomputedPal = null)
         {
             ushort itemId = state.Item?.ID ?? 0;
-            HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+            HardlightPalette pal = precomputedPal ?? ApplyBaroHardlightPalette(state, itemId, now);
             if (pal.AlphaMult <= 0.02f) { return; }
 
             float breath = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * 2.2)));
@@ -1707,6 +1771,7 @@ namespace AegisEnergyShields.Client
         {
             Rectangle worldView = cam.WorldView;
             Texture2D? whiteTex = GUI.WhiteTexture;
+            float vfxOpacity = GetEffectiveVfxOpacity();
 
             for (int i = 0; i < _ripples.Count; i++)
             {
@@ -1716,7 +1781,7 @@ namespace AegisEnergyShields.Client
                 float t = Math.Clamp(r.Age / Math.Max(0.01f, r.Duration), 0f, 1f);
                 float easeOut = 1f - (1f - t) * (1f - t);
                 float radius = MathHelper.Lerp(r.StartRadius, r.EndRadius, easeOut);
-                float alpha = (1f - t) * (1f - t * 0.5f);
+                float alpha = Math.Clamp((1f - t) * (1f - t * 0.5f) * vfxOpacity, 0f, 1f);
                 Vector2 posDraw = WorldToDraw(r.WorldPos);
                 Color hotTint = Color.Lerp(r.Color, new Color(238, 248, 252, 255), 0.62f);
 
@@ -1807,7 +1872,7 @@ namespace AegisEnergyShields.Client
                 float easeOut = 1f - (1f - t) * (1f - t) * (1f - t);
                 float outerR = Math.Max(14f, d.MaxRadius * easeOut);
                 float bandHalfW = MathHelper.Lerp(16f, 5f, t);
-                float alpha = (1f - t) * Math.Clamp(d.Intensity, 0.5f, 1.2f);
+                float alpha = Math.Clamp((1f - t) * Math.Clamp(d.Intensity, 0.5f, 1.2f) * vfxOpacity, 0f, 1f);
                 Vector2 posDraw = WorldToDraw(d.WorldPos);
                 Color ringTint = GradeAtmosphericColor(d.Color);
                 Color ringHot = Color.Lerp(ringTint, new Color(238, 248, 252, 255), 0.55f);

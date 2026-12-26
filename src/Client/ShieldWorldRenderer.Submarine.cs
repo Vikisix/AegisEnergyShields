@@ -63,9 +63,19 @@ namespace AegisEnergyShields.Client
                     float bandWidth = isLarge ? 46f : 34f;
                     float outerFeather = isLarge ? 20f : 14f;
 
+                    _frameSubOperationalScratch.Add(new FrameSubOperationalCache(
+                        item.ID,
+                        isDirectional: true,
+                        in pal,
+                        default,
+                        mountCenterDeg,
+                        mountSweepDeg,
+                        effectiveArcDeg,
+                        localRadiusPx));
+
                     SampleCircularArcDraw(turretDraw, localRadiusPx, visualFacingDeg, arcDeg, arcPts, arcNorms, arcBearings, arcSCoords);
 
-                    float veilPeak = Math.Clamp((0.18f + pal.HitBoost * 0.06f) * Math.Min(1.05f, pal.AlphaMult), 0f, 0.28f);
+                    float veilPeak = Math.Clamp((0.18f + pal.HitBoost * 0.06f) * Math.Min(1.35f, pal.AlphaMult), 0f, 0.34f);
                     DrawContourUnderVeil(
                         sb, arcPts, arcNorms, arcBearings,
                         innerOffset: -bandWidth * 0.48f,
@@ -89,6 +99,16 @@ namespace AegisEnergyShields.Client
                     continue;
                 }
 
+                _frameSubOperationalScratch.Add(new FrameSubOperationalCache(
+                    item.ID,
+                    isDirectional: false,
+                    in pal,
+                    in env,
+                    0f,
+                    0f,
+                    0f,
+                    0f));
+
                 float minHalf = Math.Min(env.HalfW, env.HalfH);
                 float maxSafeBand = Math.Max(14f, Math.Min(env.CornerR - 6f, minHalf * 0.45f));
                 float shellBand = Math.Clamp(minHalf * 0.12f, 22f, Math.Min(54f, maxSafeBand));
@@ -101,7 +121,7 @@ namespace AegisEnergyShields.Client
                     float facingDeg = ShieldMath.NormalizeAngleDeg(state.FacingAngleDeg);
                     SampleSubmarineFocusArcDraw(in env, facingDeg, effectiveArcDeg, arcPts, arcNorms, arcBearings, arcSCoords);
 
-                    float veilPeak = Math.Clamp((0.20f + pal.HitBoost * 0.06f) * Math.Min(1.05f, pal.AlphaMult), 0f, 0.30f);
+                    float veilPeak = Math.Clamp((0.20f + pal.HitBoost * 0.06f) * Math.Min(1.35f, pal.AlphaMult), 0f, 0.36f);
                     DrawContourUnderVeil(
                         sb, arcPts, arcNorms, arcBearings,
                         innerOffset: -shellBand * 0.55f,
@@ -118,7 +138,7 @@ namespace AegisEnergyShields.Client
                 {
                     SampleRoundedBoxPerimeterDraw(in env, boxPts, boxNorms, boxBearings);
 
-                    float veilPeak = Math.Clamp((0.16f + pal.HitBoost * 0.06f) * Math.Min(1.05f, pal.AlphaMult), 0f, 0.26f);
+                    float veilPeak = Math.Clamp((0.16f + pal.HitBoost * 0.06f) * Math.Min(1.35f, pal.AlphaMult), 0f, 0.32f);
                     DrawContourUnderVeil(
                         sb, boxPts, boxNorms, boxBearings,
                         innerOffset: -shellBand * 0.50f,
@@ -298,6 +318,20 @@ namespace AegisEnergyShields.Client
             bearings[segs] = bearings[0];
         }
 
+        private bool TryFindFrameSubOperationalCache(ushort itemId, out FrameSubOperationalCache cached)
+        {
+            for (int i = 0; i < _frameSubOperationalScratch.Count; i++)
+            {
+                if (_frameSubOperationalScratch[i].ItemId == itemId)
+                {
+                    cached = _frameSubOperationalScratch[i];
+                    return true;
+                }
+            }
+            cached = default;
+            return false;
+        }
+
         // ---- Pass 1 (Additive): Submarine 360 (Base & Heavy) & Directional Arc Rendering ----
 
         private void DrawSubmarineShields(SpriteBatch sb, Camera cam, double now)
@@ -318,44 +352,70 @@ namespace AegisEnergyShields.Client
                 Submarine? sub = item.Submarine;
                 if (sub == null || sub.Removed) { continue; }
 
+                FrameSubOperationalCache cached = default;
+                bool hasCached = state.IsOperational && TryFindFrameSubOperationalCache(item.ID, out cached);
+
                 // Turret & exterior retrofit emitters project a turret-anchored local circular shield umbrella
                 if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
                 {
-                    SubmarineShieldManager.GetTurretMountLimits(
-                        state,
-                        out float mountCenterDeg,
-                        out float mountSweepDeg,
-                        out float effectiveArcDeg,
-                        out float localRadiusPx);
+                    float mountCenterDeg, mountSweepDeg, effectiveArcDeg, localRadiusPx;
+                    HardlightPalette? cachedPal = null;
+                    if (hasCached && cached.IsDirectional)
+                    {
+                        mountCenterDeg = cached.MountCenterDeg;
+                        mountSweepDeg = cached.MountSweepDeg;
+                        effectiveArcDeg = cached.EffectiveArcDeg;
+                        localRadiusPx = cached.LocalRadiusPx;
+                        cachedPal = cached.Palette;
+                    }
+                    else
+                    {
+                        SubmarineShieldManager.GetTurretMountLimits(
+                            state,
+                            out mountCenterDeg,
+                            out mountSweepDeg,
+                            out effectiveArcDeg,
+                            out localRadiusPx);
 
-                    if (!IsBoundsNearWorldView(item.DrawPosition, localRadiusPx + 80f, localRadiusPx + 80f, worldView))
+                        if (!IsBoundsNearWorldView(item.DrawPosition, localRadiusPx + 80f, localRadiusPx + 80f, worldView))
+                        {
+                            continue;
+                        }
+                    }
+
+                    DrawSubmarineTurretUmbrella(sb, state, mountCenterDeg, mountSweepDeg, effectiveArcDeg, localRadiusPx, now, cachedPal);
+                    continue;
+                }
+
+                ShieldMath.SubmarineEnvelope env;
+                HardlightPalette? coreCachedPal = null;
+                if (hasCached && !cached.IsDirectional)
+                {
+                    env = cached.Envelope;
+                    coreCachedPal = cached.Palette;
+                }
+                else
+                {
+                    if (!ShieldMath.TryGetSubmarineRoundedBox(sub, padPx, out env, useDrawPosition: true))
                     {
                         continue;
                     }
 
-                    DrawSubmarineTurretUmbrella(sb, state, mountCenterDeg, mountSweepDeg, effectiveArcDeg, localRadiusPx, now);
-                    continue;
-                }
-
-                if (!ShieldMath.TryGetSubmarineRoundedBox(sub, padPx, out ShieldMath.SubmarineEnvelope env, useDrawPosition: true))
-                {
-                    continue;
-                }
-
-                // View-frustum cull with generous padding
-                if (!IsBoundsNearWorldView(env.Center, env.HalfW + 80f, env.HalfH + 80f, worldView))
-                {
-                    continue;
+                    // View-frustum cull with generous padding
+                    if (!IsBoundsNearWorldView(env.Center, env.HalfW + 80f, env.HalfH + 80f, worldView))
+                    {
+                        continue;
+                    }
                 }
 
                 bool isFocusedCore = state.FocusMode && state.ShieldDef.SupportsFocusMode;
                 if (isFocusedCore)
                 {
-                    DrawSubmarineFocusArc(sb, state, in env, now);
+                    DrawSubmarineFocusArc(sb, state, in env, now, coreCachedPal);
                 }
                 else
                 {
-                    DrawSubmarine360Shell(sb, state, in env, now);
+                    DrawSubmarine360Shell(sb, state, in env, now, coreCachedPal);
                 }
             }
         }
@@ -364,7 +424,8 @@ namespace AegisEnergyShields.Client
             SpriteBatch sb,
             ShieldRuntimeState state,
             in ShieldMath.SubmarineEnvelope env,
-            double now)
+            double now,
+            HardlightPalette? precomputedPal = null)
         {
             Span<Vector2> pts = stackalloc Vector2[RoundedBoxTotalSegments + 1];
             Span<Vector2> norms = stackalloc Vector2[RoundedBoxTotalSegments + 1];
@@ -376,15 +437,15 @@ namespace AegisEnergyShields.Client
             {
                 if ((state.IsCollapsed || state.IsEmpDisrupted) && state.HasPower)
                 {
-                    float pulse = 0.16f + 0.22f * (0.5f + 0.5f * MathF.Sin((float)(now * 14.0)));
-                    Color failTint = state.IsEmpDisrupted ? EmpDisruptedPlum : CollapseCrimson;
+                    float pulse = (0.16f + 0.22f * (0.5f + 0.5f * MathF.Sin((float)(now * 14.0)))) * GetEffectiveVfxOpacity();
+                    Color failTint = state.IsEmpDisrupted ? GetEmpTint() : GetCollapseTint();
                     DrawDashedFeatheredRibbon(sb, pts, norms, failTint, pulse, halfWidthPx: 2.2f, layerDepth: 0.056f);
                 }
                 return;
             }
 
             ushort itemId = state.Item?.ID ?? 0;
-            HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+            HardlightPalette pal = precomputedPal ?? ApplyBaroHardlightPalette(state, itemId, now);
             float breath = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * 1.8)));
 
             // Tighter hull-hugging parallel inner fade band (guarded against corner inversion) + smooth outer ocean feather
@@ -433,7 +494,8 @@ namespace AegisEnergyShields.Client
             SpriteBatch sb,
             ShieldRuntimeState state,
             in ShieldMath.SubmarineEnvelope env,
-            double now)
+            double now,
+            HardlightPalette? precomputedPal = null)
         {
             float effectiveArcDeg = Math.Clamp(
                 ShieldMath.ComputeEffectiveArcWidthDeg(state.ShieldDef, true),
@@ -453,8 +515,8 @@ namespace AegisEnergyShields.Client
             {
                 if ((state.IsCollapsed || state.IsEmpDisrupted) && state.HasPower)
                 {
-                    float blink = 0.18f + 0.22f * (0.5f + 0.5f * MathF.Sin((float)(now * 16.0)));
-                    Color failTint = state.IsEmpDisrupted ? EmpDisruptedPlum : CollapseCrimson;
+                    float blink = (0.18f + 0.22f * (0.5f + 0.5f * MathF.Sin((float)(now * 16.0)))) * GetEffectiveVfxOpacity();
+                    Color failTint = state.IsEmpDisrupted ? GetEmpTint() : GetCollapseTint();
                     DrawDashedFeatheredRibbon(sb, pts, norms, failTint, blink, halfWidthPx: 2.5f, layerDepth: 0.056f);
                 }
                 return;
@@ -465,7 +527,7 @@ namespace AegisEnergyShields.Client
             float bandWidth = Math.Clamp(minHalf * 0.14f, 26f, Math.Min(56f, maxSafeBand));
 
             ushort itemId = state.Item?.ID ?? 0;
-            HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+            HardlightPalette pal = precomputedPal ?? ApplyBaroHardlightPalette(state, itemId, now);
             float breath = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * 2.0)));
 
             DrawThreeStopHardlightContour(
@@ -511,7 +573,8 @@ namespace AegisEnergyShields.Client
             float mountSweepDeg,
             float effectiveArcDeg,
             float localRadiusPx,
-            double now)
+            double now,
+            HardlightPalette? precomputedPal = null)
         {
             Item? item = state.Item;
             if (item == null || item.Removed) { return; }
@@ -533,8 +596,8 @@ namespace AegisEnergyShields.Client
             {
                 if ((state.IsCollapsed || state.IsEmpDisrupted) && state.HasPower)
                 {
-                    float blink = 0.18f + 0.22f * (0.5f + 0.5f * MathF.Sin((float)(now * 16.0)));
-                    Color failTint = state.IsEmpDisrupted ? EmpDisruptedPlum : CollapseCrimson;
+                    float blink = (0.18f + 0.22f * (0.5f + 0.5f * MathF.Sin((float)(now * 16.0)))) * GetEffectiveVfxOpacity();
+                    Color failTint = state.IsEmpDisrupted ? GetEmpTint() : GetCollapseTint();
                     DrawDashedFeatheredRibbon(sb, pts, norms, failTint, blink, halfWidthPx: 2.3f, layerDepth: 0.056f);
                 }
                 return;
@@ -545,7 +608,7 @@ namespace AegisEnergyShields.Client
             float innerR = Math.Max(24f, localRadiusPx - bandWidth);
 
             ushort itemId = item.ID;
-            HardlightPalette pal = ApplyBaroHardlightPalette(state, itemId, now);
+            HardlightPalette pal = precomputedPal ?? ApplyBaroHardlightPalette(state, itemId, now);
             float breath = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * 2.0)));
             float crestBaseAlpha = Math.Clamp((0.46f * breath + pal.HitBoost * 0.28f) * pal.AlphaMult, 0.10f, 0.90f);
 
@@ -938,7 +1001,7 @@ namespace AegisEnergyShields.Client
                     return;
                 }
 
-                Color emerald = TacticalMarineTeal;
+                Color emerald = GetTacticalReadyTint();
                 Vector2 snapDraw = WorldToDraw(placement.SnapWorldPos);
 
                 // Orthonormal draw-space basis (+X right, +Y down) aligned to the outer wall normal / WallRotDeg
@@ -1026,16 +1089,27 @@ namespace AegisEnergyShields.Client
             }
             else
             {
-                if (!IsBoundsNearWorldView(attachWorldPos, 80f, 80f, cam.WorldView))
+                Vector2 blockedWorldPos =
+                    (placement.Reason == ExteriorMountPatches.ExteriorMountBlockReason.BlockedByOverlap ||
+                     placement.Reason == ExteriorMountPatches.ExteriorMountBlockReason.LimitReached) &&
+                    placement.SnapWorldPos != Vector2.Zero &&
+                    float.IsFinite(placement.SnapWorldPos.X) &&
+                    float.IsFinite(placement.SnapWorldPos.Y)
+                        ? placement.SnapWorldPos
+                        : attachWorldPos;
+
+                if (!IsBoundsNearWorldView(blockedWorldPos, 80f, 80f, cam.WorldView))
                 {
                     return;
                 }
 
-                // Blocked placement indicator (crimson for hostile hull, amber for inside-hull / out-of-range)
-                Color blockedCol = placement.Reason == ExteriorMountPatches.ExteriorMountBlockReason.HostileTeam
-                    ? TacticalCrimson
-                    : TacticalAmber;
-                Vector2 pt = WorldToDraw(attachWorldPos);
+                // Blocked placement indicator (crimson/vermilion for hostile hull or sub cap limit; amber/gold for overlap, inside-hull, or out-of-range)
+                Color blockedCol =
+                    (placement.Reason == ExteriorMountPatches.ExteriorMountBlockReason.HostileTeam ||
+                     placement.Reason == ExteriorMountPatches.ExteriorMountBlockReason.LimitReached)
+                        ? GetTacticalBlockedTint()
+                        : GetTacticalWarnTint();
+                Vector2 pt = WorldToDraw(blockedWorldPos);
 
                 const float arm = 14f;
                 Color xCol = WithAdditiveAlpha(blockedCol, 0.72f * pulse);

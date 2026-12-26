@@ -19,6 +19,9 @@ namespace AegisEnergyShields.Client
         private static int _periscopeCacheMaxHpInt = int.MinValue;
         private static int _periscopeCachePctInt = int.MinValue;
         private static string _periscopeCacheHpText = string.Empty;
+        private static int _periscopeCacheHpAvailW = int.MinValue;
+        private static string _periscopeCacheHpDisplayText = string.Empty;
+        private static Vector2 _periscopeCacheHpDisplaySize;
         private static int _periscopeCacheCapInt = int.MinValue;
         private static string _periscopeCacheCapText = string.Empty;
         private static int _periscopeCacheCapAvailW = int.MinValue;
@@ -63,6 +66,9 @@ namespace AegisEnergyShields.Client
             _periscopeCacheMaxHpInt = int.MinValue;
             _periscopeCachePctInt = int.MinValue;
             _periscopeCacheHpText = string.Empty;
+            _periscopeCacheHpAvailW = int.MinValue;
+            _periscopeCacheHpDisplayText = string.Empty;
+            _periscopeCacheHpDisplaySize = Vector2.Zero;
             _periscopeCacheCapInt = int.MinValue;
             _periscopeCacheCapText = string.Empty;
             _periscopeCacheCapAvailW = int.MinValue;
@@ -207,6 +213,18 @@ namespace AegisEnergyShields.Client
                                 "aegis.retrofit.hud.hostile",
                                 "Cannot mount on hostile hull");
                             break;
+                        case ExteriorMountPatches.ExteriorMountBlockReason.LimitReached:
+                            _retrofitHudCacheAccentColor = UiRed;
+                            rawTemplate = GetLoc(
+                                "aegis.retrofit.hud.limitreached",
+                                "Retrofit limit reached (max 2 hull retrofits per submarine)");
+                            break;
+                        case ExteriorMountPatches.ExteriorMountBlockReason.BlockedByOverlap:
+                            _retrofitHudCacheAccentColor = UiOrange;
+                            rawTemplate = GetLoc(
+                                "aegis.retrofit.hud.blockedbyoverlap",
+                                "Blocked — move clear of turrets, hatches, or other retrofit pods");
+                            break;
                         default:
                             _retrofitHudCacheAccentColor = UiOrange;
                             rawTemplate = GetLoc(
@@ -325,19 +343,9 @@ namespace AegisEnergyShields.Client
             if (bodyFont == null || smallFont == null || titleFont == null || GUI.WhiteTexture == null) { return; }
 
             var status = state.GetStatusKind();
-            bool showTimers = AegisShieldsMod.IsAuthoritative;
-            int lockoutTenths = 0;
-            if (showTimers)
-            {
-                if (status == ShieldStatusKind.Collapsed && state.LockoutTimer > 0.05f)
-                {
-                    lockoutTenths = (int)MathF.Ceiling(state.LockoutTimer * 10f);
-                }
-                else if (status == ShieldStatusKind.EmpDisrupted && state.EmpLockoutTimer > 0.05f)
-                {
-                    lockoutTenths = (int)MathF.Ceiling(state.EmpLockoutTimer * 10f);
-                }
-            }
+            float lockoutRem = ResolveRemainingLockoutSec(state, status);
+            int lockoutTenths = lockoutRem > 0.05f ? (int)MathF.Ceiling(lockoutRem * 10f) : 0;
+            bool showTimers = lockoutTenths > 0;
 
             if (emitterItem.ID != _periscopeCacheItemId)
             {
@@ -400,15 +408,19 @@ namespace AegisEnergyShields.Client
                 _periscopeCacheMaxHpInt = maxHpInt;
                 _periscopeCachePctInt = pctInt;
                 _periscopeCacheHpText = $"{hpInt.ToString("N0", CultureInfo.InvariantCulture)} / {maxHpInt.ToString("N0", CultureInfo.InvariantCulture)} ({pctInt}%)";
+                _periscopeCacheHpAvailW = int.MinValue;
             }
 
             float capPct = state.LinkedCapacitorChargePct;
             int capInt = capPct >= 0f ? (int)Math.Round(Math.Clamp(capPct, 0f, 100f)) : -1;
+            bool lowCapWarn = capInt >= 0 && capInt < 15;
             if (capInt != _periscopeCacheCapInt)
             {
                 _periscopeCacheCapInt = capInt;
                 _periscopeCacheCapText = capInt >= 0
-                    ? $"{GetLoc("shield.periscope.capacitor", "Capacitor")}: {capInt}%"
+                    ? (lowCapWarn
+                        ? $"{GetLoc("shield.periscope.lowcap", "LOW CAP")} {capInt}%"
+                        : $"{GetLoc("shield.periscope.capacitor", "Capacitor")}: {capInt}%")
                     : GetLoc("shield.periscope.directgrid", "Direct Grid");
                 _periscopeCacheCapAvailW = int.MinValue;
             }
@@ -540,12 +552,30 @@ namespace AegisEnergyShields.Client
                 DrawHudFilledRect(sb, new Rectangle(barRect.X + 1, barRect.Y + 1, fillW, Math.Min(2, barRect.Height - 2)), Color.White * 0.18f);
             }
 
-            Vector2 hpSz = smallFont.MeasureString(_periscopeCacheHpText);
+            // Subtle capacitor-starved (<15%) amber/red flicker hairline along the integrity bar bottom edge
+            float lowCapPulse = lowCapWarn
+                ? (0.40f + 0.60f * (0.5f + 0.5f * MathF.Sin((float)(Timing.TotalTime * 14.0))))
+                : 0f;
+            if (lowCapWarn)
+            {
+                Color warnStripe = Color.Lerp(UiOrange, UiRed, lowCapPulse);
+                DrawHudFilledRect(sb, new Rectangle(barRect.X + 1, barRect.Bottom - 3, barRect.Width - 2, 2), warnStripe * (0.55f + 0.40f * lowCapPulse));
+            }
+
+            int availHpW = Math.Max(40, barRect.Width - 10);
+            if (availHpW != _periscopeCacheHpAvailW)
+            {
+                _periscopeCacheHpAvailW = availHpW;
+                _periscopeCacheHpDisplayText = TruncateToFitFont(smallFont, _periscopeCacheHpText, availHpW);
+                _periscopeCacheHpDisplaySize = smallFont.MeasureString(_periscopeCacheHpDisplayText);
+            }
+
+            Vector2 hpSz = _periscopeCacheHpDisplaySize;
             var hpPos = new Vector2(
                 barRect.X + (barRect.Width - hpSz.X) * 0.5f,
                 barRect.Y + (barRect.Height - hpSz.Y) * 0.5f);
-            GUI.DrawString(sb, hpPos + Vector2.One, _periscopeCacheHpText, Color.Black * 0.85f, font: smallFont);
-            GUI.DrawString(sb, hpPos, _periscopeCacheHpText, UiTextBright, font: smallFont);
+            GUI.DrawString(sb, hpPos + Vector2.One, _periscopeCacheHpDisplayText, Color.Black * 0.85f, font: smallFont);
+            GUI.DrawString(sb, hpPos, _periscopeCacheHpDisplayText, UiTextBright, font: smallFont);
 
             y += barH + rowGap;
 
@@ -562,7 +592,11 @@ namespace AegisEnergyShields.Client
                 _periscopeCacheCapDisplaySize = smallFont.MeasureString(_periscopeCacheCapDisplayText);
             }
 
-            Color capCol = capInt < 0 ? UiMutedWarm : (capInt < 20 ? UiOrange : UiGreen);
+            Color capCol = capInt < 0
+                ? UiMutedWarm
+                : (lowCapWarn
+                    ? Color.Lerp(UiOrange, UiRed, lowCapPulse)
+                    : (capInt < 20 ? UiOrange : UiGreen));
             float row3TextY = y + (row3H - _periscopeCacheCapDisplaySize.Y) * 0.5f;
             GUI.DrawString(sb, new Vector2(innerLeft, row3TextY), _periscopeCacheCapDisplayText, capCol, font: smallFont);
             GUI.DrawString(sb, new Vector2(rightStart, row3TextY), _periscopeCacheBearingText, bearingCol, font: smallFont);

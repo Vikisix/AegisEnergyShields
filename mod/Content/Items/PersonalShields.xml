@@ -4,7 +4,7 @@
   <Item name="" description="" identifier="aegis_directional_shield" category="Equipment" subcategory="Security"
         tags="mediumitem,defensiveitem,energyshield,aegis_personal_shield,aegis_directional"
         health="100" scale="0.5" cargocontaineridentifier="metalcrate" impactsoundtag="impact_metal_light"
-        allowasextracargo="true">
+        allowasextracargo="true" RequireAimToUse="True">
     <PreferredContainer primary="armcab,outpostarmcab" secondary="secarmcab,outpostsecarmcab" />
     <Price baseprice="450" sold="false" canbespecial="false">
       <Price storeidentifier="merchantoutpost" multiplier="1.25" sold="false" />
@@ -182,6 +182,11 @@
       </TickBox>
     </CustomInterface>
     <TriggerComponent triggeredby="Character" radius="360" IsActive="false" ForceFluctuation="false" />
+    <Repairable selectkey="Action" header="electricalrepairsheader" deteriorationspeed="0" mindeteriorationdelay="0" maxdeteriorationdelay="0" mindeteriorationcondition="100" RepairThreshold="80" fixDurationHighSkill="5" fixDurationLowSkill="20" msg="ItemMsgRepairScrewdriver" hudpriority="10">
+      <GuiFrame relativesize="0.2,0.16" minsize="400,180" maxsize="480,280" anchor="Center" relativeoffset="0.0,0.28" style="ItemUI" />
+      <RequiredSkill identifier="electrical" level="45" />
+      <RequiredItem items="screwdriver" type="Equipped" />
+    </Repairable>
     <LightComponent range="240" lightcolor="72,188,152,140" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="192,256,128,128" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
@@ -388,7 +393,7 @@
       </Sprite>
       <Sound file="Content/Items/Jobgear/OTHER_prostheticsInstall.ogg" range="500" type="OnEquippedAsProsthetic" />
     </Wearable>
-    <ItemContainer capacity="1" maxstacksize="1" locked="true" drawinventory="false" showcontainedstateindicator="false" removecontaineditemsondeconstruct="true" SpawnWithIdOnce="true" spawnwithid="aegis_energy_blade" allowdraganddrop="false" allowswappingcontaineditems="false" />
+    <ItemContainer capacity="1" maxstacksize="1" locked="true" drawinventory="false" showcontainedstateindicator="false" removecontaineditemsondeconstruct="false" SpawnWithIdOnce="true" spawnwithid="aegis_energy_blade" allowdraganddrop="false" allowswappingcontaineditems="false" />
     <SwappableProsthetic>
       <SwapSound file="Content/Items/Alien/AlienDoorOpen1.ogg" range="500" />
     </SwappableProsthetic>
@@ -505,7 +510,7 @@
       </Sprite>
       <Sound file="Content/Items/Jobgear/OTHER_prostheticsInstall.ogg" range="500" type="OnEquippedAsProsthetic" />
     </Wearable>
-    <ItemContainer capacity="1" maxstacksize="1" locked="true" drawinventory="false" showcontainedstateindicator="false" removecontaineditemsondeconstruct="true" SpawnWithIdOnce="true" spawnwithid="aegis_arc_emitter" allowdraganddrop="false" allowswappingcontaineditems="false" />
+    <ItemContainer capacity="1" maxstacksize="1" locked="true" drawinventory="false" showcontainedstateindicator="false" removecontaineditemsondeconstruct="false" SpawnWithIdOnce="true" spawnwithid="aegis_arc_emitter" allowdraganddrop="false" allowswappingcontaineditems="false" />
     <SwappableProsthetic>
       <SwapSound file="Content/Items/Alien/AlienDoorOpen1.ogg" range="500" />
     </SwappableProsthetic>
@@ -523,7 +528,7 @@
     <Sprite name="Aegis Arc Disruptor Extended" texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="768,288,120,36" origin="0.5,0.5" depth="0.55" />
     <Body width="110" height="32" density="15" />
     <Holdable slots="RightHand,LeftHand" controlpose="true" holdpos="56,-26" aimpos="74,-4" handle1="-38,0" handle2="-38,0" holdangle="-25" msg="ItemMsgPickUpSelect" />
-    <RangedWeapon barrelpos="54,0" reload="0.85" maxchargetime="0.25" spread="1.5" unskilledspread="5" combatPriority="70" drawhudwhenequipped="true" crosshairscale="0.2" holdtrigger="true" suitableprojectiles="aegis_no_projectile">
+    <RangedWeapon barrelpos="54,0" reload="0.85" maxchargetime="0.25" spread="1.5" unskilledspread="5" combatPriority="0" drawhudwhenequipped="true" crosshairscale="0.2" holdtrigger="true" suitableprojectiles="aegis_no_projectile">
       <Crosshair texture="Content/Items/Weapons/Crosshairs.png" sourcerect="0,256,256,256" />
       <CrosshairPointer texture="Content/Items/Weapons/Crosshairs.png" sourcerect="256,256,256,256" />
       <ChargeSound file="Content/Items/Weapons/WEAPONS_chargeUp.ogg" range="500" />
@@ -549,11 +554,11 @@
     </ItemComponent>
   </Item>
 
-  <!-- 8. Aegis-EVA Combat Containment Suit (Tier 1 Shielded Diving Suit: 4,000m Hull / 6,000m Shield Seal) -->
+  <!-- 8. Aegis-EVA Combat Containment Suit (Tier 1 Shielded Diving Suit: 5,000m Hull + Indoor O2 / 6,000m Shield Seal) -->
   <Item name="" description="" identifier="aegis_combat_divingsuit" category="Diving,Equipment" subcategory="Security"
         tags="diving,deepdiving,human,defensiveitem,energyshield,aegis_personal_shield,aegis_full360"
         scale="0.5" fireproof="true" allowdroppingonswapwith="diving" impactsoundtag="impact_metal_heavy"
-        botpriority="2.5" cargocontaineridentifier="" allowasextracargo="true">
+        botpriority="1.5" cargocontaineridentifier="" allowasextracargo="true">
     <PreferredContainer primary="divingsuitcontainer" spawnprobability="0.0" />
     <Price baseprice="1250" sold="false" canbespecial="false">
       <Price storeidentifier="merchantoutpost" multiplier="1.25" sold="false" />
@@ -623,12 +628,30 @@
           <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
         </LightComponent>
       </sprite>
-      <StatusEffect type="OnWearing" target="Character" OxygenAvailable="-100.0" UseHullOxygen="false" />
-      <StatusEffect type="OnWearing" target="Character" ObstructVisionAmount="0.30" PressureProtection="4000.0" LowPassMultiplier="0.2" setvalue="true" disabledeltatime="true">
+      <StatusEffect type="OnWearing" target="Character" UseHullOxygen="true" ObstructVisionAmount="0.30" PressureProtection="5000.0" LowPassMultiplier="0.2" setvalue="true" disabledeltatime="true">
         <Sound file="Content/Items/Diving/DivingSuitLoop1.ogg" range="250" loop="true" />
         <Sound file="Content/Items/Diving/DivingSuitLoop2.ogg" range="250" loop="true" />
         <TriggerAnimation Type="Walk" FileName="HumanWalkDivingSuit" priority="1" ExpectedSpecies="Human" />
         <TriggerAnimation Type="Run" FileName="HumanRunDivingSuit" priority="10" ExpectedSpecies="Human" />
+      </StatusEffect>
+      <StatusEffect type="OnWearing" target="Contained,Character" UseHullOxygen="false" OxygenAvailable="1000.0" comparison="And" targetslot="0">
+        <RequiredItem items="oxygensource" type="Contained" />
+      </StatusEffect>
+      <!-- PUCS-style indoor hull O2 breather: consume O2 tank only when hull air is low or submerged -->
+      <StatusEffect type="OnWearing" target="Contained" UseHullOxygen="false" Condition="-0.3" comparison="And" targetslot="0">
+        <Conditional targetcontainer="true" targetgrandparent="true" IsDead="false" />
+        <Conditional targetcontainer="true" targetgrandparent="true" DecreasedOxygenConsumption="lt 99" />
+        <Conditional targetcontainer="true" targetgrandparent="true" HullOxygenPercentage="lt 50" />
+        <Conditional targetcontainer="true" targetgrandparent="true" NeedsAir="true" />
+        <Conditional InWater="false" />
+        <RequiredItem items="oxygensource" type="Contained" />
+      </StatusEffect>
+      <StatusEffect type="OnWearing" target="Contained" UseHullOxygen="false" Condition="-0.3" comparison="And" targetslot="0">
+        <Conditional targetcontainer="true" targetgrandparent="true" IsDead="false" />
+        <Conditional targetcontainer="true" targetgrandparent="true" DecreasedOxygenConsumption="lt 99" />
+        <Conditional targetcontainer="true" targetgrandparent="true" NeedsAir="true" />
+        <Conditional InWater="true" />
+        <RequiredItem items="oxygensource" type="Contained" />
       </StatusEffect>
       <damagemodifier armorsector="0.0,360.0" afflictionidentifiers="blunttrauma,gunshotwound,bitewounds,lacerations,bleeding,explosiondamage" damagemultiplier="0.85" damagesound="LimbArmor" deflectprojectiles="true" />
       <damagemodifier armorsector="0.0,360.0" afflictiontypes="burn" damagemultiplier="0.65" damagesound="" deflectprojectiles="true" />
@@ -637,34 +660,32 @@
       <StatValue stattype="WalkingSpeed" value="0.0" />
       <StatValue stattype="SwimmingSpeed" value="0.05" />
       <StatValue stattype="PropulsionSpeed" value="0.05" />
+      <ItemComponent IsActiveConditionalComparison="Or">
+        <IsActive HullOxygenPercentage="lt 50" />
+        <IsActive InWater="eq true" />
+        <StatusEffect type="OnActive" target="Contained,Character" comparison="And" targetslot="0">
+          <RequiredItem items="oxygensource" type="Contained" />
+          <Conditional condition="lt 5.0" />
+          <Sound file="Content/Items/WarningBeepSlow.ogg" range="250" loop="true" />
+        </StatusEffect>
+        <StatusEffect type="OnActive" target="Contained" targetslot="0" playsoundonrequireditemfailure="true">
+          <RequiredItem items="oxygensource" type="Contained" matchonempty="true" />
+          <Conditional condition="lte 0.0" />
+          <Sound file="Content/Items/WarningBeep.ogg" range="250" loop="true" />
+        </StatusEffect>
+      </ItemComponent>
     </Wearable>
     <Holdable slots="RightHand+LeftHand" controlpose="true" holdpos="0,-50" handle1="-10,-20" handle2="10,-20" holdangle="45" msg="ItemMsgPickUpUse" canbeselected="false" canbepicked="true" pickkey="Use" />
     <ItemContainer capacity="0" maxstacksize="0" hideitems="true" containedstateindicatorstyle="tank" containedstateindicatorslot="0">
       <Containable items="none" />
       <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="64,448,64,64" origin="0.5,0.5" />
       <SlotIcon slotindex="1" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
-      <StatusEffect type="OnWearing" target="Contained" targetslot="0" playsoundonrequireditemfailure="true">
-        <RequiredItem items="oxygensource" type="Contained" targetslot="0" matchonempty="true" />
-        <Conditional condition="lte 0.0" />
-        <Sound file="Content/Items/WarningBeep.ogg" range="250" loop="true" />
-      </StatusEffect>
       <SubContainer capacity="1" maxstacksize="1">
         <Containable items="oxygensource,weldingtoolfuel" excludeditems="oxygenitetank" />
-        <Containable items="oxygensource">
-          <StatusEffect type="OnWearing" target="Character" OxygenAvailable="1000.0" />
-          <StatusEffect type="OnWearing" target="Contained" Condition="-0.3" comparison="And">
-            <Conditional TargetContainer="true" TargetGrandparent="true" IsDead="false" />
-            <Conditional TargetContainer="true" TargetGrandparent="true" DecreasedOxygenConsumption="lt 99" />
-            <Conditional TargetContainer="true" TargetGrandparent="true" NeedsAir="true" />
-          </StatusEffect>
-          <StatusEffect type="OnWearing" target="Contained">
-            <Conditional condition="lt 5.0" />
-            <Sound file="Content/Items/WarningBeepSlow.ogg" range="250" loop="true" />
-          </StatusEffect>
-        </Containable>
         <Containable items="oxygenitetank">
           <StatusEffect type="OnWearing" target="Character" SpeedMultiplier="1.2" setvalue="true" targetslot="0" comparison="And">
             <Conditional IsDead="false" />
+            <Conditional HullOxygenPercentage="lt 50" />
             <Conditional DecreasedOxygenConsumption="lt 99" />
             <Conditional NeedsAir="true" />
           </StatusEffect>
@@ -708,11 +729,11 @@
     <aitarget maxsightrange="1500" />
   </Item>
 
-  <!-- 9. Abyssal Aegis-Phase Diving Suit (Tier 2 Shielded Diving Suit: 5,750m Hull / 7,000m Shield Seal) -->
+  <!-- 9. Abyssal Aegis-Phase Diving Suit (Tier 2 Shielded Diving Suit: 6,300m Hull / 7,000m Shield Seal) -->
   <Item name="" description="" identifier="aegis_abyss_divingsuit" category="Diving,Equipment" subcategory="Security"
         tags="diving,deepdiving,human,defensiveitem,energyshield,aegis_personal_shield,aegis_full360"
         scale="0.5" fireproof="true" allowdroppingonswapwith="diving" impactsoundtag="impact_metal_heavy"
-        botpriority="3.5" cargocontaineridentifier="" allowasextracargo="true">
+        botpriority="0.85" cargocontaineridentifier="" allowasextracargo="true">
     <PreferredContainer primary="divingsuitcontainer" spawnprobability="0.0" />
     <Price baseprice="2300" sold="false" canbespecial="false">
       <Price storeidentifier="merchantoutpost" sold="false" />
@@ -783,7 +804,7 @@
         </LightComponent>
       </sprite>
       <StatusEffect type="OnWearing" target="Character" OxygenAvailable="-100.0" UseHullOxygen="false" />
-      <StatusEffect type="OnWearing" target="Character" ObstructVisionAmount="0.35" PressureProtection="5750.0" LowPassMultiplier="0.2" setvalue="true" disabledeltatime="true">
+      <StatusEffect type="OnWearing" target="Character" ObstructVisionAmount="0.35" PressureProtection="6300.0" LowPassMultiplier="0.2" setvalue="true" disabledeltatime="true">
         <Sound file="Content/Items/Diving/DivingSuitLoop1.ogg" range="250" loop="true" />
         <Sound file="Content/Items/Diving/DivingSuitLoop2.ogg" range="250" loop="true" />
         <TriggerAnimation Type="Walk" FileName="HumanWalkDivingSuit" priority="1" ExpectedSpecies="Human" />

@@ -12,7 +12,7 @@
     <PublicizedDir>$(MSBuildThisFileDirectory).publicized</PublicizedDir>
     <ModBinDir>$(MSBuildThisFileDirectory)mod/bin</ModBinDir>
 
-    <!-- Native Barotrauma v1.15.40.0 Plugin build settings -->
+    <!-- Native Barotrauma v1.15.41.0 Plugin build settings -->
     <TargetFramework>net8.0</TargetFramework>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <LangVersion>latest</LangVersion>
@@ -30,7 +30,7 @@
     <Authors>AegisEnergyShields</Authors>
     <Product>Aegis Energy Shields</Product>
     <RepositoryUrl>https://github.com/Vikisix/AegisEnergyShields</RepositoryUrl>
-    <GameVersion>1.15.40.0</GameVersion>
+    <GameVersion>1.15.41.0</GameVersion>
 
     <!-- Keep mod/bin/ clean: emit ONLY the plugin .dll (no .pdb, .deps.json, ref asm, or copied game DLLs) -->
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
@@ -78,4 +78,10 @@
       <FileWrites Include="$(_IactFile)" />
     </ItemGroup>
   </Target>
+
+  <!-- Server DLL MUST stay on net8.0 BCL System.Collections.Immutable 8.0.0.0 for SteamCMD Dedicated Server (app 1026340) compatibility;
+       downgrade the expected DedicatedServer.dll (9.0) vs net8.0 BCL (8.0) unification notice MSB3277 to a message on Server builds. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'AegisEnergyShields.Server'">
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+  </PropertyGroup>
 </Project>

@@ -34,7 +34,9 @@ namespace AegisEnergyShields.Patches
             InsideSubmarine = 1,
             NoOuterHullInRange = 2,
             HostileTeam = 3,
-            InvalidTarget = 4
+            InvalidTarget = 4,
+            LimitReached = 5,
+            BlockedByOverlap = 6
         }
 
         public readonly struct ExteriorMountPlacement
@@ -66,6 +68,7 @@ namespace AegisEnergyShields.Patches
             public bool IsNetworkSync;
             public CharacterTeamType? AttacherTeam;
             public Vector2? AttacherWorldPos;
+            public bool RejectedInPrefix;
         }
 
         [ThreadStatic]
@@ -233,12 +236,38 @@ namespace AegisEnergyShields.Patches
             bool hasCompatibleWallInRange,
             bool hasHostileWallOnly)
         {
+            return ResolveExteriorMountBlockReason(
+                isPhysicallyInsideHull,
+                hasCompatibleWallInRange,
+                hasHostileWallOnly,
+                limitReached: false,
+                blockedByOverlap: false);
+        }
+
+        /// <summary>
+        /// Pure block-reason resolver including shared per-submarine cap and fixture-overlap rejection states.
+        /// </summary>
+        public static ExteriorMountBlockReason ResolveExteriorMountBlockReason(
+            bool isPhysicallyInsideHull,
+            bool hasCompatibleWallInRange,
+            bool hasHostileWallOnly,
+            bool limitReached,
+            bool blockedByOverlap)
+        {
             if (isPhysicallyInsideHull)
             {
                 return ExteriorMountBlockReason.InsideSubmarine;
             }
             if (hasCompatibleWallInRange)
             {
+                if (limitReached)
+                {
+                    return ExteriorMountBlockReason.LimitReached;
+                }
+                if (blockedByOverlap)
+                {
+                    return ExteriorMountBlockReason.BlockedByOverlap;
+                }
                 return ExteriorMountBlockReason.Ready;
             }
             if (hasHostileWallOnly)
@@ -408,7 +437,7 @@ namespace AegisEnergyShields.Patches
             {
                 float facingDeg = ShieldMath.VectorToAngleDeg(outwardNormal);
                 float wallRotDeg = ShieldMath.DeltaAngleDeg(90f, facingDeg);
-                return new ExteriorMountPlacement
+                var candidate = new ExteriorMountPlacement
                 {
                     Reason = ExteriorMountBlockReason.Ready,
                     Wall = targetWall,
@@ -418,6 +447,21 @@ namespace AegisEnergyShields.Patches
                     FacingDeg = facingDeg,
                     WallRotDeg = wallRotDeg
                 };
+                ExteriorMountBlockReason blockReason = CheckExteriorMountOverlapOrLimit(holdable, item, in candidate);
+                if (blockReason != ExteriorMountBlockReason.Ready)
+                {
+                    return new ExteriorMountPlacement
+                    {
+                        Reason = blockReason,
+                        Wall = targetWall,
+                        HullFaceWorldPos = hullFaceWorldPos,
+                        SnapWorldPos = snapWorldPos,
+                        OutwardNormal = outwardNormal,
+                        FacingDeg = facingDeg,
+                        WallRotDeg = wallRotDeg
+                    };
+                }
+                return candidate;
             }
 
             return new ExteriorMountPlacement
@@ -513,8 +557,16 @@ namespace AegisEnergyShields.Patches
             Item item,
             in ExteriorMountPlacement placement)
         {
+            return CheckExteriorMountOverlapOrLimit(holdable, item, in placement) != ExteriorMountBlockReason.Ready;
+        }
+
+        internal static ExteriorMountBlockReason CheckExteriorMountOverlapOrLimit(
+            Holdable holdable,
+            Item item,
+            in ExteriorMountPlacement placement)
+        {
             var items = Item.ItemList;
-            if (items == null || items.Count == 0) { return false; }
+            if (items == null || items.Count == 0) { return ExteriorMountBlockReason.Ready; }
 
             Submarine? targetSub = placement.Wall?.Submarine;
             int maxPerSub = holdable.MaxAttachedPerSub;
@@ -533,6 +585,7 @@ namespace AegisEnergyShields.Patches
             float fixturePadSq = Math.Max(14f, thisHalfH * 0.6f);
             fixturePadSq *= fixturePadSq;
             const float facePadSq = 8f * 8f;
+            bool blockedByOverlap = false;
 
             for (int i = 0; i < items.Count; i++)
             {
@@ -556,7 +609,7 @@ namespace AegisEnergyShields.Patches
                         attachedSharedGroupCount++;
                         if (attachedSharedGroupCount >= effectiveSharedCap)
                         {
-                            return true;
+                            return ExteriorMountBlockReason.LimitReached;
                         }
                     }
                 }
@@ -575,12 +628,12 @@ namespace AegisEnergyShields.Patches
                         attachedSamePrefabCount++;
                         if (attachedSamePrefabCount >= maxPerSub)
                         {
-                            return true;
+                            return ExteriorMountBlockReason.LimitReached;
                         }
                     }
                 }
 
-                if (Vector2.DistanceSquared(other.WorldPosition, snapPos) > 220f * 220f)
+                if (blockedByOverlap || Vector2.DistanceSquared(other.WorldPosition, snapPos) > 220f * 220f)
                 {
                     continue;
                 }
@@ -595,7 +648,7 @@ namespace AegisEnergyShields.Patches
                         float minDist = (thisSpan + otherSpan) * 0.75f;
                         if (Vector2.DistanceSquared(other.WorldPosition, snapPos) < minDist * minDist)
                         {
-                            return true;
+                            blockedByOverlap = true;
                         }
                     }
                     continue;
@@ -614,19 +667,22 @@ namespace AegisEnergyShields.Patches
                     float cy = Math.Clamp(snapPos.Y, minY, maxY);
                     if (Vector2.DistanceSquared(snapPos, new Vector2(cx, cy)) < fixturePadSq)
                     {
-                        return true;
+                        blockedByOverlap = true;
+                        continue;
                     }
 
                     float fx = Math.Clamp(hullFacePos.X, minX, maxX);
                     float fy = Math.Clamp(hullFacePos.Y, minY, maxY);
                     if (Vector2.DistanceSquared(hullFacePos, new Vector2(fx, fy)) < facePadSq)
                     {
-                        return true;
+                        blockedByOverlap = true;
                     }
                 }
             }
 
-            return false;
+            return blockedByOverlap
+                ? ExteriorMountBlockReason.BlockedByOverlap
+                : ExteriorMountBlockReason.Ready;
         }
 
         private static void PushFreshAttachContext(
@@ -647,10 +703,17 @@ namespace AegisEnergyShields.Patches
             };
         }
 
+        private static bool ShouldTrackAttachContext(Item? item)
+        {
+            if (item == null || item.Removed) { return false; }
+            if (item.HasTag(ExteriorMountableTag)) { return true; }
+            return TryGetSharedMountLimitGroup(item.Prefab?.Identifier.Value, out _, out _);
+        }
+
         private static void HoldableUsePrefix(Holdable __instance, Character character, out FreshAttachContext __state)
         {
             var item = __instance?.Item;
-            if (__instance != null && item != null && item.HasTag(ExteriorMountableTag) && character != null && !character.Removed)
+            if (__instance != null && ShouldTrackAttachContext(item) && character != null && !character.Removed)
             {
                 PushFreshAttachContext(item, character.TeamID, character.WorldPosition, isNetworkSync: false, out __state);
                 return;
@@ -668,7 +731,7 @@ namespace AegisEnergyShields.Patches
         private static void ClientEventReadPrefix(Holdable __instance, out FreshAttachContext __state)
         {
             var item = __instance?.Item;
-            if (__instance != null && item != null && item.HasTag(ExteriorMountableTag))
+            if (__instance != null && ShouldTrackAttachContext(item))
             {
                 PushFreshAttachContext(item, attacherTeam: null, attacherWorldPos: null, isNetworkSync: true, out __state);
                 return;
@@ -685,7 +748,7 @@ namespace AegisEnergyShields.Patches
         private static void ServerEventReadPrefix(Holdable __instance, Client c, out FreshAttachContext __state)
         {
             var item = __instance?.Item;
-            if (__instance != null && item != null && item.HasTag(ExteriorMountableTag))
+            if (__instance != null && ShouldTrackAttachContext(item))
             {
                 Character? ch = c?.Character;
                 CharacterTeamType? team = (ch != null && !ch.Removed) ? ch.TeamID : null;
@@ -705,126 +768,260 @@ namespace AegisEnergyShields.Patches
 
         private static void CanBeAttachedPostfix(Holdable __instance, Character user, ref bool __result)
         {
-            if (__instance?.Item == null || !__instance.Attachable || user == null) { return; }
+            try
+            {
+                if (__instance?.Item == null || !__instance.Attachable || user == null) { return; }
 
 #if CLIENT
-            // Keep Submarine Editor free placement completely untouched
-            if (Screen.Selected == GameMain.SubEditorScreen) { return; }
+                // Keep Submarine Editor free placement completely untouched
+                if (Screen.Selected == GameMain.SubEditorScreen) { return; }
 #endif
 
-            // Enforce shared per-submarine cap on interior attachable shield cores (Base 360° + Heavy EMP share cap = 1)
-            if (!__instance.Item.HasTag(ExteriorMountableTag))
-            {
-                if (!__result) { return; }
-                string? itemId = __instance.Item.Prefab?.Identifier.Value;
-                if (TryGetSharedMountLimitGroup(itemId, out string groupKey, out _))
+                // Enforce shared per-submarine cap on interior attachable shield cores (Base 360° + Heavy EMP share cap = 1)
+                if (!__instance.Item.HasTag(ExteriorMountableTag))
                 {
-                    Submarine? targetSub = user.Submarine ?? __instance.Item.Submarine;
-                    if (targetSub != null)
+                    if (!__result) { return; }
+                    string? itemId = __instance.Item.Prefab?.Identifier.Value;
+                    if (TryGetSharedMountLimitGroup(itemId, out string groupKey, out _))
                     {
-                        int existingCount = CountAttachedInSharedMountGroup(targetSub, groupKey, excludeItem: __instance.Item);
-                        if (IsSharedMountLimitReached(itemId, existingCount, __instance.MaxAttachedPerSub))
+                        Submarine? targetSub = user.Submarine ?? __instance.Item.Submarine;
+                        if (targetSub != null)
                         {
-                            __result = false;
+                            int existingCount = CountAttachedInSharedMountGroup(targetSub, groupKey, excludeItem: __instance.Item);
+                            if (IsSharedMountLimitReached(itemId, existingCount, __instance.MaxAttachedPerSub))
+                            {
+                                __result = false;
+                            }
                         }
                     }
+                    return;
                 }
-                return;
+
+                if (!__instance.Reattachable) { return; }
+
+                Vector2 attachPos = __instance.GetAttachPosition(user, useWorldCoordinates: true);
+                if (attachPos == Vector2.Zero)
+                {
+                    attachPos = user.WorldPosition;
+                }
+
+                ExteriorMountPlacement placement = EvaluateExteriorMountPlacement(__instance.Item, user, attachPos);
+                __result = placement.IsReady;
             }
-
-            if (!__instance.Reattachable) { return; }
-
-            Vector2 attachPos = __instance.GetAttachPosition(user, useWorldCoordinates: true);
-            if (attachPos == Vector2.Zero)
+            catch (Exception ex)
             {
-                attachPos = user.WorldPosition;
+                AegisShieldsMod.LogWarning($"ExteriorMountPatches.CanBeAttachedPostfix error: {ex.Message}");
             }
-
-            ExteriorMountPlacement placement = EvaluateExteriorMountPlacement(__instance.Item, user, attachPos);
-            __result = placement.IsReady && !HasBlockingExteriorMountOverlapOrLimit(__instance, __instance.Item, in placement);
         }
 
         private static void CanBeDeattachedPostfix(Holdable __instance, ref bool __result)
         {
-            if (__result) { return; }
-            var item = __instance?.Item;
-            if (__instance == null || item == null || item.Removed) { return; }
-            if (!__instance.Attachable || !__instance.Attached || __instance.TemporarilyDisableDetaching) { return; }
-            if (!item.HasTag(ExteriorMountableTag)) { return; }
-            if (item.CurrentHull != null) { return; }
-
-            // Respect ConnectionPanel lock & AllowRewiring server setting (matching vanilla Holdable.CanBeDeattached)
-            var panel = item.GetComponent<ConnectionPanel>();
-            if (panel != null && !panel.AlwaysAllowRewiring)
+            try
             {
-                if (panel.Locked || panel.TemporarilyLocked) { return; }
-                var settings = GameMain.NetworkMember?.ServerSettings;
-                if (settings != null && !settings.AllowRewiring) { return; }
+                if (__result) { return; }
+                var item = __instance?.Item;
+                if (__instance == null || item == null || item.Removed) { return; }
+                if (!__instance.Attachable || !__instance.Attached || __instance.TemporarilyDisableDetaching) { return; }
+                if (!item.HasTag(ExteriorMountableTag)) { return; }
+                if (item.CurrentHull != null) { return; }
+
+                // Respect ConnectionPanel lock & AllowRewiring server setting (matching vanilla Holdable.CanBeDeattached)
+                var panel = item.GetComponent<ConnectionPanel>();
+                if (panel != null && !panel.AlwaysAllowRewiring)
+                {
+                    if (panel.Locked || panel.TemporarilyLocked) { return; }
+                    var settings = GameMain.NetworkMember?.ServerSettings;
+                    if (settings != null && !settings.AllowRewiring) { return; }
+                }
+
+                if (item.Submarine != null &&
+                    (__instance.AttachTargetStructure != null ||
+                     TryFindNearestOuterHullStructure(item.WorldPosition, item.Submarine.TeamID, MaxExteriorAttachDistancePx, out _, out _, out _)))
+                {
+                    __result = true;
+                }
             }
-
-            if (item.Submarine != null &&
-                (__instance.AttachTargetStructure != null ||
-                 TryFindNearestOuterHullStructure(item.WorldPosition, item.Submarine.TeamID, MaxExteriorAttachDistancePx, out _, out _, out _)))
+            catch (Exception ex)
             {
-                __result = true;
+                AegisShieldsMod.LogWarning($"ExteriorMountPatches.CanBeDeattachedPostfix error: {ex.Message}");
             }
         }
 
-        private static void AttachToWallPrefix(Holdable __instance, out AttachPreState __state)
+        private static bool AttachToWallPrefix(Holdable __instance, ref Item __result, out AttachPreState __state)
         {
             __state = default;
-            var item = __instance?.Item;
-            if (__instance == null || item == null || !item.HasTag(ExteriorMountableTag)) { return; }
-
-            __state.WasAlreadyAttached = __instance.Attached || (item.Submarine != null && __instance.AttachTargetStructure != null);
-            __state.PrevSubmarine = item.Submarine;
-
-            FreshAttachContext ctx = _freshAttachContext;
-            if (ctx.Active && ReferenceEquals(ctx.Item, item))
+            try
             {
-                __state.HasFreshAttachContext = true;
-                __state.IsNetworkSync = ctx.IsNetworkSync;
-                __state.AttacherTeam = ctx.AttacherTeam;
-                __state.AttacherWorldPos = ctx.AttacherWorldPos;
+                var item = __instance?.Item;
+                if (__instance == null || item == null || item.Removed) { return true; }
+
+                bool isExterior = item.HasTag(ExteriorMountableTag);
+                string? itemId = item.Prefab?.Identifier.Value;
+                bool hasSharedGroup = TryGetSharedMountLimitGroup(itemId, out string groupKey, out _);
+                if (!isExterior && !hasSharedGroup) { return true; }
+
+                __state.WasAlreadyAttached = __instance.Attached || (item.Submarine != null && __instance.AttachTargetStructure != null);
+                __state.PrevSubmarine = item.Submarine;
+
+                FreshAttachContext ctx = _freshAttachContext;
+                if (ctx.Active && ReferenceEquals(ctx.Item, item))
+                {
+                    __state.HasFreshAttachContext = true;
+                    __state.IsNetworkSync = ctx.IsNetworkSync;
+                    __state.AttacherTeam = ctx.AttacherTeam;
+                    __state.AttacherWorldPos = ctx.AttacherWorldPos;
+                }
+                else if (__instance.Picker != null && !__instance.Picker.Removed)
+                {
+                    __state.HasFreshAttachContext = true;
+                    __state.AttacherTeam = __instance.Picker.TeamID;
+                    __state.AttacherWorldPos = __instance.Picker.WorldPosition;
+                }
+
+                bool isReload = __state.WasAlreadyAttached ||
+                                ClassifyIsReload(__state.HasFreshAttachContext, __state.IsNetworkSync, __state.PrevSubmarine != null);
+
+                // Server-authoritative validation before vanilla AttachToWall mutates Attached/item.body
+                // (DedicatedServer Holdable.ServerEventRead bypasses CanBeAttached completely!)
+                if (!isReload && AegisShieldsMod.IsAuthoritative)
+                {
+#if CLIENT
+                    if (Screen.Selected == GameMain.SubEditorScreen) { return true; }
+#endif
+                    if (!isExterior)
+                    {
+                        Submarine? targetSub = item.Submarine ?? Hull.FindHull(item.WorldPosition, null, useWorldCoordinates: true, inclusive: true)?.Submarine;
+                        if (targetSub != null)
+                        {
+                            int existingCount = CountAttachedInSharedMountGroup(targetSub, groupKey, excludeItem: item);
+                            if (IsSharedMountLimitReached(itemId, existingCount, __instance.MaxAttachedPerSub))
+                            {
+                                __state.RejectedInPrefix = true;
+                                __result = item;
+                                return false;
+                            }
+                        }
+                        return true;
+                    }
+
+                    // Fresh exterior mount validation: reject inside-hull, out-of-range/hostile wall, shared cap, and fixture overlap
+                    if (__state.AttacherWorldPos.HasValue && IsPhysicallyInsideAnyHull(__state.AttacherWorldPos.Value))
+                    {
+                        __state.RejectedInPrefix = true;
+                        __result = item;
+                        return false;
+                    }
+
+                    CharacterTeamType? requiredTeam = __state.AttacherTeam ?? item.Submarine?.TeamID;
+                    float podHalfH = GetPodHalfHeightPx(item);
+                    if (!TryFindNearestOuterHullStructure(
+                        item.WorldPosition,
+                        requiredTeam,
+                        MaxExteriorAttachDistancePx,
+                        podHalfH,
+                        out Structure? targetWall,
+                        out Vector2 hullFacePos,
+                        out Vector2 snapPos,
+                        out Vector2 outwardNormal) ||
+                        targetWall?.Submarine == null)
+                    {
+                        __state.RejectedInPrefix = true;
+                        __result = item;
+                        return false;
+                    }
+
+                    var candidate = new ExteriorMountPlacement
+                    {
+                        Reason = ExteriorMountBlockReason.Ready,
+                        Wall = targetWall,
+                        HullFaceWorldPos = hullFacePos,
+                        SnapWorldPos = snapPos,
+                        OutwardNormal = outwardNormal
+                    };
+                    if (CheckExteriorMountOverlapOrLimit(__instance, item, in candidate) != ExteriorMountBlockReason.Ready)
+                    {
+                        __state.RejectedInPrefix = true;
+                        __result = item;
+                        return false;
+                    }
+                }
             }
-            else if (__instance.Picker != null && !__instance.Picker.Removed)
+            catch (Exception ex)
             {
-                __state.HasFreshAttachContext = true;
-                __state.AttacherTeam = __instance.Picker.TeamID;
-                __state.AttacherWorldPos = __instance.Picker.WorldPosition;
+                AegisShieldsMod.LogWarning($"ExteriorMountPatches.AttachToWallPrefix error: {ex.Message}");
             }
+            return true;
         }
 
         private static void AttachToWallPostfix(Holdable __instance, Item __result, AttachPreState __state)
         {
-            var targetItem = __result ?? __instance?.Item;
-            if (__instance == null || targetItem == null || targetItem.Removed) { return; }
-            if (!targetItem.HasTag(ExteriorMountableTag)) { return; }
-
-            // On map/submarine load (RefreshAttachedState -> AttachToWall), the kit is already positioned on its
-            // submarine with saved Rotation and aegis_angle: bind AttachTargetStructure without overwriting saved aim/position.
-            bool isReload = __state.WasAlreadyAttached ||
-                            ClassifyIsReload(__state.HasFreshAttachContext, __state.IsNetworkSync, __state.PrevSubmarine != null);
-
-            if (isReload)
+            try
             {
-                if (targetItem.CurrentHull != null) { return; }
-            }
-            else if (__state.AttacherWorldPos.HasValue)
-            {
-                // Fresh EVA attach: verify the attacher's physical position outside any hull rather than bailing on
-                // targetItem.CurrentHull (cursor may have clipped slightly past the outer wall face before snapping).
-                if (IsPhysicallyInsideAnyHull(__state.AttacherWorldPos.Value)) { return; }
-            }
-            else if (!__state.IsNetworkSync && targetItem.CurrentHull != null)
-            {
-                return;
-            }
+                if (__state.RejectedInPrefix) { return; }
+                var targetItem = __result ?? __instance?.Item;
+                if (__instance == null || targetItem == null || targetItem.Removed) { return; }
+                if (!targetItem.HasTag(ExteriorMountableTag)) { return; }
 
-            TrySnapAndBindExteriorMount(__instance, targetItem, __state.AttacherTeam, isReload);
+                // On map/submarine load (RefreshAttachedState -> AttachToWall), the kit is already positioned on its
+                // submarine with saved Rotation and aegis_angle: bind AttachTargetStructure without overwriting saved aim/position.
+                bool isReload = __state.WasAlreadyAttached ||
+                                ClassifyIsReload(__state.HasFreshAttachContext, __state.IsNetworkSync, __state.PrevSubmarine != null);
+
+                if (isReload)
+                {
+                    if (targetItem.CurrentHull != null) { return; }
+                }
+                else if (__state.AttacherWorldPos.HasValue)
+                {
+                    // Fresh EVA attach: verify the attacher's physical position outside any hull rather than bailing on
+                    // targetItem.CurrentHull (cursor may have clipped slightly past the outer wall face before snapping).
+                    if (IsPhysicallyInsideAnyHull(__state.AttacherWorldPos.Value))
+                    {
+                        RollbackFailedExteriorAttach(__instance, targetItem);
+                        return;
+                    }
+                }
+                else if (!__state.IsNetworkSync && targetItem.CurrentHull != null)
+                {
+                    RollbackFailedExteriorAttach(__instance, targetItem);
+                    return;
+                }
+
+                if (!TrySnapAndBindExteriorMount(__instance, targetItem, __state.AttacherTeam, isReload) && !isReload)
+                {
+                    // Never strand a retrofit kit frozen in mid-ocean with Attached=true and item.body=null
+                    RollbackFailedExteriorAttach(__instance, targetItem);
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"ExteriorMountPatches.AttachToWallPostfix error: {ex.Message}");
+            }
         }
 
-        private static void TrySnapAndBindExteriorMount(Holdable holdable, Item item, CharacterTeamType? attacherTeam, bool isReload)
+        private static void RollbackFailedExteriorAttach(Holdable holdable, Item item)
+        {
+            if (holdable == null || item == null || item.Removed || !holdable.Attached) { return; }
+            try
+            {
+                if (item.body == null && holdable.originalBody != null)
+                {
+                    item.body = holdable.originalBody;
+                }
+                holdable.DeattachFromWall();
+                if (item.body != null)
+                {
+                    item.body.Enabled = true;
+                }
+                holdable.IsActive = true;
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"ExteriorMountPatches.RollbackFailedExteriorAttach error: {ex.Message}");
+            }
+        }
+
+        private static bool TrySnapAndBindExteriorMount(Holdable holdable, Item item, CharacterTeamType? attacherTeam, bool isReload)
         {
             CharacterTeamType? requiredTeam = attacherTeam ?? item.Submarine?.TeamID;
             Vector2 probePos = item.WorldPosition;
@@ -840,10 +1037,10 @@ namespace AegisEnergyShields.Patches
                 out Vector2 snapWorldPos,
                 out Vector2 outwardNormal))
             {
-                return;
+                return false;
             }
 
-            if (targetStructure?.Submarine == null) { return; }
+            if (targetStructure?.Submarine == null) { return false; }
 
             var targetSub = targetStructure.Submarine;
             item.Submarine = targetSub;
@@ -858,7 +1055,7 @@ namespace AegisEnergyShields.Patches
                     holdable.originalBody.Submarine = targetSub;
                     holdable.originalBody.SetTransformIgnoreContacts(existingLocalSim, item.RotationRad, setPrevTransform: true);
                 }
-                return;
+                return true;
             }
 
             // Fresh exterior mount: always clear any clipped interior CurrentHull before snapping onto the outer wall face
@@ -918,6 +1115,15 @@ namespace AegisEnergyShields.Patches
                 state.MountSweepDeg = sweep;
                 state.HasExplicitMountLimits = true;
 
+                // Record attacher faction when bolted onto a neutral/Beacon Station structure (TeamID == None)
+                if (targetSub.TeamID == CharacterTeamType.None &&
+                    attacherTeam.HasValue &&
+                    attacherTeam.Value != CharacterTeamType.None)
+                {
+                    state.OwnerTeam = attacherTeam.Value;
+                    state.HasExplicitOwnerTeam = true;
+                }
+
                 // Never clobber already-synced aim/enabled state on mid-round MP client Holdable.ClientEventRead
                 if (AegisShieldsMod.IsAuthoritative || state.LastSyncTime <= 0.0)
                 {
@@ -934,6 +1140,7 @@ namespace AegisEnergyShields.Patches
                 }
                 ShieldEventHub.RaiseShieldStateChanged(state);
             }
+            return true;
         }
 
         /// <summary>

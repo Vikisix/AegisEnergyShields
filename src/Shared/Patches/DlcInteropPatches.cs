@@ -67,7 +67,14 @@ namespace AegisEnergyShields.Patches
         {
             ("advanced", 2, "aegis_personal_shielding"),
             ("advanced", 1, "aegis_hull_containment"),
-            ("alien", 1, "aegis_phase_shielding")
+            ("alien", 2, "aegis_phase_shielding")
+        };
+
+        private static readonly HashSet<Identifier> AegisTechIds = new HashSet<Identifier>
+        {
+            new Identifier("aegis_personal_shielding"),
+            new Identifier("aegis_hull_containment"),
+            new Identifier("aegis_phase_shielding")
         };
 
         private static readonly CatalogEntrySpec[] DeviceCatalogEntries =
@@ -79,8 +86,8 @@ namespace AegisEnergyShields.Patches
                 1500,
                 "aegis_hull_containment",
                 maxPerSub: 1,
-                maxPerOutpost: 4,
-                maxPerModule: 2,
+                maxPerOutpost: 1,
+                maxPerModule: 1,
                 attachesToFloor: true,
                 ("titaniumaluminiumalloy", 6),
                 ("fulguriumbatterycell", 3),
@@ -108,8 +115,8 @@ namespace AegisEnergyShields.Patches
                 2500,
                 "aegis_phase_shielding",
                 maxPerSub: 1,
-                maxPerOutpost: 4,
-                maxPerModule: 2,
+                maxPerOutpost: 1,
+                maxPerModule: 1,
                 attachesToFloor: true,
                 ("dementonite", 4),
                 ("physicorium", 3),
@@ -162,15 +169,14 @@ namespace AegisEnergyShields.Patches
         private bool _catalogInjected;
         private bool _techTreeInjected;
 
-        // Rollback snapshot for clean Home & Harbor XML / TechnologyTree restoration in Stop() & content reloads
+        // Rollback tracking for clean Home & Harbor XML / surgical TechnologyTree removal on Stop() & content reloads
         private readonly List<XElement> _injectedCatalogElements = new List<XElement>();
         private ItemPrefab? _injectedCatalogPrefab;
         private XElement? _injectedCatalogRootElement;
         private object? _injectedTreePrefab;
         private FieldInfo? _injectedTiersField;
-        private object? _originalTiersValue;
-        private readonly List<(object TierObj, PropertyInfo RowsProp, object? OriginalRows)> _mutatedTierRows =
-            new List<(object TierObj, PropertyInfo RowsProp, object? OriginalRows)>();
+        private readonly HashSet<(string TierId, int RowIndex)> _createdTierRows =
+            new HashSet<(string TierId, int RowIndex)>();
 
         public void Initialize(Harmony harmony)
         {
@@ -187,7 +193,7 @@ namespace AegisEnergyShields.Patches
                     RestoreDeviceCatalogXml();
                     _catalogInjected = false;
                 }
-                if (_techTreeInjected || _injectedTreePrefab != null || _mutatedTierRows.Count > 0)
+                if (_techTreeInjected || _injectedTreePrefab != null || _createdTierRows.Count > 0)
                 {
                     RestoreTechnologyTreeNodes();
                     _techTreeInjected = false;
@@ -273,19 +279,22 @@ namespace AegisEnergyShields.Patches
         {
             try
             {
-                for (int i = _mutatedTierRows.Count - 1; i >= 0; i--)
-                {
-                    var (tierObj, rowsProp, origRows) = _mutatedTierRows[i];
-                    if (rowsProp.CanWrite)
-                    {
-                        rowsProp.SetValue(tierObj, origRows);
-                    }
-                }
+                object? treePrefab = _injectedTreePrefab ?? TryLocateLiveTechnologyTreePrefab(out _);
+                FieldInfo? tiersField = _injectedTiersField;
+                if (treePrefab == null) { return; }
 
-                if (_injectedTreePrefab != null && _injectedTiersField != null && _originalTiersValue != null)
+                Type treeType = treePrefab.GetType();
+                tiersField ??= AccessTools.Field(treeType, "Tiers");
+                if (tiersField == null) { return; }
+
+                Type? tierType = AccessTools.TypeByName("HomeAndHarbor.TechnologyTier");
+                Type? tierRowType = AccessTools.TypeByName("HomeAndHarbor.TierRow");
+                if (tierType == null || tierRowType == null) { return; }
+
+                int removed = SurgicallyRemoveAegisTechNodes(treePrefab, tiersField, tierType, tierRowType, _createdTierRows);
+                if (removed > 0)
                 {
-                    _injectedTiersField.SetValue(_injectedTreePrefab, _originalTiersValue);
-                    AegisShieldsMod.LogInfo("DlcInteropPatches: restored original Home & Harbor TechnologyTree on unload.");
+                    AegisShieldsMod.LogInfo($"DlcInteropPatches: surgically removed {removed} Aegis tech node(s) from Home & Harbor TechnologyTree on unload (preserving other mods).");
                 }
             }
             catch (Exception ex)
@@ -294,11 +303,147 @@ namespace AegisEnergyShields.Patches
             }
             finally
             {
-                _mutatedTierRows.Clear();
+                _createdTierRows.Clear();
                 _injectedTreePrefab = null;
                 _injectedTiersField = null;
-                _originalTiersValue = null;
             }
+        }
+
+        /// <summary>
+        /// Surgically removes ONLY Aegis's 3 <see cref="AegisTechIds"/> from the current <c>Tiers</c>
+        /// collection on <paramref name="treePrefab"/>, preserving any technologies injected by other
+        /// mods after Aegis initialized. Drops a row only if Aegis created it and removing Aegis's IDs
+        /// leaves the row completely empty.
+        /// </summary>
+        internal static int SurgicallyRemoveAegisTechNodes(
+            object treePrefab,
+            FieldInfo tiersField,
+            Type tierType,
+            Type tierRowType,
+            HashSet<(string TierId, int RowIndex)>? createdTierRows)
+        {
+            object? currentTiersVal = tiersField.GetValue(treePrefab);
+            if (currentTiersVal is not IEnumerable currentTiersEnum) { return 0; }
+
+            PropertyInfo? tierIdProp = AccessTools.Property(tierType, "Identifier");
+            PropertyInfo? tierColorProp = AccessTools.Property(tierType, "Color");
+            PropertyInfo? tierUnlockProp = AccessTools.Property(tierType, "UnlockText");
+            PropertyInfo? tierRowsProp = AccessTools.Property(tierType, "Rows");
+            PropertyInfo? rowIndexProp = AccessTools.Property(tierRowType, "Index");
+            PropertyInfo? rowPrefabsProp = AccessTools.Property(tierRowType, "Prefabs");
+            ConstructorInfo? rowCtor = AccessTools.Constructor(tierRowType, new[] { typeof(int), typeof(ImmutableHashSet<Identifier>) });
+
+            if (tierIdProp == null || tierRowsProp == null || rowIndexProp == null || rowPrefabsProp == null || rowCtor == null)
+            {
+                return 0;
+            }
+
+            ConstructorInfo? tierCtor = (tierColorProp != null && tierUnlockProp != null)
+                ? tierType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                    .FirstOrDefault(c =>
+                    {
+                        ParameterInfo[] ps = c.GetParameters();
+                        return ps.Length == 4 &&
+                               ps[0].ParameterType.IsAssignableFrom(tierIdProp.PropertyType) &&
+                               ps[1].ParameterType.IsAssignableFrom(tierColorProp.PropertyType) &&
+                               ps[2].ParameterType.IsAssignableFrom(tierUnlockProp.PropertyType) &&
+                               ps[3].ParameterType.IsAssignableFrom(tierRowsProp.PropertyType);
+                    })
+                : null;
+
+            if (tierCtor == null && !tierRowsProp.CanWrite) { return 0; }
+
+            var updatedTiers = CreateTypedList(tierType);
+            int removedNodes = 0;
+            bool anyTierChanged = false;
+
+            foreach (object? tierObj in currentTiersEnum)
+            {
+                if (tierObj == null) { continue; }
+                string tierId = tierIdProp.GetValue(tierObj)?.ToString() ?? string.Empty;
+                string tierIdLower = tierId.ToLowerInvariant();
+                object? rowsVal = tierRowsProp.GetValue(tierObj);
+                if (rowsVal is not IEnumerable rowsEnum)
+                {
+                    updatedTiers.Add(tierObj);
+                    continue;
+                }
+
+                var updatedRows = CreateTypedList(tierRowType);
+                bool tierModified = false;
+
+                foreach (object? rowObj in rowsEnum)
+                {
+                    if (rowObj == null) { continue; }
+                    int rowIdx = (int)(rowIndexProp.GetValue(rowObj) ?? 0);
+                    var existingSet = rowPrefabsProp.GetValue(rowObj) as ImmutableHashSet<Identifier> ?? ImmutableHashSet<Identifier>.Empty;
+
+                    ImmutableHashSet<Identifier> trimmed = existingSet;
+                    foreach (Identifier aegisId in AegisTechIds)
+                    {
+                        if (trimmed.Contains(aegisId))
+                        {
+                            trimmed = trimmed.Remove(aegisId);
+                            removedNodes++;
+                        }
+                    }
+
+                    if (!ReferenceEquals(trimmed, existingSet))
+                    {
+                        tierModified = true;
+                        bool weCreatedRow = createdTierRows != null && createdTierRows.Contains((tierIdLower, rowIdx));
+                        if (trimmed.Count == 0 && weCreatedRow)
+                        {
+                            // Drop empty row only when Aegis originally created it and no other mod added nodes
+                            continue;
+                        }
+                        object rebuiltRow = rowCtor.Invoke(new object[] { rowIdx, trimmed });
+                        updatedRows.Add(rebuiltRow);
+                    }
+                    else
+                    {
+                        updatedRows.Add(rowObj);
+                    }
+                }
+
+                if (tierModified)
+                {
+                    anyTierChanged = true;
+                    object newRowsImmutable = CreateImmutableArray(tierRowType, updatedRows);
+                    if (tierCtor != null && tierColorProp != null && tierUnlockProp != null)
+                    {
+                        object newTier = tierCtor.Invoke(new object?[]
+                        {
+                            tierIdProp.GetValue(tierObj),
+                            tierColorProp.GetValue(tierObj),
+                            tierUnlockProp.GetValue(tierObj),
+                            newRowsImmutable
+                        });
+                        updatedTiers.Add(newTier);
+                    }
+                    else if (tierRowsProp.CanWrite)
+                    {
+                        tierRowsProp.SetValue(tierObj, newRowsImmutable);
+                        updatedTiers.Add(tierObj);
+                    }
+                    else
+                    {
+                        updatedTiers.Add(tierObj);
+                    }
+                }
+                else
+                {
+                    updatedTiers.Add(tierObj);
+                }
+            }
+
+            if (anyTierChanged)
+            {
+                object newTiersImmutable = CreateImmutableArray(tierType, updatedTiers);
+                tiersField.SetValue(treePrefab, newTiersImmutable);
+            }
+
+            return removedNodes;
         }
 
         // ---- 1. HomeAndHarbor.TechnologyTreePrefab Reflection Injection ----
@@ -403,7 +548,7 @@ namespace AegisEnergyShields.Patches
                     return;
                 }
 
-                _mutatedTierRows.Clear();
+                _createdTierRows.Clear();
                 var updatedTiers = CreateTypedList(tierType);
                 int injectedCount = 0;
 
@@ -411,6 +556,7 @@ namespace AegisEnergyShields.Patches
                 {
                     if (tierObj == null) { continue; }
                     string tierId = tierIdProp.GetValue(tierObj)?.ToString() ?? string.Empty;
+                    string tierIdLower = tierId.ToLowerInvariant();
 
                     var matchingNodes = TechTreeInjections
                         .Where(x => x.TierId.Equals(tierId, StringComparison.OrdinalIgnoreCase))
@@ -460,6 +606,7 @@ namespace AegisEnergyShields.Patches
                             object newRow = rowCtor.Invoke(new object[] { targetRow, newSet });
                             rowsByIndex[targetRow] = (rowList.Count, newSet);
                             rowList.Add(newRow);
+                            _createdTierRows.Add((tierIdLower, targetRow));
                             tierModified = true;
                             injectedCount++;
                         }
@@ -481,7 +628,6 @@ namespace AegisEnergyShields.Patches
                         }
                         else if (tierRowsProp.CanWrite)
                         {
-                            _mutatedTierRows.Add((tierObj, tierRowsProp, rowsVal));
                             tierRowsProp.SetValue(tierObj, newRowsImmutable);
                             updatedTiers.Add(tierObj);
                         }
@@ -500,7 +646,6 @@ namespace AegisEnergyShields.Patches
                 {
                     _injectedTreePrefab = treePrefab;
                     _injectedTiersField = tiersField;
-                    _originalTiersValue = tiersVal;
 
                     object newTiersImmutable = CreateImmutableArray(tierType, updatedTiers);
                     tiersField.SetValue(treePrefab, newTiersImmutable);
@@ -509,6 +654,7 @@ namespace AegisEnergyShields.Patches
                 else
                 {
                     _injectedTreePrefab = treePrefab;
+                    _injectedTiersField = tiersField;
                     AegisShieldsMod.LogWarning("DlcInteropPatches: injected 0 Aegis research nodes into Home & Harbor TechnologyTree (tiers missing or already present).");
                 }
 

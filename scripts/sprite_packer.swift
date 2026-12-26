@@ -2249,6 +2249,7 @@ func generateUIAtlas(artRawDir: String) -> RGBAImage {
         ("upgrade_aegis_shield_efficiency.png",       0,   384, 128, 128),
         ("upgrade_aegis_shield_reboot.png",           128, 384, 128, 128),
         ("upgrade_aegis_shield_hardening.png",        256, 384, 128, 128),
+        ("upgrade_aegis_capacitor_overhaul.png",      384, 384, 128, 128),
     ]
 
     for slot in uiSlots {
@@ -3246,7 +3247,7 @@ blit(makeSchematicCard(from: sRetroLarge,    isDirectional: true,  seed: 806), i
 schemAtlas.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("AegisSchematics.png"))
 
 // -----------------------------------------------------------------------------
-// 6. AegisUIAtlas.png (512x512 — 13 bespoke art_raw/ui/*.png + 2 procedural VFX; dead cells pruned)
+// 6. AegisUIAtlas.png (512x512 — 14 bespoke art_raw/ui/*.png + 2 procedural VFX; dead cells pruned)
 // -----------------------------------------------------------------------------
 let uiAtlas = generateUIAtlas(artRawDir: artRawDir)
 uiAtlas.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("AegisUIAtlas.png"))
@@ -3265,6 +3266,7 @@ record("AegisUIAtlas.png", "upgrade_aegis_shield_recharge",         384, 256, 12
 record("AegisUIAtlas.png", "upgrade_aegis_shield_efficiency",       0,   384, 128, 128)
 record("AegisUIAtlas.png", "upgrade_aegis_shield_reboot",           128, 384, 128, 128)
 record("AegisUIAtlas.png", "upgrade_aegis_shield_hardening",        256, 384, 128, 128)
+record("AegisUIAtlas.png", "upgrade_aegis_capacitor_overhaul",      384, 384, 128, 128)
 
 // -----------------------------------------------------------------------------
 // 7. hex_grid.png (256x256 seamless tileable)

@@ -21,15 +21,43 @@ namespace AegisEnergyShields.Patches
     /// </summary>
     public static class SubmarineDamagePatches
     {
+        private struct ActiveStructureAttackContext
+        {
+            public Structure? Target;
+            public bool HandledByOverload2;
+            public bool IsEmp;
+            public bool IsEnergy;
+            public bool Repulsed;
+        }
+
+        private struct DepthDamageScopeState
+        {
+            public bool Active;
+            public bool Previous;
+        }
+
         [ThreadStatic]
-        private static Structure? _activeStructureAttackTarget;
+        private static ActiveStructureAttackContext _activeStructureAttack;
+
+        [ThreadStatic]
+        private static bool _inUpdateDepthDamage;
+
+        private static readonly List<(ShieldRuntimeState State, float Angle, int Priority)> _coreCandidatesScratch =
+            new List<(ShieldRuntimeState, float, int)>(4);
+        private static bool _coreScratchInUse;
+        private static readonly Comparison<(ShieldRuntimeState State, float Angle, int Priority)> CoreCandidateComparison =
+            (a, b) =>
+            {
+                int cmp = a.Priority.CompareTo(b.Priority);
+                return cmp != 0 ? cmp : (a.State.Item?.ID ?? 0).CompareTo(b.State.Item?.ID ?? 0);
+            };
 
         private struct AttackScaleState
         {
             public bool Scaled;
             public float OriginalMultiplier;
             public bool GuardedStructure;
-            public Structure? PreviousStructureTarget;
+            public ActiveStructureAttackContext PreviousStructureAttack;
         }
 
         private struct ExplosionScopeState
@@ -73,6 +101,21 @@ namespace AegisEnergyShields.Patches
 
         private static readonly ConditionalWeakTable<ExplosionContextScope, List<BulwarkBlastRecord>> BulwarkBlastTable =
             new ConditionalWeakTable<ExplosionContextScope, List<BulwarkBlastRecord>>();
+
+        internal static void ClearRuntimeCaches()
+        {
+            TurretBlastTable.Clear();
+            BulwarkBlastTable.Clear();
+            _activeStructureAttack = default;
+            _inUpdateDepthDamage = false;
+            _coreCandidatesScratch.Clear();
+            _coreScratchInUse = false;
+        }
+
+        internal static MethodInfo? FindItemApplyStatusEffectsMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Item), nameof(Item.ApplyStatusEffects),
+                new[] { typeof(ActionType), typeof(float), typeof(Character), typeof(Limb) }, preferredExactLength: 7);
 
         internal static MethodInfo? FindStructureAddDamageIndexMethod() =>
             HarmonyTargetResolver.FindMethodByPrefix(
@@ -131,61 +174,110 @@ namespace AegisEnergyShields.Patches
                 "SubmarineDamagePatches: failed to locate PowerContainer.set_Charge.",
                 prefix: nameof(PowerContainerSetChargePrefix));
 
+            HarmonyTargetResolver.TryPatch(harmony, FindItemApplyStatusEffectsMethod(), t,
+                "SubmarineDamagePatches: failed to locate Item.ApplyStatusEffects(ActionType, float, Character, Limb, ...).",
+                prefix: nameof(ItemApplyStatusEffectsPrefix));
+
             HarmonyTargetResolver.TryPatch(harmony, AccessTools.Method(typeof(SubmarineBody), "UpdateDepthDamage", new[] { typeof(float) }), t,
                 "SubmarineDamagePatches: could not locate SubmarineBody.UpdateDepthDamage(float).",
-                prefix: nameof(SubmarineBodyUpdateDepthDamagePrefix));
+                prefix: nameof(SubmarineBodyUpdateDepthDamagePrefix),
+                finalizer: nameof(SubmarineBodyUpdateDepthDamageFinalizer));
         }
 
-        private static bool SubmarineBodyUpdateDepthDamagePrefix(SubmarineBody __instance)
+        [HarmonyPriority(Priority.High)]
+        private static bool SubmarineBodyUpdateDepthDamagePrefix(SubmarineBody __instance, out DepthDamageScopeState __state)
         {
-            if (!AegisShieldsMod.IsAuthoritative || __instance?.Submarine == null) { return true; }
-            var mgr = SubmarineShieldManager.Instance;
-            return mgr == null || !mgr.IsSubmarineCrushBuffered(__instance.Submarine);
+            __state = default;
+            try
+            {
+                if (!AegisShieldsMod.IsAuthoritative || __instance?.Submarine == null) { return true; }
+                var mgr = SubmarineShieldManager.Instance;
+                if (mgr != null && mgr.IsSubmarineCrushBuffered(__instance.Submarine))
+                {
+                    return false;
+                }
+
+                // Mark thread-local depth-damage scope so StructureAddDamageIndexPrefix NEVER intercepts
+                // unbuffered crush-depth wall ticks (past +300/+500 m cap, in Focus Mode, or on Bastion turrets).
+                __state = new DepthDamageScopeState { Active = true, Previous = _inUpdateDepthDamage };
+                _inUpdateDepthDamage = true;
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"SubmarineBody.UpdateDepthDamage prefix error: {ex.Message}");
+            }
+            return true;
+        }
+
+        private static Exception? SubmarineBodyUpdateDepthDamageFinalizer(DepthDamageScopeState __state, Exception? __exception)
+        {
+            if (__state.Active)
+            {
+                _inUpdateDepthDamage = __state.Previous;
+            }
+            return __exception;
         }
 
         // ---- 1a. Structure.AddDamage Overload 1 (Section Index + Float Damage) ----
 
+        [HarmonyPriority(Priority.High)]
         private static bool StructureAddDamageIndexPrefix(
             Structure __instance,
             int sectionIndex,
             ref float damage,
             Character attacker)
         {
-            if (!AegisShieldsMod.IsAuthoritative) { return true; }
-            if (__instance?.Submarine == null || !float.IsFinite(damage) || damage <= 0f) { return true; } // Never block welding repairs
-            if (ReferenceEquals(__instance, _activeStructureAttackTarget)) { return true; }
-
-            var sub = __instance.Submarine;
-            if (sub.GodMode || !__instance.HasBody || __instance.IsPlatform || __instance.Indestructible) { return true; }
-            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.CurrentExplosionScope == null) { return true; }
-
-            var mgr = SubmarineShieldManager.Instance;
-            if (mgr == null) { return true; }
-
-            Vector2 sectionPos = __instance.SectionPosition(sectionIndex, world: true);
-            var expScope = ShieldStateStore.CurrentExplosionScope;
-            if (expScope != null)
+            try
             {
-                if (TryResolveSubExplosionOverflow(expScope, sub, sectionPos, out float expOverflow, out bool evaluated))
+                if (!AegisShieldsMod.IsAuthoritative) { return true; }
+                if (_inUpdateDepthDamage) { return true; }
+                if (__instance?.Submarine == null || !float.IsFinite(damage) || damage <= 0f) { return true; } // Never block welding repairs
+
+                bool inOverload2 = ReferenceEquals(__instance, _activeStructureAttack.Target);
+                if (inOverload2 && _activeStructureAttack.HandledByOverload2) { return true; }
+
+                var sub = __instance.Submarine;
+                if (sub.GodMode || !__instance.HasBody || __instance.IsPlatform || __instance.Indestructible) { return true; }
+                if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.CurrentExplosionScope == null) { return true; }
+
+                var mgr = SubmarineShieldManager.Instance;
+                if (mgr == null) { return true; }
+
+                Vector2 sectionPos = __instance.SectionPosition(sectionIndex, world: true);
+                var expScope = ShieldStateStore.CurrentExplosionScope;
+                if (expScope != null)
                 {
-                    if (expOverflow <= 0.001f) { return false; }
-                    damage *= expOverflow;
-                    return damage > 0.001f;
+                    if (TryResolveSubExplosionOverflow(expScope, sub, sectionPos, out float expOverflow, out bool evaluated))
+                    {
+                        if (expOverflow <= 0.001f) { return false; }
+                        damage *= expOverflow;
+                        return damage > 0.001f;
+                    }
+                    if (evaluated) { return true; }
                 }
-                if (evaluated) { return true; }
-            }
 
-            if (!IsOuterWallSection(__instance, sectionIndex) || IsInternalAttacker(attacker, sub) || !mgr.HasOperationalShield(sub))
-            {
-                return true;
-            }
+                if (!IsOuterWallSection(__instance, sectionIndex) || IsInternalAttacker(attacker, sub) || !mgr.HasOperationalShield(sub))
+                {
+                    return true;
+                }
 
-            Vector2 attackOrigin = attacker != null ? attacker.WorldPosition : (expScope != null ? expScope.WorldPosition : sectionPos);
-            if (mgr.TryInterceptSubmarineAttack(sub, sectionPos, attackOrigin, damage, isEmp: false, isEnergy: false, isCrushDepth: false, attacker, out var shield, out float overflow))
+                bool isEmp = inOverload2 && _activeStructureAttack.IsEmp;
+                bool isEnergy = inOverload2 && _activeStructureAttack.IsEnergy;
+                Vector2 attackOrigin = attacker != null ? attacker.WorldPosition : (expScope != null ? expScope.WorldPosition : sectionPos);
+                if (mgr.TryInterceptSubmarineAttack(sub, sectionPos, attackOrigin, damage, isEmp, isEnergy, isCrushDepth: false, attacker, out var shield, out float overflow))
+                {
+                    if (attacker != null && shield != null && (!inOverload2 || !_activeStructureAttack.Repulsed))
+                    {
+                        ApplyMeleeRepulsion(attacker, sub, sectionPos, shield);
+                        if (inOverload2) { _activeStructureAttack.Repulsed = true; }
+                    }
+                    if (overflow <= 0.001f) { return false; }
+                    damage *= overflow;
+                }
+            }
+            catch (Exception ex)
             {
-                if (attacker != null && shield != null) { ApplyMeleeRepulsion(attacker, sub, sectionPos, shield); }
-                if (overflow <= 0.001f) { return false; }
-                damage *= overflow;
+                AegisShieldsMod.LogWarning($"Structure.AddDamage(index) prefix error: {ex.Message}");
             }
 
             return true;
@@ -193,6 +285,7 @@ namespace AegisEnergyShields.Patches
 
         // ---- 1b. Structure.AddDamage Overload 2 (Attack -> AttackResult) ----
 
+        [HarmonyPriority(Priority.High)]
         private static bool StructureAddDamageAttackPrefix(
             Structure __instance,
             Character attacker,
@@ -204,23 +297,79 @@ namespace AegisEnergyShields.Patches
             out AttackScaleState __state)
         {
             __state = default;
-            if (!AegisShieldsMod.IsAuthoritative || __instance?.Submarine == null || attack == null) { return true; }
-            var sub = __instance.Submarine;
-            if (sub.GodMode || !__instance.HasBody || __instance.IsPlatform || __instance.Indestructible) { return true; }
-            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.CurrentExplosionScope == null) { return true; }
-
-            float rawDamage = attack.GetStructureDamage(deltaTime);
-            if (!float.IsFinite(rawDamage) || rawDamage <= 0f) { return true; } // Never block repair tools
-
-            var mgr = SubmarineShieldManager.Instance;
-            if (mgr == null) { return true; }
-
-            var expScope = ShieldStateStore.CurrentExplosionScope;
-            if (expScope != null)
+            try
             {
-                if (TryResolveSubExplosionOverflow(expScope, sub, worldPosition, out float expOverflow, out bool evaluated))
+                if (!AegisShieldsMod.IsAuthoritative || __instance?.Submarine == null || attack == null) { return true; }
+                var sub = __instance.Submarine;
+                if (sub.GodMode || !__instance.HasBody || __instance.IsPlatform || __instance.Indestructible) { return true; }
+                if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.CurrentExplosionScope == null) { return true; }
+
+                float rawDamage = attack.GetStructureDamage(deltaTime);
+                if (!float.IsFinite(rawDamage) || rawDamage <= 0f) { return true; } // Never block repair tools
+
+                var mgr = SubmarineShieldManager.Instance;
+                if (mgr == null) { return true; }
+
+                var expScope = ShieldStateStore.CurrentExplosionScope;
+                if (expScope != null)
                 {
-                    if (expOverflow <= 0.001f)
+                    if (TryResolveSubExplosionOverflow(expScope, sub, worldPosition, out float expOverflow, out bool evaluated))
+                    {
+                        if (expOverflow <= 0.001f)
+                        {
+                            __result = new AttackResult(new List<Affliction>(), null);
+                            return false;
+                        }
+                        __state = new AttackScaleState
+                        {
+                            Scaled = true,
+                            OriginalMultiplier = attack.DamageMultiplier,
+                            GuardedStructure = true,
+                            PreviousStructureAttack = _activeStructureAttack
+                        };
+                        _activeStructureAttack = new ActiveStructureAttackContext
+                        {
+                            Target = __instance,
+                            HandledByOverload2 = true
+                        };
+                        attack.DamageMultiplier *= expOverflow;
+                        return true;
+                    }
+                    if (evaluated) { return true; }
+                }
+
+                if (IsInternalAttacker(attacker, sub) || !mgr.HasOperationalShield(sub))
+                {
+                    return true;
+                }
+
+                ClassifyAttack(attack, out bool isEmp, out bool isEnergy);
+                int secIdx = __instance.FindSectionIndex(worldPosition, world: true, clamp: true);
+                if (!IsOuterWallSection(__instance, secIdx))
+                {
+                    // Push context so any splashed outer sections within DamageRange preserve EMP/Energy & single-repulsion
+                    __state = new AttackScaleState
+                    {
+                        GuardedStructure = true,
+                        PreviousStructureAttack = _activeStructureAttack
+                    };
+                    _activeStructureAttack = new ActiveStructureAttackContext
+                    {
+                        Target = __instance,
+                        HandledByOverload2 = false,
+                        IsEmp = isEmp,
+                        IsEnergy = isEnergy,
+                        Repulsed = false
+                    };
+                    return true;
+                }
+
+                Vector2 attackOrigin = attacker != null ? attacker.WorldPosition : (expScope != null ? expScope.WorldPosition : worldPosition);
+
+                if (mgr.TryInterceptSubmarineAttack(sub, worldPosition, attackOrigin, rawDamage, isEmp, isEnergy, isCrushDepth: false, attacker, out var shield, out float overflow))
+                {
+                    if (attacker != null && shield != null) { ApplyMeleeRepulsion(attacker, sub, worldPosition, shield); }
+                    if (overflow <= 0.001f)
                     {
                         __result = new AttackResult(new List<Affliction>(), null);
                         return false;
@@ -230,41 +379,40 @@ namespace AegisEnergyShields.Patches
                         Scaled = true,
                         OriginalMultiplier = attack.DamageMultiplier,
                         GuardedStructure = true,
-                        PreviousStructureTarget = _activeStructureAttackTarget
+                        PreviousStructureAttack = _activeStructureAttack
                     };
-                    _activeStructureAttackTarget = __instance;
-                    attack.DamageMultiplier *= expOverflow;
-                    return true;
+                    _activeStructureAttack = new ActiveStructureAttackContext
+                    {
+                        Target = __instance,
+                        HandledByOverload2 = true,
+                        IsEmp = isEmp,
+                        IsEnergy = isEnergy,
+                        Repulsed = true
+                    };
+                    attack.DamageMultiplier *= overflow;
                 }
-                if (evaluated) { return true; }
-            }
-
-            int secIdx = __instance.FindSectionIndex(worldPosition, world: true, clamp: true);
-            if (!IsOuterWallSection(__instance, secIdx) || IsInternalAttacker(attacker, sub) || !mgr.HasOperationalShield(sub))
-            {
-                return true;
-            }
-
-            ClassifyAttack(attack, out bool isEmp, out bool isEnergy);
-            Vector2 attackOrigin = attacker != null ? attacker.WorldPosition : (expScope != null ? expScope.WorldPosition : worldPosition);
-
-            if (mgr.TryInterceptSubmarineAttack(sub, worldPosition, attackOrigin, rawDamage, isEmp, isEnergy, isCrushDepth: false, attacker, out var shield, out float overflow))
-            {
-                if (attacker != null && shield != null) { ApplyMeleeRepulsion(attacker, sub, worldPosition, shield); }
-                if (overflow <= 0.001f)
+                else
                 {
-                    __result = new AttackResult(new List<Affliction>(), null);
-                    return false;
+                    // Uncovered worldPosition may still splash onto covered adjacent sections in DamageRange:
+                    // preserve isEmp/isEnergy classification and cap repulsion to once per attack.
+                    __state = new AttackScaleState
+                    {
+                        GuardedStructure = true,
+                        PreviousStructureAttack = _activeStructureAttack
+                    };
+                    _activeStructureAttack = new ActiveStructureAttackContext
+                    {
+                        Target = __instance,
+                        HandledByOverload2 = false,
+                        IsEmp = isEmp,
+                        IsEnergy = isEnergy,
+                        Repulsed = false
+                    };
                 }
-                __state = new AttackScaleState
-                {
-                    Scaled = true,
-                    OriginalMultiplier = attack.DamageMultiplier,
-                    GuardedStructure = true,
-                    PreviousStructureTarget = _activeStructureAttackTarget
-                };
-                _activeStructureAttackTarget = __instance;
-                attack.DamageMultiplier *= overflow;
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"Structure.AddDamage(Attack) prefix error: {ex.Message}");
             }
 
             return true;
@@ -272,6 +420,7 @@ namespace AegisEnergyShields.Patches
 
         // ---- 2. Item.AddDamage (Protect Exterior Devices / Turrets / Hatches / Exterior Emitters) ----
 
+        [HarmonyPriority(Priority.High)]
         private static bool ItemAddDamagePrefix(
             Item __instance,
             Character attacker,
@@ -283,50 +432,59 @@ namespace AegisEnergyShields.Patches
             out AttackScaleState __state)
         {
             __state = default;
-            if (!AegisShieldsMod.IsAuthoritative || __instance?.Submarine == null || attack == null) { return true; }
-            if (__instance.Indestructible || __instance.InvulnerableToDamage || __instance.CurrentHull != null) { return true; }
-            if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.CurrentExplosionScope == null) { return true; }
-
-            float rawDamage = attack.GetItemDamage(deltaTime, __instance.Prefab.ItemDamageMultiplier);
-            if (!float.IsFinite(rawDamage) || rawDamage <= 0f) { return true; }
-
-            var mgr = SubmarineShieldManager.Instance;
-            var sub = __instance.Submarine;
-            if (mgr == null || IsInternalAttacker(attacker, sub)) { return true; }
-
-            Vector2 hitPos = worldPosition == Vector2.Zero ? __instance.WorldPosition : worldPosition;
-            var expScope = ShieldStateStore.CurrentExplosionScope;
-            if (expScope != null)
+            try
             {
-                if (TryResolveSubExplosionOverflow(expScope, sub, hitPos, out float expOverflow, out bool evaluated))
+                if (!AegisShieldsMod.IsAuthoritative || __instance?.Submarine == null || attack == null) { return true; }
+                if (__instance.Indestructible || __instance.InvulnerableToDamage) { return true; }
+                bool isExteriorDoor = __instance.GetComponent<Door>() is { LinkedGap: { IsRoomToRoom: false } };
+                if (__instance.CurrentHull != null && !isExteriorDoor) { return true; }
+                if (ShieldStateStore.ActiveSubShields.Count == 0 && ShieldStateStore.CurrentExplosionScope == null) { return true; }
+
+                float rawDamage = attack.GetItemDamage(deltaTime, __instance.Prefab.ItemDamageMultiplier);
+                if (!float.IsFinite(rawDamage) || rawDamage <= 0f) { return true; }
+
+                var mgr = SubmarineShieldManager.Instance;
+                var sub = __instance.Submarine;
+                if (mgr == null || IsInternalAttacker(attacker, sub)) { return true; }
+
+                Vector2 hitPos = worldPosition == Vector2.Zero ? __instance.WorldPosition : worldPosition;
+                var expScope = ShieldStateStore.CurrentExplosionScope;
+                if (expScope != null)
                 {
-                    if (expOverflow <= 0.001f)
+                    if (TryResolveSubExplosionOverflow(expScope, sub, hitPos, out float expOverflow, out bool evaluated))
+                    {
+                        if (expOverflow <= 0.001f)
+                        {
+                            __result = new AttackResult(new List<Affliction>(), null);
+                            return false;
+                        }
+                        __state = new AttackScaleState { Scaled = true, OriginalMultiplier = attack.DamageMultiplier };
+                        attack.DamageMultiplier *= expOverflow;
+                        return true;
+                    }
+                    if (evaluated) { return true; }
+                }
+
+                if (!mgr.HasOperationalShield(sub)) { return true; }
+
+                ClassifyAttack(attack, out bool isEmp, out bool isEnergy);
+                Vector2 attackOrigin = attacker != null ? attacker.WorldPosition : (expScope != null ? expScope.WorldPosition : hitPos);
+
+                if (mgr.TryInterceptSubmarineAttack(sub, hitPos, attackOrigin, rawDamage, isEmp, isEnergy, isCrushDepth: false, attacker, out var shield, out float overflow))
+                {
+                    if (attacker != null && shield != null) { ApplyMeleeRepulsion(attacker, sub, hitPos, shield); }
+                    if (overflow <= 0.001f)
                     {
                         __result = new AttackResult(new List<Affliction>(), null);
                         return false;
                     }
                     __state = new AttackScaleState { Scaled = true, OriginalMultiplier = attack.DamageMultiplier };
-                    attack.DamageMultiplier *= expOverflow;
-                    return true;
+                    attack.DamageMultiplier *= overflow;
                 }
-                if (evaluated) { return true; }
             }
-
-            if (!mgr.HasOperationalShield(sub)) { return true; }
-
-            ClassifyAttack(attack, out bool isEmp, out bool isEnergy);
-            Vector2 attackOrigin = attacker != null ? attacker.WorldPosition : (expScope != null ? expScope.WorldPosition : hitPos);
-
-            if (mgr.TryInterceptSubmarineAttack(sub, hitPos, attackOrigin, rawDamage, isEmp, isEnergy, isCrushDepth: false, attacker, out var shield, out float overflow))
+            catch (Exception ex)
             {
-                if (attacker != null && shield != null) { ApplyMeleeRepulsion(attacker, sub, hitPos, shield); }
-                if (overflow <= 0.001f)
-                {
-                    __result = new AttackResult(new List<Affliction>(), null);
-                    return false;
-                }
-                __state = new AttackScaleState { Scaled = true, OriginalMultiplier = attack.DamageMultiplier };
-                attack.DamageMultiplier *= overflow;
+                AegisShieldsMod.LogWarning($"Item.AddDamage prefix error: {ex.Message}");
             }
 
             return true;
@@ -334,13 +492,14 @@ namespace AegisEnergyShields.Patches
 
         private static Exception? AttackMultiplierFinalizer(Attack attack, AttackScaleState __state, Exception? __exception)
         {
-            if (__state.GuardedStructure) { _activeStructureAttackTarget = __state.PreviousStructureTarget; }
+            if (__state.GuardedStructure) { _activeStructureAttack = __state.PreviousStructureAttack; }
             if (__state.Scaled && attack != null) { attack.DamageMultiplier = __state.OriginalMultiplier; }
             return __exception;
         }
 
         // ---- 3. Scoped Explosion.Explode + DamageCharacters + Item/PowerContainer Guards ----
 
+        [HarmonyPriority(Priority.High)]
         private static void ExplosionExplodePrefix(
             Explosion __instance,
             Vector2 worldPosition,
@@ -349,78 +508,85 @@ namespace AegisEnergyShields.Patches
             out ExplosionScopeState __state)
         {
             __state = default;
-            if (!AegisShieldsMod.IsAuthoritative || __instance == null) { return; }
-
-            if (ShieldStateStore.ActiveSubShields.Count == 0 &&
-                ShieldStateStore.ActiveDomes.Count == 0 &&
-                ShieldStateStore.ActivePersonalShields.Count == 0 &&
-                ShieldStateStore.ActiveBreachSeals.Count == 0)
+            try
             {
-                return;
+                if (!AegisShieldsMod.IsAuthoritative || __instance == null) { return; }
+
+                if (ShieldStateStore.ActiveSubShields.Count == 0 &&
+                    ShieldStateStore.ActiveDomes.Count == 0 &&
+                    ShieldStateStore.ActivePersonalShields.Count == 0 &&
+                    ShieldStateStore.ActiveBreachSeals.Count == 0)
+                {
+                    return;
+                }
+
+                float range = __instance.Attack != null ? Math.Max(__instance.Attack.DamageRange, __instance.Attack.Range) : 250f;
+                if (!float.IsFinite(range) || range <= 1f) { range = 250f; }
+
+                var scope = ShieldStateStore.BeginExplosionScope(worldPosition, range, __instance.EmpStrength, damageSource, attacker);
+                __state = new ExplosionScopeState { Scope = scope };
+
+                // Carry forward any partial projectile overflow (Explosion.Explode resets Attack.DamageMultiplier = 1f internally)
+                if (ProjectileInterceptPatches.TryGetPendingExplosionOverflow(damageSource, out float projOverflow))
+                {
+                    scope.ProjectileOverflowScale = projOverflow;
+                }
+
+                bool isEmp = __instance.EmpStrength > 0.01f;
+                bool isEnergy = isEmp;
+                float baseDmg = 0f;
+
+                if (__instance.Attack != null)
+                {
+                    ClassifyAttack(__instance.Attack, out bool atkEmp, out bool atkEnergy);
+                    isEmp |= atkEmp;
+                    isEnergy |= atkEnergy;
+                    baseDmg = Math.Max(__instance.Attack.StructureDamage, Math.Max(__instance.Attack.ItemDamage, __instance.Attack.GetTotalCharacterDamage()));
+                    // Normalize out any stale Attack.DamageMultiplier drift because Explosion.Explode resets it to 1f internally
+                    float atkMult = __instance.Attack.DamageMultiplier;
+                    if (float.IsFinite(atkMult) && atkMult > 0.001f && MathF.Abs(atkMult - 1f) > 0.001f)
+                    {
+                        baseDmg /= atkMult;
+                    }
+                }
+
+                if (isEmp) { baseDmg = Math.Max(baseDmg, __instance.EmpStrength * 100f); }
+                baseDmg *= scope.ProjectileOverflowScale;
+                if (!float.IsFinite(baseDmg) || baseDmg <= 0.01f) { return; }
+
+                // Suppress ItemSetConditionPrefix / PowerContainerSetChargePrefix during Aegis's own shield pre-evaluation
+                using (InternalConditionMutationScope.Enter())
+                {
+                    Hull? originHull = Hull.FindHull(worldPosition, null, useWorldCoordinates: true, inclusive: false);
+                    var mgr = SubmarineShieldManager.Instance;
+                    var pMgr = PersonalShieldManager.Instance;
+
+                    if (mgr != null && Submarine.Loaded != null)
+                    {
+                        EvaluateExplosionSubmarines(__instance, mgr, scope, worldPosition, range, baseDmg, isEmp, isEnergy, attacker, originHull, ref __state);
+                    }
+
+                    if (pMgr != null && ShieldStateStore.ActiveDomes.Count > 0)
+                    {
+                        EvaluateExplosionDomes(pMgr, scope, worldPosition, range, baseDmg, isEmp, isEnergy, originHull);
+                    }
+
+                    // Route unshielded EMP blasts to nearby Breach-Seal projectors after both Turrets and Domes are evaluated
+                    if (isEmp && mgr != null)
+                    {
+                        scope.IsPointEmpShielded = point => IsPointFullyEmpShielded(scope, point);
+                        mgr.ApplyEmpToBreachSealsInRange(worldPosition, range, scope);
+                    }
+
+                    if (pMgr != null && ShieldStateStore.ActivePersonalShields.Count > 0)
+                    {
+                        EvaluateExplosionBulwarks(pMgr, scope, worldPosition, range, baseDmg, isEmp, isEnergy, attacker, originHull);
+                    }
+                }
             }
-
-            float range = __instance.Attack != null ? Math.Max(__instance.Attack.DamageRange, __instance.Attack.Range) : 250f;
-            if (!float.IsFinite(range) || range <= 1f) { range = 250f; }
-
-            var scope = ShieldStateStore.BeginExplosionScope(worldPosition, range, __instance.EmpStrength, damageSource, attacker);
-            __state = new ExplosionScopeState { Scope = scope };
-
-            // Carry forward any partial projectile overflow (Explosion.Explode resets Attack.DamageMultiplier = 1f internally)
-            if (ProjectileInterceptPatches.TryGetPendingExplosionOverflow(damageSource, out float projOverflow))
+            catch (Exception ex)
             {
-                scope.ProjectileOverflowScale = projOverflow;
-            }
-
-            bool isEmp = __instance.EmpStrength > 0.01f;
-            bool isEnergy = isEmp;
-            float baseDmg = 0f;
-
-            if (__instance.Attack != null)
-            {
-                ClassifyAttack(__instance.Attack, out bool atkEmp, out bool atkEnergy);
-                isEmp |= atkEmp;
-                isEnergy |= atkEnergy;
-                baseDmg = Math.Max(__instance.Attack.StructureDamage, Math.Max(__instance.Attack.ItemDamage, __instance.Attack.GetTotalCharacterDamage()));
-                // Normalize out any stale Attack.DamageMultiplier drift because Explosion.Explode resets it to 1f internally
-                float atkMult = __instance.Attack.DamageMultiplier;
-                if (float.IsFinite(atkMult) && atkMult > 0.001f && MathF.Abs(atkMult - 1f) > 0.001f)
-                {
-                    baseDmg /= atkMult;
-                }
-            }
-
-            if (isEmp) { baseDmg = Math.Max(baseDmg, __instance.EmpStrength * 100f); }
-            baseDmg *= scope.ProjectileOverflowScale;
-            if (!float.IsFinite(baseDmg) || baseDmg <= 0.01f) { return; }
-
-            // Suppress ItemSetConditionPrefix / PowerContainerSetChargePrefix during Aegis's own shield pre-evaluation
-            using (InternalConditionMutationScope.Enter())
-            {
-                Hull? originHull = Hull.FindHull(worldPosition, null, useWorldCoordinates: true, inclusive: false);
-                var mgr = SubmarineShieldManager.Instance;
-                var pMgr = PersonalShieldManager.Instance;
-
-                if (mgr != null && Submarine.Loaded != null)
-                {
-                    EvaluateExplosionSubmarines(__instance, mgr, scope, worldPosition, range, baseDmg, isEmp, isEnergy, attacker, originHull, ref __state);
-                }
-
-                if (pMgr != null && ShieldStateStore.ActiveDomes.Count > 0)
-                {
-                    EvaluateExplosionDomes(pMgr, scope, worldPosition, range, baseDmg, isEmp, isEnergy);
-                }
-
-                // Route unshielded EMP blasts to nearby Breach-Seal projectors after both Turrets and Domes are evaluated
-                if (isEmp && mgr != null)
-                {
-                    scope.IsPointEmpShielded = point => IsPointFullyEmpShielded(scope, point);
-                    mgr.ApplyEmpToBreachSealsInRange(worldPosition, range, scope);
-                }
-
-                if (pMgr != null && ShieldStateStore.ActivePersonalShields.Count > 0)
-                {
-                    EvaluateExplosionBulwarks(pMgr, scope, worldPosition, range, baseDmg, isEmp, isEnergy, attacker, originHull);
-                }
+                AegisShieldsMod.LogWarning($"Explosion.Explode prefix error: {ex.Message}");
             }
         }
 
@@ -454,17 +620,51 @@ namespace AegisEnergyShields.Patches
                     continue;
                 }
 
-                // Ignore friendly-attacker exterior EMP explosions so crew cannot farm Heavy Core capacitor charge
-                bool isFriendlyAttacker = attacker != null && ShieldManagerHelpers.IsCharacterFriendlyToTeam(attacker, sub.TeamID);
-                if (SubmarineShieldManager.ShouldIgnoreFriendlyExteriorEmp(isEmp, isFriendlyAttacker))
+                // Friendly exterior attackers still receive hull/electronics protection (ApplySubmarineShieldDamage
+                // enforces !isFriendlyAttacker so crew can never farm Heavy Core capacitor charge from friendly EMP).
+                CharacterTeamType effectiveSubTeam = ShieldManagerHelpers.ResolveEffectiveSubmarineShieldTeam(sub);
+                bool isFriendlyAttacker = attacker != null && ShieldManagerHelpers.IsCharacterFriendlyToTeam(attacker, effectiveSubTeam);
+
+                // Compute adaptive rounded-box envelope up front so EMP/Energy blasts prioritize PhaseEmp Heavy Core
+                // BEFORE conventional Bastion turrets (matching TryInterceptSubmarineAttack priority = 0).
+                bool hasRoundedBox = ShieldMath.TryGetSubmarineRoundedBox(sub, padding, out ShieldMath.SubmarineEnvelope env);
+                float coreDistToBoundary = float.MaxValue;
+                Vector2 coreBoundaryPoint = worldPosition;
+                if (hasRoundedBox)
                 {
-                    continue;
+                    float sdf = ShieldMath.EvaluateRoundedBoxSdf(worldPosition, in env, out Vector2 closestSurfacePt, out _);
+                    coreDistToBoundary = Math.Max(0f, sdf);
+                    coreBoundaryPoint = sdf <= 0f ? worldPosition : closestSurfacePt;
+                }
+
+                float phaseEmpPriorRatio = 1.0f;
+                bool phaseEmpEngaged = false;
+                if ((isEmp || isEnergy) && hasRoundedBox && coreDistToBoundary <= range)
+                {
+                    float empFalloff = Math.Clamp(1f - (coreDistToBoundary / Math.Max(1f, range)) * 0.75f, 0.25f, 1.0f);
+                    if (TryInterceptSubmarineCoreShields(mgr, sub, coreBoundaryPoint, baseDmg * empFalloff, isEmp, isEnergy, out float phaseOverflow, worldPosition, isFriendlyAttacker, phaseEmpOnly: true))
+                    {
+                        phaseEmpEngaged = true;
+                        phaseEmpPriorRatio = Math.Clamp(phaseOverflow, 0f, 1f);
+                        float phaseCombined = Math.Clamp(phaseEmpPriorRatio * scope.ProjectileOverflowScale, 0f, 1f);
+                        if (phaseCombined <= 0.001f)
+                        {
+                            scope.EvaluatedSubmarines.Add(sub);
+                            scope.AbsorbedSubmarines.Add(sub);
+                            if (explosion.IgnoredSubmarines != null && explosion.IgnoredSubmarines.Add(sub))
+                            {
+                                scopeState.AddedIgnoredSubs ??= new List<Submarine>();
+                                scopeState.AddedIgnoredSubs.Add(sub);
+                            }
+                            continue;
+                        }
+                    }
                 }
 
                 // 3a-i. Turret-local SubmarineDirectional shields (finite local radius + arc)
                 bool turretEngaged = false;
                 bool anyTurretFullyContainsBlast = false;
-                float turretRemainingRatio = 1.0f;
+                float turretRemainingRatio = phaseEmpPriorRatio;
                 float minFullTurretSpillDist = float.MaxValue;
                 List<TurretBlastRecord>? subTurretRecords = null;
 
@@ -492,7 +692,8 @@ namespace AegisEnergyShields.Patches
                     {
                         turretEngaged = true;
                         turretRemainingRatio *= res.OverflowRatio;
-                        if (distToTurret + range <= localRadiusPx) { anyTurretFullyContainsBlast = true; }
+                        // Never grant full-submarine blast immunity on a narrow 90°-105° turret cone (blast spills outside cone!)
+                        if (effectiveArcDeg >= 359.5f && distToTurret + range <= localRadiusPx) { anyTurretFullyContainsBlast = true; }
                         minFullTurretSpillDist = Math.Min(minFullTurretSpillDist, Math.Max(0f, localRadiusPx - distToTurret));
 
                         subTurretRecords ??= new List<TurretBlastRecord>(2);
@@ -533,53 +734,54 @@ namespace AegisEnergyShields.Patches
                     continue;
                 }
 
-                // 3a-ii. Whole-submarine Submarine360 / SubmarinePhaseEmp cores against adaptive rounded-box envelope
-                bool evaluatedCore = false;
-                if (ShieldMath.TryGetSubmarineRoundedBox(sub, padding, out ShieldMath.SubmarineEnvelope env))
+                // 3a-ii. Whole-submarine Submarine360 / remaining SubmarinePhaseEmp cores against adaptive rounded-box envelope
+                bool evaluatedCore = phaseEmpEngaged;
+                if (hasRoundedBox && coreDistToBoundary <= range)
                 {
-                    float sdf = ShieldMath.EvaluateRoundedBoxSdf(worldPosition, in env, out Vector2 closestSurfacePt, out _);
-                    float distToBoundary = Math.Max(0f, sdf);
-                    Vector2 boundaryPoint = sdf <= 0f ? worldPosition : closestSurfacePt;
+                    // When a turret absorbed 100% locally but the blast extends outside its local umbrella,
+                    // still evaluate operational 360°/Phase-EMP Core shields for uncovered blast exposure!
+                    bool uncoveredTurretSpill = turretEngaged && turretCombinedOverflow <= 0.001f && !anyTurretFullyContainsBlast;
+                    float coreDamageScale = uncoveredTurretSpill ? phaseEmpPriorRatio : (turretEngaged ? turretRemainingRatio : phaseEmpPriorRatio);
 
-                    if (distToBoundary <= range)
+                    if (coreDamageScale > 0.001f)
                     {
-                        // When a turret absorbed 100% locally but the blast extends outside its local umbrella,
-                        // still evaluate operational 360°/Phase-EMP Core shields for uncovered blast exposure!
-                        bool uncoveredTurretSpill = turretEngaged && turretCombinedOverflow <= 0.001f && !anyTurretFullyContainsBlast;
-                        float coreDamageScale = uncoveredTurretSpill ? 1.0f : (turretEngaged ? turretRemainingRatio : 1.0f);
+                        float effectiveDist = (uncoveredTurretSpill && minFullTurretSpillDist < float.MaxValue)
+                            ? Math.Max(coreDistToBoundary, minFullTurretSpillDist)
+                            : coreDistToBoundary;
+                        float falloff = Math.Clamp(1f - (effectiveDist / Math.Max(1f, range)) * 0.75f, 0.25f, 1.0f);
 
-                        if (coreDamageScale > 0.001f)
+                        if (TryInterceptSubmarineCoreShields(mgr, sub, coreBoundaryPoint, baseDmg * falloff * coreDamageScale, isEmp, isEnergy, out float coreOverflow, worldPosition, isFriendlyAttacker, skipPhaseEmp: phaseEmpEngaged))
                         {
-                            float effectiveDist = (uncoveredTurretSpill && minFullTurretSpillDist < float.MaxValue)
-                                ? Math.Max(distToBoundary, minFullTurretSpillDist)
-                                : distToBoundary;
-                            float falloff = Math.Clamp(1f - (effectiveDist / Math.Max(1f, range)) * 0.75f, 0.25f, 1.0f);
-
-                            if (TryInterceptSubmarineCoreShields(mgr, sub, boundaryPoint, baseDmg * falloff * coreDamageScale, isEmp, isEnergy, out float coreOverflow, worldPosition, isFriendlyAttacker))
+                            evaluatedCore = true;
+                            float combinedOverflow = Math.Clamp(coreOverflow * coreDamageScale * scope.ProjectileOverflowScale, 0f, 1f);
+                            if (combinedOverflow <= 0.001f)
                             {
-                                evaluatedCore = true;
-                                float combinedOverflow = Math.Clamp(coreOverflow * coreDamageScale * scope.ProjectileOverflowScale, 0f, 1f);
-                                if (combinedOverflow <= 0.001f)
+                                scope.AbsorbedSubmarines.Add(sub);
+                                if (explosion.IgnoredSubmarines != null && explosion.IgnoredSubmarines.Add(sub))
                                 {
-                                    scope.AbsorbedSubmarines.Add(sub);
-                                    if (explosion.IgnoredSubmarines != null && explosion.IgnoredSubmarines.Add(sub))
-                                    {
-                                        scopeState.AddedIgnoredSubs ??= new List<Submarine>();
-                                        scopeState.AddedIgnoredSubs.Add(sub);
-                                    }
-                                }
-                                else if (combinedOverflow < 0.999f)
-                                {
-                                    scope.SubOverflowRatios[sub] = combinedOverflow;
+                                    scopeState.AddedIgnoredSubs ??= new List<Submarine>();
+                                    scopeState.AddedIgnoredSubs.Add(sub);
                                 }
                             }
+                            else if (combinedOverflow < 0.999f)
+                            {
+                                scope.SubOverflowRatios[sub] = combinedOverflow;
+                            }
                         }
-
-                        scope.EvaluatedSubmarines.Add(sub);
+                        else if (phaseEmpEngaged)
+                        {
+                            float combinedOverflow = Math.Clamp(phaseEmpPriorRatio * scope.ProjectileOverflowScale, 0f, 1f);
+                            if (combinedOverflow < 0.999f)
+                            {
+                                scope.SubOverflowRatios[sub] = combinedOverflow;
+                            }
+                        }
                     }
+
+                    scope.EvaluatedSubmarines.Add(sub);
                 }
 
-                if (turretEngaged && !evaluatedCore) { scope.EvaluatedSubmarines.Add(sub); }
+                if ((turretEngaged || phaseEmpEngaged) && !evaluatedCore) { scope.EvaluatedSubmarines.Add(sub); }
             }
         }
 
@@ -590,13 +792,17 @@ namespace AegisEnergyShields.Patches
             float range,
             float baseDmg,
             bool isEmp,
-            bool isEnergy)
+            bool isEnergy,
+            Hull? originHull)
         {
             var domes = ShieldStateStore.ActiveDomes;
             for (int i = 0; i < domes.Count; i++)
             {
                 var dome = domes[i];
                 if (dome == null || !dome.IsOperational || dome.Item.ParentInventory != null) { continue; }
+
+                // Enforce same-submarine wall containment for interior Sanctuary Domes
+                if (originHull != null && !ReferenceEquals(originHull.Submarine, dome.Item.Submarine)) { continue; }
 
                 Vector2 domeCenter = dome.Item.WorldPosition;
                 float domeSubOnlyScale = 1.0f;
@@ -670,7 +876,7 @@ namespace AegisEnergyShields.Patches
                         ? Math.Clamp(subOv / scope.ProjectileOverflowScale, 0f, 1f)
                         : 1.0f;
                 }
-                if (TryGetDomeBlastOverflowForPoint(bearer.WorldPosition, scope, out float domeOv))
+                if (TryGetDomeBlastOverflowForPoint(bearer.WorldPosition, scope, bearer.CurrentHull != null ? bearer.Submarine : null, out float domeOv))
                 {
                     if (domeOv <= 0.001f) { continue; }
                     bearerPriorScale *= domeOv;
@@ -728,87 +934,178 @@ namespace AegisEnergyShields.Patches
             return __exception;
         }
 
+        [HarmonyPriority(Priority.High)]
         private static void ExplosionDamageCharactersPrefix(
             Explosion __instance,
             Vector2 worldPosition,
             out DamageCharsState __state)
         {
             __state = default;
-            if (!AegisShieldsMod.IsAuthoritative || __instance == null) { return; }
-
-            var scope = ShieldStateStore.CurrentExplosionScope;
-            bool hasTurretBlasts = scope != null && TurretBlastTable.TryGetValue(scope, out var tList) && tList != null && tList.Count > 0;
-            bool hasBulwarkBlasts = scope != null && BulwarkBlastTable.TryGetValue(scope, out var bList) && bList != null && bList.Count > 0;
-            if (scope == null ||
-                (scope.AbsorbedSubmarines.Count == 0 &&
-                 scope.AbsorbedDomeIds.Count == 0 &&
-                 scope.DomeOverflowRatios.Count == 0 &&
-                 scope.SubOverflowRatios.Count == 0 &&
-                 !hasTurretBlasts &&
-                 !hasBulwarkBlasts &&
-                 scope.ProjectileOverflowScale >= 0.999f))
+            try
             {
-                return;
-            }
+                if (!AegisShieldsMod.IsAuthoritative || __instance == null) { return; }
 
-            var chars = Character.CharacterList;
-            if (chars == null || chars.Count == 0) { return; }
-
-            List<Character>? added = null;
-            List<Character>? scaled = null;
-
-            for (int i = 0; i < chars.Count; i++)
-            {
-                var ch = chars[i];
-                if (ch == null || ch.Removed || ch.IsDead) { continue; }
-
-                bool inSubHull = ch.CurrentHull != null && ch.Submarine != null;
-                float ratio = inSubHull ? scope.GetSubmarineOverflowRatio(ch.Submarine) : scope.ProjectileOverflowScale;
-
-                if (ratio > 0.001f && inSubHull && hasTurretBlasts &&
-                    TryGetTurretBlastOverflowForPoint(scope, ch.Submarine!, ch.WorldPosition, out float turretOv) &&
-                    turretOv < ratio)
+                var scope = ShieldStateStore.CurrentExplosionScope;
+                bool hasTurretBlasts = scope != null && TurretBlastTable.TryGetValue(scope, out var tList) && tList != null && tList.Count > 0;
+                bool hasBulwarkBlasts = scope != null && BulwarkBlastTable.TryGetValue(scope, out var bList) && bList != null && bList.Count > 0;
+                if (scope == null ||
+                    (scope.AbsorbedSubmarines.Count == 0 &&
+                     scope.AbsorbedDomeIds.Count == 0 &&
+                     scope.DomeOverflowRatios.Count == 0 &&
+                     scope.SubOverflowRatios.Count == 0 &&
+                     !hasTurretBlasts &&
+                     !hasBulwarkBlasts &&
+                     scope.ProjectileOverflowScale >= 0.999f))
                 {
-                    ratio = turretOv;
+                    return;
                 }
 
-                if (ratio > 0.001f && TryGetDomeBlastOverflowForPoint(ch.WorldPosition, scope, out float domeOv))
-                {
-                    ratio *= domeOv;
-                }
+                var chars = Character.CharacterList;
+                if (chars == null || chars.Count == 0) { return; }
 
-                if (ratio > 0.001f && hasBulwarkBlasts &&
-                    TryGetBulwarkBlastOverflowForCharacter(scope, worldPosition, ch, out float bulwarkOv))
-                {
-                    ratio *= bulwarkOv;
-                }
+                List<Character>? added = null;
+                List<Character>? scaled = null;
+                float padding = ShieldDefinitions.Settings.OuterEnvelopePaddingPx;
 
-                ratio = Math.Clamp(ratio, 0f, 1f);
-
-                if (ratio <= 0.001f)
+                for (int i = 0; i < chars.Count; i++)
                 {
-                    if (__instance.IgnoredCharacters != null && __instance.IgnoredCharacters.Add(ch))
+                    var ch = chars[i];
+                    if (ch == null || ch.Removed || ch.IsDead) { continue; }
+
+                    bool inSubHull = ch.CurrentHull != null && ch.Submarine != null;
+                    float ratio = inSubHull ? scope.GetSubmarineOverflowRatio(ch.Submarine) : scope.ProjectileOverflowScale;
+
+                    if (ratio > 0.001f && inSubHull && hasTurretBlasts &&
+                        TryGetTurretBlastOverflowForPoint(scope, ch.Submarine!, ch.WorldPosition, out float turretOv) &&
+                        turretOv < ratio)
                     {
-                        added ??= new List<Character>();
-                        added.Add(ch);
+                        ratio = turretOv;
                     }
-                    continue;
+
+                    // Protect friendly EVA crew physically working inside an active 360° envelope or Bastion umbrella
+                    if (ratio > 0.001f && !inSubHull)
+                    {
+                        if (TryGetEvaSubShieldBlastOverflow(scope, worldPosition, ch, padding, out float evaSubOv) &&
+                            evaSubOv < ratio)
+                        {
+                            ratio = evaSubOv;
+                        }
+                        if (ratio > 0.001f && hasTurretBlasts &&
+                            TryGetEvaTurretBlastOverflow(scope, ch, out float evaTurretOv) &&
+                            evaTurretOv < ratio)
+                        {
+                            ratio = evaTurretOv;
+                        }
+                    }
+
+                    if (ratio > 0.001f && TryGetDomeBlastOverflowForPoint(ch.WorldPosition, scope, inSubHull ? ch.Submarine : null, out float domeOv))
+                    {
+                        ratio *= domeOv;
+                    }
+
+                    if (ratio > 0.001f && hasBulwarkBlasts &&
+                        TryGetBulwarkBlastOverflowForCharacter(scope, worldPosition, ch, out float bulwarkOv))
+                    {
+                        ratio *= bulwarkOv;
+                    }
+
+                    ratio = Math.Clamp(ratio, 0f, 1f);
+
+                    if (ratio <= 0.001f)
+                    {
+                        if (__instance.IgnoredCharacters != null && __instance.IgnoredCharacters.Add(ch))
+                        {
+                            added ??= new List<Character>();
+                            added.Add(ch);
+                        }
+                        continue;
+                    }
+
+                    // Single multiplicative combiner: PersonalShieldManager.TryInterceptLimbDamage reads this entry
+                    // without re-multiplying expScope.GetSubmarineOverflowRatio.
+                    if (ratio < 0.999f)
+                    {
+                        ShieldStateStore.SetCharacterOverflow(ch, ratio, skipBecauseAbsorbed: false);
+                        scaled ??= new List<Character>();
+                        scaled.Add(ch);
+                    }
                 }
 
-                // Single multiplicative combiner: PersonalShieldManager.TryInterceptLimbDamage reads this entry
-                // without re-multiplying expScope.GetSubmarineOverflowRatio.
-                if (ratio < 0.999f)
+                if (added != null || scaled != null)
                 {
-                    ShieldStateStore.SetCharacterOverflow(ch, ratio, skipBecauseAbsorbed: false);
-                    scaled ??= new List<Character>();
-                    scaled.Add(ch);
+                    __state = new DamageCharsState { AddedIgnoredChars = added, ScaledChars = scaled };
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"Explosion.DamageCharacters prefix error: {ex.Message}");
+            }
+        }
+
+        private static bool TryGetEvaSubShieldBlastOverflow(
+            ExplosionContextScope scope,
+            Vector2 blastWorldPos,
+            Character ch,
+            float padding,
+            out float bestOverflow)
+        {
+            bestOverflow = 1.0f;
+            bool matched = false;
+
+            foreach (var sub in scope.AbsorbedSubmarines)
+            {
+                if (sub == null || sub.Removed) { continue; }
+                CharacterTeamType subTeam = ShieldManagerHelpers.ResolveEffectiveSubmarineShieldTeam(sub);
+                if (!ShieldManagerHelpers.IsCharacterFriendlyToTeam(ch, subTeam)) { continue; }
+                if (ShieldMath.TryGetSubmarineRoundedBox(sub, padding, out var env) &&
+                    ShieldMath.IsPointInsideRoundedBox(ch.WorldPosition, in env) &&
+                    !ShieldMath.IsPointInsideRoundedBox(blastWorldPos, in env))
+                {
+                    bestOverflow = 0f;
+                    return true;
                 }
             }
 
-            if (added != null || scaled != null)
+            foreach (var kvp in scope.SubOverflowRatios)
             {
-                __state = new DamageCharsState { AddedIgnoredChars = added, ScaledChars = scaled };
+                var sub = kvp.Key;
+                if (sub == null || sub.Removed || kvp.Value >= bestOverflow) { continue; }
+                CharacterTeamType subTeam = ShieldManagerHelpers.ResolveEffectiveSubmarineShieldTeam(sub);
+                if (!ShieldManagerHelpers.IsCharacterFriendlyToTeam(ch, subTeam)) { continue; }
+                if (ShieldMath.TryGetSubmarineRoundedBox(sub, padding, out var env) &&
+                    ShieldMath.IsPointInsideRoundedBox(ch.WorldPosition, in env) &&
+                    !ShieldMath.IsPointInsideRoundedBox(blastWorldPos, in env))
+                {
+                    matched = true;
+                    bestOverflow = Math.Clamp(kvp.Value, 0f, 1f);
+                }
             }
+
+            return matched;
+        }
+
+        private static bool TryGetEvaTurretBlastOverflow(
+            ExplosionContextScope scope,
+            Character ch,
+            out float bestOverflow)
+        {
+            bestOverflow = 1.0f;
+            if (!TurretBlastTable.TryGetValue(scope, out var list) || list == null || list.Count == 0) { return false; }
+
+            bool matched = false;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var rec = list[i];
+                if (rec.Submarine == null || rec.Submarine.Removed || rec.OverflowRatio >= bestOverflow) { continue; }
+                CharacterTeamType subTeam = ShieldManagerHelpers.ResolveEffectiveSubmarineShieldTeam(rec.Submarine);
+                if (!ShieldManagerHelpers.IsCharacterFriendlyToTeam(ch, subTeam)) { continue; }
+                if (ShieldMath.TryTestTurretLocalCoverage(rec.TurretPos, rec.RadiusPx, rec.FacingDeg, rec.EffectiveArcDeg, rec.MountCenterDeg, ch.WorldPosition, scope.WorldPosition, out _))
+                {
+                    matched = true;
+                    bestOverflow = Math.Clamp(rec.OverflowRatio, 0f, 1f);
+                }
+            }
+            return matched;
         }
 
         private static Exception? ExplosionDamageCharactersFinalizer(Explosion __instance, DamageCharsState __state, Exception? __exception)
@@ -830,32 +1127,72 @@ namespace AegisEnergyShields.Patches
             return __exception;
         }
 
+        [HarmonyPriority(Priority.High)]
         private static bool ItemSetConditionPrefix(Item __instance, ref float value)
         {
-            if (!AegisShieldsMod.IsAuthoritative || __instance == null || InternalConditionMutationScope.IsSuppressed) { return true; }
-
-            var scope = ShieldStateStore.CurrentExplosionScope;
-            if (scope == null || ReferenceEquals(__instance, scope.DamageSource) || value >= __instance.Condition) { return true; }
-
-            if (TryResolveItemExplosionOverflow(scope, __instance, out float overflow))
+            try
             {
-                if (overflow <= 0.001f) { return false; }
-                value = __instance.Condition - (__instance.Condition - value) * overflow;
+                if (!AegisShieldsMod.IsAuthoritative || __instance == null || InternalConditionMutationScope.IsSuppressed) { return true; }
+
+                var scope = ShieldStateStore.CurrentExplosionScope;
+                if (scope == null || ReferenceEquals(__instance, scope.DamageSource) || value >= __instance.Condition) { return true; }
+
+                if (TryResolveItemExplosionOverflow(scope, __instance, out float overflow))
+                {
+                    if (overflow <= 0.001f) { return false; }
+                    value = __instance.Condition - (__instance.Condition - value) * overflow;
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"Item.set_Condition prefix error: {ex.Message}");
             }
             return true;
         }
 
+        [HarmonyPriority(Priority.High)]
         private static bool PowerContainerSetChargePrefix(PowerContainer __instance, ref float value)
         {
-            if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || InternalConditionMutationScope.IsSuppressed) { return true; }
-
-            var scope = ShieldStateStore.CurrentExplosionScope;
-            if (scope == null || ReferenceEquals(__instance.Item, scope.DamageSource) || value >= __instance.Charge) { return true; }
-
-            if (TryResolveItemExplosionOverflow(scope, __instance.Item, out float overflow))
+            try
             {
-                if (overflow <= 0.001f) { return false; }
-                value = __instance.Charge - (__instance.Charge - value) * overflow;
+                if (!AegisShieldsMod.IsAuthoritative || __instance?.Item == null || InternalConditionMutationScope.IsSuppressed) { return true; }
+
+                var scope = ShieldStateStore.CurrentExplosionScope;
+                if (scope == null || ReferenceEquals(__instance.Item, scope.DamageSource) || value >= __instance.Charge) { return true; }
+
+                if (TryResolveItemExplosionOverflow(scope, __instance.Item, out float overflow))
+                {
+                    if (overflow <= 0.001f) { return false; }
+                    value = __instance.Charge - (__instance.Charge - value) * overflow;
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"PowerContainer.set_Charge prefix error: {ex.Message}");
+            }
+            return true;
+        }
+
+        [HarmonyPriority(Priority.High)]
+        private static bool ItemApplyStatusEffectsPrefix(Item __instance, ActionType type)
+        {
+            try
+            {
+                if (!AegisShieldsMod.IsAuthoritative || type != ActionType.OnFire || __instance == null) { return true; }
+
+                var scope = ShieldStateStore.CurrentExplosionScope;
+                if (scope == null || ReferenceEquals(__instance, scope.DamageSource)) { return true; }
+
+                // Prevent Explosion.Explode applyFireEffects from igniting volatile interior tanks (oxygen, welding fuel,
+                // Nitroglycerin, Volatile Compound N) inside a 100%-shielded submarine or Sanctuary Dome.
+                if (TryResolveItemExplosionOverflow(scope, __instance, out float overflow) && overflow <= 0.001f)
+                {
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"Item.ApplyStatusEffects prefix error: {ex.Message}");
             }
             return true;
         }
@@ -890,7 +1227,8 @@ namespace AegisEnergyShields.Patches
                 ? (TryResolveSubExplosionOverflow(scope, item.Submarine, item.WorldPosition, out float subOv, out _) ? subOv : 1.0f)
                 : scope.ProjectileOverflowScale;
 
-            if (overflow > 0.001f && TryGetDomeBlastOverflowForPoint(item.WorldPosition, scope, out float domeOv))
+            Submarine? itemHullSub = item.CurrentHull != null ? item.Submarine : null;
+            if (overflow > 0.001f && TryGetDomeBlastOverflowForPoint(item.WorldPosition, scope, itemHullSub, out float domeOv))
             {
                 overflow *= domeOv;
             }
@@ -901,7 +1239,8 @@ namespace AegisEnergyShields.Patches
 
         private static bool IsPointFullyEmpShielded(ExplosionContextScope scope, Vector2 point)
         {
-            if (TryGetDomeBlastOverflowForPoint(point, scope, out float domeOv) && domeOv <= 0.001f) { return true; }
+            Hull? pointHull = Hull.FindHull(point, null, useWorldCoordinates: true, inclusive: false);
+            if (TryGetDomeBlastOverflowForPoint(point, scope, pointHull?.Submarine, out float domeOv) && domeOv <= 0.001f) { return true; }
 
             if (TurretBlastTable.TryGetValue(scope, out var list) && list != null)
             {
@@ -950,53 +1289,74 @@ namespace AegisEnergyShields.Patches
             bool isEnergy,
             out float overflowRatio,
             Vector2? attackOrigin = null,
-            bool isFriendlyAttacker = false)
+            bool isFriendlyAttacker = false,
+            bool phaseEmpOnly = false,
+            bool skipPhaseEmp = false)
         {
             overflowRatio = 1.0f;
             if (sub == null || sub.Removed || !float.IsFinite(rawDamage) || rawDamage <= 0f) { return false; }
 
             var list = ShieldStateStore.ActiveSubShields;
-            List<(ShieldRuntimeState State, float Angle, int Priority)>? candidates = null;
-
-            for (int i = 0; i < list.Count; i++)
+            bool useScratch = !_coreScratchInUse;
+            List<(ShieldRuntimeState State, float Angle, int Priority)> candidates;
+            if (useScratch)
             {
-                var st = list[i];
-                if (st?.Item == null || st.Item.Removed || !st.IsOperational) { continue; }
-                if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional || !ReferenceEquals(st.Item.Submarine, sub)) { continue; }
-                if (!SubmarineShieldManager.DoesShieldCoverPoint(st, sub, hitWorldPos, out float angle, attackOrigin)) { continue; }
-
-                int priority = (isEmp || isEnergy) && st.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp
-                    ? 0
-                    : (st.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp ? 1 : 2);
-                candidates ??= new List<(ShieldRuntimeState, float, int)>(2);
-                candidates.Add((st, angle, priority));
+                _coreScratchInUse = true;
+                candidates = _coreCandidatesScratch;
+                candidates.Clear();
+            }
+            else
+            {
+                candidates = new List<(ShieldRuntimeState, float, int)>(2);
             }
 
-            if (candidates == null || candidates.Count == 0) { return false; }
-            if (candidates.Count > 1)
+            try
             {
-                candidates.Sort((a, b) =>
+                for (int i = 0; i < list.Count; i++)
                 {
-                    int cmp = a.Priority.CompareTo(b.Priority);
-                    return cmp != 0 ? cmp : (a.State.Item?.ID ?? 0).CompareTo(b.State.Item?.ID ?? 0);
-                });
-            }
+                    var st = list[i];
+                    if (st?.Item == null || st.Item.Removed || !st.IsOperational) { continue; }
+                    if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional || !ReferenceEquals(st.Item.Submarine, sub)) { continue; }
+                    if (phaseEmpOnly && st.ShieldDef.Category != ShieldCategory.SubmarinePhaseEmp) { continue; }
+                    if (skipPhaseEmp && st.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp) { continue; }
+                    if (!SubmarineShieldManager.DoesShieldCoverPoint(st, sub, hitWorldPos, out float angle, attackOrigin)) { continue; }
 
-            float remainingRatio = 1.0f;
-            bool anyAbsorbed = false;
-            for (int i = 0; i < candidates.Count && remainingRatio > 0.0001f; i++)
-            {
-                var (st, angle, _) = candidates[i];
-                var res = mgr.ApplySubmarineShieldDamage(st, rawDamage * remainingRatio, isEmp, isEnergy, hitWorldPos, angle, isFriendlyAttacker: isFriendlyAttacker);
-                if (res.Absorbed > 0f || res.Broke)
+                    int priority = (isEmp || isEnergy) && st.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp
+                        ? 0
+                        : (st.ShieldDef.Category == ShieldCategory.SubmarinePhaseEmp ? 1 : 2);
+                    candidates.Add((st, angle, priority));
+                }
+
+                if (candidates.Count == 0) { return false; }
+                if (candidates.Count > 1)
                 {
-                    anyAbsorbed = true;
-                    remainingRatio *= res.OverflowRatio;
+                    candidates.Sort(CoreCandidateComparison);
+                }
+
+                float remainingRatio = 1.0f;
+                bool anyAbsorbed = false;
+                for (int i = 0; i < candidates.Count && remainingRatio > 0.0001f; i++)
+                {
+                    var (st, angle, _) = candidates[i];
+                    var res = mgr.ApplySubmarineShieldDamage(st, rawDamage * remainingRatio, isEmp, isEnergy, hitWorldPos, angle, isFriendlyAttacker: isFriendlyAttacker);
+                    if (res.Absorbed > 0f || res.Broke)
+                    {
+                        anyAbsorbed = true;
+                        remainingRatio *= res.OverflowRatio;
+                    }
+                }
+
+                overflowRatio = anyAbsorbed ? Math.Clamp(remainingRatio, 0f, 1f) : 1.0f;
+                return anyAbsorbed;
+            }
+            finally
+            {
+                if (useScratch)
+                {
+                    candidates.Clear();
+                    _coreScratchInUse = false;
                 }
             }
-
-            overflowRatio = anyAbsorbed ? Math.Clamp(remainingRatio, 0f, 1f) : 1.0f;
-            return anyAbsorbed;
         }
 
         /// <summary>
@@ -1039,7 +1399,11 @@ namespace AegisEnergyShields.Patches
                 ? dome.DomeRadiusPx
                 : (dome.ShieldDef.RadiusPx > 1f ? dome.ShieldDef.RadiusPx : ShieldDefinitions.GlobalRules.SanctuaryDomeRadiusPx);
 
-        private static bool TryGetDomeBlastOverflowForPoint(Vector2 worldPos, ExplosionContextScope scope, out float domeOverflow)
+        private static bool TryGetDomeBlastOverflowForPoint(
+            Vector2 worldPos,
+            ExplosionContextScope scope,
+            Submarine? targetHullSub,
+            out float domeOverflow)
         {
             domeOverflow = 1.0f;
             if (scope.AbsorbedDomeIds.Count == 0 && scope.DomeOverflowRatios.Count == 0) { return false; }
@@ -1050,6 +1414,10 @@ namespace AegisEnergyShields.Patches
             {
                 var dome = domes[i];
                 if (dome?.Item == null) { continue; }
+
+                // Enforce same-submarine wall containment (interior dome only shields points inside the same sub)
+                Submarine? domeHullSub = dome.Item.CurrentHull != null ? dome.Item.Submarine : null;
+                if (!ReferenceEquals(domeHullSub, targetHullSub)) { continue; }
 
                 ushort id = dome.Item.ID;
                 bool absorbed = scope.AbsorbedDomeIds.Contains(id);
@@ -1106,7 +1474,8 @@ namespace AegisEnergyShields.Patches
         private static void ApplyMeleeRepulsion(Character attacker, Submarine sub, Vector2 hitWorldPos, ShieldRuntimeState shield)
         {
             if (attacker == null || shield == null || !shield.IsOperational) { return; }
-            if (!SubmarineShieldManager.IsHostileToTeam(attacker, sub.TeamID) || attacker.CurrentHull != null) { return; }
+            CharacterTeamType effectiveSubTeam = ShieldManagerHelpers.ResolveEffectiveSubmarineShieldTeam(sub, shield);
+            if (!SubmarineShieldManager.IsHostileToTeam(attacker, effectiveSubTeam) || attacker.CurrentHull != null) { return; }
             if (Vector2.DistanceSquared(attacker.WorldPosition, hitWorldPos) > 420f * 420f) { return; }
 
             var collider = attacker.AnimController?.Collider;

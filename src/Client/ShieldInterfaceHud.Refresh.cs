@@ -59,6 +59,23 @@ namespace AegisEnergyShields.Client
             Point hostSize = panel.MiniMapHost.Rect.Size;
             if (hostSize.X < 24 || hostSize.Y < 24) { return; }
 
+            int dockedCount = sub.DockedTo is ICollection<Submarine> dockedCol ? dockedCol.Count : -1;
+            double now = Timing.TotalTime;
+            bool mustCheckBorders =
+                !ReferenceEquals(panel.CachedSub, sub) ||
+                !panel.HasCachedDockedBorders ||
+                panel.CachedMiniMapHostSize != hostSize ||
+                panel.CachedDockedCount != dockedCount ||
+                now >= panel.NextDockedBordersCheckTime;
+
+            if (!mustCheckBorders && (panel.MiniMapFrame != null || panel.MiniMapBuildAttempted))
+            {
+                return;
+            }
+
+            panel.NextDockedBordersCheckTime = now + 0.35;
+            panel.CachedDockedCount = dockedCount;
+
             Rectangle dockedBorders;
             try
             {
@@ -199,6 +216,10 @@ namespace AegisEnergyShields.Client
             panel.CacheSchematicRadInt = int.MinValue;
             panel.CacheSchematicScaleHundredths = int.MinValue;
             panel.CacheTargetUnitName = string.Empty;
+            if (panel.AimSternButton != null) { panel.AimSternButton.Text = GetLoc("shield.ui.aim.stern", "Stern"); }
+            if (panel.AimDorsalButton != null) { panel.AimDorsalButton.Text = GetLoc("shield.ui.aim.dorsal", "Dorsal"); }
+            if (panel.AimVentralButton != null) { panel.AimVentralButton.Text = GetLoc("shield.ui.aim.ventral", "Ventral"); }
+            if (panel.AimBowButton != null) { panel.AimBowButton.Text = GetLoc("shield.ui.aim.bow", "Bow"); }
         }
 
         private static void CycleConsoleTarget(DiegeticPanel panel, int delta)
@@ -398,6 +419,11 @@ namespace AegisEnergyShields.Client
             panel.CacheCapInt = -2;
             SetTextIfChanged(panel.SecondaryValueText, ref panel.CacheSecondary, "--", UiMutedWarm);
 
+            if (panel.QuickAimBar != null)
+            {
+                panel.QuickAimBar.Visible = false;
+            }
+
             if (panel.FocusSwitch != null)
             {
                 panel.FocusSwitch.Enabled = false;
@@ -425,20 +451,38 @@ namespace AegisEnergyShields.Client
                 displayRechargeRate: displayRate);
         }
 
+        internal static float ResolveRemainingLockoutSec(ShieldRuntimeState state, ShieldStatusKind status)
+        {
+            if (state == null) { return 0f; }
+            ushort itemId = state.Item?.ID ?? 0;
+
+            if (status == ShieldStatusKind.Collapsed)
+            {
+                float rem = itemId != 0 ? ShieldClientNet.GetClientLockoutRemaining(itemId) : 0f;
+                if (rem <= 0.05f && AegisShieldsMod.IsAuthoritative)
+                {
+                    rem = state.LockoutTimer;
+                }
+                return rem > 0.05f ? rem : 0f;
+            }
+
+            if (status == ShieldStatusKind.EmpDisrupted)
+            {
+                float rem = itemId != 0 ? ShieldClientNet.GetClientEmpLockoutRemaining(itemId) : 0f;
+                if (rem <= 0.05f && AegisShieldsMod.IsAuthoritative)
+                {
+                    rem = state.EmpLockoutTimer;
+                }
+                return rem > 0.05f ? rem : 0f;
+            }
+
+            return 0f;
+        }
+
         private static long ComputeStatusLineCacheKey(ShieldRuntimeState state, ShieldStatusKind status)
         {
-            int timerTenths = 0;
-            if (AegisShieldsMod.IsAuthoritative)
-            {
-                if (status == ShieldStatusKind.Collapsed && state.LockoutTimer > 0.05f)
-                {
-                    timerTenths = (int)Math.Round(state.LockoutTimer * 10f);
-                }
-                else if (status == ShieldStatusKind.EmpDisrupted && state.EmpLockoutTimer > 0.05f)
-                {
-                    timerTenths = (int)Math.Round(state.EmpLockoutTimer * 10f);
-                }
-            }
+            float remSec = ResolveRemainingLockoutSec(state, status);
+            int timerTenths = remSec > 0.05f ? (int)MathF.Ceiling(remSec * 10f) : 0;
 
             int sealCount = status == ShieldStatusKind.Sealing ? state.ActiveSealedBreachCount : 0;
             int maxBreaches = status == ShieldStatusKind.Sealing
@@ -482,6 +526,10 @@ namespace AegisEnergyShields.Client
             }
 
             panel.SelectedUnitIsFixedBarrier = isFixedBarrier;
+            if (panel.QuickAimBar != null)
+            {
+                panel.QuickAimBar.Visible = unit.ShieldDef.SupportsFocusMode;
+            }
             var status = unit.GetStatusKind();
 
             // Unit Power
@@ -713,9 +761,10 @@ namespace AegisEnergyShields.Client
                 if (modeKey != panel.CacheModeBadgeKey)
                 {
                     panel.CacheModeBadgeKey = modeKey;
+                    string degStr = arcDeg.ToString(CultureInfo.InvariantCulture);
                     string badge = unit.OverchargeMode
                         ? GetLoc("shield.ui.overcharge", "Overcharge")
-                        : $"{arcDeg}° Fixed";
+                        : GetLocWithVar("shield.ui.fixeddeg", "[deg]", degStr, $"{degStr}° Fixed");
                     SetTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, badge, unit.OverchargeMode ? UiTextBright : UiBlue);
                 }
             }
@@ -793,35 +842,63 @@ namespace AegisEnergyShields.Client
 
         private static string FormatSingleUpgradeBonus(UpgradeBonusKind kind, int level)
         {
+            string lvlStr = level.ToString(CultureInfo.InvariantCulture);
             switch (kind)
             {
                 case UpgradeBonusKind.Capacity:
                 {
                     int capPct = (int)Math.Round(ShieldDefinitions.GlobalRules.UpgradeCapacityBonusPerLevel * level * 100f);
-                    return $"Capacity Lv.{level} (+{capPct}% HP)";
+                    string pctStr = capPct.ToString(CultureInfo.InvariantCulture);
+                    return GetLocWithVars(
+                        "shield.ui.upgrade.capacity",
+                        "[level]", lvlStr,
+                        "[pct]", pctStr,
+                        $"Capacity Lv.{lvlStr} (+{pctStr}% HP)");
                 }
                 case UpgradeBonusKind.Efficiency:
                 {
                     float effMult = Math.Max(0.70f, 1f - ShieldDefinitions.GlobalRules.UpgradeEfficiencyReductionPerLevel * level);
                     int effRedPct = (int)Math.Round((1f - effMult) * 100f);
-                    return $"Efficiency Lv.{level} (-{effRedPct}% kW)";
+                    string pctStr = effRedPct.ToString(CultureInfo.InvariantCulture);
+                    return GetLocWithVars(
+                        "shield.ui.upgrade.efficiency",
+                        "[level]", lvlStr,
+                        "[pct]", pctStr,
+                        $"Efficiency Lv.{lvlStr} (-{pctStr}% kW)");
                 }
                 case UpgradeBonusKind.Recharge:
                 {
                     float recMult = ShieldMath.ComputeRechargeRateMultiplier(level, ShieldDefinitions.GlobalRules.UpgradeRechargeBonusPerLevel);
                     int recPct = (int)Math.Round((recMult - 1f) * 100f);
-                    return $"Shield Recharge Lv.{level} (+{recPct}%)";
+                    string pctStr = recPct.ToString(CultureInfo.InvariantCulture);
+                    return GetLocWithVars(
+                        "shield.ui.upgrade.recharge",
+                        "[level]", lvlStr,
+                        "[pct]", pctStr,
+                        $"Shield Recharge Lv.{lvlStr} (+{pctStr}%)");
                 }
                 case UpgradeBonusKind.Reboot:
                 {
                     int rebRedPct = (int)Math.Round((1f - ShieldMath.ComputeRebootTimeMultiplier(level)) * 100f);
-                    return $"Reboot Lv.{level} (-{rebRedPct}% Delay)";
+                    string pctStr = rebRedPct.ToString(CultureInfo.InvariantCulture);
+                    return GetLocWithVars(
+                        "shield.ui.upgrade.reboot",
+                        "[level]", lvlStr,
+                        "[pct]", pctStr,
+                        $"Reboot Lv.{lvlStr} (-{pctStr}% Delay)");
                 }
                 case UpgradeBonusKind.Hardening:
                 {
                     int empRedPct = (int)Math.Round((1f - ShieldMath.ComputeHardeningDamageMultiplier(level)) * 100f);
                     int wearRedPct = (int)Math.Round((1f - ShieldMath.ComputeHardeningWearMultiplier(level)) * 100f);
-                    return $"Hardening Lv.{level} (-{empRedPct}% EMP, -{wearRedPct}% Wear)";
+                    string empStr = empRedPct.ToString(CultureInfo.InvariantCulture);
+                    string wearStr = wearRedPct.ToString(CultureInfo.InvariantCulture);
+                    return GetLocWithThreeVars(
+                        "shield.ui.upgrade.hardening",
+                        "[level]", lvlStr,
+                        "[emp]", empStr,
+                        "[wear]", wearStr,
+                        $"Hardening Lv.{lvlStr} (-{empStr}% EMP, -{wearStr}% Wear)");
                 }
                 default:
                     return string.Empty;
@@ -938,8 +1015,9 @@ namespace AegisEnergyShields.Client
 
             // 4) Recharge Rate Slider (track + thumb): Live HP/s + Shield Recharge & Reboot
             string rechargeLbl = GetLoc("rechargerate", "Recharge rate");
+            string rateStr = (effRechTenths / 10f).ToString("F1", CultureInfo.InvariantCulture);
             string ratePrefix = effRechTenths > 0
-                ? $"{(effRechTenths / 10f).ToString("F1", CultureInfo.InvariantCulture)} HP/s"
+                ? GetLocWithVar("shield.ui.hppersec", "[rate]", rateStr, $"{rateStr} HP/s")
                 : "--";
             string rechargeTip;
             if (recLvl > 0 || rebLvl > 0)
@@ -973,10 +1051,11 @@ namespace AegisEnergyShields.Client
             if (unit.FocusMode)
             {
                 color = UiOrange;
-                return "360° Only";
+                return GetLoc("shield.ui.only360", "360° Only");
             }
             color = crushReady ? UiGreen : UiMutedWarm;
-            return $"+{crushMeters} m";
+            string metersStr = crushMeters.ToString(CultureInfo.InvariantCulture);
+            return GetLocWithVar("shield.ui.crushmeters", "[meters]", metersStr, $"+{metersStr} m");
         }
 
         private static void RefreshSanctuaryDomePanel(DiegeticPanel panel, ShieldRuntimeState state)
@@ -1144,7 +1223,9 @@ namespace AegisEnergyShields.Client
 
             float cellPct = GetContainedBatteryPct(panel.Item);
             int cellInt = cellPct >= 0f ? (int)Math.Round(cellPct) : -1;
-            string statusShort = FormatShortPersonalStatus(status, out Color statusCol);
+            float personalLockoutSec = ResolveRemainingLockoutSec(state, status);
+            int lockoutTenths = personalLockoutSec > 0.05f ? Math.Clamp((int)MathF.Ceiling(personalLockoutSec * 10f), 0, 511) : 0;
+            string statusShort = FormatShortPersonalStatus(status, lockoutTenths, out Color statusCol);
 
             switch (panel.Archetype)
             {
@@ -1173,7 +1254,7 @@ namespace AegisEnergyShields.Client
                             : GetLoc("shield.ui.holdrmb", "Hold RMB to aim");
                         dirCol = UiTextNormal;
                     }
-                    int combinedKey = ((int)status << 13) | ((isAnchored ? 1 : 0) << 12) | ((aiming ? 1 : 0) << 11) | (cellInt + 2);
+                    int combinedKey = ((int)status << 21) | ((lockoutTenths & 0x1FF) << 12) | ((isAnchored ? 1 : 0) << 10) | ((aiming ? 1 : 0) << 9) | ((cellInt + 2) & 0xFF);
                     if (combinedKey != panel.CacheCellPct)
                     {
                         panel.CacheCellPct = combinedKey;
@@ -1200,11 +1281,11 @@ namespace AegisEnergyShields.Client
                         Color depthCol = sealActive
                             ? (cellInt >= 0 && cellInt < 15 ? UiOrange : UiBlue)
                             : UiOrange;
-                        int packedCell = sealActive ? (cellInt + 2) : 0;
-                        int combinedKey = (((int)status & 0x0F) << 22)
-                            | ((sealActive ? 1 : 0) << 21)
-                            | ((depthInt & 0x3FFF) << 7)
-                            | (packedCell & 0x7F);
+                        int packedSub = sealActive ? ((cellInt + 2) & 0xFF) : (lockoutTenths & 0xFF);
+                        int combinedKey = (((int)status & 0x0F) << 23)
+                            | ((sealActive ? 1 : 0) << 22)
+                            | ((depthInt & 0x3FFF) << 8)
+                            | packedSub;
                         if (combinedKey != panel.CacheCellPct)
                         {
                             panel.CacheCellPct = combinedKey;
@@ -1234,7 +1315,7 @@ namespace AegisEnergyShields.Client
                     }
                     else
                     {
-                        int combinedKey = ((int)status << 12) | (cellInt + 2);
+                        int combinedKey = ((int)status << 20) | ((lockoutTenths & 0x1FF) << 10) | ((cellInt + 2) & 0xFF);
                         if (combinedKey != panel.CacheCellPct)
                         {
                             panel.CacheCellPct = combinedKey;
@@ -1275,11 +1356,12 @@ namespace AegisEnergyShields.Client
                     }
                     bool useStatusFooter = status == ShieldStatusKind.NoBattery ||
                                            status == ShieldStatusKind.Interference ||
-                                           status == ShieldStatusKind.EmpDisrupted;
+                                           status == ShieldStatusKind.EmpDisrupted ||
+                                           status == ShieldStatusKind.Collapsed;
                     Color vanguardFooterCol = useStatusFooter
                         ? statusCol
                         : (cellInt >= 0 && cellInt < 15 ? UiOrange : UiTextNormal);
-                    int footerKey = ((int)status << 12) | (cellInt + 2);
+                    int footerKey = ((int)status << 20) | ((lockoutTenths & 0x1FF) << 10) | ((cellInt + 2) & 0xFF);
                     if (footerKey != panel.CacheCellPct)
                     {
                         panel.CacheCellPct = footerKey;
@@ -1528,15 +1610,11 @@ namespace AegisEnergyShields.Client
 
             ResolveBaseStatusMetadata(status, out string locKey, out string fallback, out color);
             string label = GetLoc(locKey, fallback);
-            bool showTimers = AegisShieldsMod.IsAuthoritative;
+            float lockoutRem = ResolveRemainingLockoutSec(state, status);
 
-            if (status == ShieldStatusKind.Collapsed && showTimers && state.LockoutTimer > 0.05f)
+            if ((status == ShieldStatusKind.Collapsed || status == ShieldStatusKind.EmpDisrupted) && lockoutRem > 0.05f)
             {
-                return $"{label} ({state.LockoutTimer.ToString("F1", CultureInfo.InvariantCulture)}s)";
-            }
-            if (status == ShieldStatusKind.EmpDisrupted && showTimers && state.EmpLockoutTimer > 0.05f)
-            {
-                return $"{label} ({state.EmpLockoutTimer.ToString("F1", CultureInfo.InvariantCulture)}s)";
+                return $"{label} ({lockoutRem.ToString("F1", CultureInfo.InvariantCulture)}s)";
             }
             if (status == ShieldStatusKind.Sealing && state.ActiveSealedBreachCount > 0)
             {
@@ -1550,7 +1628,7 @@ namespace AegisEnergyShields.Client
             return label;
         }
 
-        private static string FormatShortPersonalStatus(ShieldStatusKind status, out Color color)
+        private static string FormatShortPersonalStatus(ShieldStatusKind status, int lockoutTenths, out Color color)
         {
             if (status == ShieldStatusKind.Overcharged ||
                 status == ShieldStatusKind.ArmedStandby ||
@@ -1560,7 +1638,12 @@ namespace AegisEnergyShields.Client
             }
 
             ResolveBaseStatusMetadata(status, out string locKey, out string fallback, out color);
-            return GetLoc(locKey, fallback);
+            string label = GetLoc(locKey, fallback);
+            if ((status == ShieldStatusKind.Collapsed || status == ShieldStatusKind.EmpDisrupted) && lockoutTenths > 0)
+            {
+                return $"{label} ({(lockoutTenths / 10f).ToString("F1", CultureInfo.InvariantCulture)}s)";
+            }
+            return label;
         }
 
         private static Color GetIntegrityBarColor(ShieldRuntimeState state, ShieldStatusKind status)
@@ -1632,37 +1715,167 @@ namespace AegisEnergyShields.Client
                    !ReferenceEquals(charInv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic), item);
         }
 
-        private static void UpdateProstheticHudOffset(Item item, GUIFrame guiFrame)
+        private static readonly InvSlotType[] PersonalStripSlotOrder =
         {
-            bool shiftBesideLeft = false;
-            if (item.ParentInventory is CharacterInventory charInv &&
-                ReferenceEquals(charInv.GetItemInLimbSlot(InvSlotType.RightHandProsthetic), item))
+            InvSlotType.OuterClothes,
+            InvSlotType.Bag,
+            InvSlotType.RightHand,
+            InvSlotType.LeftHand,
+            InvSlotType.LeftHandProsthetic,
+            InvSlotType.RightHandProsthetic
+        };
+
+        private void RepackActivePersonalStrips()
+        {
+            Character? controlled = Character.Controlled;
+            var inv = controlled?.Inventory;
+            if (controlled == null || controlled.Removed || controlled.IsDead || inv == null) { return; }
+
+            int screenW = Math.Max(640, GameMain.GraphicsWidth);
+            int screenH = Math.Max(480, GameMain.GraphicsHeight);
+
+            PersonalStripLayoutScratch.Clear();
+
+            for (int s = 0; s < PersonalStripSlotOrder.Length; s++)
             {
-                var leftItem = charInv.GetItemInLimbSlot(InvSlotType.LeftHandProsthetic);
-                if (leftItem != null && !leftItem.Removed && !ReferenceEquals(leftItem, item) &&
-                    ShieldDefinitions.TryGet(leftItem, out var leftDef) &&
-                    leftDef.Category == ShieldCategory.PersonalDirectional)
+                InvSlotType slot = PersonalStripSlotOrder[s];
+                Item? item = inv.GetItemInLimbSlot(slot);
+                if (item == null || item.Removed) { continue; }
+
+                var ci = item.GetComponent<CustomInterface>();
+                if (ci == null || ci.GuiFrame?.RectTransform == null) { continue; }
+                if (!_panels.TryGetValue(ci, out var panel) || !IsPersonalStripArchetype(panel.Archetype)) { continue; }
+                if (panel.HiddenForBagStow || !ci.GuiFrame.Visible) { continue; }
+
+                // Skip duplicates if a two-handed or multi-slot item occupies multiple slots
+                bool duplicate = false;
+                for (int k = 0; k < PersonalStripLayoutScratch.Count; k++)
                 {
-                    shiftBesideLeft = true;
+                    if (ReferenceEquals(PersonalStripLayoutScratch[k].Ci, ci))
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (duplicate) { continue; }
+
+                ComputePersonalStripPixelSize(panel.Archetype, screenW, screenH, out int stripW, out int stripH);
+                PersonalStripLayoutScratch.Add((ci, panel, stripW, stripH));
+            }
+
+            int count = PersonalStripLayoutScratch.Count;
+            if (count == 0) { return; }
+
+            int leftMargin = Math.Max(8, (int)MathF.Round(screenW * 0.006f));
+            int gapY = Math.Max(6, GUI.IntScale(6f));
+            int colGapX = Math.Max(8, GUI.IntScale(8f));
+            int safeTop = Math.Max(52, (int)MathF.Round(screenH * 0.085f));
+            int safeBottom = Math.Min(screenH - 130, (int)MathF.Round(screenH * 0.76f));
+            if (safeBottom <= safeTop + 120)
+            {
+                safeTop = Math.Max(20, screenH / 16);
+                safeBottom = Math.Max(safeTop + 120, screenH - 100);
+            }
+
+            // Compute total height of strips that fit in Column 0 so bottom anchor stays stable
+            // while shifting smoothly downward only as needed to guarantee top >= safeTop at 720p/800p+.
+            int col0Height = 0;
+            int col0Count = 0;
+            int availH = safeBottom - safeTop;
+            for (int i = 0; i < count; i++)
+            {
+                int addH = PersonalStripLayoutScratch[i].Height + (col0Count > 0 ? gapY : 0);
+                if (col0Count > 0 && col0Height + addH > availH)
+                {
+                    break;
+                }
+                col0Height += addH;
+                col0Count++;
+            }
+
+            int preferredBottom = (int)MathF.Round(screenH * 0.62f);
+            int baseBottom = Math.Clamp(Math.Max(preferredBottom, safeTop + col0Height), safeTop + col0Height, safeBottom);
+
+            int colX = leftMargin;
+            int colMaxW = 0;
+            int cursorBottomY = baseBottom;
+
+            for (int i = 0; i < count; i++)
+            {
+                var entry = PersonalStripLayoutScratch[i];
+                int topY = cursorBottomY - entry.Height;
+
+                // Overflow to a clean second column beside Column 0 if 5+ strips exceed available vertical span
+                if (i > 0 && topY < safeTop)
+                {
+                    colX += Math.Max(220, colMaxW) + colGapX;
+                    colMaxW = 0;
+                    cursorBottomY = baseBottom;
+                    topY = Math.Max(safeTop, cursorBottomY - entry.Height);
+                }
+
+                // Final viewport safety clamp
+                topY = Math.Clamp(topY, safeTop, Math.Max(safeTop, safeBottom - entry.Height));
+                colMaxW = Math.Max(colMaxW, entry.Width);
+                cursorBottomY = topY - gapY;
+
+                RectTransform rt = entry.Ci.GuiFrame.RectTransform;
+                Point targetSize = new Point(entry.Width, entry.Height);
+                Point targetPos = new Point(colX, topY);
+                bool changed = false;
+
+                if (rt.Anchor != Anchor.TopLeft)
+                {
+                    rt.Anchor = Anchor.TopLeft;
+                    changed = true;
+                }
+                if (rt.Pivot != Pivot.TopLeft)
+                {
+                    rt.Pivot = Pivot.TopLeft;
+                    changed = true;
+                }
+                if (rt.RelativeOffset != Vector2.Zero)
+                {
+                    rt.RelativeOffset = Vector2.Zero;
+                    changed = true;
+                }
+                if (rt.MinSize != targetSize || rt.MaxSize != targetSize || rt.NonScaledSize != targetSize)
+                {
+                    rt.MinSize = targetSize;
+                    rt.MaxSize = targetSize;
+                    rt.NonScaledSize = targetSize;
+                    changed = true;
+                }
+                if (rt.AbsoluteOffset != targetPos)
+                {
+                    rt.AbsoluteOffset = targetPos;
+                    changed = true;
+                }
+                if (changed)
+                {
+                    entry.Ci.GuiFrame.RectTransform.RecalculateAll(resize: true, scale: false, withChildren: true);
                 }
             }
 
-            Vector2 targetOffset;
-            if (shiftBesideLeft)
-            {
-                float screenW = Math.Max(640f, GameMain.GraphicsWidth);
-                float stripW = guiFrame.Rect.Width > 0 ? guiFrame.Rect.Width : 220f;
-                float rightX = Math.Max(0.154f, 0.006f + (stripW + 10f) / screenW);
-                targetOffset = new Vector2(rightX, -0.44f);
-            }
-            else
-            {
-                targetOffset = new Vector2(0.006f, -0.44f);
-            }
+            PersonalStripLayoutScratch.Clear();
+        }
 
-            if (Vector2.DistanceSquared(guiFrame.RectTransform.RelativeOffset, targetOffset) > 1e-5f)
+        private static void ComputePersonalStripPixelSize(PanelArchetype archetype, int screenW, int screenH, out int width, out int height)
+        {
+            switch (archetype)
             {
-                guiFrame.RectTransform.RelativeOffset = targetOffset;
+                case PanelArchetype.PersonalVanguard:
+                    width = Math.Clamp((int)MathF.Round(screenW * 0.15f), 235, 420);
+                    height = Math.Clamp((int)MathF.Round(screenH * 0.125f), 122, 180);
+                    break;
+                case PanelArchetype.PersonalHelios:
+                    width = Math.Clamp((int)MathF.Round(screenW * 0.145f), 225, 400);
+                    height = Math.Clamp((int)MathF.Round(screenH * 0.095f), 92, 152);
+                    break;
+                default:
+                    width = Math.Clamp((int)MathF.Round(screenW * 0.14f), 220, 390);
+                    height = Math.Clamp((int)MathF.Round(screenH * 0.08f), 78, 136);
+                    break;
             }
         }
 

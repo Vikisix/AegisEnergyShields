@@ -45,6 +45,12 @@ namespace AegisEnergyShields
         private bool _initialized;
         private bool _stopped;
 
+        private const double HookErrorLogCooldownSec = 5.0;
+        private static double _lastUpdateHookErrTime = -999.0;
+        private static double _lastStartRoundHookErrTime = -999.0;
+        private static double _lastEndRoundHookErrTime = -999.0;
+        private static double _lastUnloadHookErrTime = -999.0;
+
         [ThreadStatic]
         private static List<string>? _activePatchMissCollector;
 
@@ -194,6 +200,9 @@ namespace AegisEnergyShields
             HarmonyInstance = null;
 
             Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
+            Patches.SubmarineDamagePatches.ClearRuntimeCaches();
+            Patches.PersonalDamagePatches.ClearRuntimeCaches();
+            Patches.ExteriorMountPatches.ClearRuntimeCaches();
             SubmarineShieldManager.ClearRuntimeCaches();
             PersonalShieldManager.ClearRuntimeCaches();
             ProstheticWeaponManager.ClearRuntimeCaches();
@@ -202,6 +211,11 @@ namespace AegisEnergyShields
             ShieldEventHub.ClearAllSubscribers();
             ShieldControlDispatcher.ClearSubscribers();
             AegisNetPacketCache.PurgePluginTypesFromNetCache();
+
+            _lastUpdateHookErrTime = -999.0;
+            _lastStartRoundHookErrTime = -999.0;
+            _lastEndRoundHookErrTime = -999.0;
+            _lastUnloadHookErrTime = -999.0;
 
             OwnPackage = null;
             if (ReferenceEquals(Instance, this))
@@ -381,80 +395,123 @@ namespace AegisEnergyShields
             LogWarning(message);
         }
 
+        private static void LogThrottledLifecycleError(string hookName, Exception ex, ref double lastErrTime)
+        {
+            double now = Timing.TotalTime;
+            if (lastErrTime >= 0.0 && now >= lastErrTime && (now - lastErrTime) < HookErrorLogCooldownSec)
+            {
+                return;
+            }
+            lastErrTime = now;
+            LogError($"{hookName} error: {ex.Message}");
+        }
+
         private static void GameSessionUpdatePostfix(float deltaTime)
         {
-            if (!float.IsFinite(deltaTime) || deltaTime <= 0f || deltaTime > 1.0f) { return; }
-
-            var inst = Instance;
-            if (inst != null)
+            try
             {
-                // PluginInfoFile.FinalizeLoad() calls SettingsService.Load() after OnContentLoaded(),
-                // so refresh immediately on first tick and periodically to pick up live UI edits.
-                if (!inst._postFinalizeSettingsRefreshed)
+                if (!float.IsFinite(deltaTime) || deltaTime <= 0f || deltaTime > 1.0f) { return; }
+
+                var inst = Instance;
+                if (inst != null)
                 {
-                    inst._postFinalizeSettingsRefreshed = true;
-                    ShieldDefinitions.RefreshSettings(OwnPackage);
+                    // PluginInfoFile.FinalizeLoad() calls SettingsService.Load() after OnContentLoaded(),
+                    // so refresh immediately on first tick and periodically to pick up live UI edits.
+                    if (!inst._postFinalizeSettingsRefreshed)
+                    {
+                        inst._postFinalizeSettingsRefreshed = true;
+                        ShieldDefinitions.RefreshSettings(OwnPackage);
+                    }
+
+                    double now = Timing.TotalTime;
+                    if (now - inst._lastPruneTime >= 2.0)
+                    {
+                        inst._lastPruneTime = now;
+                        ShieldStateStore.PruneRemoved();
+                        ShieldDefinitions.RefreshSettings(OwnPackage);
+                    }
                 }
 
-                double now = Timing.TotalTime;
-                if (now - inst._lastPruneTime >= 2.0)
+                if (IsAuthoritative)
                 {
-                    inst._lastPruneTime = now;
-                    ShieldStateStore.PruneRemoved();
-                    ShieldDefinitions.RefreshSettings(OwnPackage);
+                    ShieldEventHub.RaiseServerTick(deltaTime);
                 }
-            }
-
-            if (IsAuthoritative)
-            {
-                ShieldEventHub.RaiseServerTick(deltaTime);
-            }
 
 #if CLIENT
-            ShieldEventHub.RaiseClientTick(deltaTime);
+                ShieldEventHub.RaiseClientTick(deltaTime);
 #endif
+            }
+            catch (Exception ex)
+            {
+                LogThrottledLifecycleError(nameof(GameSessionUpdatePostfix), ex, ref _lastUpdateHookErrTime);
+            }
         }
 
         private static void GameSessionStartRoundPostfix()
         {
-            ShieldStateStore.PruneRemoved();
-            ShieldDefinitions.RefreshSettings(OwnPackage);
-            ShieldEventHub.RaiseRoundStarted();
+            try
+            {
+                ShieldStateStore.PruneRemoved();
+                ShieldDefinitions.RefreshSettings(OwnPackage);
+                ShieldEventHub.RaiseRoundStarted();
+            }
+            catch (Exception ex)
+            {
+                LogThrottledLifecycleError(nameof(GameSessionStartRoundPostfix), ex, ref _lastStartRoundHookErrTime);
+            }
         }
 
         private static void GameSessionEndRoundPostfix()
         {
-            // NOTE: Campaign DoLevelTransition calls GameSession.EndRound() BEFORE creating
-            // new SubmarineInfo(Submarine) and calling SaveUtil.SaveGame(). Keep ShieldStateStore
-            // and SubmarineShieldManager's console angles intact until Submarine.Unload() so
-            // Item.Save() writes all aegis_* persistence attributes cleanly.
-            ShieldEventHub.RaiseRoundEnded();
-            Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
-            ShieldStateStore.ClearTransientCombatScopes();
+            try
+            {
+                // NOTE: Campaign DoLevelTransition calls GameSession.EndRound() BEFORE creating
+                // new SubmarineInfo(Submarine) and calling SaveUtil.SaveGame(). Keep ShieldStateStore
+                // and SubmarineShieldManager's console angles intact until Submarine.Unload() so
+                // Item.Save() writes all aegis_* persistence attributes cleanly.
+                ShieldEventHub.RaiseRoundEnded();
+                Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
+                ShieldStateStore.ClearTransientCombatScopes();
+            }
+            catch (Exception ex)
+            {
+                LogThrottledLifecycleError(nameof(GameSessionEndRoundPostfix), ex, ref _lastEndRoundHookErrTime);
+            }
         }
 
         private static void SubmarineUnloadPostfix()
         {
-            Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
-            SubmarineShieldManager.ClearRuntimeCaches();
-            PersonalShieldManager.ClearRuntimeCaches();
-            ProstheticWeaponManager.ClearRuntimeCaches();
-            var inst = Instance;
-            if (inst != null)
+            try
             {
-                for (int i = 0; i < inst._modules.Count; i++)
+                Patches.ProjectileInterceptPatches.ClearRuntimeCaches();
+                Patches.SubmarineDamagePatches.ClearRuntimeCaches();
+                SubmarineShieldManager.ClearRuntimeCaches();
+                PersonalShieldManager.ClearRuntimeCaches();
+                ProstheticWeaponManager.ClearRuntimeCaches();
+#if CLIENT
+                Client.AegisClientMod.Net?.OnWorldUnload();
+#endif
+                var inst = Instance;
+                if (inst != null)
                 {
-                    try
+                    for (int i = 0; i < inst._modules.Count; i++)
                     {
-                        inst._modules[i].OnWorldUnload();
-                    }
-                    catch (Exception ex)
-                    {
-                        LogError($"Module {inst._modules[i].GetType().Name}.OnWorldUnload() failed: {ex}");
+                        try
+                        {
+                            inst._modules[i].OnWorldUnload();
+                        }
+                        catch (Exception ex)
+                        {
+                            LogError($"Module {inst._modules[i].GetType().Name}.OnWorldUnload() failed: {ex}");
+                        }
                     }
                 }
+                ShieldStateStore.ResetAll();
             }
-            ShieldStateStore.ResetAll();
+            catch (Exception ex)
+            {
+                LogThrottledLifecycleError(nameof(SubmarineUnloadPostfix), ex, ref _lastUnloadHookErrTime);
+            }
         }
 
         private static void ExecuteSelfTestCommand(string[] args)

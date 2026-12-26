@@ -258,6 +258,27 @@ namespace AegisEnergyShields
         // ---- Canonical Team & Hostility Helpers ----
 
         /// <summary>
+        /// Resolves the effective faction team for a submarine/outpost shield.
+        /// Neutral structures such as Beacon Stations (<see cref="CharacterTeamType.None"/>)
+        /// fall back to the shield's explicit <see cref="ShieldRuntimeState.OwnerTeam"/> (or <see cref="CharacterTeamType.Team1"/>)
+        /// so crew who bolt shields onto a Beacon Station are never treated as hostiles by their own shield rim.
+        /// </summary>
+        public static CharacterTeamType ResolveEffectiveSubmarineShieldTeam(
+            Submarine? sub,
+            ShieldRuntimeState? state = null)
+        {
+            if (sub != null && sub.TeamID != CharacterTeamType.None)
+            {
+                return sub.TeamID;
+            }
+            if (state != null && state.HasExplicitOwnerTeam && state.OwnerTeam != CharacterTeamType.None)
+            {
+                return state.OwnerTeam;
+            }
+            return CharacterTeamType.Team1;
+        }
+
+        /// <summary>
         /// Returns <c>true</c> if two non-<c>None</c> teams are mutually friendly under Barotrauma's
         /// canonical <see cref="Character.IsOnFriendlyTeam(CharacterTeamType, CharacterTeamType)"/> rules
         /// (symmetric for <c>Team1 &lt;-&gt; FriendlyNPC</c>).
@@ -489,6 +510,15 @@ namespace AegisEnergyShields
         public static string FormatPctIntString(int pct)
         {
             return IntStringTable[Math.Clamp(pct, 0, 100)];
+        }
+
+        /// <summary>Formats a non-negative electrical power load in kW as an invariant integer string (zero-alloc for 0..360).</summary>
+        public static string FormatKwIntString(float kw)
+        {
+            if (!float.IsFinite(kw) || kw <= 0.5f) { return IntStringTable[0]; }
+            int rounded = (int)MathF.Round(Math.Clamp(kw, 0f, 1_000_000f));
+            if ((uint)rounded <= 360u) { return IntStringTable[rounded]; }
+            return rounded.ToString(CultureInfo.InvariantCulture);
         }
 
         /// <summary>Zero-allocation string lookup for floating-point percentage signals clamped to <c>[0, 100]</c>.</summary>

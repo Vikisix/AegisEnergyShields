@@ -163,6 +163,12 @@ namespace AegisEnergyShields.Client
             var subShields = ShieldStateStore.ActiveSubShields;
             double now = Timing.TotalTime;
             int core360StackIndex = 0;
+            bool colorblindSafe = ShieldDefinitions.Settings.ColorblindSafeMode;
+
+            // Smoothly attenuate sonar shield overlay at far zoomed-out scales so multi-emitter subs
+            // never obscure nearby sonar contacts around the center of the display.
+            float zoomAtten = Math.Clamp((scale - 0.010f) / 0.028f, 0.54f, 1.0f);
+            float minTurretSonarR = scale < 0.028f ? 7.5f : 10f;
 
             for (int i = 0; i < subShields.Count; i++)
             {
@@ -182,15 +188,16 @@ namespace AegisEnergyShields.Client
                 if (rebooting)
                 {
                     float blink = 0.25f + 0.50f * (0.5f + 0.5f * (float)Math.Sin(now * 14.0));
-                    baseCol = state.IsEmpDisrupted ? ShieldWorldRenderer.EmpDisruptedPlum : ShieldWorldRenderer.CollapseCrimson;
-                    alpha = blink * 0.75f;
+                    baseCol = state.IsEmpDisrupted ? ShieldWorldRenderer.GetEmpTint() : ShieldWorldRenderer.GetCollapseTint();
+                    alpha = blink * 0.75f * zoomAtten;
                 }
                 else
                 {
                     baseCol = ShieldWorldRenderer.GetShieldDisplayColor(state, now, out float alphaMult, out float hitBoost);
-                    alpha = Math.Clamp((0.72f + hitBoost * 0.28f) * alphaMult, 0.25f, 1.0f);
+                    alpha = Math.Clamp((0.72f + hitBoost * 0.28f) * alphaMult * zoomAtten, 0.20f, 1.0f);
                 }
 
+                bool dashedStateOutline = rebooting || (colorblindSafe && pct < 0.40f);
                 bool isFocusedCore = state.FocusMode && state.ShieldDef.SupportsFocusMode;
                 if (state.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
                 {
@@ -203,7 +210,7 @@ namespace AegisEnergyShields.Client
 
                     Vector2 relTurretWorld = item.DrawPosition - transducerPos;
                     Vector2 turretScreenPos = discCenter + new Vector2(relTurretWorld.X, -relTurretWorld.Y) * scale;
-                    float sonarR = Math.Max(10f, localRadiusPx * scale);
+                    float sonarR = Math.Max(minTurretSonarR, localRadiusPx * scale);
 
                     if (Vector2.Distance(turretScreenPos, discCenter) > discRadius + sonarR + 12f)
                     {
@@ -266,7 +273,7 @@ namespace AegisEnergyShields.Client
                     // Crisp outer rim + radial boundary ticks & center facing pointer
                     ClientShieldDrawUtils.DrawEllipticalArcOutline(
                         sb, turretScreenPos, sonarR, sonarR, facingDeg, arcDeg, 24,
-                        baseCol * (alpha * 0.92f), 1.5f, dashed: false, useGuiLine: false, discCenter, discRadius);
+                        baseCol * (alpha * 0.92f), 1.5f, dashed: dashedStateOutline, useGuiLine: false, discCenter, discRadius);
                     ClientShieldDrawUtils.DrawEllipticalSectorTicks(
                         sb, turretScreenPos, innerR - 1.5f, innerR - 1.5f, sonarR + 2.5f, sonarR + 2.5f, facingDeg, arcDeg,
                         baseCol * alpha, endThickness: 1.5f, midThickness: 1.8f, useGuiLine: false, discCenter, discRadius);
@@ -288,7 +295,7 @@ namespace AegisEnergyShields.Client
                         DrawSonarRoundedBoxArcBand(sb, discCenter, discRadius, subScreenPos, in sonarEnv, -6.0f, 1.5f, facingDeg, fillArcDeg, 28, baseCol * (alpha * 0.92f), 0.016f);
                     }
 
-                    DrawSonarRoundedBoxArcOutline(sb, discCenter, discRadius, subScreenPos, in sonarEnv, 1.5f, facingDeg, arcDeg, 28, baseCol * alpha, 1.8f);
+                    DrawSonarRoundedBoxArcOutline(sb, discCenter, discRadius, subScreenPos, in sonarEnv, 1.5f, facingDeg, arcDeg, 28, baseCol * alpha, 1.8f, dashed: dashedStateOutline);
                     DrawSonarRoundedBoxSectorTicks(sb, discCenter, discRadius, subScreenPos, in sonarEnv, -8.0f, 4.5f, facingDeg, arcDeg, baseCol * alpha);
                 }
                 else
@@ -313,7 +320,7 @@ namespace AegisEnergyShields.Client
                         }
                     }
 
-                    DrawSonarRoundedBoxOutline(sb, discCenter, discRadius, subScreenPos, in sonarEnv, outerOff, 48, baseCol * (alpha * 0.88f), 1.4f);
+                    DrawSonarRoundedBoxOutline(sb, discCenter, discRadius, subScreenPos, in sonarEnv, outerOff, 48, baseCol * (alpha * 0.88f), 1.4f, dashed: dashedStateOutline);
                 }
             }
         }
@@ -418,7 +425,8 @@ namespace AegisEnergyShields.Client
             float arcWidthDeg,
             int segments,
             Color color,
-            float thickness)
+            float thickness,
+            bool dashed = false)
         {
             int segs = Math.Max(4, segments);
             float startDeg = facingDegWorld - arcWidthDeg * 0.5f;
@@ -429,7 +437,10 @@ namespace AegisEnergyShields.Client
             {
                 SampleSonarRoundedBoxPointAndNormal(center, in sonarEnv, startDeg + i * stepDeg, out Vector2 p1, out Vector2 n1);
                 Vector2 cur = p1 + n1 * normalOffsetPx;
-                ClientShieldDrawUtils.DrawClippedLine(sb, discCenter, discRadius, prev, cur, color, thickness);
+                if (!dashed || (i & 1) == 1)
+                {
+                    ClientShieldDrawUtils.DrawClippedLine(sb, discCenter, discRadius, prev, cur, color, thickness);
+                }
                 prev = cur;
             }
         }
@@ -443,9 +454,10 @@ namespace AegisEnergyShields.Client
             float normalOffsetPx,
             int segments,
             Color color,
-            float thickness)
+            float thickness,
+            bool dashed = false)
         {
-            DrawSonarRoundedBoxArcOutline(sb, discCenter, discRadius, center, in sonarEnv, normalOffsetPx, 0f, 360f, segments, color, thickness);
+            DrawSonarRoundedBoxArcOutline(sb, discCenter, discRadius, center, in sonarEnv, normalOffsetPx, 0f, 360f, segments, color, thickness, dashed);
         }
 
         private static void DrawSonarRoundedBoxSectorTicks(
@@ -506,9 +518,16 @@ namespace AegisEnergyShields.Client
 
             double now = Timing.TotalTime;
             bool aimingNow = ShieldControlDispatcher.IsCharacterAiming(controlled);
-            int barSlot = 0;
+            const int maxVisibleOverheadBars = 2;
 
-            for (int i = 0; i < _hudScratch.Count; i++)
+            // Evaluate visibility & urgency first so multi-shield loadouts (up to 4 items) show at most
+            // the 2 highest-urgency compact overhead bars instead of towering 154 px into ceilings/speech bubbles.
+            int candidateCount = _hudScratch.Count;
+            Span<int> candIndices = stackalloc int[Math.Min(8, candidateCount)];
+            Span<int> candUrgency = stackalloc int[Math.Min(8, candidateCount)];
+            int visibleCandCount = 0;
+
+            for (int i = 0; i < candidateCount && visibleCandCount < candIndices.Length; i++)
             {
                 var state = _hudScratch[i];
                 var item = state?.Item;
@@ -548,6 +567,43 @@ namespace AegisEnergyShields.Client
                     continue;
                 }
 
+                int urgency;
+                if (state.IsEmpDisrupted || state.IsCollapsed) { urgency = 500; }
+                else if (pct < 0.40f) { urgency = 400 + (int)((1f - pct) * 90f); }
+                else if (recentlyHit) { urgency = 300 + (int)((1f - pct) * 90f); }
+                else if (pct < 0.995f) { urgency = 200 + (int)((1f - pct) * 90f); }
+                else if (phaseReady) { urgency = 150; }
+                else { urgency = 100; }
+
+                candIndices[visibleCandCount] = i;
+                candUrgency[visibleCandCount] = urgency;
+                visibleCandCount++;
+            }
+
+            // Simple insertion sort descending by urgency (tiny stackalloc array of <= 6 elements)
+            for (int a = 1; a < visibleCandCount; a++)
+            {
+                int keyIdx = candIndices[a];
+                int keyUrg = candUrgency[a];
+                int b = a - 1;
+                while (b >= 0 && candUrgency[b] < keyUrg)
+                {
+                    candIndices[b + 1] = candIndices[b];
+                    candUrgency[b + 1] = candUrgency[b];
+                    b--;
+                }
+                candIndices[b + 1] = keyIdx;
+                candUrgency[b + 1] = keyUrg;
+            }
+
+            int emitCount = Math.Min(visibleCandCount, maxVisibleOverheadBars);
+            for (int barSlot = 0; barSlot < emitCount; barSlot++)
+            {
+                var state = _hudScratch[candIndices[barSlot]];
+                var item = state.Item!;
+                float pct = state.NormalizedCharge;
+                bool phaseReady = state.ShieldDef.PhaseDischargeRadiusPx > 0f && state.PhaseCharge >= 35f;
+
                 string textTag;
                 if (state.IsEmpDisrupted)
                 {
@@ -571,12 +627,15 @@ namespace AegisEnergyShields.Client
                 }
 
                 // HUDProgressBar.WorldPosition setter subtracts parentSub.DrawPosition and Draw() adds it back;
-                // always pass world-space interpolated DrawPosition!
-                Vector2 barPos = controlled.DrawPosition + new Vector2(0f, 82f + barSlot * 24f);
-                barSlot++;
+                // always pass world-space interpolated DrawPosition with compact 18 px vertical spacing!
+                Vector2 barPos = controlled.DrawPosition + new Vector2(0f, 76f + barSlot * 18f);
 
-                Color emptyCol = state.IsEmpDisrupted ? ShieldWorldRenderer.EmpDisruptedPlum : ShieldWorldRenderer.CollapseCrimson;
-                Color fullCol = ShieldWorldRenderer.GradeAtmosphericColor(state.ShieldDef.ShieldColor);
+                Color emptyCol = state.IsEmpDisrupted
+                    ? ShieldWorldRenderer.GetEmpTint()
+                    : ShieldWorldRenderer.GetCollapseTint();
+                Color fullCol = ShieldDefinitions.Settings.ColorblindSafeMode
+                    ? ShieldWorldRenderer.GetTacticalReadyTint()
+                    : ShieldWorldRenderer.GradeAtmosphericColor(state.ShieldDef.ShieldColor);
 
                 try
                 {

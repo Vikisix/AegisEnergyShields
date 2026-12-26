@@ -17,6 +17,7 @@ namespace AegisEnergyShields
         public static ISettingsService? Settings { get; private set; }
         public static IDebugConsole? DebugConsole { get; private set; }
         public static IContentPackageRetrievalService? ContentPackages { get; private set; }
+        public static ISimpleHookService? SimpleHooks { get; private set; }
 
         public static bool IsInitialized { get; private set; }
 
@@ -30,12 +31,13 @@ namespace AegisEnergyShields
             Settings = TryGetService<ISettingsService>();
             DebugConsole = TryGetService<IDebugConsole>();
             ContentPackages = TryGetService<IContentPackageRetrievalService>();
+            SimpleHooks = TryGetService<ISimpleHookService>();
             IsInitialized = true;
         }
 
         public static void Reset()
         {
-            // Barotrauma v1.15.34.1 ImplGameNetwork omits PluginLoader.AddTransientService registration,
+            // Barotrauma v1.15.34.1+ ImplGameNetwork omits PluginLoader.AddTransientService registration,
             // so we explicitly dispose GameNetwork here to release RegisteredNetworkHooks & opcodes
             // cleanly for PluginUnloadVerifier on mod disable/reload.
             try
@@ -47,11 +49,21 @@ namespace AegisEnergyShields
                 // Ignore teardown errors during shutdown/unload
             }
 
+            try
+            {
+                (SimpleHooks as IDisposable)?.Dispose();
+            }
+            catch
+            {
+                // Ignore teardown errors during shutdown/unload
+            }
+
             HarmonyProvider = null;
             GameNetwork = null;
             Settings = null;
             DebugConsole = null;
             ContentPackages = null;
+            SimpleHooks = null;
             IsInitialized = false;
         }
 
