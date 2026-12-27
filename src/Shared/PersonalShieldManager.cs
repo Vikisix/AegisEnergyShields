@@ -3691,10 +3691,40 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
+        /// Returns <c>true</c> when friendly fire is allowed under vanilla Barotrauma rules:
+        /// always <c>true</c> in Singleplayer (<c>GameMain.NetworkMember == null</c>), and governed by
+        /// <see cref="ServerSettings.AllowFriendlyFire"/> in Multiplayer.
+        /// </summary>
+        internal static bool IsFriendlyFireAllowed()
+            => GameMain.NetworkMember == null ||
+               (GameMain.NetworkMember.ServerSettings?.AllowFriendlyFire ?? true);
+
+        /// <summary>
+        /// Pure testable target filter for the Vanguard Phase-Capacitor Harness radial Phase Discharge,
+        /// matching vanilla gun / <see cref="Character.DamageLimb"/> friendly-fire parity:
+        /// always excludes <c>null</c>, removed, dead, wearer self, and cross-submarine targets;
+        /// blocks same-team player-faction targets only when <paramref name="allowFriendlyFire"/> is <c>false</c>.
+        /// </summary>
+        internal static bool ShouldPhaseDischargeAffectTarget(
+            Character? user,
+            Character? target,
+            bool allowFriendlyFire)
+        {
+            if (user == null || target == null || target.Removed || target.IsDead) { return false; }
+            if (ReferenceEquals(target, user)) { return false; }
+            if (!ReferenceEquals(target.Submarine, user.Submarine)) { return false; }
+            if (!allowFriendlyFire && user.IsOnPlayerTeam && user.TeamID == target.TeamID)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
         /// Triggers the Vanguard Phase-Capacitor Harness's short-range non-lethal Kinetic/EMP Stagger Wave
         /// when accumulated <c>PhaseCharge &gt;= 35</c>.
-        /// Enforces solid-wall LOS and routes stun/EMP through <see cref="Character.DamageLimb"/> so enemy shields
-        /// and armor resistances apply cleanly.
+        /// Enforces solid-wall LOS, mirrors vanilla <see cref="Character.DamageLimb"/> friendly-fire parity,
+        /// and routes stun/EMP through <see cref="Character.DamageLimb"/> so target shields and armor resistances apply cleanly.
         /// </summary>
         public bool TryTriggerVanguardDischarge(Character? user, ShieldRuntimeState state)
         {
@@ -3724,6 +3754,7 @@ namespace AegisEnergyShields
             Vector2 origin = user.WorldPosition;
             Vector2 refVelSim = user.Submarine != null ? user.Submarine.Velocity : Vector2.Zero;
             float radius = def.PhaseDischargeRadiusPx;
+            bool allowFriendlyFire = IsFriendlyFireAllowed();
 
             AfflictionPrefab.Prefabs.TryGet(IdStun, out var stunPrefab);
             AfflictionPrefab.Prefabs.TryGet(IdEmp, out var empPrefab);
@@ -3732,11 +3763,7 @@ namespace AegisEnergyShields
             for (int i = 0; i < chars.Count; i++)
             {
                 var target = chars[i];
-                if (target == null || target.Removed || target.IsDead || ReferenceEquals(target, user)) { continue; }
-                // Do not discharge through submarine hulls between interior and exterior
-                if (!ReferenceEquals(target.Submarine, user.Submarine)) { continue; }
-                // Spare friendly teammates (honoring IsFriendlyNPCTurnedHostile and Team2 symmetry)
-                if (ShieldManagerHelpers.IsCharacterFriendlyToBearer(user, target)) { continue; }
+                if (!ShouldPhaseDischargeAffectTarget(user, target, allowFriendlyFire)) { continue; }
 
                 Vector2 delta = target.WorldPosition - origin;
                 float distSq = delta.LengthSquared();

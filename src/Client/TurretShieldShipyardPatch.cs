@@ -282,9 +282,14 @@ namespace AegisEnergyShields.Client
                 out ContentPackage? pkg,
                 out ShieldDefinition? def);
 
+            int quality = Math.Clamp(ShieldStateStore.GetTurretAddonQuality(item), 0, 3);
+            int capLvl = SubmarineShieldManager.GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdCapacity);
+
             string tierLabel = FormatTierLabel(installedTier);
             string baseTitle = GetLoc("shield.turretaddon.shipyard.remove", "Remove Bastion Shield");
-            string title = $"{baseTitle} ({tierLabel})";
+            string title = quality > 0
+                ? $"{baseTitle} ({tierLabel} · {ShieldInterfaceHud.FormatQualityTierName(quality)})"
+                : $"{baseTitle} ({tierLabel})";
 
             int refund = quote.RefundAmount > 0
                 ? quote.RefundAmount
@@ -294,8 +299,10 @@ namespace AegisEnergyShields.Client
 
             string refundStr = refund.ToString("N0", CultureInfo.InvariantCulture);
             string refundLine = GetLocWithVar("shield.turretaddon.shipyard.refund", "[refund]", refundStr, $"Refund: +{refundStr} mk");
-            string specLine = FormatAddonSpecBody(def, installedTier);
-            string body = $"{specLine}\n{refundLine}";
+            string specLine = FormatAddonSpecBody(def, installedTier, capLvl, quality);
+            string body = quality > 0
+                ? $"{specLine}\n{ShieldInterfaceHud.FormatSubmarineQualitySummary(quality)}\n{refundLine}"
+                : $"{specLine}\n{refundLine}";
 
             AddHorizontalDivider(parent);
 
@@ -398,9 +405,19 @@ namespace AegisEnergyShields.Client
                 ? GetLoc("shield.turretaddon.tier.large", "Heavy")
                 : GetLoc("shield.turretaddon.tier.small", "Small");
 
-        private static string FormatAddonSpecBody(ShieldDefinition? def, TurretAddonTier tier)
+        private static string FormatAddonSpecBody(
+            ShieldDefinition? def,
+            TurretAddonTier tier,
+            int capacityUpgradeLevel = 0,
+            int itemQuality = 0)
         {
-            int hp = def != null ? (int)MathF.Round(def.MaxHp) : (tier == TurretAddonTier.Large ? 1050 : 550);
+            int hp = def != null
+                ? (int)MathF.Round(ShieldDefinitions.GetEffectiveMaxHp(
+                    def,
+                    hasFulguriumCell: false,
+                    capacityUpgradeLevel: capacityUpgradeLevel,
+                    itemQuality: itemQuality))
+                : (tier == TurretAddonTier.Large ? 1050 : 550);
             int arc = def != null ? (int)MathF.Round(def.ArcWidthDegrees) : (tier == TurretAddonTier.Large ? 90 : 75);
             int sustainKw = def != null ? (int)MathF.Round(def.IdlePowerConsumptionKw) : (tier == TurretAddonTier.Large ? 700 : 400);
             int peakKw = def != null

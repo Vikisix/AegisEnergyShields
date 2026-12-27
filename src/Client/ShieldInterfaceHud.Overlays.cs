@@ -1160,13 +1160,15 @@ namespace AegisEnergyShields.Client
                 _turretIntegrityBar.Color = stateColor;
             }
 
-            // Rich hover tooltip (exact HP/MaxHP, live +kW load, dynamic hotkey / click & rebind hint) — integer-key cached
+            // Rich hover tooltip (exact HP/MaxHP, live +kW load, crafted quality tier, dynamic hotkey / click & rebind hint) — integer-key cached
             int hpInt = (int)Math.Round(state.CurrentHp);
             int maxHpInt = (int)Math.Round(state.MaxHp);
             int pctInt = (int)Math.Round(pct * 100f);
+            int turretQuality = Math.Clamp(state.TurretAddonQuality, 0, 3);
             string turretKeyDisplay = ShieldDefinitions.GetTurretShieldToggleKeyDisplay();
             int keyHash = string.IsNullOrEmpty(turretKeyDisplay) ? 0 : StringComparer.Ordinal.GetHashCode(turretKeyDisplay);
-            long tipKey = (((long)_locVersion << 44)
+            long tipKey = (((long)_locVersion << 46)
+                | ((long)(turretQuality & 0x3) << 44)
                 | ((long)(hpInt & 0x7FFF) << 29)
                 | ((long)(maxHpInt & 0x7FFF) << 14)
                 | ((long)(kwInt & 0x1FFF) << 1)
@@ -1182,7 +1184,10 @@ namespace AegisEnergyShields.Client
                 string powerPart = displayEnabled && kwInt > 0
                     ? $" · +{kwInt.ToString("N0", CultureInfo.InvariantCulture)} {kwUnit}"
                     : string.Empty;
-                _turretPodCacheTipText = $"{title}: {hpInt.ToString("N0", CultureInfo.InvariantCulture)} / {maxHpInt.ToString("N0", CultureInfo.InvariantCulture)} ({pctInt}%){powerPart}\n{hint}\n{rebindHint}";
+                string qualityPart = turretQuality > 0
+                    ? $"\n{FormatSubmarineQualitySummary(turretQuality)}"
+                    : string.Empty;
+                _turretPodCacheTipText = $"{title}: {hpInt.ToString("N0", CultureInfo.InvariantCulture)} / {maxHpInt.ToString("N0", CultureInfo.InvariantCulture)} ({pctInt}%){powerPart}{qualityPart}\n{hint}\n{rebindHint}";
 
                 _turretPodFrame.ToolTip = _turretPodCacheTipText;
                 if (_turretToggleButton != null) { _turretToggleButton.ToolTip = _turretPodCacheTipText; }

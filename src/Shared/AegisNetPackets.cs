@@ -39,6 +39,11 @@ namespace AegisEnergyShields
         public const int FlagTurretAddonShift = ShieldRuntimeState.FlagTurretAddonShift;
         public const ushort FlagTurretAddonMask = ShieldRuntimeState.FlagTurretAddonMask;
 
+        /// <summary>Bits 1 (LSB) and 3 (MSB) of <see cref="Flags"/> carry the 2-bit crafted <see cref="ShieldRuntimeState.TurretAddonQuality"/> (0..3).</summary>
+        public const int FlagTurretAddonQualityLoBit = ShieldRuntimeState.FlagTurretAddonQualityLoBit;
+        public const int FlagTurretAddonQualityHiBit = ShieldRuntimeState.FlagTurretAddonQualityHiBit;
+        public const ushort FlagTurretAddonQualityMask = ShieldRuntimeState.FlagTurretAddonQualityMask;
+
         [NetworkSerialize]
         public ushort ItemId;
 
@@ -109,6 +114,15 @@ namespace AegisEnergyShields
 
         public static TurretAddonTier DecodeTurretAddon(ushort flags) =>
             ShieldRuntimeState.DecodeTurretAddonBits(flags);
+
+        public static ushort PackTurretAddonQualityFlags(ushort baseFlags, int quality)
+        {
+            ushort cleared = (ushort)(baseFlags & ~FlagTurretAddonQualityMask);
+            return (ushort)(cleared | ShieldRuntimeState.EncodeTurretAddonQualityBits(quality));
+        }
+
+        public static int DecodeTurretAddonQuality(ushort flags) =>
+            ShieldRuntimeState.DecodeTurretAddonQualityBits(flags);
 
         public static ushort EncodeLockoutTenths(float seconds)
         {

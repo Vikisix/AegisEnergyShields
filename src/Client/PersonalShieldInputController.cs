@@ -11,7 +11,8 @@ namespace AegisEnergyShields.Client
     /// <summary>
     /// Client-side personal &amp; turret shield keyboard/mouse-button input controller, native Settings Escape
     /// capture guard (<see cref="PluginHandleEscapeKeyDelegate"/>), native Settings -&gt; Controls keybind
-    /// shortcut footer, MP client-local settings persistence guard, and native equipped-slot tooltip
+    /// shortcut footer, MP client-local settings persistence guard, vanilla-exact inline
+    /// <see cref="Quality.AddTooltipInfo"/> custom stat postfix, and native equipped-slot tooltip
     /// enricher (<see cref="PluginItemSlotGetTooltipDelegate"/>).
     /// Dispatches all state changes through <see cref="ShieldClientNet.SendOrApplyControl"/> (zero new packets).
     /// </summary>
@@ -377,6 +378,127 @@ namespace AegisEnergyShields.Client
                 typeof(PersonalShieldInputController),
                 "PersonalShieldInputController: failed to locate SettingsMenu.Close().",
                 postfix: nameof(SettingsMenuClosePostfix));
+
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(
+                    typeof(Quality),
+                    nameof(Quality.AddTooltipInfo),
+                    new[] { typeof(LocalizedString).MakeByRefType(), typeof(LocalizedString).MakeByRefType() }),
+                typeof(PersonalShieldInputController),
+                "PersonalShieldInputController: failed to locate Quality.AddTooltipInfo(ref LocalizedString, ref LocalizedString).",
+                postfix: nameof(QualityAddTooltipInfoPostfix));
+        }
+
+        // ---- Vanilla-Exact Inline Quality.AddTooltipInfo Harmony Postfix ----
+
+        /// <summary>
+        /// Formats custom Aegis crafted-quality bonus lines using Barotrauma's exact native
+        /// <see cref="Quality.AddTooltipInfo"/> rich-text style (<c>\n  ‖color:{token}‖+{pct}%‖color:end‖ {label}</c>).
+        /// Returns <see cref="string.Empty"/> for Q0, non-Aegis items, capacitor/console machines, and
+        /// deployed prosthetic child weapons (which already declare native XML weapon QualityStats).
+        /// </summary>
+        internal static string FormatQualityBonusLines(string? prefabId, int quality, string greenColorToken)
+        {
+            int clampedQuality = Math.Clamp(quality, 0, 3);
+            if (clampedQuality <= 0 || string.IsNullOrWhiteSpace(prefabId))
+            {
+                return string.Empty;
+            }
+
+            // Capacitor/console only use native Condition; child weapons already declare native Striking/Firepower XML stats.
+            if (prefabId.Equals(ShieldDefinitions.IdSubCapacitor, StringComparison.OrdinalIgnoreCase) ||
+                prefabId.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase) ||
+                prefabId.Equals("subshield_capacitor_loader", StringComparison.OrdinalIgnoreCase) ||
+                prefabId.Equals(ShieldDefinitions.IdAegisEnergyBlade, StringComparison.OrdinalIgnoreCase) ||
+                prefabId.Equals(ShieldDefinitions.IdAegisArcEmitter, StringComparison.OrdinalIgnoreCase))
+            {
+                return string.Empty;
+            }
+
+            string colorToken = string.IsNullOrWhiteSpace(greenColorToken) ? "gui.green" : greenColorToken;
+
+            if (prefabId.Equals(ShieldDefinitions.IdAegisBladeArm, StringComparison.OrdinalIgnoreCase))
+            {
+                int pct = (int)Math.Round((ShieldMath.QualityMultiplier(clampedQuality) - 1f) * 100f);
+                if (pct <= 0) { return string.Empty; }
+                string label = ResolveLoc("shield.ui.quality.bladedamage", "Hardlight Blade Damage");
+                return $"\n  ‖color:{colorToken}‖+{pct.ToString(CultureInfo.InvariantCulture)}%‖color:end‖ {label}";
+            }
+
+            if (prefabId.Equals(ShieldDefinitions.IdAegisArcArm, StringComparison.OrdinalIgnoreCase))
+            {
+                int pct = (int)Math.Round((ShieldMath.QualityMultiplier(clampedQuality) - 1f) * 100f);
+                if (pct <= 0) { return string.Empty; }
+                string label = ResolveLoc("shield.ui.quality.arcdamage", "Arc Disruptor Damage");
+                return $"\n  ‖color:{colorToken}‖+{pct.ToString(CultureInfo.InvariantCulture)}%‖color:end‖ {label}";
+            }
+
+            if (ShieldDefinitions.IsTurretShieldModuleIdentifier(prefabId, out _))
+            {
+                int pct = (int)Math.Round((ShieldMath.SubmarineQualityMultiplier(clampedQuality) - 1f) * 100f);
+                if (pct <= 0) { return string.Empty; }
+                string pctStr = pct.ToString(CultureInfo.InvariantCulture);
+                string capLabel = ResolveLoc("shield.ui.quality.capacity", "Shield Capacity");
+                string rechLabel = ResolveLoc("shield.ui.quality.recharge", "Shield Recharge");
+                return $"\n  ‖color:{colorToken}‖+{pctStr}%‖color:end‖ {capLabel}\n  ‖color:{colorToken}‖+{pctStr}%‖color:end‖ {rechLabel}";
+            }
+
+            if (ShieldDefinitions.TryGet(prefabId, out ShieldDefinition? def) && def != null)
+            {
+                float mult = def.IsSubmarine
+                    ? ShieldMath.SubmarineQualityMultiplier(clampedQuality)
+                    : ShieldMath.QualityMultiplier(clampedQuality);
+                int pct = (int)Math.Round((mult - 1f) * 100f);
+                if (pct <= 0) { return string.Empty; }
+                string pctStr = pct.ToString(CultureInfo.InvariantCulture);
+                string capLabel = ResolveLoc("shield.ui.quality.capacity", "Shield Capacity");
+                string rechLabel = ResolveLoc("shield.ui.quality.recharge", "Shield Recharge");
+                return $"\n  ‖color:{colorToken}‖+{pctStr}%‖color:end‖ {capLabel}\n  ‖color:{colorToken}‖+{pctStr}%‖color:end‖ {rechLabel}";
+            }
+
+            return string.Empty;
+        }
+
+        private static void QualityAddTooltipInfoPostfix(
+            Quality __instance,
+            ref LocalizedString name,
+            ref LocalizedString description)
+        {
+            if (__instance == null || __instance.QualityLevel <= 0) { return; }
+            Item? item = __instance.Item;
+            if (item == null || item.Removed || item.Prefab == null) { return; }
+
+            try
+            {
+                string greenToken;
+                try
+                {
+                    greenToken = XMLExtensions.ToStringHex(GUIStyle.Green);
+                }
+                catch
+                {
+                    greenToken = "gui.green";
+                }
+
+                string bonusLines = FormatQualityBonusLines(
+                    item.Prefab.Identifier.Value,
+                    __instance.QualityLevel,
+                    greenToken);
+                if (!string.IsNullOrEmpty(bonusLines))
+                {
+                    description = description == null
+                        ? (LocalizedString)bonusLines
+                        : description + (LocalizedString)bonusLines;
+                }
+            }
+            catch (Exception ex)
+            {
+                ClientShieldDrawUtils.LogThrottledClientWarning(
+                    "PersonalShieldInputController.QualityTooltip",
+                    "PersonalShieldInputController Quality.AddTooltipInfo postfix error",
+                    ex);
+            }
         }
 
         private static void SettingsMenuSelectTabPostfix(SettingsMenu.Tab tab)

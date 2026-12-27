@@ -54,6 +54,7 @@ namespace AegisEnergyShields
             public Submarine Submarine { get; init; }
             public Vector2 LocalPos { get; init; }
             public TurretAddonTier Tier { get; init; }
+            public int Quality { get; init; }
         }
 
         public sealed class ConsoleRuntimeState
@@ -446,15 +447,31 @@ namespace AegisEnergyShields
             SyncConsolesOnSubmarine(turret.Submarine);
         }
 
-        internal static void EnqueuePendingTurretModuleReturn(Submarine? sub, Vector2 localPos, TurretAddonTier tier)
+        internal static void EnqueuePendingTurretModuleReturn(Submarine? sub, Vector2 localPos, TurretAddonTier tier, int quality = 0)
         {
             if (sub == null || sub.Removed || tier == TurretAddonTier.None) { return; }
             _pendingTurretModuleReturns.Add(new PendingTurretModuleReturn
             {
                 Submarine = sub,
                 LocalPos = localPos,
-                Tier = tier
+                Tier = tier,
+                Quality = Math.Clamp(quality, 0, 3)
             });
+        }
+
+        internal static (int Count, TurretAddonTier LastTier, int LastQuality) PeekPendingTurretModuleReturnsForTesting()
+        {
+            if (_pendingTurretModuleReturns.Count == 0)
+            {
+                return (0, TurretAddonTier.None, 0);
+            }
+            var last = _pendingTurretModuleReturns[_pendingTurretModuleReturns.Count - 1];
+            return (_pendingTurretModuleReturns.Count, last.Tier, last.Quality);
+        }
+
+        internal static void ClearPendingTurretModuleReturnsForTesting()
+        {
+            _pendingTurretModuleReturns.Clear();
         }
 
         private void HandleRoundStarted()
@@ -720,12 +737,17 @@ namespace AegisEnergyShields
                 TurretAddonTier oldAddonTier = ShieldStateStore.GetTurretAddonTier(oldItem);
                 if (oldAddonTier != TurretAddonTier.None)
                 {
+                    int oldAddonQuality = ShieldStateStore.GetTurretAddonQuality(oldItem);
                     bool wasEnabled = false;
                     float savedRecharge = 1.0f;
                     if (ShieldStateStore.TryGet(oldItem, out var oldAddonState) && oldAddonState != null)
                     {
                         wasEnabled = oldAddonState.IsEnabled;
                         savedRecharge = oldAddonState.RechargeRatePct;
+                        if (oldAddonQuality <= 0 && oldAddonState.TurretAddonQuality > 0)
+                        {
+                            oldAddonQuality = Math.Clamp(oldAddonState.TurretAddonQuality, 0, 3);
+                        }
                     }
 
                     ShieldStateStore.SetTurretAddonTier(oldItem, TurretAddonTier.None);
@@ -733,7 +755,11 @@ namespace AegisEnergyShields
                     if (ShieldDefinitions.TryClassifyWeaponTurret(newItem, out TurretAddonTier newTurretTier) &&
                         newTurretTier == oldAddonTier)
                     {
-                        var transferred = ShieldStateStore.SetTurretAddonTier(newItem, oldAddonTier, resetHpToFull: true);
+                        var transferred = ShieldStateStore.SetTurretAddonTier(
+                            newItem,
+                            oldAddonTier,
+                            resetHpToFull: true,
+                            quality: oldAddonQuality);
                         if (transferred != null)
                         {
                             transferred.IsEnabled = wasEnabled;
@@ -745,8 +771,8 @@ namespace AegisEnergyShields
                     }
                     else if (newItem.Submarine != null)
                     {
-                        // Swapped back to an empty hardpoint or incompatible tier: return the physical module item cleanly
-                        EnqueuePendingTurretModuleReturn(newItem.Submarine, newItem.Position, oldAddonTier);
+                        // Swapped back to an empty hardpoint or incompatible tier: return the physical module item with its crafted quality
+                        EnqueuePendingTurretModuleReturn(newItem.Submarine, newItem.Position, oldAddonTier, oldAddonQuality);
                     }
                     return;
                 }
@@ -1696,8 +1722,9 @@ namespace AegisEnergyShields
             int effLevel = GetUpgradeLevel(item, UpgradeIdentEfficiency);
             int hardeningLevel = GetUpgradeLevel(item, UpgradeIdentHardening);
 
-            // Submarine/outpost shields scale via Shipyard upgrades only; item Quality affects physical Condition.
-            float effectiveMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, hasFulguriumCell: false, capacityUpgradeLevel: capLevel, itemQuality: 0);
+            // Crafted Quality (+5%/+10%/+15%) stacks multiplicatively with Outpost Shipyard upgrades.
+            int effectiveQuality = ShieldDefinitions.GetEffectiveQuality(state);
+            float effectiveMaxHp = ShieldDefinitions.GetEffectiveMaxHp(def, hasFulguriumCell: false, capacityUpgradeLevel: capLevel, itemQuality: effectiveQuality);
 
             if (Math.Abs(state.MaxHp - effectiveMaxHp) > 0.5f)
             {
@@ -1899,6 +1926,7 @@ namespace AegisEnergyShields
             float rechargeSlider = Math.Clamp(state.RechargeRatePct, 0.10f, 1.0f);
             float rechargeRate = def.RechargeRate
                 * ShieldMath.ComputeRechargeRateMultiplier(rechargeLevel, rules.UpgradeRechargeBonusPerLevel)
+                * ShieldMath.SubmarineQualityMultiplier(effectiveQuality)
                 * rechargeSlider;
 
             bool wantsRecharge = hasPower &&
@@ -5774,7 +5802,7 @@ namespace AegisEnergyShields
                         spawnLocal = nearestHull.Position;
                     }
 
-                    Entity.Spawner.AddItemToSpawnQueue(prefab, spawnLocal, req.Submarine);
+                    Entity.Spawner.AddItemToSpawnQueue(prefab, spawnLocal, req.Submarine, quality: Math.Clamp(req.Quality, 0, 3));
                 }
             }
             catch (Exception ex)

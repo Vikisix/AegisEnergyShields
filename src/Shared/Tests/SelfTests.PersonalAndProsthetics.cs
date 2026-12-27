@@ -25,6 +25,9 @@ namespace AegisEnergyShields
             PersonalShieldManager.EvaluatePersonalStacking(pair, allowDouble360: true, out var disabledOverride);
             Assert(disabledOverride == null, "No shield disabled when AllowDouble360Stacking=true");
             Assert(!heliosState.IsInterferenceDisabled && !vanguardState.IsInterferenceDisabled, "Both shields enabled");
+
+            // Also verify Vanguard Phase Discharge friendly-fire targeting parity (invoked here while SelfTests.cs stays untouched)
+            TestVanguardPhaseDischargeFriendlyFireVanillaParity();
         }
 
         private static void TestAfflictionClassification()
@@ -1646,6 +1649,104 @@ namespace AegisEnergyShields
                 "Diving suit wearer can equip Bulwark Shield Arm in LeftHandProsthetic alongside a Blade/Arc weapon arm in RightHandProsthetic");
             Assert(!PersonalShieldManager.ShouldRejectDualProstheticSlot(InvSlotType.RightHandProsthetic, isItemProstheticShield: false, oppositeSlotHasDifferentProstheticShield: true),
                 "Diving suit wearer can equip Blade/Arc weapon arm in RightHandProsthetic alongside Bulwark Shield Arm in LeftHandProsthetic");
+        }
+
+        private static void TestVanguardPhaseDischargeFriendlyFireVanillaParity()
+        {
+            var subA = CreateTestSubmarine(CharacterTeamType.Team1);
+            var subB = CreateTestSubmarine(CharacterTeamType.Team2);
+
+            var userTeam1 = CreateTestCharacter(CharacterTeamType.Team1, sub: subA);
+            var crewTeam1 = CreateTestCharacter(CharacterTeamType.Team1, sub: subA);
+            var combatPetTeam1 = CreateTestCharacter(CharacterTeamType.Team1, sub: subA); // e.g. Mudraptor_pet (inheritteam="true")
+            var userTeam2 = CreateTestCharacter(CharacterTeamType.Team2, sub: subA);
+            var crewTeam2 = CreateTestCharacter(CharacterTeamType.Team2, sub: subA);
+            var friendlyNpcOrPet = CreateTestCharacter(CharacterTeamType.FriendlyNPC, hostileFriendlyNpc: false, sub: subA); // Outpost NPC / hatched pet
+            var hostileGuard = CreateTestCharacter(CharacterTeamType.FriendlyNPC, hostileFriendlyNpc: true, sub: subA);
+            var monster = CreateTestCharacter(CharacterTeamType.None, sub: subA);
+
+            var deadTarget = CreateTestCharacter(CharacterTeamType.None, isDead: true, sub: subA);
+            var removedTarget = CreateTestCharacter(CharacterTeamType.None, sub: subA);
+            typeof(Entity).GetField("<Removed>k__BackingField", TestInstFlags)?.SetValue(removedTarget, true);
+            Assert(removedTarget.Removed, "Mock removedTarget.Removed must be true");
+
+            var otherSubTarget = CreateTestCharacter(CharacterTeamType.None, sub: subB);
+            var evaTarget = CreateTestCharacter(CharacterTeamType.None, sub: null);
+            var evaUser = CreateTestCharacter(CharacterTeamType.Team1, sub: null);
+            var evaCrew = CreateTestCharacter(CharacterTeamType.Team1, sub: null);
+
+            // 1. Null and wearer self -> ALWAYS false regardless of AllowFriendlyFire
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(null, crewTeam1, allowFriendlyFire: true),
+                "Null user must return false");
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, null, allowFriendlyFire: true),
+                "Null target must return false");
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, userTeam1, allowFriendlyFire: true),
+                "Wearer self must be excluded when AllowFriendlyFire=true");
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, userTeam1, allowFriendlyFire: false),
+                "Wearer self must be excluded when AllowFriendlyFire=false");
+
+            // 2. Same-team crewmates & inheritteam combat pets -> true when FF ON (SP / MP FF ON), false when FF OFF
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, crewTeam1, allowFriendlyFire: true),
+                "Team1 crewmate must be affected when AllowFriendlyFire=true");
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, crewTeam1, allowFriendlyFire: false),
+                "Team1 crewmate must be spared when AllowFriendlyFire=false");
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, combatPetTeam1, allowFriendlyFire: true),
+                "Same-team combat pet (Team1) must be affected when AllowFriendlyFire=true");
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, combatPetTeam1, allowFriendlyFire: false),
+                "Same-team combat pet (Team1) must be spared when AllowFriendlyFire=false");
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam2, crewTeam2, allowFriendlyFire: true),
+                "Team2 crewmate must be affected when AllowFriendlyFire=true");
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam2, crewTeam2, allowFriendlyFire: false),
+                "Team2 crewmate must be spared when AllowFriendlyFire=false");
+
+            // 3. FriendlyNPC (peaceful outpost NPCs & hatched pets) -> true in BOTH FF ON and FF OFF (exact vanilla Character.DamageLimb parity)
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, friendlyNpcOrPet, allowFriendlyFire: true),
+                "FriendlyNPC / hatched pet must be affected when AllowFriendlyFire=true");
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, friendlyNpcOrPet, allowFriendlyFire: false),
+                "FriendlyNPC / hatched pet must be affected when AllowFriendlyFire=false (vanilla DamageLimb parity)");
+
+            // 4. Hostiles (opposing team, TeamID.None monsters, turned-hostile FriendlyNPC) -> ALWAYS true
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, userTeam2, allowFriendlyFire: true),
+                "Opposing Team2 enemy must be affected when AllowFriendlyFire=true");
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, userTeam2, allowFriendlyFire: false),
+                "Opposing Team2 enemy must be affected when AllowFriendlyFire=false");
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam2, userTeam1, allowFriendlyFire: false),
+                "Opposing Team1 enemy (from Team2 wearer) must be affected when AllowFriendlyFire=false");
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, monster, allowFriendlyFire: true),
+                "Monster (TeamID.None) must be affected when AllowFriendlyFire=true");
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, monster, allowFriendlyFire: false),
+                "Monster (TeamID.None) must be affected when AllowFriendlyFire=false");
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, hostileGuard, allowFriendlyFire: true),
+                "Turned-hostile FriendlyNPC must be affected when AllowFriendlyFire=true");
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, hostileGuard, allowFriendlyFire: false),
+                "Turned-hostile FriendlyNPC must be affected when AllowFriendlyFire=false");
+
+            // 5. Dead, removed, and cross-submarine targets -> ALWAYS false; same EVA space -> respects FF
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, deadTarget, allowFriendlyFire: true),
+                "Dead target must be excluded");
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, removedTarget, allowFriendlyFire: true),
+                "Removed target must be excluded");
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, otherSubTarget, allowFriendlyFire: true),
+                "Target on different submarine must be excluded");
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(userTeam1, evaTarget, allowFriendlyFire: true),
+                "Exterior EVA target must be excluded for indoor wearer");
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(evaUser, monster, allowFriendlyFire: true),
+                "Indoor target must be excluded for exterior EVA wearer");
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(evaUser, evaTarget, allowFriendlyFire: false),
+                "Exterior EVA monster must be affected by exterior EVA wearer");
+            Assert(PersonalShieldManager.ShouldPhaseDischargeAffectTarget(evaUser, evaCrew, allowFriendlyFire: true),
+                "Exterior EVA crewmate must be affected when AllowFriendlyFire=true");
+            Assert(!PersonalShieldManager.ShouldPhaseDischargeAffectTarget(evaUser, evaCrew, allowFriendlyFire: false),
+                "Exterior EVA crewmate must be spared when AllowFriendlyFire=false");
+
+            // 6. Live session sanity check for IsFriendlyFireAllowed()
+            if (Assembly.GetEntryAssembly() != null)
+            {
+                bool expectedFf = GameMain.NetworkMember == null ||
+                                  (GameMain.NetworkMember.ServerSettings?.AllowFriendlyFire ?? true);
+                Assert(PersonalShieldManager.IsFriendlyFireAllowed() == expectedFf,
+                    "Live session IsFriendlyFireAllowed() must match vanilla NetworkMember / ServerSettings.AllowFriendlyFire");
+            }
         }
     }
 }

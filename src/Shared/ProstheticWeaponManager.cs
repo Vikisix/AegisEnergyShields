@@ -474,6 +474,7 @@ namespace AegisEnergyShields
         private Character? _activeRayUser;
         private Submarine? _activeRaySub;
         private float _qualitySyncAccum;
+        private float _clientQualitySyncAccum;
 
         public ProstheticWeaponManager()
         {
@@ -484,9 +485,11 @@ namespace AegisEnergyShields
         {
             Instance = this;
             _qualitySyncAccum = 0f;
+            _clientQualitySyncAccum = 0f;
             ShieldEventHub.OnRoundStarted += ClearScratchBuffers;
             ShieldEventHub.OnRoundEnded += ClearScratchBuffers;
             ShieldEventHub.OnServerTick += OnServerTick;
+            ShieldEventHub.OnClientTick += OnClientTick;
         }
 
         public void OnLoadCompleted()
@@ -503,6 +506,7 @@ namespace AegisEnergyShields
             ShieldEventHub.OnRoundStarted -= ClearScratchBuffers;
             ShieldEventHub.OnRoundEnded -= ClearScratchBuffers;
             ShieldEventHub.OnServerTick -= OnServerTick;
+            ShieldEventHub.OnClientTick -= OnClientTick;
             ClearScratchBuffers();
             if (ReferenceEquals(Instance, this))
             {
@@ -523,6 +527,24 @@ namespace AegisEnergyShields
             if (_qualitySyncAccum < 0.5f) { return; }
             _qualitySyncAccum = 0f;
 
+            SyncAllEquippedProstheticWeaponQuality();
+        }
+
+        private void OnClientTick(float dt)
+        {
+            // In Singleplayer or Listen-Server Host, OnServerTick already mirrors parent -> child quality.
+            // On Multiplayer Clients, Item.Quality is not IServerSerializable after SpawnWithId, so mirror locally.
+            if (AegisShieldsMod.IsAuthoritative || !float.IsFinite(dt) || dt <= 0f) { return; }
+
+            _clientQualitySyncAccum += dt;
+            if (_clientQualitySyncAccum < 0.5f) { return; }
+            _clientQualitySyncAccum = 0f;
+
+            SyncAllEquippedProstheticWeaponQuality();
+        }
+
+        private static void SyncAllEquippedProstheticWeaponQuality()
+        {
             var chars = Character.CharacterList;
             if (chars == null || chars.Count == 0) { return; }
 
@@ -558,6 +580,8 @@ namespace AegisEnergyShields
             _activeRayEmitter = null;
             _activeRayUser = null;
             _activeRaySub = null;
+            _qualitySyncAccum = 0f;
+            _clientQualitySyncAccum = 0f;
         }
 
         // ---- Locked Public Static Helpers (consumed by ShieldWorldRenderer & tests) ----

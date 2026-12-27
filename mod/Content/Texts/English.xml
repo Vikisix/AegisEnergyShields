@@ -86,7 +86,7 @@
 
   <!-- Base Outpost-Buyable Fabrication Schematics (Standalone & DLC) -->
   <entityname.blueprint_recipe_directional_shield>Schematic: Aegis-IV Hardlight Buckler</entityname.blueprint_recipe_directional_shield>
-  <entitydescription.blueprint_recipe_directional_shield>Hold secondary use (RMB) to permanently unlock the Aegis-IV Hardlight Buckler recipe crew-wide on Fabricators. Requires Weapons 35 and Electrical 25 to fabricate cleanly; higher crafting skill rolls Quality tiers (+8% / +16% / +24% shield HP, recharge, and bash power).</entitydescription.blueprint_recipe_directional_shield>
+  <entitydescription.blueprint_recipe_directional_shield>Hold secondary use (RMB) to permanently unlock the Aegis-IV Hardlight Buckler recipe crew-wide on Fabricators. Requires Weapons 35 and Electrical 25 to fabricate cleanly; higher crafting skill rolls Quality tiers (+8% / +16% / +24% shield HP &amp; recharge, +10% / +20% / +30% bash power).</entitydescription.blueprint_recipe_directional_shield>
 
   <entityname.blueprint_recipe_helios_belt>Schematic: Helios-360 Containment Belt</entityname.blueprint_recipe_helios_belt>
   <entitydescription.blueprint_recipe_helios_belt>Hold secondary use (RMB) to permanently unlock the Helios-360 Containment Belt (Bag-slot EVA 360° shield) recipe crew-wide on Fabricators. Requires Electrical 45; pairs cleanly with vanilla diving suits early-to-mid campaign (triggers Double-360° Field Interference if worn alongside Shielded EVA Diving Suits or the Vanguard Harness).</entitydescription.blueprint_recipe_helios_belt>
@@ -113,16 +113,16 @@
   <entitydescription.blueprint_recipe_abyss_divingsuit>Hold secondary use (RMB) to permanently unlock the deep-abyss Abyssal Aegis-Phase Diving Suit (6,300 m hull / 7,000 m shielded seal, EMP-hardened 220 HP barrier) recipe crew-wide on Fabricators. Requires Mechanical 70, Electrical 45, and an Aegis-EVA Combat Containment Suit chassis. Note: Supersedes Bag-slot Helios-360 belts due to Double-360° Field Interference.</entitydescription.blueprint_recipe_abyss_divingsuit>
 
   <entityname.blueprint_recipe_hull_defense>Schematic Bundle: Hull Defense Engineering</entityname.blueprint_recipe_hull_defense>
-  <entitydescription.blueprint_recipe_hull_defense>Hold secondary use (RMB) to permanently unlock the Hardlight Breach-Seal Projector (Electrical 45), Bastion Hull Retrofit Emitter (Small) (Mechanical 50, Electrical 35), and Bastion Turret Shield Emitter (Small) (Mechanical 50, Electrical 40) recipes crew-wide on Fabricators. Crafted units roll Quality tiers for physical durability while Outpost Shipyard upgrades scale shield capacity and recharge.</entitydescription.blueprint_recipe_hull_defense>
+  <entitydescription.blueprint_recipe_hull_defense>Hold secondary use (RMB) to permanently unlock the Hardlight Breach-Seal Projector (Electrical 45), Bastion Hull Retrofit Emitter (Small) (Mechanical 50, Electrical 35), and Bastion Turret Shield Emitter (Small) (Mechanical 50, Electrical 40) recipes crew-wide on Fabricators. Crafted units roll Quality tiers (+5% / +10% / +15% shield capacity &amp; recharge, stacking with Outpost Shipyard upgrades, plus physical durability on repairable hull emitters).</entitydescription.blueprint_recipe_hull_defense>
 
   <entityname.blueprint_recipe_subshield_core>Schematic: Aegis-360 Shield Core</entityname.blueprint_recipe_subshield_core>
-  <entitydescription.blueprint_recipe_subshield_core>Hold secondary use (RMB) to permanently unlock the Aegis-360 Shield Core (900 HP 360° submarine hull shield + 30° Focus Mode + 300 m Crush Buffer) recipe crew-wide on Fabricators. Requires Electrical 55 and Mechanical 35; fabricating saves marks over station purchase and rolls Quality durability while Shipyard upgrades scale shield output.</entitydescription.blueprint_recipe_subshield_core>
+  <entitydescription.blueprint_recipe_subshield_core>Hold secondary use (RMB) to permanently unlock the Aegis-360 Shield Core (900 HP 360° submarine hull shield + 30° Focus Mode + 300 m Crush Buffer) recipe crew-wide on Fabricators. Requires Electrical 55 and Mechanical 35; fabricating saves marks over station purchase and rolls Quality tiers (+5% / +10% / +15% shield capacity &amp; recharge plus physical durability, stacking with Shipyard upgrades).</entitydescription.blueprint_recipe_subshield_core>
 
   <entityname.blueprint_recipe_retrofit_large>Schematic Bundle: Heavy Bastion Retrofits</entityname.blueprint_recipe_retrofit_large>
-  <entitydescription.blueprint_recipe_retrofit_large>Hold secondary use (RMB) to permanently unlock both the Bastion Hull Retrofit Emitter (Heavy) (1,250 HP, 100° / 4.4 m fixed hull barrier) and Bastion Turret Shield Emitter (Heavy) (1,050 HP, 90° / 4.4 m aimed heavy-turret shield add-on) recipes crew-wide on Fabricators. Requires Mechanical 65 and Electrical 45; crafted units roll Quality durability while Shipyard upgrades scale shield output.</entitydescription.blueprint_recipe_retrofit_large>
+  <entitydescription.blueprint_recipe_retrofit_large>Hold secondary use (RMB) to permanently unlock both the Bastion Hull Retrofit Emitter (Heavy) (1,250 HP, 100° / 4.4 m fixed hull barrier) and Bastion Turret Shield Emitter (Heavy) (1,050 HP, 90° / 4.4 m aimed heavy-turret shield add-on) recipes crew-wide on Fabricators. Requires Mechanical 65 and Electrical 45; crafted units roll Quality tiers (+5% / +10% / +15% shield capacity &amp; recharge, stacking with Shipyard upgrades).</entitydescription.blueprint_recipe_retrofit_large>
 
   <entityname.blueprint_recipe_heavy_core>Schematic: Aegis-720 Heavy Shield Core</entityname.blueprint_recipe_heavy_core>
-  <entitydescription.blueprint_recipe_heavy_core>Hold secondary use (RMB) to permanently unlock the Tier-3 EMP-hardened Aegis-720 Heavy Shield Core (1,800 HP, 0.45× EMP / 0.50× energy damage, +500 m Crush Buffer) recipe crew-wide on Fabricators. Requires Electrical 70 and Mechanical 40; crafted cores roll Quality physical durability while Shipyard upgrades scale shield output.</entitydescription.blueprint_recipe_heavy_core>
+  <entitydescription.blueprint_recipe_heavy_core>Hold secondary use (RMB) to permanently unlock the Tier-3 EMP-hardened Aegis-720 Heavy Shield Core (1,800 HP, 0.45× EMP / 0.50× energy damage, +500 m Crush Buffer) recipe crew-wide on Fabricators. Requires Electrical 70 and Mechanical 40; crafted cores roll Quality tiers (+5% / +10% / +15% shield capacity &amp; recharge plus physical durability, stacking with Shipyard upgrades).</entitydescription.blueprint_recipe_heavy_core>
 
   <!-- Home & Harbor Blueprints & Data Storage -->
   <entityname.blueprint_subshield_core_360>Aegis-360 Shield Core (Blueprint)</entityname.blueprint_subshield_core_360>
@@ -281,6 +281,14 @@
   <shield.ui.upgrade.recharge>Shield Recharge Lv.[level] (+[pct]%)</shield.ui.upgrade.recharge>
   <shield.ui.upgrade.reboot>Reboot Lv.[level] (-[pct]% Delay)</shield.ui.upgrade.reboot>
   <shield.ui.upgrade.hardening>Hardening Lv.[level] (-[emp]% EMP, -[wear]% Wear)</shield.ui.upgrade.hardening>
+  <shield.ui.quality.capacity>Shield Capacity</shield.ui.quality.capacity>
+  <shield.ui.quality.recharge>Shield Recharge</shield.ui.quality.recharge>
+  <shield.ui.quality.bladedamage>Hardlight Blade Damage</shield.ui.quality.bladedamage>
+  <shield.ui.quality.arcdamage>Arc Disruptor Damage</shield.ui.quality.arcdamage>
+  <shield.ui.quality.subsummary>Crafted [tier] (+[pct]% HP &amp; Recharge)</shield.ui.quality.subsummary>
+  <shield.ui.quality.tier.1>Good</shield.ui.quality.tier.1>
+  <shield.ui.quality.tier.2>Excellent</shield.ui.quality.tier.2>
+  <shield.ui.quality.tier.3>Masterwork</shield.ui.quality.tier.3>
   <shield.ui.hppersec>[rate] HP/s</shield.ui.hppersec>
   <shield.ui.pctpersec>[rate]%/s</shield.ui.pctpersec>
   <shield.ui.only360>360° Only</shield.ui.only360>

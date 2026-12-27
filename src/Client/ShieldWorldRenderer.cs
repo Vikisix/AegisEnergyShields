@@ -1590,7 +1590,10 @@ namespace AegisEnergyShields.Client
             bool spriteFlippedX = (effectiveEffects & SpriteEffects.FlipHorizontally) != 0;
             bool spriteFlippedY = (effectiveEffects & SpriteEffects.FlipVertically) != 0;
 
-            Vector2 localDraw = (swapOrigin - refSize * 0.5f) * itemScale;
+            // Center collar horizontally on the turret base sprite (refSize.X * 0.5) so cropped vanilla/DLC
+            // sprites whose SwappableItem.origin.X was copied from 256/512 widths (coilgun 248, large turrets
+            // 504, cuttinglaserturret 288) never shift off-center, while keeping hull-seam Y flush on SwapOrigin.Y.
+            Vector2 localDraw = new Vector2(0f, (swapOrigin.Y - refSize.Y * 0.5f) * itemScale);
             if (spriteFlippedX) { localDraw.X = -localDraw.X; }
             if (spriteFlippedY) { localDraw.Y = -localDraw.Y; }
 

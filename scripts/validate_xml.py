@@ -25,6 +25,20 @@ FORBIDDEN_CUSTOM_COMPONENTS = {
     "BreachSealComponent",
 }
 
+VALID_BARO_QUALITY_STAT_TYPES = {
+    "condition",
+    "explosionradius",
+    "explosiondamage",
+    "repairspeed",
+    "repairtoolstructurerepairmultiplier",
+    "repairtoolstructuredamagemultiplier",
+    "repairtooldeattachtimemultiplier",
+    "firepowermultiplier",
+    "strikingpowermultiplier",
+    "strikingspeedmultiplier",
+    "firingratemultiplier",
+}
+
 REQUIRED_SETTING_KEYS = {
     "aegis.setting.personalshieldhpscale.name",
     "aegis.setting.personalshieldhpscale.tooltip",
@@ -1494,6 +1508,61 @@ def main() -> int:
                             )
 
             is_item_prefab = root.tag == "Items"
+
+            if is_item_prefab:
+                fab_children = [c for c in item_el if c.tag.lower() == "fabricate"]
+                quality_children = [c for c in item_el if c.tag.lower() == "quality"]
+                if fab_children and not quality_children:
+                    err(
+                        f"Craftable quality regression in {rel_str} ({iid}): <Item> with <Fabricate> "
+                        "must declare a <Quality> block (empty <Quality /> allowed)"
+                    )
+                for q_el in quality_children:
+                    seen_stat_types: set[str] = set()
+                    for qs in q_el:
+                        qs_tag_ci = qs.tag.lower()
+                        if qs_tag_ci not in ("qualitystat", "stattype", "statvalue"):
+                            err(
+                                f"Invalid <Quality> child <{qs.tag}> in {rel_str} ({iid}): "
+                                "expected <QualityStat stattype='...' value='...' />"
+                            )
+                            continue
+                        qs_attrs_ci = {k.lower(): v for k, v in qs.attrib.items()}
+                        raw_stat_type = qs_attrs_ci.get("stattype", "").strip()
+                        stat_type_ci = raw_stat_type.lower()
+                        if stat_type_ci not in VALID_BARO_QUALITY_STAT_TYPES:
+                            err(
+                                f"Invalid Barotrauma Quality.StatType '{raw_stat_type}' in {rel_str} ({iid}): "
+                                "must match one of Barotrauma 1.15.41.0's 11 Quality.StatType enum members"
+                            )
+                        elif stat_type_ci in seen_stat_types:
+                            err(
+                                f"Duplicate <QualityStat stattype='{raw_stat_type}'> in {rel_str} ({iid})"
+                            )
+                        else:
+                            seen_stat_types.add(stat_type_ci)
+                        raw_val = qs_attrs_ci.get("value")
+                        if raw_val is None:
+                            err(
+                                f"Missing 'value' attribute on <{qs.tag} stattype='{raw_stat_type}'> "
+                                f"in {rel_str} ({iid}) (Barotrauma Quality.ctor reads 'value', defaulting to 0)"
+                            )
+                        else:
+                            try:
+                                val_f = float(raw_val)
+                            except ValueError:
+                                err(
+                                    f"Non-numeric <{qs.tag} stattype='{raw_stat_type}' value='{raw_val}'> "
+                                    f"in {rel_str} ({iid})"
+                                )
+                            else:
+                                if not math.isfinite(val_f) or val_f <= 0.0:
+                                    err(
+                                        f"Invalid <{qs.tag} stattype='{raw_stat_type}' value='{raw_val}'> "
+                                        f"in {rel_str} ({iid}): must be a finite float > 0 "
+                                        "(prevents Barotrauma Quality.AddTooltipInfo early-exit break when rounded % == 0)"
+                                    )
+
             item_attrs_ci = {k.lower(): v for k, v in item_el.attrib.items()}
             item_tags_ci = {t.strip().lower() for t in item_attrs_ci.get("tags", "").split(",") if t.strip()}
             is_exterior_mountable = is_item_prefab and ("aegis_exterior_mountable" in item_tags_ci)

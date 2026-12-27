@@ -1329,12 +1329,25 @@ namespace AegisEnergyShields
         // ---- Outpost Station Upgrade & Crafting Quality Multipliers ----
 
         /// <summary>
-        /// Returns the scaling multiplier applied to crafted Aegis shield Max HP, Recharge Rate,
+        /// Returns the scaling multiplier applied to crafted personal shield, deployable dome,
         /// and prosthetic weapon output by item quality level:
         /// Quality 0 = 1.00x, Quality 1 (Good) = 1.08x, Quality 2 (Excellent) = 1.16x, Quality 3 (Masterwork) = 1.24x.
         /// Clamps out-of-range inputs safely into [0, 3].
         /// </summary>
         public static float QualityMultiplier(int quality) => 1.0f + 0.08f * Math.Clamp(quality, 0, 3);
+
+        /// <summary>Per-quality-tier bonus (+5%) applied to crafted submarine shields and turret shield add-ons.</summary>
+        public const float SubmarineQualityBonusPerTier = 0.05f;
+
+        /// <summary>
+        /// Returns the modest scaling multiplier applied to crafted submarine shield and turret add-on
+        /// Max HP and Recharge Rate by item quality level:
+        /// Quality 0 = 1.00x, Quality 1 (Good) = 1.05x, Quality 2 (Excellent) = 1.10x, Quality 3 (Masterwork) = 1.15x.
+        /// Stacks multiplicatively with Outpost Shipyard upgrades without overshadowing them.
+        /// Clamps out-of-range inputs safely into [0, 3].
+        /// </summary>
+        public static float SubmarineQualityMultiplier(int quality) =>
+            1.0f + SubmarineQualityBonusPerTier * Math.Clamp(quality, 0, 3);
 
         /// <summary>
         /// Returns the multiplier applied to submarine shield recharge speed (HP/s) from the

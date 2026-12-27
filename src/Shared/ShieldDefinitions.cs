@@ -1577,12 +1577,28 @@ namespace AegisEnergyShields
                     : 0f;
                 hp *= 1f + (capBonus * capacityUpgradeLevel);
             }
-            // Personal shields & deployables scale HP with crafted Quality; submarine/outpost shields scale via Shipyard upgrades only.
-            if (itemQuality > 0 && !def.IsSubmarine)
+            // Personal shields & deployables scale HP by +8%/+16%/+24%; submarine shields & turret add-ons
+            // scale modestly by +5%/+10%/+15%, stacking multiplicatively with Outpost Shipyard capacity upgrades.
+            if (itemQuality > 0)
             {
-                hp *= ShieldMath.QualityMultiplier(itemQuality);
+                hp *= def.IsSubmarine
+                    ? ShieldMath.SubmarineQualityMultiplier(itemQuality)
+                    : ShieldMath.QualityMultiplier(itemQuality);
             }
             return float.IsFinite(hp) ? Math.Max(10f, hp) : 10f;
+        }
+
+        /// <summary>
+        /// Resolves the effective crafted Quality tier [0..3] for a tracked runtime shield state:
+        /// returns <see cref="ShieldRuntimeState.TurretAddonQuality"/> for turret-mounted Bastion add-ons,
+        /// otherwise clamps the underlying <see cref="Item.Quality"/> into [0..3].
+        /// </summary>
+        public static int GetEffectiveQuality(ShieldRuntimeState? state)
+        {
+            if (state == null) { return 0; }
+            return state.IsTurretAddon
+                ? Math.Clamp(state.TurretAddonQuality, 0, 3)
+                : Math.Clamp(state.Item?.Quality ?? 0, 0, 3);
         }
 
         public static float GetEffectiveEmpMultiplier(ShieldDefinition? def)

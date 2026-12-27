@@ -179,9 +179,7 @@
       <RequiredItem identifier="fpgacircuit" amount="2" />
       <RequiredItem identifier="copper" amount="3" />
     </Fabricate>
-    <Quality>
-      <QualityStat stattype="Condition" value="0.1" />
-    </Quality>
+    <Quality />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="4,3" origin="0.5,0.5" />
     <UpgradePreviewSprite scale="1.2" texture="%ModDir%/Content/Textures/SubShieldTurrets.png" sourcerect="448,560,192,80" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.55" sourcerect="448,560,192,80" origin="0.5,0.5" />
@@ -220,9 +218,7 @@
       <RequiredItem identifier="fulguriumbatterycell" amount="3" />
       <RequiredItem identifier="fpgacircuit" amount="4" />
     </Fabricate>
-    <Quality>
-      <QualityStat stattype="Condition" value="0.1" />
-    </Quality>
+    <Quality />
     <InventoryIcon texture="%ModDir%/Content/Textures/AegisIconsAtlas.png" sheetelementsize="64,64" sheetindex="5,3" origin="0.5,0.5" />
     <UpgradePreviewSprite scale="1.0" texture="%ModDir%/Content/Textures/SubShieldTurrets.png" sourcerect="704,904,240,112" origin="0.5,0.5" />
     <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.55" sourcerect="704,904,240,112" origin="0.5,0.5" />

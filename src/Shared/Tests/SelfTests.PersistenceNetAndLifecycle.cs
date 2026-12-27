@@ -1628,7 +1628,7 @@ namespace AegisEnergyShields
 
         private static void TestQualityMultiplierAndEffectiveMaxHpStacking()
         {
-            // 1. Exact clamping & per-tier +8% / +16% / +24% curve
+            // 1. Exact clamping & per-tier +8% / +16% / +24% curve for personal shields & deployables
             AssertNear(ShieldMath.QualityMultiplier(-5), 1.00f, 1e-4f, "QualityMultiplier(-5) clamps to 1.00");
             AssertNear(ShieldMath.QualityMultiplier(-1), 1.00f, 1e-4f, "QualityMultiplier(-1) clamps to 1.00");
             AssertNear(ShieldMath.QualityMultiplier(0), 1.00f, 1e-4f, "QualityMultiplier(0) == 1.00");
@@ -1637,6 +1637,17 @@ namespace AegisEnergyShields
             AssertNear(ShieldMath.QualityMultiplier(3), 1.24f, 1e-4f, "QualityMultiplier(3) == 1.24");
             AssertNear(ShieldMath.QualityMultiplier(4), 1.24f, 1e-4f, "QualityMultiplier(4) clamps to 1.24");
             AssertNear(ShieldMath.QualityMultiplier(99), 1.24f, 1e-4f, "QualityMultiplier(99) clamps to 1.24");
+
+            // 1b. Exact clamping & per-tier +5% / +10% / +15% curve for submarine shields & turret add-ons
+            AssertNear(ShieldMath.SubmarineQualityBonusPerTier, 0.05f, 1e-4f, "SubmarineQualityBonusPerTier == 0.05");
+            AssertNear(ShieldMath.SubmarineQualityMultiplier(-5), 1.00f, 1e-4f, "SubmarineQualityMultiplier(-5) clamps to 1.00");
+            AssertNear(ShieldMath.SubmarineQualityMultiplier(-1), 1.00f, 1e-4f, "SubmarineQualityMultiplier(-1) clamps to 1.00");
+            AssertNear(ShieldMath.SubmarineQualityMultiplier(0), 1.00f, 1e-4f, "SubmarineQualityMultiplier(0) == 1.00");
+            AssertNear(ShieldMath.SubmarineQualityMultiplier(1), 1.05f, 1e-4f, "SubmarineQualityMultiplier(1) == 1.05");
+            AssertNear(ShieldMath.SubmarineQualityMultiplier(2), 1.10f, 1e-4f, "SubmarineQualityMultiplier(2) == 1.10");
+            AssertNear(ShieldMath.SubmarineQualityMultiplier(3), 1.15f, 1e-4f, "SubmarineQualityMultiplier(3) == 1.15");
+            AssertNear(ShieldMath.SubmarineQualityMultiplier(4), 1.15f, 1e-4f, "SubmarineQualityMultiplier(4) clamps to 1.15");
+            AssertNear(ShieldMath.SubmarineQualityMultiplier(99), 1.15f, 1e-4f, "SubmarineQualityMultiplier(99) clamps to 1.15");
 
             // 2. Personal shield Max HP stacking multiplicatively with Fulgurium cell (+20%)
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdHelios360, out var heliosDef), "Helios def exists");
@@ -1648,21 +1659,40 @@ namespace AegisEnergyShields
             float heliosFulgQ3 = ShieldDefinitions.GetEffectiveMaxHp(heliosDef, hasFulguriumCell: true, capacityUpgradeLevel: 0, itemQuality: 3);
             AssertNear(heliosFulgQ3, heliosFulgQ0 * 1.24f, 0.05f, "Personal shield Q3 stacks multiplicatively with Fulgurium cell");
 
-            // 3. Submarine shield Max HP scales ONLY with Outpost Capacity upgrades (+12%/lvl; Lv.5 = 1.60x) — itemQuality affects Condition only (C4/H2)
+            // 3. Submarine shield Max HP stacks Outpost Capacity upgrades (+12%/lvl; Lv.5 = 1.60x) multiplicatively with Quality (+5%/+10%/+15%)
             Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubCore360, out var coreDef), "Base 360 core def exists");
             float coreUpg5Q0 = ShieldDefinitions.GetEffectiveMaxHp(coreDef, hasFulguriumCell: false, capacityUpgradeLevel: 5, itemQuality: 0);
             float coreUpg5Q1 = ShieldDefinitions.GetEffectiveMaxHp(coreDef, hasFulguriumCell: false, capacityUpgradeLevel: 5, itemQuality: 1);
             float coreUpg5Q2 = ShieldDefinitions.GetEffectiveMaxHp(coreDef, hasFulguriumCell: false, capacityUpgradeLevel: 5, itemQuality: 2);
             float coreUpg5Q3 = ShieldDefinitions.GetEffectiveMaxHp(coreDef, hasFulguriumCell: false, capacityUpgradeLevel: 5, itemQuality: 3);
-            AssertNear(coreUpg5Q0, coreDef.MaxHp * 1.60f * ShieldDefinitions.Settings.SubShieldHpScale, 0.1f, "Submarine shield Lv.5 Capacity == 1.60x");
-            AssertNear(coreUpg5Q1, coreUpg5Q0, 0.01f, "Submarine shield Q1 does NOT stack extra MaxHp (Condition only)");
-            AssertNear(coreUpg5Q2, coreUpg5Q0, 0.01f, "Submarine shield Q2 does NOT stack extra MaxHp (Condition only)");
-            AssertNear(coreUpg5Q3, coreUpg5Q0, 0.01f, "Submarine shield Q3 does NOT stack extra MaxHp (Condition only)");
+            AssertNear(coreUpg5Q0, coreDef.MaxHp * 1.60f * ShieldDefinitions.Settings.SubShieldHpScale, 0.1f, "Submarine shield Lv.5 Capacity Q0 == 1.60x");
+            AssertNear(coreUpg5Q1, coreUpg5Q0 * 1.05f, 0.1f, "Submarine shield Lv.5 + Q1 stacks multiplicatively (1.05x)");
+            AssertNear(coreUpg5Q2, coreUpg5Q0 * 1.10f, 0.1f, "Submarine shield Lv.5 + Q2 stacks multiplicatively (1.10x)");
+            AssertNear(coreUpg5Q3, coreUpg5Q0 * 1.15f, 0.1f, "Submarine shield Lv.5 + Q3 stacks multiplicatively (1.15x)");
             AssertNear(
                 ShieldDefinitions.GetEffectiveMaxHp(coreDef, false, 5, -2),
                 coreUpg5Q0,
                 0.01f,
                 "Negative itemQuality clamps cleanly in GetEffectiveMaxHp");
+
+            // 4. GetEffectiveQuality resolves regular Item.Quality vs TurretAddonQuality cleanly
+            Assert(ShieldDefinitions.GetEffectiveQuality(null) == 0, "GetEffectiveQuality(null) == 0");
+            var mockCoreItem = CreateTestItem(6101, ShieldDefinitions.IdSubCore360);
+            var qComp = (Quality)RuntimeHelpers.GetUninitializedObject(typeof(Quality));
+            typeof(Quality).GetField("qualityLevel", TestInstFlags)?.SetValue(qComp, 2);
+            typeof(Item).GetField("qualityComponent", TestInstFlags)?.SetValue(mockCoreItem, qComp);
+            RegisterMockComponent(mockCoreItem, qComp);
+            var coreState = new ShieldRuntimeState(mockCoreItem, coreDef);
+            Assert(ShieldDefinitions.GetEffectiveQuality(coreState) == 2, "GetEffectiveQuality reads non-addon Item.Quality (2)");
+
+            var addonDef = RequireDef(ShieldDefinitions.IdTurretShieldAddonSmall);
+            var hostTurret = CreateTestItem(6102, "coilgun");
+            var addonState = new ShieldRuntimeState(hostTurret, addonDef) { TurretAddon = TurretAddonTier.Small, TurretAddonQuality = 3 };
+            Assert(ShieldDefinitions.GetEffectiveQuality(addonState) == 3, "GetEffectiveQuality reads TurretAddonQuality (3) over host turret Q0");
+            addonState.TurretAddonQuality = 99;
+            Assert(addonState.TurretAddonQuality == 3 && ShieldDefinitions.GetEffectiveQuality(addonState) == 3, "TurretAddonQuality clamps high values to 3");
+            addonState.TurretAddonQuality = -4;
+            Assert(addonState.TurretAddonQuality == 0 && ShieldDefinitions.GetEffectiveQuality(addonState) == 0, "TurretAddonQuality clamps negative values to 0");
         }
 
         private static void TestProstheticWeaponQualityMultiplierNoDoubleDip()
@@ -1700,13 +1730,60 @@ namespace AegisEnergyShields
 
         private static void TestQualityRechargeStackingAndShopTooltipFormatting()
         {
-            // Submarine recharge upgrade (+15%/lvl, no submarine Quality stacking) vs Personal shield Q3 (+24%) recharge scaling
+            // Submarine recharge upgrade (+15%/lvl) stacks with SubmarineQualityMultiplier (+5%/+10%/+15%); Personal Q3 = +24%
             float upgMult = ShieldMath.ComputeRechargeRateMultiplier(4, 0.15f); // 1.60x
-            float q3Mult = ShieldMath.QualityMultiplier(3);                     // 1.24x
-            AssertNear(20f * upgMult, 32.0f, 0.05f, "Base Core Lv.4 Recharge == 32.0 HP/s");
+            float subQ3Mult = ShieldMath.SubmarineQualityMultiplier(3);        // 1.15x
+            float q3Mult = ShieldMath.QualityMultiplier(3);                    // 1.24x
+            AssertNear(20f * upgMult, 32.0f, 0.05f, "Base Core Lv.4 Q0 Recharge == 32.0 HP/s");
+            AssertNear(20f * upgMult * subQ3Mult, 36.8f, 0.05f, "Base Core Lv.4 Q3 Recharge == 36.8 HP/s");
             AssertNear(18f * q3Mult, 22.32f, 0.05f, "Personal Helios Q3 Recharge == 22.32 HP/s");
 
 #if CLIENT
+            // Vanilla-exact inline Quality.AddTooltipInfo bonus formatter across all craftable categories
+            const string green = "144,238,144,255";
+            string heliosTip = Client.PersonalShieldInputController.FormatQualityBonusLines(ShieldDefinitions.IdHelios360, 3, green);
+            Assert(heliosTip.Contains($"  ‖color:{green}‖+24%‖color:end‖", StringComparison.Ordinal) &&
+                   heliosTip.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length == 2,
+                $"Personal shield Q3 emits 2 vanilla-formatted +24% lines (got: '{heliosTip}')");
+
+            string domeTip = Client.PersonalShieldInputController.FormatQualityBonusLines(ShieldDefinitions.IdSanctuaryDome, 2, green);
+            Assert(domeTip.Contains($"  ‖color:{green}‖+16%‖color:end‖", StringComparison.Ordinal) &&
+                   domeTip.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length == 2,
+                $"Sanctuary Dome Q2 emits 2 vanilla-formatted +16% lines (got: '{domeTip}')");
+
+            string bladeArmTip = Client.PersonalShieldInputController.FormatQualityBonusLines(ShieldDefinitions.IdAegisBladeArm, 3, green);
+            Assert(bladeArmTip.Contains($"  ‖color:{green}‖+24%‖color:end‖", StringComparison.Ordinal) &&
+                   bladeArmTip.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length == 1,
+                $"aegis_blade_arm Q3 emits 1 vanilla-formatted +24% damage line (got: '{bladeArmTip}')");
+
+            string arcArmTip = Client.PersonalShieldInputController.FormatQualityBonusLines(ShieldDefinitions.IdAegisArcArm, 1, green);
+            Assert(arcArmTip.Contains($"  ‖color:{green}‖+8%‖color:end‖", StringComparison.Ordinal) &&
+                   arcArmTip.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length == 1,
+                $"aegis_arc_arm Q1 emits 1 vanilla-formatted +8% damage line (got: '{arcArmTip}')");
+
+            string subCoreTip = Client.PersonalShieldInputController.FormatQualityBonusLines(ShieldDefinitions.IdSubCore360, 3, green);
+            Assert(subCoreTip.Contains($"  ‖color:{green}‖+15%‖color:end‖", StringComparison.Ordinal) &&
+                   subCoreTip.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length == 2,
+                $"subshield_core_360 Q3 emits 2 vanilla-formatted +15% lines (got: '{subCoreTip}')");
+
+            string turretModTip = Client.PersonalShieldInputController.FormatQualityBonusLines(ShieldDefinitions.IdTurretShieldModuleSmall, 2, green);
+            Assert(turretModTip.Contains($"  ‖color:{green}‖+10%‖color:end‖", StringComparison.Ordinal) &&
+                   turretModTip.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length == 2,
+                $"bastion_turret_module_small Q2 emits 2 vanilla-formatted +10% lines (got: '{turretModTip}')");
+
+            Assert(string.IsNullOrEmpty(Client.PersonalShieldInputController.FormatQualityBonusLines(ShieldDefinitions.IdSubCapacitor, 3, green)),
+                "subshield_capacitor emits no custom shield quality lines (native Condition only)");
+            Assert(string.IsNullOrEmpty(Client.PersonalShieldInputController.FormatQualityBonusLines(ShieldDefinitions.IdSubConsole, 3, green)),
+                "subshield_console emits no custom shield quality lines (native Condition only)");
+            Assert(string.IsNullOrEmpty(Client.PersonalShieldInputController.FormatQualityBonusLines(ShieldDefinitions.IdAegisEnergyBlade, 3, green)),
+                "aegis_energy_blade emits no duplicate custom quality lines (uses native XML StrikingPowerMultiplier)");
+            Assert(string.IsNullOrEmpty(Client.PersonalShieldInputController.FormatQualityBonusLines(ShieldDefinitions.IdAegisArcEmitter, 3, green)),
+                "aegis_arc_emitter emits no duplicate custom quality lines (uses native XML FirepowerMultiplier)");
+            Assert(string.IsNullOrEmpty(Client.PersonalShieldInputController.FormatQualityBonusLines(ShieldDefinitions.IdHelios360, 0, green)),
+                "Quality 0 emits no custom quality lines");
+            Assert(string.IsNullOrEmpty(Client.PersonalShieldInputController.FormatQualityBonusLines("wrench", 3, green)),
+                "Non-Aegis item emits no custom quality lines");
+
             // BlueprintShopTooltipPatch pure formatting, idempotency, and null guards
             string learned = "This recipe has already been learned.";
             string unlearned = "This recipe has not been learned yet.";
@@ -2114,9 +2191,14 @@ namespace AegisEnergyShields
                 AccessTools.Method(typeof(SettingsMenu), nameof(SettingsMenu.Close), Type.EmptyTypes),
                 typeof(Client.PersonalShieldInputController),
                 "SettingsMenuClosePostfix");
+            VerifyHook(
+                "Quality.AddTooltipInfo(ref LocalizedString, ref LocalizedString)",
+                AccessTools.Method(typeof(Quality), nameof(Quality.AddTooltipInfo), new[] { typeof(LocalizedString).MakeByRefType(), typeof(LocalizedString).MakeByRefType() }),
+                typeof(Client.PersonalShieldInputController),
+                "QualityAddTooltipInfoPostfix");
 
-            Assert(distinctTargets.Count == 61, $"Expected 61 distinct Client Harmony target methods, validated {distinctTargets.Count}");
-            Assert(totalHandlersValidated == 75, $"Expected 75 Client Harmony patch handlers, validated {totalHandlersValidated}");
+            Assert(distinctTargets.Count == 62, $"Expected 62 distinct Client Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 76, $"Expected 76 Client Harmony patch handlers, validated {totalHandlersValidated}");
 #else
             Assert(distinctTargets.Count == 49, $"Expected 49 distinct Server Harmony target methods, validated {distinctTargets.Count}");
             Assert(totalHandlersValidated == 64, $"Expected 64 Server Harmony patch handlers, validated {totalHandlersValidated}");

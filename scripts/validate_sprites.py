@@ -1086,6 +1086,36 @@ def validate_turret_addon_sprites(
                     f"(mean RGB=({mr:.1f},{mg:.1f},{mb:.1f}), luma={luma:.1f})"
                 )
 
+    # Exact pixel-for-pixel horizontal mirror symmetry guard on full-width small turret mount collars
+    for sym_key in ("turret_mount_small", "turret_mount_small_emissive"):
+        raw = tur_manifest.get(sym_key)
+        if raw is None:
+            continue
+        rx, ry, rw, rh = (int(v) for v in raw)
+        half_w = rw // 2
+        mismatches = 0
+        max_delta = 0
+        for y in range(ry, ry + rh):
+            row = y * atlas_w
+            for x in range(half_w):
+                li = (row + rx + x) * 4
+                ri = (row + rx + (rw - 1 - x)) * 4
+                d = max(
+                    abs(pixels[li] - pixels[ri]),
+                    abs(pixels[li + 1] - pixels[ri + 1]),
+                    abs(pixels[li + 2] - pixels[ri + 2]),
+                    abs(pixels[li + 3] - pixels[ri + 3]),
+                )
+                if d > 0:
+                    mismatches += 1
+                    if d > max_delta:
+                        max_delta = d
+        if mismatches > 0:
+            errors.append(
+                f"Turret addon regression ({sym_key}): expected exact horizontal mirror symmetry, "
+                f"found {mismatches} mismatched pixel pairs (max channel diff={max_delta})"
+            )
+
 
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent

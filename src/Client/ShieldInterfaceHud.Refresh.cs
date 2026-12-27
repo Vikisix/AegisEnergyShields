@@ -1022,6 +1022,32 @@ namespace AegisEnergyShields.Client
             }
         }
 
+        internal static string FormatQualityTierName(int quality)
+        {
+            return Math.Clamp(quality, 0, 3) switch
+            {
+                1 => GetLoc("shield.ui.quality.tier.1", "Good"),
+                2 => GetLoc("shield.ui.quality.tier.2", "Excellent"),
+                3 => GetLoc("shield.ui.quality.tier.3", "Masterwork"),
+                _ => string.Empty
+            };
+        }
+
+        internal static string FormatSubmarineQualitySummary(int quality)
+        {
+            int clamped = Math.Clamp(quality, 0, 3);
+            if (clamped <= 0) { return string.Empty; }
+
+            string tier = FormatQualityTierName(clamped);
+            int pct = (int)Math.Round((ShieldMath.SubmarineQualityMultiplier(clamped) - 1f) * 100f);
+            string pctStr = pct.ToString(CultureInfo.InvariantCulture);
+            return GetLocWithVars(
+                "shield.ui.quality.subsummary",
+                "[tier]", tier,
+                "[pct]", pctStr,
+                $"Crafted {tier} (+{pctStr}% HP & Recharge)");
+        }
+
         private static float ComputeEffectiveRechargeHpPerSec(
             ShieldRuntimeState? unitState,
             float displayRechargeRate)
@@ -1033,8 +1059,13 @@ namespace AegisEnergyShields.Client
             int recLvl = unitState.Item != null && !unitState.Item.Removed
                 ? SubmarineShieldManager.GetUpgradeLevel(unitState.Item, ShieldDefinitions.UpgradeIdRecharge)
                 : 0;
+            int effectiveQuality = ShieldDefinitions.GetEffectiveQuality(unitState);
+            float qualityMult = unitState.ShieldDef.IsSubmarine
+                ? ShieldMath.SubmarineQualityMultiplier(effectiveQuality)
+                : ShieldMath.QualityMultiplier(effectiveQuality);
             return unitState.ShieldDef.RechargeRate
                 * ShieldMath.ComputeRechargeRateMultiplier(recLvl, bonusPerLevel)
+                * qualityMult
                 * clampedSlider;
         }
 
@@ -1047,6 +1078,7 @@ namespace AegisEnergyShields.Client
             Item? unitItem = unitState?.Item;
             ReadConsoleUpgradeLevels(unitItem, out int capLvl, out int effLvl, out int recLvl, out int rebLvl, out int hardLvl);
 
+            int itemQuality = ShieldDefinitions.GetEffectiveQuality(unitState);
             float effRechHpPerSec = ComputeEffectiveRechargeHpPerSec(unitState, displayRechargeRate);
             int effRechTenths = (int)Math.Round(Math.Max(0f, effRechHpPerSec) * 10f);
 
@@ -1056,7 +1088,8 @@ namespace AegisEnergyShields.Client
             int curPctInt = unitState != null ? (int)Math.Round(unitState.NormalizedCharge * 100f) : 0;
             int combinedHpKey = unitState != null ? unchecked(((curHpInt + 1) * 397) ^ effectiveMaxHpInt) : -1;
 
-            int levelKey = ((showNumeric ? 1 : 0) << 21)
+            int levelKey = (Math.Clamp(itemQuality, 0, 3) << 22)
+                | ((showNumeric ? 1 : 0) << 21)
                 | ((hasUnit ? 1 : 0) << 20)
                 | (Math.Clamp(capLvl, 0, 15) << 16)
                 | (Math.Clamp(effLvl, 0, 15) << 12)
@@ -1075,21 +1108,34 @@ namespace AegisEnergyShields.Client
             panel.CacheUpgradeTipRechTenths = effRechTenths;
 
             string noneStr = GetLoc("shield.ui.upgrades.none", "No Outpost upgrades installed");
+            string qualitySummary = itemQuality > 0 ? FormatSubmarineQualitySummary(itemQuality) : string.Empty;
 
-            // 1) Target Selector: selector hint + full 5-upgrade summary for the selected unit
+            // 1) Target Selector: selector hint + full 5-upgrade summary + crafted quality summary
             string baseTargetHint = GetLoc("shield.ui.target.tooltip", "Cycle between connected submarine shield units");
-            string targetTooltip = hasUnit
-                ? $"{baseTargetHint}\n{FormatUpgradeSummary(capLvl, effLvl, recLvl, rebLvl, hardLvl)}"
-                : baseTargetHint;
+            string targetTooltip;
+            if (!hasUnit)
+            {
+                targetTooltip = baseTargetHint;
+            }
+            else if (itemQuality > 0)
+            {
+                targetTooltip = $"{baseTargetHint}\n{FormatUpgradeSummary(capLvl, effLvl, recLvl, rebLvl, hardLvl)}\n{qualitySummary}";
+            }
+            else
+            {
+                targetTooltip = $"{baseTargetHint}\n{FormatUpgradeSummary(capLvl, effLvl, recLvl, rebLvl, hardLvl)}";
+            }
             if (SetToolTipIfChanged(panel.TargetLabelFrame, ref panel.CacheTargetTooltip, targetTooltip) &&
                 panel.TargetLabelText != null)
             {
                 panel.TargetLabelText.ToolTip = targetTooltip;
             }
 
-            // 2) Integrity Bar: exact Current / Max HP (%) + Capacity upgrade bonus
+            // 2) Integrity Bar: exact Current / Max HP (%) + Capacity upgrade & crafted quality bonus
             string integrityLbl = GetLoc("shield.ui.integrity", "Integrity");
-            string capPart = capLvl > 0 ? FormatSingleUpgradeBonus(UpgradeBonusKind.Capacity, capLvl) : noneStr;
+            string capPart = capLvl > 0
+                ? (itemQuality > 0 ? $"{FormatSingleUpgradeBonus(UpgradeBonusKind.Capacity, capLvl)} · {qualitySummary}" : FormatSingleUpgradeBonus(UpgradeBonusKind.Capacity, capLvl))
+                : (itemQuality > 0 ? $"{qualitySummary} · {noneStr}" : noneStr);
             string integrityTip = effectiveMaxHpInt > 0 && curHpInt >= 0
                 ? $"{integrityLbl}: {curHpInt.ToString("N0", CultureInfo.InvariantCulture)} / {effectiveMaxHpInt.ToString("N0", CultureInfo.InvariantCulture)} ({curPctInt}%) · {capPart}"
                 : $"{integrityLbl}: -- · {capPart}";
@@ -1102,7 +1148,7 @@ namespace AegisEnergyShields.Client
                 : $"{powerLbl}: {noneStr}";
             SetToolTipIfChanged(panel.PowerLoadTileFrame, ref panel.CachePowerLoadTooltip, powerTip);
 
-            // 4) Recharge Rate Slider (track + thumb): %/s by default (HP/s when ShowNumericReadouts is enabled) + upgrades
+            // 4) Recharge Rate Slider (track + thumb): %/s by default (HP/s when ShowNumericReadouts is enabled) + upgrades & crafted quality
             string rechargeLbl = GetLoc("rechargerate", "Recharge rate");
             string ratePrefix;
             if (effRechTenths > 0)
@@ -1126,7 +1172,7 @@ namespace AegisEnergyShields.Client
             string rechargeTip;
             if (recLvl > 0 || rebLvl > 0)
             {
-                var rsb = new StringBuilder(112);
+                var rsb = new StringBuilder(144);
                 rsb.Append(rechargeLbl).Append(": ").Append(ratePrefix).Append(" · ");
                 if (recLvl > 0) { rsb.Append(FormatSingleUpgradeBonus(UpgradeBonusKind.Recharge, recLvl)); }
                 if (rebLvl > 0)
@@ -1134,7 +1180,15 @@ namespace AegisEnergyShields.Client
                     if (recLvl > 0) { rsb.Append(" · "); }
                     rsb.Append(FormatSingleUpgradeBonus(UpgradeBonusKind.Reboot, rebLvl));
                 }
+                if (itemQuality > 0)
+                {
+                    rsb.Append(" · ").Append(qualitySummary);
+                }
                 rechargeTip = rsb.ToString();
+            }
+            else if (itemQuality > 0)
+            {
+                rechargeTip = $"{rechargeLbl}: {ratePrefix} · {qualitySummary} · {noneStr}";
             }
             else
             {

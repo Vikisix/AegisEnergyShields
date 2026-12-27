@@ -3652,20 +3652,24 @@ namespace AegisEnergyShields
             ShieldEventHub.OnTurretAddonDetached += id => detachedEventId = id;
             ShieldEventHub.OnShieldStateChanged += _ => stateChangedCount++;
 
-            // 1. Install Small turret addon -> registered in ActiveSubShields, OFF by default, full HP
-            var st = ShieldStateStore.SetTurretAddonTier(coilgun, TurretAddonTier.Small, resetHpToFull: true);
-            Assert(st != null, "SetTurretAddonTier(Small) returns runtime state");
+            // 1. Install Small turret addon at Quality 3 (Masterwork) -> registered in ActiveSubShields, OFF by default, +15% MaxHp (632.5)
+            var st = ShieldStateStore.SetTurretAddonTier(coilgun, TurretAddonTier.Small, resetHpToFull: true, quality: 3);
+            Assert(st != null, "SetTurretAddonTier(Small, quality: 3) returns runtime state");
             Assert(st!.IsTurretAddon && st.TurretAddon == TurretAddonTier.Small, "State tracks TurretAddonTier.Small");
+            Assert(st.TurretAddonQuality == 3 && ShieldStateStore.GetTurretAddonQuality(coilgun) == 3,
+                "State & ShieldStateStore preserve crafted TurretAddonQuality == 3");
+            Assert(ShieldDefinitions.GetEffectiveQuality(st) == 3, "GetEffectiveQuality returns TurretAddonQuality == 3");
             Assert(!st.IsEnabled, "Turret addon starts OFF by default");
-            AssertNear(st.MaxHp, 550f, 1e-3f, "Small turret addon MaxHp == 550");
-            AssertNear(st.CurrentHp, 550f, 1e-3f, "Small turret addon boots at full HP");
+            float expectedSmallQ3Max = 550f * ShieldMath.SubmarineQualityMultiplier(3); // 632.5
+            AssertNear(st.MaxHp, expectedSmallQ3Max, 0.05f, "Small turret addon Q3 MaxHp == 632.5 (+15%)");
+            AssertNear(st.CurrentHp, expectedSmallQ3Max, 0.05f, "Small turret addon Q3 boots at full HP");
             Assert(ShieldStateStore.IsTurretShieldAddon(coilgun) && ShieldStateStore.GetTurretAddonTier(coilgun) == TurretAddonTier.Small,
                 "ShieldStateStore reflects installed Small tier");
             Assert(ShieldStateStore.ActiveSubShields.Count == 1 && ReferenceEquals(ShieldStateStore.ActiveSubShields[0], st),
                 "Installed turret addon registered in ActiveSubShields");
             Assert(stateChangedCount >= 1, "Install raises OnShieldStateChanged");
 
-            // 2. XML save/load round-trip preserves aegis_turret_addon, HP, enabled state, and Turret RotationLimits
+            // 2. XML save/load round-trip preserves aegis_turret_addon, aegis_turret_addon_quality, HP, enabled state, and Turret RotationLimits
             st.IsEnabled = true;
             st.CurrentHp = 312.5f;
             var savedXml = new XElement("Item",
@@ -3675,66 +3679,149 @@ namespace AegisEnergyShields
 
             Assert(ShieldStateStore.TryParseTurretAddonAttribute(savedXml, out var parsedTier) && parsedTier == TurretAddonTier.Small,
                 "SaveStateToXml writes parseable aegis_turret_addon='small'");
+            Assert(ShieldStateStore.TryParseTurretAddonQualityAttribute(savedXml, out int parsedQuality) && parsedQuality == 3,
+                "SaveStateToXml writes parseable aegis_turret_addon_quality='3'");
             Assert(ShieldStateStore.FormatTurretAddonAttribute(TurretAddonTier.Large) == "large", "Large attr format");
+
+            var legacyXmlNoQuality = new XElement("Item",
+                new XAttribute("identifier", "coilgun"),
+                new XAttribute("aegis_turret_addon", "small"));
+            Assert(!ShieldStateStore.TryParseTurretAddonQualityAttribute(legacyXmlNoQuality, out int legacyQ) && legacyQ == 0,
+                "Legacy saves without aegis_turret_addon_quality default cleanly to quality 0");
 
             var restoredItem = CreateTestTaggedItem(7202, "pulselaser", "turret", "smallturret");
             typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(restoredItem, sub);
             AttachMockTurret(restoredItem, new Vector2(180f, 360f), projectileCount: 1);
-            var restoredState = ShieldStateStore.SetTurretAddonTier(restoredItem, parsedTier, resetHpToFull: false)!;
+            var restoredState = ShieldStateStore.SetTurretAddonTier(restoredItem, parsedTier, resetHpToFull: false, quality: parsedQuality)!;
             ShieldStateStore.LoadStateFromXml(restoredState, savedXml, isPrefabSwap: false);
             Assert(restoredState.IsEnabled, "Loaded turret addon preserves aegis_enabled=true");
+            Assert(restoredState.TurretAddonQuality == 3 && ShieldStateStore.GetTurretAddonQuality(restoredItem) == 3,
+                "Loaded turret addon preserves TurretAddonQuality == 3");
+            AssertNear(restoredState.MaxHp, expectedSmallQ3Max, 0.2f, "Loaded turret addon preserves Q3 MaxHp");
             AssertNear(restoredState.CurrentHp, 312.5f, 0.2f, "Loaded turret addon preserves aegis_hp");
             Assert(restoredState.HasExplicitMountLimits && MathF.Abs(restoredState.MountSweepDeg - 180f) < 1f,
                 "Loaded turret addon preserves Turret RotationLimits sweep");
 
-            // Swap detection (coilgun -> pulselaser pendingswap)
+            // Swap detection (coilgun -> pulselaser pendingswap) + full Q3 MaxHp refresh on swap
             var swapXml = new XElement("Item",
                 new XAttribute("identifier", "coilgun"),
                 new XAttribute("pendingswap", "pulselaser"),
-                new XAttribute("aegis_turret_addon", "small"));
+                new XAttribute("aegis_turret_addon", "small"),
+                new XAttribute("aegis_turret_addon_quality", "3"),
+                new XAttribute("aegis_hp", "100"),
+                new XAttribute("aegis_maxhp", "550"));
             Assert(ShieldStateStore.IsPrefabSwapElement(swapXml, "pulselaser"),
                 "pendingswap coilgun -> pulselaser recognized as prefab swap");
             Assert(!ShieldStateStore.IsPrefabSwapElement(swapXml, "coilgun"),
                 "Unexecuted pendingswap while docked not falsely treated as swap");
+            ShieldStateStore.LoadStateFromXml(restoredState, swapXml, isPrefabSwap: true);
+            AssertNear(restoredState.MaxHp, expectedSmallQ3Max, 0.2f, "Turret swap boots at full Q3 MaxHp");
+            AssertNear(restoredState.CurrentHp, expectedSmallQ3Max, 0.2f, "Turret swap resets CurrentHp to full Q3 MaxHp");
 
-            // 3. Detach removes from all store tables and fires OnTurretAddonDetached with item ID
-            ShieldStateStore.SetTurretAddonTier(coilgun, TurretAddonTier.None);
-            Assert(!ShieldStateStore.IsTurretShieldAddon(coilgun), "Detached turret has TurretAddonTier.None");
-            Assert(!ShieldStateStore.TryGet(coilgun, out _), "Detached turret removed from StateTable");
-            Assert(detachedEventId == coilgun.ID, $"OnTurretAddonDetached must fire with item ID {coilgun.ID} (got {detachedEventId})");
+            // 2b. HandleItemReplaced Case 0: same-tier weapon swap carries TurretAddonQuality; uninstall to hardpoint enqueues PendingTurretModuleReturn with Quality 3
+            SubmarineShieldManager.ClearPendingTurretModuleReturnsForTesting();
+            try
+            {
+                var swappedLaser = CreateTestTaggedItem(7203, "pulselaser", "turret", "smallturret");
+                typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(swappedLaser, sub);
+                AttachMockTurret(swappedLaser, new Vector2(180f, 360f), projectileCount: 1);
+
+                SubmarineShieldManager.HandleItemReplaced(coilgun, swappedLaser);
+                Assert(!ShieldStateStore.IsTurretShieldAddon(coilgun) && ShieldStateStore.GetTurretAddonQuality(coilgun) == 0,
+                    "Old swapped turret cleared cleanly");
+                Assert(ShieldStateStore.GetTurretAddonTier(swappedLaser) == TurretAddonTier.Small &&
+                       ShieldStateStore.GetTurretAddonQuality(swappedLaser) == 3,
+                    "HandleItemReplaced same-tier weapon swap preserves TurretAddonTier.Small and Quality 3");
+                Assert(ShieldStateStore.TryGet(swappedLaser, out var swappedState) &&
+                       swappedState.TurretAddonQuality == 3 &&
+                       MathF.Abs(swappedState.MaxHp - expectedSmallQ3Max) < 0.2f,
+                    "Transferred turret addon state boots with Quality 3 MaxHp");
+
+                var emptyHardpoint = CreateTestTaggedItem(7204, "turrethardpoint", "hardpoint");
+                typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(emptyHardpoint, sub);
+                SubmarineShieldManager.HandleItemReplaced(swappedLaser, emptyHardpoint);
+
+                var pending = SubmarineShieldManager.PeekPendingTurretModuleReturnsForTesting();
+                Assert(pending.Count == 1 && pending.LastTier == TurretAddonTier.Small && pending.LastQuality == 3,
+                    $"Hardpoint uninstall must enqueue PendingTurretModuleReturn(Small, Q3), got ({pending.Count}, {pending.LastTier}, Q{pending.LastQuality})");
+            }
+            finally
+            {
+                SubmarineShieldManager.ClearPendingTurretModuleReturnsForTesting();
+            }
+
+            // 3. Detach removes from all store tables, zeroes quality, and fires OnTurretAddonDetached with item ID
+            detachedEventId = 0;
+            ShieldStateStore.SetTurretAddonTier(restoredItem, TurretAddonTier.None);
+            Assert(!ShieldStateStore.IsTurretShieldAddon(restoredItem), "Detached turret has TurretAddonTier.None");
+            Assert(ShieldStateStore.GetTurretAddonQuality(restoredItem) == 0, "Detached turret has TurretAddonQuality == 0");
+            Assert(!ShieldStateStore.TryGet(restoredItem, out _), "Detached turret removed from StateTable");
+            Assert(detachedEventId == restoredItem.ID, $"OnTurretAddonDetached must fire with item ID {restoredItem.ID} (got {detachedEventId})");
         }
 
         private static void TurretAddon_NetFlagsBits14To15_PacketRoundTrip_And_ControlOpcodes()
         {
             using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
 
-            // 1. Bits 14..15 encode TurretAddonTier cleanly without touching bits 0..13 (including OwnerTeam bits 12..13)
+            // 1. Bits 14..15 encode TurretAddonTier and bits 1 & 3 encode TurretAddonQuality (0..3) without colliding with any other flag bit
             Assert(ShieldRuntimeState.FlagTurretAddonShift == 14 && ShieldRuntimeState.FlagTurretAddonMask == 0xC000,
                 "TurretAddon flags occupy bits 14..15 (0xC000)");
-            ushort lowerWithTeam = AegisShieldStateRecord.PackOwnerTeamFlags(0x0915, CharacterTeamType.Team2, true);
+            Assert(ShieldRuntimeState.FlagTurretAddonQualityLoBit == 1 &&
+                   ShieldRuntimeState.FlagTurretAddonQualityHiBit == 3 &&
+                   ShieldRuntimeState.FlagTurretAddonQualityMask == 0x000A,
+                "TurretAddonQuality flags occupy reserved bits 1 and 3 (0x000A)");
+
+            // Test every quality (0..3) x tier (None/Small/Large) against ALL other non-reserved flag bits set (0x0FF5) + OwnerTeam
+            ushort lowerAllOtherBits = AegisShieldStateRecord.PackOwnerTeamFlags(0x0FF5, CharacterTeamType.Team2, true);
+            Assert((lowerAllOtherBits & ShieldRuntimeState.FlagTurretAddonQualityMask) == 0,
+                "Base test mask leaves reserved bits 1 and 3 clear");
 
             foreach (TurretAddonTier tier in new[] { TurretAddonTier.None, TurretAddonTier.Small, TurretAddonTier.Large })
             {
-                ushort packed = AegisShieldStateRecord.PackTurretAddonFlags(lowerWithTeam, tier);
-                Assert((packed & 0x3FFF) == lowerWithTeam, $"Packing {tier} must preserve bits 0..13");
-                Assert(AegisShieldStateRecord.DecodeTurretAddon(packed) == tier, $"DecodeTurretAddon round-trips {tier}");
-                Assert(AegisShieldStateRecord.DecodeOwnerTeam(packed, out bool hasTeam) == CharacterTeamType.Team2 && hasTeam,
-                    $"Packing {tier} preserves OwnerTeam bits 12..13");
+                for (int q = 0; q <= 3; q++)
+                {
+                    ushort packed = AegisShieldStateRecord.PackTurretAddonFlags(lowerAllOtherBits, tier);
+                    packed = AegisShieldStateRecord.PackTurretAddonQualityFlags(packed, q);
+                    Assert((packed & 0x3FF5) == lowerAllOtherBits, $"Packing ({tier}, Q{q}) must preserve all other bits 0..13");
+                    Assert(AegisShieldStateRecord.DecodeTurretAddon(packed) == tier, $"DecodeTurretAddon round-trips {tier}");
+                    Assert(AegisShieldStateRecord.DecodeTurretAddonQuality(packed) == q, $"DecodeTurretAddonQuality round-trips Q{q}");
+                    Assert(AegisShieldStateRecord.DecodeOwnerTeam(packed, out bool hasTeam) == CharacterTeamType.Team2 && hasTeam,
+                        $"Packing ({tier}, Q{q}) preserves OwnerTeam bits 12..13");
+                }
             }
 
-            // 2. ShieldRuntimeState PackStateFlags / ApplySyncedState round-trip
-            var smallDef = RequireDef(ShieldDefinitions.IdTurretShieldAddonSmall);
+            // Clamping check on out-of-range quality values
+            Assert(AegisShieldStateRecord.DecodeTurretAddonQuality(AegisShieldStateRecord.PackTurretAddonQualityFlags(0, -5)) == 0,
+                "Negative quality clamps to 0");
+            Assert(AegisShieldStateRecord.DecodeTurretAddonQuality(AegisShieldStateRecord.PackTurretAddonQualityFlags(0, 99)) == 3,
+                "Oversized quality clamps to 3");
+
+            // 2. ShieldRuntimeState PackStateFlags / ApplySyncedState round-trip (including MP client TurretAddonTable sync!)
             var largeDef = RequireDef(ShieldDefinitions.IdTurretShieldAddonLarge);
             var txItem = CreateTestItem(7301, "flakcannon");
-            var txState = new ShieldRuntimeState(txItem, largeDef) { IsEnabled = true, HasPower = true, CurrentHp = 840f };
+            var txState = new ShieldRuntimeState(txItem, largeDef)
+            {
+                IsEnabled = true,
+                HasPower = true,
+                TurretAddon = TurretAddonTier.Large,
+                TurretAddonQuality = 3,
+                CurrentHp = 840f
+            };
             ushort txFlags = txState.PackStateFlags();
             Assert(ShieldRuntimeState.DecodeTurretAddonBits(txFlags) == TurretAddonTier.Large,
                 "PackStateFlags encodes TurretAddonTier.Large into bits 14..15");
+            Assert(ShieldRuntimeState.DecodeTurretAddonQualityBits(txFlags) == 3,
+                "PackStateFlags encodes TurretAddonQuality == 3 into bits 1 and 3");
 
-            var rxState = new ShieldRuntimeState(txItem, smallDef);
-            rxState.ApplySyncedState(840f, 1050f, txFlags, 90f, 0f, 700f, 80f, 1.0f);
+            // Simulate MP Client path: SetTurretAddonTier(..., resetHpToFull: false) with default quality 0, then ApplySyncedState
+            var rxItem = CreateTestTaggedItem(7302, "flakcannon", "turret", "largeturret");
+            var rxState = ShieldStateStore.SetTurretAddonTier(rxItem, TurretAddonTier.Large, resetHpToFull: false)!;
+            Assert(ShieldStateStore.GetTurretAddonQuality(rxItem) == 0, "Client pre-sync addon quality starts at 0");
+            rxState.ApplySyncedState(840f, 1207.5f, txFlags, 90f, 0f, 700f, 80f, 1.0f);
             Assert(rxState.TurretAddon == TurretAddonTier.Large && rxState.IsEnabled && rxState.HasPower,
                 "ApplySyncedState restores TurretAddonTier.Large, IsEnabled, and HasPower");
+            Assert(rxState.TurretAddonQuality == 3 && ShieldStateStore.GetTurretAddonQuality(rxItem) == 3,
+                "ApplySyncedState restores TurretAddonQuality == 3 on both state and TurretAddonTable");
 
             // 3. Full INetSerializableStruct wire round-trip (StateBatch + Control opcodes 10..12)
             try
@@ -3747,7 +3834,7 @@ namespace AegisEnergyShields
                         {
                             ItemId = 7301,
                             Hp = 840f,
-                            MaxHp = 1050f,
+                            MaxHp = 1207.5f,
                             Flags = txFlags,
                             AngleQuant = 64,
                             PowerKwQuant = 700,
@@ -3760,6 +3847,8 @@ namespace AegisEnergyShields
                 Assert(batchOut.Entries != null && batchOut.Entries.Length == 1, "StateBatch packet round-trips 1 entry");
                 Assert(AegisShieldStateRecord.DecodeTurretAddon(batchOut.Entries![0].Flags) == TurretAddonTier.Large,
                     "Wire StateBatch preserves TurretAddonTier.Large in bits 14..15");
+                Assert(AegisShieldStateRecord.DecodeTurretAddonQuality(batchOut.Entries![0].Flags) == 3,
+                    "Wire StateBatch preserves TurretAddonQuality == 3 in bits 1 and 3");
 
                 var installCtrl = NetRoundTrip(new AegisControlPacket
                 {

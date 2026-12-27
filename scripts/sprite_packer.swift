@@ -488,6 +488,25 @@ func cropRect(_ src: RGBAImage, x: Int, y: Int, w: Int, h: Int) -> RGBAImage {
     return out
 }
 
+/// Enforces exact pixel-for-pixel horizontal mirror symmetry by copying the right half
+/// (x = width/2 .. width-1) mirrored onto the left half (x = 0 .. width/2-1).
+func mirrorRightOntoLeft(_ src: RGBAImage) -> RGBAImage {
+    let w = src.width, h = src.height
+    let half = w / 2
+    var out = src
+    for y in 0..<h {
+        for x in 0..<half {
+            let si = src.idx(w - 1 - x, y)
+            let di = out.idx(x, y)
+            out.data[di]     = src.data[si]
+            out.data[di + 1] = src.data[si + 1]
+            out.data[di + 2] = src.data[si + 2]
+            out.data[di + 3] = src.data[si + 3]
+        }
+    }
+    return out
+}
+
 func rotate90CCW(_ src: RGBAImage) -> RGBAImage {
     let w = src.width, h = src.height
     var out = RGBAImage(width: h, height: w)
@@ -3311,10 +3330,12 @@ blit(tLgGlow,    into: &turAtlas, x: 0,   y: 640); record("SubShieldTurrets.png"
 blit(tLgBaseDmg, into: &turAtlas, x: 256, y: 640); record("SubShieldTurrets.png", "emitter_large_damaged",  256, 640, 448, 384)
 
 // Turret Attach-Point Bastion Shield Mount Collars (packed strictly in unused SubShieldTurrets.png regions)
-// Small turret symmetric hull-mount collar (320x128, exact 4:1 downsample preserving SwapOrigin anchor)
-let (tMountSmBase, tMountSmGlow) = splitTurretAddonBaseAndWhiteEmissive(
+// Small turret symmetric hull-mount collar (320x128, exact 4:1 downsample with right-to-left mirror symmetry)
+let (tMountSmBaseRaw, tMountSmGlowRaw) = splitTurretAddonBaseAndWhiteEmissive(
     resizeExact(sTurretMountSmall, width: 320, height: 128)
 )
+let tMountSmBase = mirrorRightOntoLeft(tMountSmBaseRaw)
+let tMountSmGlow = mirrorRightOntoLeft(tMountSmGlowRaw)
 blit(tMountSmBase, into: &turAtlas, x: 704, y: 640); record("SubShieldTurrets.png", "turret_mount_small",          704, 640, 320, 128)
 blit(tMountSmGlow, into: &turAtlas, x: 704, y: 768); record("SubShieldTurrets.png", "turret_mount_small_emissive", 704, 768, 320, 128)
 

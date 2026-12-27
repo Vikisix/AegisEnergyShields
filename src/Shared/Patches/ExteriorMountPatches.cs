@@ -1342,7 +1342,12 @@ namespace AegisEnergyShields.Patches
                 return false;
             }
 
-            var state = ShieldStateStore.SetTurretAddonTier(result.TargetTurret, result.ModuleTier, resetHpToFull: true);
+            int moduleQuality = Math.Clamp(moduleItem.Quality, 0, 3);
+            var state = ShieldStateStore.SetTurretAddonTier(
+                result.TargetTurret,
+                result.ModuleTier,
+                resetHpToFull: true,
+                quality: moduleQuality);
             if (state == null)
             {
                 return false;
@@ -1384,10 +1389,15 @@ namespace AegisEnergyShields.Patches
 
             TurretAddonTier detachedTier = result.InstalledTier;
             Item targetTurret = result.TargetTurret;
+            int detachedQuality = ShieldStateStore.GetTurretAddonQuality(targetTurret);
             Vector2 cuePos = result.InteractAnchor?.WorldPosition ?? targetTurret.WorldPosition;
 
             if (ShieldStateStore.TryGet(targetTurret, out var prevState) && prevState != null)
             {
+                if (detachedQuality <= 0 && prevState.TurretAddonQuality > 0)
+                {
+                    detachedQuality = Math.Clamp(prevState.TurretAddonQuality, 0, 3);
+                }
                 prevState.IsEnabled = false;
                 prevState.LivePowerDemandKw = 0f;
             }
@@ -1402,7 +1412,7 @@ namespace AegisEnergyShields.Patches
                 volumeScale: 0.85f,
                 isSubmarine: true));
 
-            SpawnDetachedTurretModuleForCharacter(detachedTier, user, cuePos);
+            SpawnDetachedTurretModuleForCharacter(detachedTier, user, cuePos, detachedQuality);
             return true;
         }
 
@@ -1508,12 +1518,17 @@ namespace AegisEnergyShields.Patches
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void SpawnDetachedTurretModuleForCharacter(TurretAddonTier tier, Character? user, Vector2 fallbackWorldPos)
+        internal static void SpawnDetachedTurretModuleForCharacter(
+            TurretAddonTier tier,
+            Character? user,
+            Vector2 fallbackWorldPos,
+            int quality = 0)
         {
             string moduleId = ShieldDefinitions.GetTurretModuleItemId(tier);
             if (string.IsNullOrEmpty(moduleId)) { return; }
             if (AegisShieldsMod.Instance == null) { return; }
 
+            int clampedQuality = Math.Clamp(quality, 0, 3);
             try
             {
                 if (!ItemPrefab.Prefabs.TryGet(new Identifier(moduleId), out ItemPrefab? prefab) || prefab == null)
@@ -1524,11 +1539,11 @@ namespace AegisEnergyShields.Patches
 
                 if (user != null && !user.Removed && user.Inventory != null)
                 {
-                    Entity.Spawner.AddItemToSpawnQueue(prefab, user.Inventory, spawnIfInventoryFull: true);
+                    Entity.Spawner.AddItemToSpawnQueue(prefab, user.Inventory, quality: clampedQuality, spawnIfInventoryFull: true);
                 }
                 else
                 {
-                    Entity.Spawner.AddItemToSpawnQueue(prefab, fallbackWorldPos);
+                    Entity.Spawner.AddItemToSpawnQueue(prefab, fallbackWorldPos, quality: clampedQuality);
                 }
             }
             catch (Exception ex)
