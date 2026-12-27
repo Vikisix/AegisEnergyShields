@@ -260,7 +260,7 @@ namespace AegisEnergyShields
         private static void TestNativeSettingsSchemaAndClamp()
         {
             IReadOnlyList<ISetting> settings = ShieldDefinitions.CreateNativeSettings();
-            Assert(settings.Count == 15, $"Expected exactly 15 native settings, got {settings.Count}");
+            Assert(settings.Count == 18, $"Expected exactly 18 native settings, got {settings.Count}");
 
             var byId = new Dictionary<string, ISetting>(StringComparer.Ordinal);
             for (int i = 0; i < settings.Count; i++)
@@ -270,7 +270,7 @@ namespace AegisEnergyShields
                 byId[s.Identifier.Value] = s;
             }
 
-            Assert(byId.Count == 15, "All 15 native setting identifiers must be unique");
+            Assert(byId.Count == 18, "All 18 native setting identifiers must be unique");
 
             // Verify 4 ServerAuthority FloatSettings (slider mode, exact ranges, admin permission)
             (string id, float def, float min, float max, float step)[] serverFloatSpecs =
@@ -366,10 +366,41 @@ namespace AegisEnergyShields
                    overheadBars.SyncMode == SettingSyncMode.ClientPermissiveDesync,
                 "ShowOverheadShieldBars must default false with ClientPermissiveDesync");
 
-            // Fresh ShieldModSettings defaults keep Barotrauma diegetic UI flags off
+            // Verify 3 client-local NoSync personal HUD mode & rebindable keybind settings
+            var hudModeSetting = byId[ShieldDefinitions.SettingPersonalShieldHudMode] as AegisCycleStringSetting;
+            Assert(hudModeSetting != null &&
+                   hudModeSetting.DefaultValue == PersonalShieldHudModeUtil.ValueDockedCompact &&
+                   hudModeSetting.CurrentMode == PersonalShieldHudMode.DockedCompact &&
+                   hudModeSetting.SyncMode == SettingSyncMode.NoSync,
+                "PersonalShieldHudMode must be AegisCycleStringSetting defaulting to DockedCompact with NoSync");
+
+            var toggleKeySetting = byId[ShieldDefinitions.SettingPersonalShieldToggleKey] as AegisKeyBindSetting;
+            Assert(toggleKeySetting != null &&
+                   toggleKeySetting.DefaultValue == "F" &&
+                   toggleKeySetting.GetDisplayLabel() == "F" &&
+                   !toggleKeySetting.IsUnbound &&
+                   toggleKeySetting.SyncMode == SettingSyncMode.NoSync,
+                "PersonalShieldToggleKey must be AegisKeyBindSetting defaulting to F with NoSync");
+
+            var dischargeKeySetting = byId[ShieldDefinitions.SettingVanguardDischargeKey] as AegisKeyBindSetting;
+            Assert(dischargeKeySetting != null &&
+                   dischargeKeySetting.DefaultValue == "K" &&
+                   dischargeKeySetting.GetDisplayLabel() == "K" &&
+                   !dischargeKeySetting.IsUnbound &&
+                   dischargeKeySetting.SyncMode == SettingSyncMode.NoSync,
+                "VanguardDischargeKey must be AegisKeyBindSetting defaulting to K with NoSync");
+
+            // Fresh ShieldModSettings defaults keep Barotrauma diegetic UI flags off and Option 3 defaults active
             var freshDefaults = new ShieldModSettings();
             Assert(!freshDefaults.ShowNumericReadouts && !freshDefaults.ShowOverheadShieldBars,
                 "Fresh ShieldModSettings must default ShowNumericReadouts and ShowOverheadShieldBars to false");
+            Assert(freshDefaults.PersonalShieldHudMode == PersonalShieldHudMode.DockedCompact &&
+                   freshDefaults.PersonalShieldToggleKey == "F" &&
+                   freshDefaults.VanguardDischargeKey == "K",
+                "Fresh ShieldModSettings must default PersonalShieldHudMode=DockedCompact, ToggleKey=F, DischargeKey=K");
+
+            TestPersonalHudModeAndKeyBindSettings(hudModeSetting!, toggleKeySetting!);
+            TestPersonalShieldInputPolicyAndCrushConfirm();
 
             // Non-finite + out-of-range sanitization (guards Barotrauma FloatSetting/IntSetting lack of clamping on Load/ReadMessage)
             var nonFinite = ShieldDefinitions.BuildSanitizedSettings(
@@ -409,6 +440,196 @@ namespace AegisEnergyShields
             AssertNear(clampedHigh.ShieldAudioVolume, 1.5f, 1e-4f, "High ShieldAudioVolume clamps to 1.5");
             Assert(!clampedHigh.ShowNumericReadouts && !clampedHigh.ShowOverheadShieldBars,
                 "Backward-compatible 13-arg BuildSanitizedSettings defaults UI authenticity flags to false");
+        }
+
+        private static void TestPersonalHudModeAndKeyBindSettings(
+            AegisCycleStringSetting hudModeSetting,
+            AegisKeyBindSetting toggleKeySetting)
+        {
+            // 1. PersonalShieldHudModeUtil parsing, cycling, and serialization
+            Assert(PersonalShieldHudModeUtil.Parse(null) == PersonalShieldHudMode.DockedCompact, "Null HUD mode defaults DockedCompact");
+            Assert(PersonalShieldHudModeUtil.Parse("garbage") == PersonalShieldHudMode.DockedCompact, "Unknown HUD mode defaults DockedCompact");
+            Assert(PersonalShieldHudModeUtil.Parse("autohidenominal") == PersonalShieldHudMode.AutoHideNominal, "Case-insensitive AutoHideNominal");
+            Assert(PersonalShieldHudModeUtil.Parse("  HIDDEN ") == PersonalShieldHudMode.Hidden, "Trimmed case-insensitive Hidden");
+            Assert(PersonalShieldHudModeUtil.Next(PersonalShieldHudMode.DockedCompact) == PersonalShieldHudMode.AutoHideNominal, "Cycle DockedCompact -> AutoHideNominal");
+            Assert(PersonalShieldHudModeUtil.Next(PersonalShieldHudMode.AutoHideNominal) == PersonalShieldHudMode.Hidden, "Cycle AutoHideNominal -> Hidden");
+            Assert(PersonalShieldHudModeUtil.Next(PersonalShieldHudMode.Hidden) == PersonalShieldHudMode.DockedCompact, "Cycle Hidden -> DockedCompact");
+
+            var modeEl = new XElement("Setting");
+            hudModeSetting.Load(new XElement("Setting", new XAttribute("value", "AutoHideNominal")));
+            Assert(hudModeSetting.CurrentMode == PersonalShieldHudMode.AutoHideNominal, "CycleSetting Load AutoHideNominal");
+            hudModeSetting.Save(modeEl);
+            Assert(modeEl.Attribute("value")?.Value == "AutoHideNominal", "CycleSetting Save AutoHideNominal");
+            hudModeSetting.Load(new XElement("Setting", new XAttribute("value", "NotAMode")));
+            Assert(hudModeSetting.CurrentMode == PersonalShieldHudMode.DockedCompact, "CycleSetting invalid XML falls back DockedCompact");
+
+            var modeWrite = new WriteOnlyMessage();
+            hudModeSetting.Load(new XElement("Setting", new XAttribute("value", "Hidden")));
+            hudModeSetting.WriteMessage(modeWrite);
+            var modeRead = new ReadOnlyMessage(modeWrite.Buffer, isCompressed: false, 0, modeWrite.LengthBytes, sender: null);
+            hudModeSetting.ResetToDefault();
+            Assert(hudModeSetting.CurrentMode == PersonalShieldHudMode.DockedCompact, "CycleSetting ResetToDefault restores DockedCompact");
+            hudModeSetting.ReadMessage(modeRead);
+            Assert(hudModeSetting.CurrentMode == PersonalShieldHudMode.Hidden, "CycleSetting WriteMessage/ReadMessage round-trip");
+
+            // 2. AegisKeyBindSetting parsing, normalization, formatting, XML & network round-trip
+            Assert(AegisKeyBindSetting.NormalizeValue("f") == "F", "Normalize lowercase f -> F");
+            Assert(AegisKeyBindSetting.NormalizeValue("  k ") == "K", "Normalize trimmed k -> K");
+            Assert(AegisKeyBindSetting.NormalizeValue("XButton1") == "Mouse4", "Normalize XButton1 -> Mouse4");
+            Assert(AegisKeyBindSetting.NormalizeValue("MouseButton5") == "Mouse5", "Normalize MouseButton5 -> Mouse5");
+            Assert(AegisKeyBindSetting.NormalizeValue("1") == "D1", "Normalize 1 -> D1");
+            Assert(AegisKeyBindSetting.NormalizeValue("Escape") == AegisKeyBindSetting.UnboundValue, "Escape rejected to None");
+            Assert(AegisKeyBindSetting.NormalizeValue("") == AegisKeyBindSetting.UnboundValue, "Empty rejected to None");
+            Assert(AegisKeyBindSetting.NormalizeValue("InvalidKeyToken") == AegisKeyBindSetting.UnboundValue, "Unknown token rejected to None");
+
+            Assert(AegisKeyBindSetting.FormatDisplayLabel("F") == "F", "Display F");
+            Assert(AegisKeyBindSetting.FormatDisplayLabel("D1") == "1", "Display D1 -> 1");
+            Assert(AegisKeyBindSetting.FormatDisplayLabel("XButton1") == "Mouse4", "Display XButton1 -> Mouse4");
+            Assert(AegisKeyBindSetting.FormatDisplayLabel("OemTilde") == "~", "Display OemTilde -> ~");
+            Assert(AegisKeyBindSetting.FormatDisplayLabel("None") == string.Empty, "Display None -> empty");
+
+            Assert(AegisKeyBindSetting.TryParseBinding("F", out int vkF, out int mbF) && vkF == 'F' && mbF == 0, "Shared parse F");
+            Assert(AegisKeyBindSetting.TryParseBinding("Mouse4", out int vkM4, out int mb4) && vkM4 == 0 && mb4 == AegisKeyBindSetting.MouseButton4, "Shared parse Mouse4");
+            Assert(AegisKeyBindSetting.TryParseBinding("XButton2", out int vkM5, out int mb5) && vkM5 == 0 && mb5 == AegisKeyBindSetting.MouseButton5, "Shared parse XButton2 -> Mouse5");
+            Assert(!AegisKeyBindSetting.TryParseBinding("None", out int _, out int _), "Shared parse None returns false");
+            Assert(!AegisKeyBindSetting.TryParseBinding("Escape", out int _, out int _), "Shared parse Escape returns false");
+#if CLIENT
+            Assert(AegisKeyBindSetting.TryParseBinding("F", out Microsoft.Xna.Framework.Input.Keys kF, out int cmbF) &&
+                   kF == Microsoft.Xna.Framework.Input.Keys.F && cmbF == 0, "Client parse Keys.F");
+            Assert(AegisKeyBindSetting.TryParseBinding("Mouse5", out Microsoft.Xna.Framework.Input.Keys kM5, out int cmb5) &&
+                   kM5 == Microsoft.Xna.Framework.Input.Keys.None && cmb5 == AegisKeyBindSetting.MouseButton5, "Client parse Mouse5");
+            Assert(!AegisKeyBindSetting.TryParseBinding("None", out Microsoft.Xna.Framework.Input.Keys _, out int _), "Client parse None returns false");
+#endif
+
+            var keyEl = new XElement("Setting");
+            toggleKeySetting.Load(new XElement("Setting", new XAttribute("value", "XButton1")));
+            Assert(toggleKeySetting.Value == "Mouse4" && toggleKeySetting.GetDisplayLabel() == "Mouse4" && !toggleKeySetting.IsUnbound,
+                "KeyBindSetting Load normalizes XButton1 -> Mouse4");
+            toggleKeySetting.Save(keyEl);
+            Assert(keyEl.Attribute("value")?.Value == "Mouse4", "KeyBindSetting Save writes Mouse4");
+
+            toggleKeySetting.Load(new XElement("Setting", new XAttribute("value", "None")));
+            Assert(toggleKeySetting.IsUnbound && toggleKeySetting.GetDisplayLabel() == string.Empty,
+                "KeyBindSetting None marks IsUnbound and empty display label");
+
+            var keyWrite = new WriteOnlyMessage();
+            toggleKeySetting.Load(new XElement("Setting", new XAttribute("value", "Mouse5")));
+            toggleKeySetting.WriteMessage(keyWrite);
+            var keyRead = new ReadOnlyMessage(keyWrite.Buffer, isCompressed: false, 0, keyWrite.LengthBytes, sender: null);
+            toggleKeySetting.ResetToDefault();
+            Assert(toggleKeySetting.Value == "F", "KeyBindSetting ResetToDefault restores F");
+            toggleKeySetting.ReadMessage(keyRead);
+            Assert(toggleKeySetting.Value == "Mouse5", "KeyBindSetting WriteMessage/ReadMessage round-trip");
+            Assert(!AegisKeyBindSetting.IsAnyCapturing && !AegisKeyBindSetting.CancelActiveCapture(),
+                "No active capture in headless test");
+        }
+
+        private static void TestPersonalShieldInputPolicyAndCrushConfirm()
+        {
+            // 1. Primary toggle target selection determinism
+            Assert(PersonalShieldInputPolicy.SelectPrimaryToggleTargetId(ReadOnlySpan<PersonalShieldInputPolicy.PersonalShieldTargetCandidate>.Empty) == 0,
+                "Empty candidates -> 0");
+
+            // Sole Bag Helios (ON or OFF) -> picks Helios
+            var soleHeliosOff = new[]
+            {
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(10, ShieldCategory.Personal360, InvSlotType.Bag, isEnabled: false, isOperational: false, isInterferenceDisabled: false, interferencePriority: 1, isProsthetic: false)
+            };
+            Assert(PersonalShieldInputPolicy.SelectPrimaryToggleTargetId(soleHeliosOff) == 10, "Sole disabled Helios selected to turn back ON");
+
+            // OuterClothes Vanguard (ON, prio 2) + Bag Helios (ON, prio 1, interfered) -> picks Vanguard
+            var vanguardAndHeliosActive = new[]
+            {
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(10, ShieldCategory.Personal360, InvSlotType.Bag, true, false, true, 1, false),
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(20, ShieldCategory.Personal360, InvSlotType.OuterClothes, true, true, false, 2, false)
+            };
+            Assert(PersonalShieldInputPolicy.SelectPrimaryToggleTargetId(vanguardAndHeliosActive) == 20, "Active OuterClothes Vanguard beats interfered Bag Helios");
+
+            // OuterClothes Vanguard OFF + Bag Helios ON (not interfered) -> picks active Helios
+            var vanguardOffHeliosOn = new[]
+            {
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(10, ShieldCategory.Personal360, InvSlotType.Bag, true, true, false, 1, false),
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(20, ShieldCategory.Personal360, InvSlotType.OuterClothes, false, false, false, 2, false)
+            };
+            Assert(PersonalShieldInputPolicy.SelectPrimaryToggleTargetId(vanguardOffHeliosOn) == 10, "When OuterClothes is OFF and Bag Helios is ON, primary key targets active Helios");
+
+            // Both 360° OFF -> re-enables highest-priority OuterClothes (Vanguard)
+            var both360Off = new[]
+            {
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(10, ShieldCategory.Personal360, InvSlotType.Bag, false, false, false, 1, false),
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(20, ShieldCategory.Personal360, InvSlotType.OuterClothes, false, false, false, 2, false)
+            };
+            Assert(PersonalShieldInputPolicy.SelectPrimaryToggleTargetId(both360Off) == 20, "When both 360° are OFF, primary key prefers OuterClothes over Bag");
+
+            // 360° takes precedence over held Buckler; held Buckler works as fallback when no 360° is worn
+            var suitAndBuckler = new[]
+            {
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(30, ShieldCategory.PersonalDirectional, InvSlotType.LeftHand, true, true, false, 0, false),
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(40, ShieldCategory.Personal360, InvSlotType.OuterClothes, true, true, false, 2, false)
+            };
+            Assert(PersonalShieldInputPolicy.SelectPrimaryToggleTargetId(suitAndBuckler) == 40, "360° suit takes precedence over held Buckler");
+
+            var bucklerAndProsthetic = new[]
+            {
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(50, ShieldCategory.PersonalDirectional, InvSlotType.LeftHandProsthetic, true, true, false, 0, true),
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(30, ShieldCategory.PersonalDirectional, InvSlotType.LeftHand, true, true, false, 0, false)
+            };
+            Assert(PersonalShieldInputPolicy.SelectPrimaryToggleTargetId(bucklerAndProsthetic) == 30, "Fallback targets held Buckler, never prosthetic");
+
+            var prostheticOnly = new[]
+            {
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(50, ShieldCategory.PersonalDirectional, InvSlotType.LeftHandProsthetic, true, true, false, 0, true),
+                new PersonalShieldInputPolicy.PersonalShieldTargetCandidate(51, ShieldCategory.PersonalDirectional, InvSlotType.RightHandProsthetic, true, true, false, 0, true)
+            };
+            Assert(PersonalShieldInputPolicy.SelectPrimaryToggleTargetId(prostheticOnly) == 0, "Prosthetic arms are never targeted by primary toggle key");
+
+            // 2. Universal emergency crush-depth confirmation rules (Vanguard 4000m, Combat Suit 5000m/6000m, Abyssal Suit 6300m/7000m)
+            Assert(PersonalShieldInputPolicy.ShouldRequireCrushDepthConfirm(4000f, true, true, true, 120f, 0f),
+                "Vanguard 4000m emergency seal in flooded water requires confirm above 0m base");
+            Assert(!PersonalShieldInputPolicy.ShouldRequireCrushDepthConfirm(4000f, true, true, false, 2500f, 0f),
+                "Vanguard in dry unpressurized hull does not require confirm");
+            Assert(!PersonalShieldInputPolicy.ShouldRequireCrushDepthConfirm(4000f, false, false, true, 2500f, 0f),
+                "Turning Vanguard ON never requires confirm");
+
+            Assert(!PersonalShieldInputPolicy.ShouldRequireCrushDepthConfirm(6000f, true, true, true, 5000f, 5000f),
+                "Combat Suit at 5000m hull limit does not require confirm");
+            Assert(PersonalShieldInputPolicy.ShouldRequireCrushDepthConfirm(6000f, true, true, true, 5001f, 5000f),
+                "Combat Suit past 5000m hull limit requires confirm");
+            Assert(!PersonalShieldInputPolicy.ShouldRequireCrushDepthConfirm(6000f, true, false, true, 5500f, 5000f),
+                "Collapsed Combat Suit does not require confirm");
+
+            Assert(!PersonalShieldInputPolicy.ShouldRequireCrushDepthConfirm(7000f, true, true, true, 6300f, 6300f),
+                "Abyssal Suit at 6300m hull limit does not require confirm");
+            Assert(PersonalShieldInputPolicy.ShouldRequireCrushDepthConfirm(7000f, true, true, true, 6301f, 6300f),
+                "Abyssal Suit past 6300m hull limit requires confirm");
+            Assert(!PersonalShieldInputPolicy.ShouldRequireCrushDepthConfirm(7000f, true, true, true, float.NaN, 6300f),
+                "NaN depth safely returns false");
+            Assert(!PersonalShieldInputPolicy.ShouldRequireCrushDepthConfirm(0f, true, true, true, 6500f, 0f),
+                "Non-emergency shield (Helios) never requires crush-depth confirm");
+
+            // 3. Double-tap confirmation state machine (0.65 s window)
+            ushort pendingId = 0;
+            double pendingUntil = 0.0;
+            Assert(PersonalShieldInputPolicy.EvaluateConfirmTap(100, requiresConfirm: false, now: 10.0, ref pendingId, ref pendingUntil),
+                "No confirmation needed executes immediately");
+            Assert(pendingId == 0, "Pending cleared when confirmation not required");
+
+            Assert(!PersonalShieldInputPolicy.EvaluateConfirmTap(100, requiresConfirm: true, now: 10.0, ref pendingId, ref pendingUntil),
+                "First tap arms confirm window and blocks immediate toggle");
+            Assert(PersonalShieldInputPolicy.IsConfirmPending(100, 10.30, pendingId, pendingUntil), "Confirm pending within 0.65s");
+            Assert(!PersonalShieldInputPolicy.IsConfirmPending(200, 10.30, pendingId, pendingUntil), "Confirm not pending for different item");
+            Assert(PersonalShieldInputPolicy.EvaluateConfirmTap(100, requiresConfirm: true, now: 10.60, ref pendingId, ref pendingUntil),
+                "Second tap within 0.65s confirms toggle");
+            Assert(pendingId == 0 && !PersonalShieldInputPolicy.IsConfirmPending(100, 10.61, pendingId, pendingUntil),
+                "Pending state cleared immediately after confirmation");
+
+            // Expiry re-arms window instead of confirming
+            Assert(!PersonalShieldInputPolicy.EvaluateConfirmTap(100, requiresConfirm: true, now: 20.0, ref pendingId, ref pendingUntil),
+                "First tap at t=20 arms confirm window");
+            Assert(!PersonalShieldInputPolicy.IsConfirmPending(100, 20.66, pendingId, pendingUntil), "Expired past 0.65s");
+            Assert(!PersonalShieldInputPolicy.EvaluateConfirmTap(100, requiresConfirm: true, now: 20.70, ref pendingId, ref pendingUntil),
+                "Tap after window expiry re-arms instead of confirming");
+            Assert(PersonalShieldInputPolicy.IsConfirmPending(100, 21.0, pendingId, pendingUntil), "Re-armed window stays active");
         }
 
         private static void TestNativeNetPacketRoundTripAndBounds()
@@ -658,6 +879,11 @@ namespace AegisEnergyShields
                 "All 6 AegisServices properties must be null after Reset");
             Assert(ShieldStateStore.AllTrackedStates.Count == 0, "AllTrackedStates empty after ResetAll");
             Assert(!ShieldStateStore.TryGet(dummyItem, out _), "Weak table empty after ResetAll");
+            Assert(ShieldDefinitions.PersonalShieldHudModeSetting == null &&
+                   ShieldDefinitions.PersonalShieldToggleKeySetting == null &&
+                   ShieldDefinitions.VanguardDischargeKeySetting == null &&
+                   !AegisKeyBindSetting.IsAnyCapturing,
+                "Custom keybind/HUD-mode settings and capture state must be cleared on ShieldDefinitions.Reset()");
 
             if (statusLightsField?.GetValue(null) is ConditionalWeakTable<Item, LightComponent[]> postStatusLights)
             {

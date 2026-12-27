@@ -56,10 +56,17 @@ namespace AegisEnergyShields.Client
                         continue;
                     }
 
-                    Vector2 turretDraw = WorldToDraw(item.DrawPosition);
-                    float visualFacingDeg = ResolveVisualTurretFacingDeg(state, mountCenterDeg, mountSweepDeg, effectiveArcDeg);
+                    Turret? weaponTurret = state.IsTurretAddon ? item.GetComponent<Turret>() : null;
+                    Vector2 turretDraw = weaponTurret != null
+                        ? weaponTurret.GetDrawPos()
+                        : WorldToDraw(item.DrawPosition);
+                    float visualFacingDeg = weaponTurret != null
+                        ? ShieldMath.NormalizeAngleDeg(-MathHelper.ToDegrees(weaponTurret.BarrelRotation))
+                        : ResolveVisualTurretFacingDeg(state, mountCenterDeg, mountSweepDeg, effectiveArcDeg);
                     float arcDeg = Math.Clamp(effectiveArcDeg, 15f, 359f);
-                    bool isLarge = state.ShieldDef.MaxHp >= 1500f;
+                    bool isLarge = state.IsTurretAddon
+                        ? state.TurretAddon == TurretAddonTier.Large
+                        : state.ShieldDef.MaxHp >= 1500f;
                     float bandWidth = isLarge ? 46f : 34f;
                     float outerFeather = isLarge ? 20f : 14f;
 
@@ -579,10 +586,17 @@ namespace AegisEnergyShields.Client
             Item? item = state.Item;
             if (item == null || item.Removed) { return; }
 
-            Vector2 turretDraw = WorldToDraw(item.DrawPosition);
-            float visualFacingDeg = ResolveVisualTurretFacingDeg(state, mountCenterDeg, mountSweepDeg, effectiveArcDeg);
+            Turret? weaponTurret = state.IsTurretAddon ? item.GetComponent<Turret>() : null;
+            Vector2 turretDraw = weaponTurret != null
+                ? weaponTurret.GetDrawPos()
+                : WorldToDraw(item.DrawPosition);
+            float visualFacingDeg = weaponTurret != null
+                ? ShieldMath.NormalizeAngleDeg(-MathHelper.ToDegrees(weaponTurret.BarrelRotation))
+                : ResolveVisualTurretFacingDeg(state, mountCenterDeg, mountSweepDeg, effectiveArcDeg);
             float arcDeg = Math.Clamp(effectiveArcDeg, 15f, 359f);
-            bool isLarge = state.ShieldDef.MaxHp >= 1500f;
+            bool isLarge = state.IsTurretAddon
+                ? state.TurretAddon == TurretAddonTier.Large
+                : state.ShieldDef.MaxHp >= 1500f;
 
             const int segs = 32;
             Span<Vector2> pts = stackalloc Vector2[segs + 1];
@@ -648,14 +662,66 @@ namespace AegisEnergyShields.Client
                 crestInnerDepth: 0.046f);
 
             // Feathered atmospheric focusing cones & emitter glints (ZERO raw DrawLine!):
-            //  - Rotating Bastion hardpoint turrets project from a single focal barrel muzzle.
+            //  - Turret-mounted Bastion Shield addons project twin focusing cones & glints from their left/right sponson tips.
+            //  - Legacy rotating Bastion hardpoint turrets project from a single focal barrel muzzle.
             //  - Fixed bolted hull retrofit pods project from twin shoulder flanges along the blister plate.
             Texture2D? whiteTex = GUI.WhiteTexture;
-            bool isTurretHardpoint = TryGetTurretBarrelSprite(item, out _, out _, out bool isLargeBarrel);
             float facingDrawRad = -visualFacingDeg * ShieldMath.DegToRad;
             Vector2 facingDirDraw = new Vector2(MathF.Cos(facingDrawRad), MathF.Sin(facingDrawRad));
             float filamentTargetR = innerR + bandWidth * 0.35f;
 
+            if (weaponTurret != null)
+            {
+                TurretAddonGeometry geom = ComputeTurretAddonGeometry(weaponTurret, state.TurretAddon);
+                Vector2 tipLeft = geom.LeftTipDraw;
+                Vector2 tipRight = geom.RightTipDraw;
+
+                if (whiteTex != null && filamentTargetR > 48f)
+                {
+                    float outerOffsetDeg = arcDeg * 0.34f;
+                    float innerOffsetDeg = arcDeg * 0.11f;
+
+                    float leftOuterRad = -(visualFacingDeg + outerOffsetDeg) * ShieldMath.DegToRad;
+                    Vector2 leftOuterEnd = turretDraw + new Vector2(MathF.Cos(leftOuterRad), MathF.Sin(leftOuterRad)) * filamentTargetR;
+                    float leftInnerRad = -(visualFacingDeg + innerOffsetDeg) * ShieldMath.DegToRad;
+                    Vector2 leftInnerEnd = turretDraw + new Vector2(MathF.Cos(leftInnerRad), MathF.Sin(leftInnerRad)) * filamentTargetR;
+                    float rightOuterRad = -(visualFacingDeg - outerOffsetDeg) * ShieldMath.DegToRad;
+                    Vector2 rightOuterEnd = turretDraw + new Vector2(MathF.Cos(rightOuterRad), MathF.Sin(rightOuterRad)) * filamentTargetR;
+                    float rightInnerRad = -(visualFacingDeg - innerOffsetDeg) * ShieldMath.DegToRad;
+                    Vector2 rightInnerEnd = turretDraw + new Vector2(MathF.Cos(rightInnerRad), MathF.Sin(rightInnerRad)) * filamentTargetR;
+
+                    // Soft atmospheric projection fans from both flanking sponson emitter tips
+                    float fanAlpha = Math.Clamp((0.10f * breath + pal.HitBoost * 0.14f) * pal.AlphaMult, 0.02f, 0.28f);
+                    DrawFeatheredEmitterCone(sb, whiteTex, tipLeft, leftOuterEnd, isLarge ? 3.2f : 2.4f, isLarge ? 28f : 20f, pal.OuterHazeRgb, pal.BodyPlasmaRgb, fanAlpha, fanAlpha * 0.16f, 0.055f);
+                    DrawFeatheredEmitterCone(sb, whiteTex, tipRight, rightOuterEnd, isLarge ? 3.2f : 2.4f, isLarge ? 28f : 20f, pal.OuterHazeRgb, pal.BodyPlasmaRgb, fanAlpha, fanAlpha * 0.16f, 0.055f);
+
+                    // Twin crisp focusing cones + incandescent core filaments
+                    float outerConeAlpha = Math.Clamp((0.16f * breath + pal.HitBoost * 0.19f) * pal.AlphaMult, 0.03f, 0.42f);
+                    float innerConeAlpha = Math.Clamp((0.12f * breath + pal.HitBoost * 0.15f) * pal.AlphaMult, 0.02f, 0.34f);
+
+                    DrawFeatheredEmitterCone(sb, whiteTex, tipLeft, leftOuterEnd, isLarge ? 2.2f : 1.7f, isLarge ? 5.6f : 4.4f, pal.BodyPlasmaRgb, pal.OuterHazeRgb, outerConeAlpha, outerConeAlpha * 0.20f, 0.050f);
+                    DrawFeatheredEmitterCone(sb, whiteTex, tipLeft, leftOuterEnd, 0.85f, 1.6f, pal.CrestHotRgb, pal.BodyPlasmaRgb, outerConeAlpha * 1.10f, outerConeAlpha * 0.24f, 0.047f);
+                    DrawFeatheredEmitterCone(sb, whiteTex, tipLeft, leftInnerEnd, 1.5f, 4.0f, pal.OuterHazeRgb, pal.OuterHazeRgb, innerConeAlpha, innerConeAlpha * 0.18f, 0.051f);
+
+                    DrawFeatheredEmitterCone(sb, whiteTex, tipRight, rightOuterEnd, isLarge ? 2.2f : 1.7f, isLarge ? 5.6f : 4.4f, pal.BodyPlasmaRgb, pal.OuterHazeRgb, outerConeAlpha, outerConeAlpha * 0.20f, 0.050f);
+                    DrawFeatheredEmitterCone(sb, whiteTex, tipRight, rightOuterEnd, 0.85f, 1.6f, pal.CrestHotRgb, pal.BodyPlasmaRgb, outerConeAlpha * 1.10f, outerConeAlpha * 0.24f, 0.047f);
+                    DrawFeatheredEmitterCone(sb, whiteTex, tipRight, rightInnerEnd, 1.5f, 4.0f, pal.OuterHazeRgb, pal.OuterHazeRgb, innerConeAlpha, innerConeAlpha * 0.18f, 0.051f);
+                }
+
+                if (_uiAtlasTexture is { IsDisposed: false } atlasTex)
+                {
+                    float tipFlareScale = (isLarge ? 0.26f : 0.20f) + 0.04f * MathF.Sin((float)(now * 4.8));
+                    Color outerFlare = WithAdditiveAlpha(pal.BodyPlasmaRgb, Math.Clamp(crestBaseAlpha * 0.56f, 0.08f, 0.62f));
+                    Color coreFlare = WithAdditiveAlpha(pal.CrestHotRgb, Math.Clamp(crestBaseAlpha * 0.66f, 0.08f, 0.72f));
+                    sb.Draw(atlasTex, tipLeft, RectGlowFlare, outerFlare, 0f, AtlasFxOrigin, tipFlareScale, SpriteEffects.None, 0.042f);
+                    sb.Draw(atlasTex, tipRight, RectGlowFlare, outerFlare, 0f, AtlasFxOrigin, tipFlareScale, SpriteEffects.None, 0.042f);
+                    sb.Draw(atlasTex, tipLeft, RectGlowFlare, coreFlare, 0f, AtlasFxOrigin, tipFlareScale * 0.48f, SpriteEffects.None, 0.041f);
+                    sb.Draw(atlasTex, tipRight, RectGlowFlare, coreFlare, 0f, AtlasFxOrigin, tipFlareScale * 0.48f, SpriteEffects.None, 0.041f);
+                }
+                return;
+            }
+
+            bool isTurretHardpoint = TryGetTurretBarrelSprite(item, out _, out _, out bool isLargeBarrel);
             if (isTurretHardpoint && state.ShieldDef.SupportsSteering)
             {
                 Vector2 barrelPivotDraw = WorldToDraw(GetTurretBarrelPivotWorldPos(item, isLargeBarrel));
@@ -756,6 +822,88 @@ namespace AegisEnergyShields.Client
             }
         }
 
+        // ---- Pass B (Additive): Post-Lighting Turret Addon Emissive Coil & Hub Masks ----
+
+        private void DrawTurretAddonEmissives(SpriteBatch sb, Camera cam, double now)
+        {
+            Texture2D? atlasTex = _turretAtlasTexture;
+            if (atlasTex == null || atlasTex.IsDisposed) { return; }
+
+            var subShields = ShieldStateStore.ActiveSubShields;
+            if (subShields.Count == 0) { return; }
+
+            Rectangle worldView = cam.WorldView;
+            float vfxOpacity = GetEffectiveVfxOpacity();
+            if (vfxOpacity <= 0.01f) { return; }
+
+            for (int i = 0; i < subShields.Count; i++)
+            {
+                var state = subShields[i];
+                var item = state?.Item;
+                if (state == null || !state.IsTurretAddon || item == null || item.Removed || !item.Visible || item.IsHidden || item.ParentInventory != null)
+                {
+                    continue;
+                }
+                // OFF / interference-disabled addons stay unlit (dark hardware lenses from Pass A)
+                if (!state.IsEnabled || state.IsInterferenceDisabled) { continue; }
+
+                Turret? weaponTurret = item.GetComponent<Turret>();
+                if (weaponTurret == null) { continue; }
+                if (!IsBoundsNearWorldView(item.DrawPosition, 260f, 260f, worldView)) { continue; }
+
+                Color sponsonTint;
+                Color hubTint;
+
+                if (state.IsEmpDisrupted)
+                {
+                    float pulse = (0.42f + 0.43f * (0.5f + 0.5f * MathF.Sin((float)(now * 9.0)))) * vfxOpacity;
+                    Color empCol = GetEmpTint();
+                    sponsonTint = WithAdditiveAlpha(empCol, pulse);
+                    hubTint = WithAdditiveAlpha(empCol, Math.Min(1f, pulse * 1.15f));
+                }
+                else if (state.IsCollapsed)
+                {
+                    float pulse = (0.38f + 0.44f * (0.5f + 0.5f * MathF.Sin((float)(now * 11.0)))) * vfxOpacity;
+                    Color colCol = GetCollapseTint();
+                    sponsonTint = WithAdditiveAlpha(colCol, pulse);
+                    hubTint = WithAdditiveAlpha(colCol, Math.Min(1f, pulse * 1.15f));
+                }
+                else if (!state.HasPower)
+                {
+                    // 14 Hz dim amber brownout flicker
+                    float flicker = (0.18f + 0.30f * (0.5f + 0.5f * MathF.Sin((float)(now * 14.0)))) * vfxOpacity;
+                    Color warnCol = GetTacticalWarnTint();
+                    sponsonTint = WithAdditiveAlpha(warnCol, flicker);
+                    hubTint = WithAdditiveAlpha(warnCol, Math.Min(1f, flicker * 1.25f));
+                }
+                else
+                {
+                    HardlightPalette pal = ApplyBaroHardlightPalette(state, item.ID, now);
+                    float breath = 0.88f + 0.12f * (0.5f + 0.5f * MathF.Sin((float)(now * 2.4)));
+                    float sponsonAlpha = Math.Clamp((0.74f * breath + pal.HitBoost * 0.24f) * pal.AlphaMult, 0.20f, 1.0f);
+                    float hubAlpha = Math.Clamp((0.82f * breath + pal.HitBoost * 0.18f) * pal.AlphaMult, 0.25f, 1.0f);
+                    sponsonTint = WithAdditiveAlpha(pal.BodyPlasmaRgb, sponsonAlpha);
+                    hubTint = WithAdditiveAlpha(pal.CrestHotRgb, hubAlpha);
+                }
+
+                TurretAddonGeometry geom = ComputeTurretAddonGeometry(weaponTurret, state.TurretAddon);
+                ResolveTurretAddonSpriteOrigins(
+                    geom.IsLarge,
+                    out _,
+                    out Vector2 rightOrigin,
+                    out Vector2 leftOrigin,
+                    out _,
+                    out Vector2 hubOrigin);
+
+                Rectangle sponsonMask = geom.IsLarge ? RectAddonSponsonLargeEmissive : RectAddonSponsonSmallEmissive;
+                Rectangle hubMask = geom.IsLarge ? RectAddonHubLargeEmissive : RectAddonHubSmallEmissive;
+
+                sb.Draw(atlasTex, geom.RightPosDraw, sponsonMask, sponsonTint, geom.DrawRot, rightOrigin, geom.Scale, SpriteEffects.None, 0.044f);
+                sb.Draw(atlasTex, geom.LeftPosDraw, sponsonMask, sponsonTint, geom.DrawRot, leftOrigin, geom.Scale, SpriteEffects.FlipHorizontally, 0.044f);
+                sb.Draw(atlasTex, geom.PivotDraw, hubMask, hubTint, geom.DrawRot, hubOrigin, geom.Scale, SpriteEffects.None, 0.043f);
+            }
+        }
+
         // ---- World-Space Periscope Gunner Traversal Stop Fan ----
 
         private void DrawPeriscopeTurretStops(SpriteBatch sb, Camera cam)
@@ -763,6 +911,8 @@ namespace AegisEnergyShields.Client
             Character? localChar = Character.Controlled;
             if (localChar == null || localChar.Removed || localChar.IsDead) { return; }
             if (localChar.ViewTarget is not Item viewItem || viewItem.Removed || viewItem.ParentInventory != null) { return; }
+            // Keep vanilla weapon turrets' periscope sights clean & uncluttered (traversal stop fan is only for legacy standalone shield turrets)
+            if (ShieldStateStore.IsTurretShieldAddon(viewItem)) { return; }
             if (!ShieldDefinitions.TryGet(viewItem, out ShieldDefinition? vtDef) || vtDef == null) { return; }
             if (vtDef.Category != ShieldCategory.SubmarineDirectional || !vtDef.SupportsSteering) { return; }
 

@@ -360,6 +360,7 @@ namespace AegisEnergyShields
                 Client.ShieldSonarOverlay.RegisterPatches(harmony);
                 Client.ShieldInterfaceHud.RegisterPatches(harmony);
                 Client.BlueprintShopTooltipPatch.Register(harmony);
+                Client.TurretShieldShipyardPatch.Register(harmony);
 #endif
 
                 patchedMethodCount = harmony.GetPatchedMethods().Count();
@@ -368,6 +369,9 @@ namespace AegisEnergyShields
             {
                 try
                 {
+#if CLIENT
+                    Client.TurretShieldShipyardPatch.Stop();
+#endif
                     if (harmony != null)
                     {
                         harmony.UnpatchSelf();

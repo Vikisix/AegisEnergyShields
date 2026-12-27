@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Xml.Linq;
 using Barotrauma.Items.Components;
 using FarseerPhysics.Dynamics;
 using Microsoft.Xna.Framework;
@@ -80,6 +81,15 @@ namespace AegisEnergyShields
             runCase("ScopeB2_AudioCooldownPerItem_PolyphonyCap_And_AmbientSettingsGating", ScopeB2_AudioCooldownPerItem_PolyphonyCap_And_AmbientSettingsGating);
             runCase("ScopeB2_ClientHudStacker_MpLockoutDisplay_And_AccessibilityPalettes", ScopeB2_ClientHudStacker_MpLockoutDisplay_And_AccessibilityPalettes);
             runCase("ScopeB2_BarotraumaUiAuthenticity_PureBars_Meters_And_SlimStrips", ScopeB2_BarotraumaUiAuthenticity_PureBars_Meters_And_SlimStrips);
+
+            // Group H: Turret-Mounted Bastion Shield Add-on Retrofit Suite (7 tests — total 154 tests)
+            runCase("TurretAddon_DefinitionsAndClassifier_VanillaDlcModdedAndExclusions", TurretAddon_DefinitionsAndClassifier_VanillaDlcModdedAndExclusions);
+            runCase("TurretAddon_StateStoreInstallDetach_XmlPersistence_And_EventHub", TurretAddon_StateStoreInstallDetach_XmlPersistence_And_EventHub);
+            runCase("TurretAddon_NetFlagsBits14To15_PacketRoundTrip_And_ControlOpcodes", TurretAddon_NetFlagsBits14To15_PacketRoundTrip_And_ControlOpcodes);
+            runCase("TurretAddon_SupercapacitorPowerMath_And_PeriscopeRmbToggle", TurretAddon_SupercapacitorPowerMath_And_PeriscopeRmbToggle);
+            runCase("TurretAddon_ExteriorMountInstallAndWrenchDetachRules", TurretAddon_ExteriorMountInstallAndWrenchDetachRules);
+            runCase("TurretAddon_ShipyardUnlockAndRefund_And_PeriscopeAuth", TurretAddon_ShipyardUnlockAndRefund_And_PeriscopeAuth);
+            runCase("TurretAddon_BridgeConsoleIntegration_PowerOnlyAndRestrictions", TurretAddon_BridgeConsoleIntegration_PowerOnlyAndRestrictions);
         }
 
         // =========================================================================
@@ -432,7 +442,10 @@ namespace AegisEnergyShields
             Assert(ShieldControlDispatcher.IsValidControlOp(ShieldControlOp.SetDomeRadius), "Op 7 valid");
             Assert(ShieldControlDispatcher.IsValidControlOp(ShieldControlOp.TriggerPhaseDischarge), "Op 8 valid");
             Assert(ShieldControlDispatcher.IsValidControlOp(ShieldControlOp.SetFocusMode), "Op 9 valid");
-            Assert(!ShieldControlDispatcher.IsValidControlOp((ShieldControlOp)10), "Out-of-range op 10 rejected");
+            Assert(ShieldControlDispatcher.IsValidControlOp(ShieldControlOp.TurretAddonShipyardInstall), "Op 10 (TurretAddonShipyardInstall) valid");
+            Assert(ShieldControlDispatcher.IsValidControlOp(ShieldControlOp.TurretAddonShipyardRemove), "Op 11 (TurretAddonShipyardRemove) valid");
+            Assert(ShieldControlDispatcher.IsValidControlOp(ShieldControlOp.TurretAddonDetach), "Op 12 (TurretAddonDetach) valid");
+            Assert(!ShieldControlDispatcher.IsValidControlOp((ShieldControlOp)13), "Out-of-range op 13 rejected");
             Assert(!ShieldControlDispatcher.IsValidControlOp((ShieldControlOp)255), "Out-of-range op 255 rejected");
         }
 
@@ -3125,66 +3138,104 @@ namespace AegisEnergyShields
         private static void ScopeB2_ClientHudStacker_MpLockoutDisplay_And_AccessibilityPalettes()
         {
 #if CLIENT
-            // 1. Dynamic Personal Strip Stacker: zero clipping & zero overlap across 720p/800p/1080p/1440p with 1..6 strips
-            var archetypes = new[]
-            {
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard,
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalHelios,
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalDirectional,
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalDirectional,
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard,
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalHelios
-            };
+            // 1. Portrait-Docked Personal Shield Vital Strip layout across 720p/800p/1080p/1440p & HUDScale 0.75..1.50
             (int W, int H)[] viewports = { (1280, 720), (1280, 800), (1920, 1080), (2560, 1440) };
-            Point[] sizes = new Point[6];
-            Rectangle[] rects = new Rectangle[6];
+            float[] hudScales = { 0.75f, 1.0f, 1.25f, 1.5f };
 
             foreach (var (w, h) in viewports)
             {
-                for (int i = 0; i < 6; i++)
+                foreach (float scale in hudScales)
                 {
-                    Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(archetypes[i], w, h, out int sw, out int sh);
-                    Assert(sw > 100 && sh >= 40, $"Strip size sane at {w}x{h} (got {sw}x{sh})");
-                    sizes[i] = new Point(sw, sh);
-                }
+                    // Simulate vanilla HUDLayoutSettings.HealthBarArea right-aligned above bottom-right portrait
+                    int hbW = Math.Clamp((int)MathF.Round(w * 0.115f * scale), 120, Math.Max(140, w / 3));
+                    int hbH = Math.Max(18, (int)MathF.Round(24f * scale));
+                    int pad = Math.Max(8, (int)MathF.Round(12f * scale));
+                    var healthBarArea = new Rectangle(
+                        w - pad * 2 - hbW,
+                        h - pad * 2 - (int)MathF.Round(132f * scale),
+                        hbW,
+                        hbH);
+                    var afflictionArea = new Rectangle(
+                        healthBarArea.X,
+                        healthBarArea.Y - Math.Max(28, (int)MathF.Round(34f * scale)),
+                        healthBarArea.Width,
+                        Math.Max(24, (int)MathF.Round(30f * scale)));
 
-                int placed = Client.ShieldInterfaceHud.ComputePersonalStripLayoutRects(sizes, w, h, gapY: 6, colGapX: 8, rects);
-                Assert(placed == 6, $"All 6 strips must lay out cleanly at {w}x{h} (placed {placed})");
+                    // Empty loadout yields empty layout
+                    var emptyLayout = Client.PersonalShieldDockedHud.ComputeDockedHudLayout(
+                        healthBarArea, w, h, scale, hasDirectionalRow: false, has360Row: false, hasVanguardSubRow: false);
+                    Assert(emptyLayout.IsEmpty, $"Empty loadout must return empty docked layout at {w}x{h} @{scale:F2}x");
 
-                for (int i = 0; i < placed; i++)
-                {
-                    Rectangle r = rects[i];
-                    Assert(r.Left >= 0 && r.Top >= 0 && r.Right <= w && r.Bottom <= h,
-                        $"Strip[{i}] ({r}) must stay strictly inside {w}x{h} viewport (zero off-screen clipping!)");
-                    for (int j = i + 1; j < placed; j++)
+                    // Validate 1-row (360°), 1-row (directional), 2-row (1+1), and 2-row + Vanguard phase sub-row
+                    (bool Dir, bool Omni, bool Van)[] combos =
                     {
-                        Assert(!r.Intersects(rects[j]),
-                            $"Strip[{i}] ({r}) must NOT overlap Strip[{j}] ({rects[j]}) at {w}x{h}");
-                    }
-                }
-                if (h <= 800)
-                {
-                    // Stress overflow path with 6 Vanguard-height strips (exceeds 720p/800p safe vertical span -> clean 2nd column)
-                    Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(
-                        Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard, w, h, out int vw, out int vh);
-                    Point[] tallSizes = { new(vw, vh), new(vw, vh), new(vw, vh), new(vw, vh), new(vw, vh), new(vw, vh) };
-                    Rectangle[] tallRects = new Rectangle[6];
-                    int tallPlaced = Client.ShieldInterfaceHud.ComputePersonalStripLayoutRects(tallSizes, w, h, gapY: 6, colGapX: 8, tallRects);
-                    bool sawSecondCol = false;
-                    for (int i = 0; i < tallPlaced; i++)
+                        (false, true, false),
+                        (true, false, false),
+                        (true, true, false),
+                        (false, true, true),
+                        (true, true, true)
+                    };
+                    foreach (var (hasDir, has360, hasVan) in combos)
                     {
-                        Assert(tallRects[i].Left >= 0 && tallRects[i].Top >= 0 && tallRects[i].Right <= w && tallRects[i].Bottom <= h,
-                            $"Overflow strip[{i}] ({tallRects[i]}) must stay strictly inside {w}x{h}");
-                        if (tallRects[i].X != tallRects[0].X) { sawSecondCol = true; }
-                        for (int j = i + 1; j < tallPlaced; j++)
+                        var layout = Client.PersonalShieldDockedHud.ComputeDockedHudLayout(
+                            healthBarArea, w, h, scale, hasDir, has360, hasVan);
+                        Rectangle c = layout.ContainerRect;
+                        Assert(!layout.IsEmpty, $"Docked layout non-empty for ({hasDir},{has360},{hasVan}) at {w}x{h} @{scale:F2}x");
+                        Assert(c.Width <= healthBarArea.Width,
+                            $"Docked strip width ({c.Width}) must be <= HealthBarArea.Width ({healthBarArea.Width}) at {w}x{h} @{scale:F2}x");
+                        Assert(c.Left >= 0 && c.Top >= 0 && c.Right <= w && c.Bottom <= h,
+                            $"Docked strip ({c}) must stay strictly inside {w}x{h} @{scale:F2}x");
+                        Assert(c.Bottom < healthBarArea.Top,
+                            $"Docked strip bottom ({c.Bottom}) must sit strictly above HealthBarArea.Top ({healthBarArea.Top}) at {w}x{h} @{scale:F2}x");
+
+                        // Local row rects must sit cleanly inside ContainerRect and never overlap each other
+                        var localBounds = new Rectangle(0, 0, c.Width, c.Height);
+                        if (hasDir)
                         {
-                            Assert(!tallRects[i].Intersects(tallRects[j]),
-                                $"Overflow strip[{i}] overlaps strip[{j}] at {w}x{h}");
+                            Assert(localBounds.Contains(layout.TopRowRect),
+                                $"TopRowRect ({layout.TopRowRect}) must stay inside ContainerRect ({localBounds})");
                         }
+                        if (has360)
+                        {
+                            Assert(localBounds.Contains(layout.BottomRowRect),
+                                $"BottomRowRect ({layout.BottomRowRect}) must stay inside ContainerRect ({localBounds})");
+                        }
+                        if (hasDir && has360)
+                        {
+                            Assert(!layout.TopRowRect.Intersects(layout.BottomRowRect) &&
+                                   layout.TopRowRect.Bottom < layout.BottomRowRect.Top,
+                                $"Directional row ({layout.TopRowRect}) must sit cleanly above 360° row ({layout.BottomRowRect})");
+                        }
+                        if (has360 && hasVan)
+                        {
+                            Assert(localBounds.Contains(layout.VanguardSubRowRect) &&
+                                   !layout.BottomRowRect.Intersects(layout.VanguardSubRowRect) &&
+                                   layout.BottomRowRect.Bottom < layout.VanguardSubRowRect.Top,
+                                $"Vanguard sub-row ({layout.VanguardSubRowRect}) must sit cleanly below 360° row ({layout.BottomRowRect})");
+                        }
+
+                        // Shifted vanilla affliction bar sits strictly above ContainerRect.Top with zero overlap
+                        Assert(layout.AfflictionShiftY > c.Height,
+                            $"AfflictionShiftY ({layout.AfflictionShiftY}) must exceed ContainerRect.Height ({c.Height})");
+                        Point shiftedOff = Client.PersonalShieldDockedHud.ComputeAfflictionOffset(
+                            new Point(afflictionArea.X, afflictionArea.Y),
+                            isDockedStripVisible: true,
+                            layout.AfflictionShiftY);
+                        int shiftedAffBottom = shiftedOff.Y + afflictionArea.Height;
+                        Assert(shiftedAffBottom < c.Top,
+                            $"Shifted affliction bar bottom ({shiftedAffBottom}) must stay strictly above docked strip top ({c.Top})");
                     }
-                    Assert(sawSecondCol, $"6 tall stacked strips at {w}x{h} must cleanly wrap into a 2nd column rather than clipping");
                 }
             }
+
+            // Affliction offset helper returns exact base offset when strip hidden or shift <= 0
+            Point baseOff = new Point(1420, 860);
+            Assert(Client.PersonalShieldDockedHud.ComputeAfflictionOffset(baseOff, isDockedStripVisible: false, afflictionShiftY: 42) == baseOff,
+                "ComputeAfflictionOffset must return unchanged baseOffset when docked strip is hidden");
+            Assert(Client.PersonalShieldDockedHud.ComputeAfflictionOffset(baseOff, isDockedStripVisible: true, afflictionShiftY: 0) == baseOff,
+                "ComputeAfflictionOffset must return unchanged baseOffset when shift <= 0");
+            Assert(Client.PersonalShieldDockedHud.ComputeAfflictionOffset(baseOff, isDockedStripVisible: true, afflictionShiftY: 36) == new Point(1420, 824),
+                "ComputeAfflictionOffset must shift Y upward by exact afflictionShiftY when visible");
 
             // 2. Client accessibility palettes (ShieldVfxOpacity clamp + Okabe-Ito ColorblindSafeMode)
             float prevOp = ShieldDefinitions.Settings.ShieldVfxOpacity;
@@ -3266,74 +3317,101 @@ namespace AegisEnergyShields
             Assert(Client.ShieldInterfaceHud.FormatMetersFromPx(float.NaN) == "0.0", "FormatMetersFromPx(NaN) clamps to '0.0'");
             Assert(Client.ShieldInterfaceHud.FormatMetersFromPx(float.PositiveInfinity) == "0.0", "FormatMetersFromPx(+Inf) clamps to '0.0'");
 
-            // 3. Slimmed Personal Shield Strip dimensions (PersonalShields.xml minsize parity) & multi-viewport stacker bounds
-            Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalDirectional, 1280, 720, out int dirW, out int dirH);
-            Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalHelios, 1280, 720, out int helW, out int helH);
-            Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard, 1280, 720, out int vanW, out int vanH);
-            Assert(dirW == 196 && dirH == 58, $"720p PersonalDirectional strip expected 196x58, got {dirW}x{dirH}");
-            Assert(helW == 200 && helH == 64, $"720p PersonalHelios strip expected 200x64, got {helW}x{helH}");
-            Assert(vanW == 210 && vanH == 88, $"720p PersonalVanguard strip expected 210x88, got {vanW}x{vanH}");
+            // 3. AutoHideNominal visibility predicate, Harmony targets, and scratch cleanup
+            Assert(!Client.PersonalShieldDockedHud.ShouldShowInAutoHideNominal(
+                now: 20.0, lastRevealEventTime: 10.0, revealDurationSec: 3.0,
+                minNormalizedCharge: 1.0f, minBatteryPct: 100f,
+                anyNoBattery: false, anyOff: false, anyLockedOutOrEmp: false,
+                anyInterference: false, anyVanguardReady: false,
+                anyCrushConfirmPending: false, anyUnderwaterActivePressureSeal: false),
+                "AutoHideNominal must hide docked strip when 100% nominal and idle beyond reveal window");
 
-            var stripTypes = new[]
-            {
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard,
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalHelios,
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalDirectional,
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalDirectional,
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalHelios,
-                Client.ShieldInterfaceHud.PanelArchetype.PersonalVanguard
-            };
-            (int W, int H)[] viewports = { (1280, 720), (1280, 800), (1920, 1080), (2560, 1440) };
-            Point[] sizes = new Point[6];
-            Rectangle[] rects = new Rectangle[6];
-            foreach (var (vw, vh) in viewports)
-            {
-                for (int i = 0; i < stripTypes.Length; i++)
-                {
-                    Client.ShieldInterfaceHud.ComputePersonalStripPixelSize(stripTypes[i], vw, vh, out int sw, out int sh);
-                    sizes[i] = new Point(sw, sh);
-                }
+            Assert(Client.PersonalShieldDockedHud.ShouldShowInAutoHideNominal(
+                now: 12.5, lastRevealEventTime: 10.0, revealDurationSec: 3.0,
+                minNormalizedCharge: 1.0f, minBatteryPct: 100f,
+                anyNoBattery: false, anyOff: false, anyLockedOutOrEmp: false,
+                anyInterference: false, anyVanguardReady: false,
+                anyCrushConfirmPending: false, anyUnderwaterActivePressureSeal: false),
+                "AutoHideNominal must show docked strip during 3.0s recent interaction/hit/equip reveal window");
 
-                // Verify 5-strip and 6-strip layouts stay strictly within viewport with zero overlap
-                foreach (int count in new[] { 5, 6 })
-                {
-                    int placed = Client.ShieldInterfaceHud.ComputePersonalStripLayoutRects(
-                        sizes.AsSpan(0, count), vw, vh, gapY: 6, colGapX: 8, rects.AsSpan(0, count));
-                    Assert(placed == count, $"Expected {count} strips placed at {vw}x{vh}, got {placed}");
-                    for (int i = 0; i < placed; i++)
-                    {
-                        Rectangle r = rects[i];
-                        Assert(r.Left >= 0 && r.Top >= 0 && r.Right <= vw && r.Bottom <= vh,
-                            $"Slim strip[{i}] ({r}) must stay strictly inside {vw}x{vh}");
-                        for (int j = i + 1; j < placed; j++)
-                        {
-                            Assert(!r.Intersects(rects[j]),
-                                $"Slim strip[{i}] ({r}) overlaps strip[{j}] ({rects[j]}) at {vw}x{vh}");
-                        }
-                    }
-                }
-            }
+            Assert(Client.PersonalShieldDockedHud.ShouldShowInAutoHideNominal(
+                now: 20.0, lastRevealEventTime: 10.0, revealDurationSec: 3.0,
+                minNormalizedCharge: 0.98f, minBatteryPct: 100f,
+                anyNoBattery: false, anyOff: false, anyLockedOutOrEmp: false,
+                anyInterference: false, anyVanguardReady: false,
+                anyCrushConfirmPending: false, anyUnderwaterActivePressureSeal: false),
+                "AutoHideNominal must show docked strip whenever shield charge < 99%");
 
-            // Overflow wrap check: 6 Vanguard strips at 720p (6*88 + 5*6 = 558 px > 486 px safe height) wrap cleanly to column 2
-            Point[] sixVanguard = { new(vanW, vanH), new(vanW, vanH), new(vanW, vanH), new(vanW, vanH), new(vanW, vanH), new(vanW, vanH) };
-            Rectangle[] vanRects = new Rectangle[6];
-            int vanPlaced = Client.ShieldInterfaceHud.ComputePersonalStripLayoutRects(sixVanguard, 1280, 720, gapY: 6, colGapX: 8, vanRects);
-            Assert(vanPlaced == 6, $"All 6 Vanguard strips laid out at 720p (got {vanPlaced})");
-            bool wrappedCol = false;
-            for (int i = 0; i < vanPlaced; i++)
-            {
-                Assert(vanRects[i].Left >= 0 && vanRects[i].Top >= 0 && vanRects[i].Right <= 1280 && vanRects[i].Bottom <= 720,
-                    $"720p Vanguard strip[{i}] ({vanRects[i]}) stays inside viewport");
-                if (vanRects[i].X != vanRects[0].X) { wrappedCol = true; }
-                for (int j = i + 1; j < vanPlaced; j++)
-                {
-                    Assert(!vanRects[i].Intersects(vanRects[j]), $"720p Vanguard strip[{i}] overlaps strip[{j}]");
-                }
-            }
-            Assert(wrappedCol, "6 Vanguard strips at 720p must wrap cleanly into a 2nd column without clipping");
+            Assert(Client.PersonalShieldDockedHud.ShouldShowInAutoHideNominal(
+                now: 20.0, lastRevealEventTime: 10.0, revealDurationSec: 3.0,
+                minNormalizedCharge: 1.0f, minBatteryPct: 24f,
+                anyNoBattery: false, anyOff: false, anyLockedOutOrEmp: false,
+                anyInterference: false, anyVanguardReady: false,
+                anyCrushConfirmPending: false, anyUnderwaterActivePressureSeal: false),
+                "AutoHideNominal must show docked strip whenever battery < 25%");
+
+            Assert(Client.PersonalShieldDockedHud.ShouldShowInAutoHideNominal(
+                now: 20.0, lastRevealEventTime: 10.0, revealDurationSec: 3.0,
+                minNormalizedCharge: 1.0f, minBatteryPct: -1f,
+                anyNoBattery: true, anyOff: false, anyLockedOutOrEmp: false,
+                anyInterference: false, anyVanguardReady: false,
+                anyCrushConfirmPending: false, anyUnderwaterActivePressureSeal: false),
+                "AutoHideNominal must show docked strip when battery is missing");
+
+            Assert(Client.PersonalShieldDockedHud.ShouldShowInAutoHideNominal(
+                now: 20.0, lastRevealEventTime: 10.0, revealDurationSec: 3.0,
+                minNormalizedCharge: 1.0f, minBatteryPct: 100f,
+                anyNoBattery: false, anyOff: true, anyLockedOutOrEmp: false,
+                anyInterference: false, anyVanguardReady: false,
+                anyCrushConfirmPending: false, anyUnderwaterActivePressureSeal: false),
+                "AutoHideNominal must show docked strip when shield is OFF");
+
+            Assert(Client.PersonalShieldDockedHud.ShouldShowInAutoHideNominal(
+                now: 20.0, lastRevealEventTime: 10.0, revealDurationSec: 3.0,
+                minNormalizedCharge: 1.0f, minBatteryPct: 100f,
+                anyNoBattery: false, anyOff: false, anyLockedOutOrEmp: true,
+                anyInterference: false, anyVanguardReady: false,
+                anyCrushConfirmPending: false, anyUnderwaterActivePressureSeal: false),
+                "AutoHideNominal must show docked strip during collapse or EMP lockout");
+
+            Assert(Client.PersonalShieldDockedHud.ShouldShowInAutoHideNominal(
+                now: 20.0, lastRevealEventTime: 10.0, revealDurationSec: 3.0,
+                minNormalizedCharge: 1.0f, minBatteryPct: 100f,
+                anyNoBattery: false, anyOff: false, anyLockedOutOrEmp: false,
+                anyInterference: true, anyVanguardReady: false,
+                anyCrushConfirmPending: false, anyUnderwaterActivePressureSeal: false),
+                "AutoHideNominal must show docked strip when field interference is active");
+
+            Assert(Client.PersonalShieldDockedHud.ShouldShowInAutoHideNominal(
+                now: 20.0, lastRevealEventTime: 10.0, revealDurationSec: 3.0,
+                minNormalizedCharge: 1.0f, minBatteryPct: 100f,
+                anyNoBattery: false, anyOff: false, anyLockedOutOrEmp: false,
+                anyInterference: false, anyVanguardReady: true,
+                anyCrushConfirmPending: false, anyUnderwaterActivePressureSeal: false),
+                "AutoHideNominal must show docked strip when Vanguard discharge is ready");
+
+            Assert(Client.PersonalShieldDockedHud.ShouldShowInAutoHideNominal(
+                now: 20.0, lastRevealEventTime: 10.0, revealDurationSec: 3.0,
+                minNormalizedCharge: 1.0f, minBatteryPct: 100f,
+                anyNoBattery: false, anyOff: false, anyLockedOutOrEmp: false,
+                anyInterference: false, anyVanguardReady: false,
+                anyCrushConfirmPending: true, anyUnderwaterActivePressureSeal: false),
+                "AutoHideNominal must show docked strip while crush-depth confirm-OFF prompt is active");
+
+            Assert(Client.PersonalShieldDockedHud.ShouldShowInAutoHideNominal(
+                now: 20.0, lastRevealEventTime: 10.0, revealDurationSec: 3.0,
+                minNormalizedCharge: 1.0f, minBatteryPct: 100f,
+                anyNoBattery: false, anyOff: false, anyLockedOutOrEmp: false,
+                anyInterference: false, anyVanguardReady: false,
+                anyCrushConfirmPending: false, anyUnderwaterActivePressureSeal: true),
+                "AutoHideNominal must show docked strip underwater while emergency diving-suit pressure seal is active");
+
+            // Verify Harmony targets used by PersonalShieldDockedHud resolve cleanly on Barotrauma.dll
+            Assert(HarmonyLib.AccessTools.Method(typeof(CharacterHUD), nameof(CharacterHUD.AddToGUIUpdateList), new[] { typeof(Character) }) != null,
+                "CharacterHUD.AddToGUIUpdateList(Character) Harmony target must resolve cleanly");
+            Assert(HarmonyLib.AccessTools.Method(typeof(CharacterHealth), nameof(CharacterHealth.UpdateStatusHUD), new[] { typeof(float) }) != null,
+                "CharacterHealth.UpdateStatusHUD(float) Harmony target must resolve cleanly");
+            Client.PersonalShieldDockedHud.ClearScratchLists();
 
             // 4. Live ShowNumericReadouts toggle invalidates ComputeStatusLineCacheKey immediately
             bool prevNumeric = ShieldDefinitions.Settings.ShowNumericReadouts;
@@ -3375,6 +3453,593 @@ namespace AegisEnergyShields
             Assert(sawNum && sawOverhead,
                 "Server CreateNativeSettings must register both ShowNumericReadouts and ShowOverheadShieldBars as ClientPermissiveDesync defaults=false");
 #endif
+        }
+
+        // =========================================================================
+        // Group H: Turret-Mounted Bastion Shield Add-on Retrofit Suite
+        // =========================================================================
+
+        private static Turret AttachMockTurret(
+            Item item,
+            Vector2 rotationLimits,
+            int projectileCount = 1,
+            bool launchWithoutProjectile = false)
+        {
+            var turret = (Turret)RuntimeHelpers.GetUninitializedObject(typeof(Turret));
+            typeof(Turret).GetField("minRotation", TestInstFlags)?.SetValue(turret, MathHelper.ToRadians(rotationLimits.X));
+            typeof(Turret).GetField("maxRotation", TestInstFlags)?.SetValue(turret, MathHelper.ToRadians(rotationLimits.Y));
+            typeof(Turret).GetField("<ProjectileCount>k__BackingField", TestInstFlags)?.SetValue(turret, projectileCount);
+            typeof(Turret).GetField("<LaunchWithoutProjectile>k__BackingField", TestInstFlags)?.SetValue(turret, launchWithoutProjectile);
+            RegisterMockComponent(item, turret);
+            return turret;
+        }
+
+        private static Character CreateInteractiveTestCharacter(
+            CharacterTeamType team,
+            bool isDead = false,
+            Submarine? sub = null)
+        {
+            var ch = CreateTestCharacter(team, isDead: isDead, sub: sub);
+            var health = (CharacterHealth)RuntimeHelpers.GetUninitializedObject(typeof(CharacterHealth));
+            var zeroStunAff = (Affliction)RuntimeHelpers.GetUninitializedObject(typeof(Affliction));
+            typeof(CharacterHealth).GetField("Character", TestInstFlags)?.SetValue(health, ch);
+            typeof(CharacterHealth).GetField("vitality", TestInstFlags)?.SetValue(health, isDead ? 0f : 100f);
+            typeof(CharacterHealth).GetField("<MaxVitality>k__BackingField", TestInstFlags)?.SetValue(health, 100f);
+            typeof(CharacterHealth).GetField("minVitality", TestInstFlags)?.SetValue(health, -100f);
+            typeof(CharacterHealth).GetField("<IsParalyzed>k__BackingField", TestInstFlags)?.SetValue(health, false);
+            typeof(CharacterHealth).GetField("stunAffliction", TestInstFlags)?.SetValue(health, zeroStunAff);
+            typeof(Character).GetField("<CharacterHealth>k__BackingField", TestInstFlags)?.SetValue(ch, health);
+
+            var charParams = (CharacterParams)RuntimeHelpers.GetUninitializedObject(typeof(CharacterParams));
+            typeof(CharacterParams).GetField("<CanInteract>k__BackingField", TestInstFlags)?.SetValue(charParams, true);
+            typeof(CharacterParams).GetField("<Humanoid>k__BackingField", TestInstFlags)?.SetValue(charParams, true);
+            typeof(Character).GetField("Params", TestInstFlags)?.SetValue(ch, charParams);
+
+            var anim = (HumanoidAnimController)RuntimeHelpers.GetUninitializedObject(typeof(HumanoidAnimController));
+            var leftHand = (Limb)RuntimeHelpers.GetUninitializedObject(typeof(Limb));
+            typeof(Limb).GetField("character", TestInstFlags)?.SetValue(leftHand, ch);
+            typeof(Limb).GetField("type", TestInstFlags)?.SetValue(leftHand, LimbType.LeftHand);
+            typeof(Limb).GetField("isSevered", TestInstFlags)?.SetValue(leftHand, false);
+            var rightHand = (Limb)RuntimeHelpers.GetUninitializedObject(typeof(Limb));
+            typeof(Limb).GetField("character", TestInstFlags)?.SetValue(rightHand, ch);
+            typeof(Limb).GetField("type", TestInstFlags)?.SetValue(rightHand, LimbType.RightHand);
+            typeof(Limb).GetField("isSevered", TestInstFlags)?.SetValue(rightHand, false);
+            typeof(Ragdoll).GetField("limbs", TestInstFlags)?.SetValue(anim, new[] { leftHand, rightHand });
+            typeof(Ragdoll).GetField("character", TestInstFlags)?.SetValue(anim, ch);
+            typeof(Ragdoll).GetField("frozen", TestInstFlags)?.SetValue(anim, false);
+            typeof(Character).GetField("AnimController", TestInstFlags)?.SetValue(ch, anim);
+            return ch;
+        }
+
+        private static void TurretAddon_DefinitionsAndClassifier_VanillaDlcModdedAndExclusions()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            // 1. Frozen balance numbers for aegis_turret_addon_small & aegis_turret_addon_large
+            var smallDef = RequireDef(ShieldDefinitions.IdTurretShieldAddonSmall);
+            Assert(smallDef.Category == ShieldCategory.SubmarineDirectional, "Small turret addon is SubmarineDirectional");
+            Assert(smallDef.Mount == ShieldDefinitions.MountTurretAddonSmall, "Small turret addon mount == TurretAddonSmall");
+            AssertNear(smallDef.MaxHp, 550f, 1e-3f, "Small turret addon MaxHp == 550");
+            AssertNear(smallDef.ArcWidthDegrees, 75f, 1e-3f, "Small turret addon Arc == 75");
+            AssertNear(smallDef.RadiusPx, 320f, 1e-3f, "Small turret addon RadiusPx == 320");
+            AssertNear(smallDef.IdlePowerConsumptionKw, 400f, 1e-3f, "Small turret addon idle == 400 kW");
+            AssertNear(smallDef.MaxRechargePowerKw, 450f, 1e-3f, "Small turret addon recharge == 450 kW");
+            AssertNear(smallDef.RechargeDelay, 4.0f, 1e-3f, "Small turret addon delay == 4.0 s");
+            AssertNear(smallDef.RechargeRate, 22f, 1e-3f, "Small turret addon regen == 22 HP/s");
+            AssertNear(smallDef.CollapseLockout, 9.0f, 1e-3f, "Small turret addon collapse == 9 s");
+            AssertNear(smallDef.EmpLockoutDuration, 8.0f, 1e-3f, "Small turret addon EMP == 8 s");
+            AssertNear(smallDef.ActiveWearPerSec, 0.05f, 1e-4f, "Small turret addon wear == 0.05%/s");
+            Assert(smallDef.SupportsSteering && !smallDef.SupportsOvercharge && !smallDef.SupportsFocusMode && !smallDef.DefaultEnabled,
+                "Small turret addon flags: steering=true, overcharge=false, focus=false, defaultEnabled=false");
+            Assert(ShieldDefinitions.IsTurretAddonDefinition(smallDef), "IsTurretAddonDefinition(smallDef) == true");
+
+            var largeDef = RequireDef(ShieldDefinitions.IdTurretShieldAddonLarge);
+            Assert(largeDef.Category == ShieldCategory.SubmarineDirectional, "Large turret addon is SubmarineDirectional");
+            Assert(largeDef.Mount == ShieldDefinitions.MountTurretAddonLarge, "Large turret addon mount == TurretAddonLarge");
+            AssertNear(largeDef.MaxHp, 1050f, 1e-3f, "Large turret addon MaxHp == 1050");
+            AssertNear(largeDef.ArcWidthDegrees, 90f, 1e-3f, "Large turret addon Arc == 90");
+            AssertNear(largeDef.RadiusPx, 440f, 1e-3f, "Large turret addon RadiusPx == 440");
+            AssertNear(largeDef.IdlePowerConsumptionKw, 700f, 1e-3f, "Large turret addon idle == 700 kW");
+            AssertNear(largeDef.MaxRechargePowerKw, 550f, 1e-3f, "Large turret addon recharge == 550 kW");
+            AssertNear(largeDef.RechargeDelay, 4.5f, 1e-3f, "Large turret addon delay == 4.5 s");
+            AssertNear(largeDef.RechargeRate, 32f, 1e-3f, "Large turret addon regen == 32 HP/s");
+            AssertNear(largeDef.CollapseLockout, 10.0f, 1e-3f, "Large turret addon collapse == 10 s");
+            AssertNear(largeDef.EmpLockoutDuration, 9.0f, 1e-3f, "Large turret addon EMP == 9 s");
+            AssertNear(largeDef.ActiveWearPerSec, 0.08f, 1e-4f, "Large turret addon wear == 0.08%/s");
+            Assert(largeDef.SupportsSteering && !largeDef.SupportsOvercharge && !largeDef.SupportsFocusMode && !largeDef.DefaultEnabled,
+                "Large turret addon flags: steering=true, overcharge=false, focus=false, defaultEnabled=false");
+            Assert(ShieldDefinitions.IsTurretAddonDefinition(largeDef), "IsTurretAddonDefinition(largeDef) == true");
+
+            // Legacy standalone emitters remain registered for campaign save compatibility
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterSmall, out var legSm) && !ShieldDefinitions.IsTurretAddonDefinition(legSm),
+                "Legacy subshield_emitter_small preserved and distinct from turret addon");
+            Assert(ShieldDefinitions.TryGet(ShieldDefinitions.IdSubEmitterLarge, out var legLg) && !ShieldDefinitions.IsTurretAddonDefinition(legLg),
+                "Legacy subshield_emitter_large preserved and distinct from turret addon");
+
+            // 2. Module ID & helper round-trips
+            Assert(ShieldDefinitions.IsTurretShieldModuleIdentifier(ShieldDefinitions.IdTurretShieldModuleSmall, out var smTier) && smTier == TurretAddonTier.Small,
+                "bastion_turret_module_small maps to TurretAddonTier.Small");
+            Assert(ShieldDefinitions.IsTurretShieldModuleIdentifier(ShieldDefinitions.IdTurretShieldModuleLarge, out var lgTier) && lgTier == TurretAddonTier.Large,
+                "bastion_turret_module_large maps to TurretAddonTier.Large");
+            Assert(!ShieldDefinitions.IsTurretShieldModuleIdentifier("coilgun", out var noneTier) && noneTier == TurretAddonTier.None,
+                "Non-module identifier returns false");
+            Assert(ShieldDefinitions.GetTurretAddonDefinitionId(TurretAddonTier.Small) == ShieldDefinitions.IdTurretShieldAddonSmall, "Small def ID mapping");
+            Assert(ShieldDefinitions.GetTurretAddonDefinitionId(TurretAddonTier.Large) == ShieldDefinitions.IdTurretShieldAddonLarge, "Large def ID mapping");
+            Assert(ShieldDefinitions.GetTurretModuleItemId(TurretAddonTier.Small) == ShieldDefinitions.IdTurretShieldModuleSmall, "Small module ID mapping");
+            Assert(ShieldDefinitions.GetTurretModuleItemId(TurretAddonTier.Large) == ShieldDefinitions.IdTurretShieldModuleLarge, "Large module ID mapping");
+            Assert(ShieldDefinitions.TryGetTurretAddonDefinition(TurretAddonTier.Small, out var resolvedSm) && ReferenceEquals(resolvedSm, smallDef), "TryGetTurretAddonDefinition Small");
+            Assert(ShieldDefinitions.TryGetTurretAddonDefinition(TurretAddonTier.Large, out var resolvedLg) && ReferenceEquals(resolvedLg, largeDef), "TryGetTurretAddonDefinition Large");
+            Assert(!ShieldDefinitions.TryGetTurretAddonDefinition(TurretAddonTier.None, out _), "TryGetTurretAddonDefinition None returns false");
+
+            // 3. Pure weapon turret classifier (vanilla, H&H DLC, modded, and exclusions)
+            (string id, string? swap, bool tur, bool sm, bool lg, bool excl, bool zeroSweep, bool canFire, bool expectOk, TurretAddonTier expectTier)[] cases =
+            {
+                ("coilgun", "basicturret", true, true, false, false, false, true, true, TurretAddonTier.Small),
+                ("chaingun", "basicturret", true, true, false, false, false, true, true, TurretAddonTier.Small),
+                ("pulselaser", "basicturret", true, true, false, false, false, true, true, TurretAddonTier.Small),
+                ("cuttinglaserturret", "basicturret", true, true, false, false, false, true, true, TurretAddonTier.Small),
+                ("swarmlauncher", "basicturret", true, true, false, false, false, true, true, TurretAddonTier.Small),
+                ("mod_plasma_small", "basicturret", true, false, false, false, false, true, true, TurretAddonTier.Small),
+                ("railgun", "largeturret", true, false, true, false, false, true, true, TurretAddonTier.Large),
+                ("flakcannon", "largeturret", true, false, true, false, false, true, true, TurretAddonTier.Large),
+                ("doublecoilgun", "largeturret", true, false, true, false, false, true, true, TurretAddonTier.Large),
+                ("thalescannon", "largeturret", true, false, true, false, false, true, true, TurretAddonTier.Large),
+                ("torpedolauncher", "largeturret", true, false, true, false, false, true, true, TurretAddonTier.Large),
+                ("mod_heavy_beam", "largeturret", true, false, false, false, false, true, true, TurretAddonTier.Large),
+                ("turrethardpoint", "basicturret", true, false, false, false, false, true, false, TurretAddonTier.None),
+                ("largeturrethardpoint", "largeturret", true, false, true, true, false, true, false, TurretAddonTier.None),
+                ("coilgunwrecked", "basicturret", true, true, false, false, false, true, false, TurretAddonTier.None),
+                ("searchlight", null, true, false, false, true, false, true, false, TurretAddonTier.None),
+                ("plasmathruster", null, true, false, false, true, false, true, false, TurretAddonTier.None),
+                ("depthchargetube", null, true, false, false, false, true, true, false, TurretAddonTier.None),
+                ("alienturret", null, true, true, false, true, false, true, false, TurretAddonTier.None),
+                ("nonfiring_turret", "basicturret", true, true, false, false, false, false, false, TurretAddonTier.None),
+            };
+            for (int i = 0; i < cases.Length; i++)
+            {
+                var c = cases[i];
+                bool ok = ShieldDefinitions.TryClassifyWeaponTurret(
+                    hasTurretComponent: true,
+                    c.id, c.swap, c.tur, c.sm, c.lg, c.excl, c.zeroSweep, c.canFire,
+                    out var gotTier);
+                Assert(ok == c.expectOk && gotTier == c.expectTier,
+                    $"Classifier mismatch for '{c.id}': expected ({c.expectOk}, {c.expectTier}), got ({ok}, {gotTier})");
+            }
+
+            // 4. Live Item classifier & ShieldDefinitions.TryGet(Item) resolution
+            var sub = CreateTestSubmarine();
+            var coilgun = CreateTestTaggedItem(7101, "coilgun", "turret", "smallturret");
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(coilgun, sub);
+            AttachMockTurret(coilgun, new Vector2(180f, 360f), projectileCount: 1);
+
+            var flak = CreateTestTaggedItem(7102, "flakcannon", "turret", "largeturret");
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(flak, sub);
+            AttachMockTurret(flak, new Vector2(0f, 180f), projectileCount: 1);
+
+            var depthTube = CreateTestTaggedItem(7103, "depthchargetube", "turret", "depthchargelauncher");
+            AttachMockTurret(depthTube, new Vector2(90f, 90f), projectileCount: 1);
+
+            Assert(ShieldDefinitions.TryClassifyWeaponTurret(coilgun, out var cgTier) && cgTier == TurretAddonTier.Small,
+                "Item classifier detects coilgun as Small");
+            Assert(ShieldDefinitions.TryClassifyWeaponTurret(flak, out var fkTier) && fkTier == TurretAddonTier.Large,
+                "Item classifier detects flakcannon as Large");
+            Assert(!ShieldDefinitions.TryClassifyWeaponTurret(depthTube, out _),
+                "Item classifier rejects depthchargetube");
+            Assert(!ShieldDefinitions.TryGet(coilgun, out _),
+                "Unequipped coilgun must NOT resolve a ShieldDefinition");
+
+            ShieldStateStore.SetTurretAddonTier(coilgun, TurretAddonTier.Small);
+            ShieldStateStore.SetTurretAddonTier(flak, TurretAddonTier.Large);
+            Assert(ShieldDefinitions.TryGet(coilgun, out var cgDef) && ReferenceEquals(cgDef, smallDef),
+                "Equipped coilgun resolves aegis_turret_addon_small");
+            Assert(ShieldDefinitions.TryGet(flak, out var fkDef) && ReferenceEquals(fkDef, largeDef),
+                "Equipped flakcannon resolves aegis_turret_addon_large");
+        }
+
+        private static void TurretAddon_StateStoreInstallDetach_XmlPersistence_And_EventHub()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            var sub = CreateTestSubmarine();
+            var coilgun = CreateTestTaggedItem(7201, "coilgun", "turret", "smallturret");
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(coilgun, sub);
+            AttachMockTurret(coilgun, new Vector2(180f, 360f), projectileCount: 1);
+
+            ushort detachedEventId = 0;
+            int stateChangedCount = 0;
+            ShieldEventHub.OnTurretAddonDetached += id => detachedEventId = id;
+            ShieldEventHub.OnShieldStateChanged += _ => stateChangedCount++;
+
+            // 1. Install Small turret addon -> registered in ActiveSubShields, OFF by default, full HP
+            var st = ShieldStateStore.SetTurretAddonTier(coilgun, TurretAddonTier.Small, resetHpToFull: true);
+            Assert(st != null, "SetTurretAddonTier(Small) returns runtime state");
+            Assert(st!.IsTurretAddon && st.TurretAddon == TurretAddonTier.Small, "State tracks TurretAddonTier.Small");
+            Assert(!st.IsEnabled, "Turret addon starts OFF by default");
+            AssertNear(st.MaxHp, 550f, 1e-3f, "Small turret addon MaxHp == 550");
+            AssertNear(st.CurrentHp, 550f, 1e-3f, "Small turret addon boots at full HP");
+            Assert(ShieldStateStore.IsTurretShieldAddon(coilgun) && ShieldStateStore.GetTurretAddonTier(coilgun) == TurretAddonTier.Small,
+                "ShieldStateStore reflects installed Small tier");
+            Assert(ShieldStateStore.ActiveSubShields.Count == 1 && ReferenceEquals(ShieldStateStore.ActiveSubShields[0], st),
+                "Installed turret addon registered in ActiveSubShields");
+            Assert(stateChangedCount >= 1, "Install raises OnShieldStateChanged");
+
+            // 2. XML save/load round-trip preserves aegis_turret_addon, HP, enabled state, and Turret RotationLimits
+            st.IsEnabled = true;
+            st.CurrentHp = 312.5f;
+            var savedXml = new XElement("Item",
+                new XAttribute("identifier", "coilgun"),
+                new XElement("Turret", new XAttribute("RotationLimits", "180,360")));
+            ShieldStateStore.SaveStateToXml(st, savedXml);
+
+            Assert(ShieldStateStore.TryParseTurretAddonAttribute(savedXml, out var parsedTier) && parsedTier == TurretAddonTier.Small,
+                "SaveStateToXml writes parseable aegis_turret_addon='small'");
+            Assert(ShieldStateStore.FormatTurretAddonAttribute(TurretAddonTier.Large) == "large", "Large attr format");
+
+            var restoredItem = CreateTestTaggedItem(7202, "pulselaser", "turret", "smallturret");
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(restoredItem, sub);
+            AttachMockTurret(restoredItem, new Vector2(180f, 360f), projectileCount: 1);
+            var restoredState = ShieldStateStore.SetTurretAddonTier(restoredItem, parsedTier, resetHpToFull: false)!;
+            ShieldStateStore.LoadStateFromXml(restoredState, savedXml, isPrefabSwap: false);
+            Assert(restoredState.IsEnabled, "Loaded turret addon preserves aegis_enabled=true");
+            AssertNear(restoredState.CurrentHp, 312.5f, 0.2f, "Loaded turret addon preserves aegis_hp");
+            Assert(restoredState.HasExplicitMountLimits && MathF.Abs(restoredState.MountSweepDeg - 180f) < 1f,
+                "Loaded turret addon preserves Turret RotationLimits sweep");
+
+            // Swap detection (coilgun -> pulselaser pendingswap)
+            var swapXml = new XElement("Item",
+                new XAttribute("identifier", "coilgun"),
+                new XAttribute("pendingswap", "pulselaser"),
+                new XAttribute("aegis_turret_addon", "small"));
+            Assert(ShieldStateStore.IsPrefabSwapElement(swapXml, "pulselaser"),
+                "pendingswap coilgun -> pulselaser recognized as prefab swap");
+            Assert(!ShieldStateStore.IsPrefabSwapElement(swapXml, "coilgun"),
+                "Unexecuted pendingswap while docked not falsely treated as swap");
+
+            // 3. Detach removes from all store tables and fires OnTurretAddonDetached with item ID
+            ShieldStateStore.SetTurretAddonTier(coilgun, TurretAddonTier.None);
+            Assert(!ShieldStateStore.IsTurretShieldAddon(coilgun), "Detached turret has TurretAddonTier.None");
+            Assert(!ShieldStateStore.TryGet(coilgun, out _), "Detached turret removed from StateTable");
+            Assert(detachedEventId == coilgun.ID, $"OnTurretAddonDetached must fire with item ID {coilgun.ID} (got {detachedEventId})");
+        }
+
+        private static void TurretAddon_NetFlagsBits14To15_PacketRoundTrip_And_ControlOpcodes()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            // 1. Bits 14..15 encode TurretAddonTier cleanly without touching bits 0..13 (including OwnerTeam bits 12..13)
+            Assert(ShieldRuntimeState.FlagTurretAddonShift == 14 && ShieldRuntimeState.FlagTurretAddonMask == 0xC000,
+                "TurretAddon flags occupy bits 14..15 (0xC000)");
+            ushort lowerWithTeam = AegisShieldStateRecord.PackOwnerTeamFlags(0x0915, CharacterTeamType.Team2, true);
+
+            foreach (TurretAddonTier tier in new[] { TurretAddonTier.None, TurretAddonTier.Small, TurretAddonTier.Large })
+            {
+                ushort packed = AegisShieldStateRecord.PackTurretAddonFlags(lowerWithTeam, tier);
+                Assert((packed & 0x3FFF) == lowerWithTeam, $"Packing {tier} must preserve bits 0..13");
+                Assert(AegisShieldStateRecord.DecodeTurretAddon(packed) == tier, $"DecodeTurretAddon round-trips {tier}");
+                Assert(AegisShieldStateRecord.DecodeOwnerTeam(packed, out bool hasTeam) == CharacterTeamType.Team2 && hasTeam,
+                    $"Packing {tier} preserves OwnerTeam bits 12..13");
+            }
+
+            // 2. ShieldRuntimeState PackStateFlags / ApplySyncedState round-trip
+            var smallDef = RequireDef(ShieldDefinitions.IdTurretShieldAddonSmall);
+            var largeDef = RequireDef(ShieldDefinitions.IdTurretShieldAddonLarge);
+            var txItem = CreateTestItem(7301, "flakcannon");
+            var txState = new ShieldRuntimeState(txItem, largeDef) { IsEnabled = true, HasPower = true, CurrentHp = 840f };
+            ushort txFlags = txState.PackStateFlags();
+            Assert(ShieldRuntimeState.DecodeTurretAddonBits(txFlags) == TurretAddonTier.Large,
+                "PackStateFlags encodes TurretAddonTier.Large into bits 14..15");
+
+            var rxState = new ShieldRuntimeState(txItem, smallDef);
+            rxState.ApplySyncedState(840f, 1050f, txFlags, 90f, 0f, 700f, 80f, 1.0f);
+            Assert(rxState.TurretAddon == TurretAddonTier.Large && rxState.IsEnabled && rxState.HasPower,
+                "ApplySyncedState restores TurretAddonTier.Large, IsEnabled, and HasPower");
+
+            // 3. Full INetSerializableStruct wire round-trip (StateBatch + Control opcodes 10..12)
+            try
+            {
+                var batchIn = new AegisStateBatchPacket
+                {
+                    Entries = new[]
+                    {
+                        new AegisShieldStateRecord
+                        {
+                            ItemId = 7301,
+                            Hp = 840f,
+                            MaxHp = 1050f,
+                            Flags = txFlags,
+                            AngleQuant = 64,
+                            PowerKwQuant = 700,
+                            CapPctQuant = 80,
+                            RechargePctQuant = 100
+                        }
+                    }
+                };
+                var batchOut = NetRoundTrip(batchIn);
+                Assert(batchOut.Entries != null && batchOut.Entries.Length == 1, "StateBatch packet round-trips 1 entry");
+                Assert(AegisShieldStateRecord.DecodeTurretAddon(batchOut.Entries![0].Flags) == TurretAddonTier.Large,
+                    "Wire StateBatch preserves TurretAddonTier.Large in bits 14..15");
+
+                var installCtrl = NetRoundTrip(new AegisControlPacket
+                {
+                    ItemId = 7301,
+                    OpCode = (byte)ShieldControlOp.TurretAddonShipyardInstall,
+                    Value = (float)TurretAddonTier.Large,
+                    TargetItemId = 7301
+                });
+                Assert(installCtrl.OpCode == 10 && ShieldControlDispatcher.IsValidControlOp((ShieldControlOp)installCtrl.OpCode),
+                    "TurretAddonShipyardInstall (10) round-trips cleanly");
+
+                var removeCtrl = NetRoundTrip(new AegisControlPacket
+                {
+                    ItemId = 7301,
+                    OpCode = (byte)ShieldControlOp.TurretAddonShipyardRemove,
+                    Value = 0f,
+                    TargetItemId = 7301
+                });
+                Assert(removeCtrl.OpCode == 11 && ShieldControlDispatcher.IsValidControlOp((ShieldControlOp)removeCtrl.OpCode),
+                    "TurretAddonShipyardRemove (11) round-trips cleanly");
+
+                var detachCtrl = NetRoundTrip(new AegisControlPacket
+                {
+                    ItemId = 7301,
+                    OpCode = (byte)ShieldControlOp.TurretAddonDetach,
+                    Value = 0f,
+                    TargetItemId = 7301
+                });
+                Assert(detachCtrl.OpCode == 12 && ShieldControlDispatcher.IsValidControlOp((ShieldControlOp)detachCtrl.OpCode),
+                    "TurretAddonDetach (12) round-trips cleanly");
+
+                // ClampControlValue sanitization for opcodes 10..12
+                AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.TurretAddonShipyardInstall, 1f), 1f, 1e-4f, "Clamp Small install tier");
+                AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.TurretAddonShipyardInstall, 2f), 2f, 1e-4f, "Clamp Large install tier");
+                AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.TurretAddonShipyardInstall, 99f), 0f, 1e-4f, "Clamp invalid install tier to 0");
+                AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.TurretAddonShipyardRemove, 5f), 0f, 1e-4f, "Remove clamps value to 0");
+                AssertNear(ShieldControlDispatcher.ClampControlValue(ShieldControlOp.TurretAddonDetach, 5f), 0f, 1e-4f, "Detach clamps value to 0");
+            }
+            finally
+            {
+                PurgeNetCacheIfHeadless();
+            }
+        }
+
+        private static void TurretAddon_SupercapacitorPowerMath_And_PeriscopeRmbToggle()
+        {
+            // 1. Supercapacitor 10% efficiency scaling vs direct grid / high-efficiency battery
+            AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(400f, 0.10f, true), 40f, 1e-3f,
+                "Small idle 400 kW reactor-equiv -> 40 kW cap-side at 10% supercap efficiency");
+            AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(850f, 0.10f, true), 85f, 1e-3f,
+                "Small peak 850 kW reactor-equiv -> 85 kW cap-side at 10% supercap efficiency");
+            AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(700f, 0.10f, true), 70f, 1e-3f,
+                "Heavy idle 700 kW reactor-equiv -> 70 kW cap-side at 10% supercap efficiency");
+            AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(1250f, 0.10f, true), 125f, 1e-3f,
+                "Heavy peak 1250 kW reactor-equiv -> 125 kW cap-side at 10% supercap efficiency");
+
+            // Direct Junction Box or high-efficiency battery (> 0.25) draws full reactor-equivalent load (no exploit)
+            AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(400f, 0.10f, false), 400f, 1e-3f,
+                "Direct Junction Box (no cap) draws full 400 kW");
+            AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(700f, 0.80f, true), 700f, 1e-3f,
+                "High-efficiency Shield Capacitor/Battery (0.80) draws full 700 kW");
+            AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(0f, 0.10f, true), 0f, 1e-3f, "Zero load -> 0");
+            AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(-50f, 0.10f, true), 0f, 1e-3f, "Negative load -> 0");
+            AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(float.NaN, 0.10f, true), 0f, 1e-3f, "NaN load -> 0");
+            AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(float.PositiveInfinity, 0.10f, true), 0f, 1e-3f, "+Inf load -> 0");
+
+            // 2. Rising-edge debounced Periscope RMB toggle state machine
+            bool prevHeld = false;
+            double lastToggle = -999.0;
+            Assert(!SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, false, 10.0),
+                "Unpressed RMB must not toggle");
+            Assert(SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, true, 10.0),
+                "Fresh RMB press toggles ON");
+            Assert(!SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, true, 10.05),
+                "Holding RMB continuously must NOT re-toggle");
+            Assert(!SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, false, 10.10),
+                "Releasing RMB must NOT toggle");
+            Assert(!SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, true, 10.20),
+                "Rapid re-press within 0.25 s debounce must NOT toggle");
+            Assert(!SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, false, 10.22),
+                "Release after debounced press");
+            Assert(SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, true, 10.30),
+                "Re-press after >= 0.25 s cooldown toggles cleanly");
+            // Clock wrap/reset safety (now < lastToggleTime)
+            prevHeld = false;
+            Assert(SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, true, 1.0),
+                "Clock reset (now < lastToggleTime) recovers cleanly and allows fresh toggle");
+        }
+
+        private static void TurretAddon_ExteriorMountInstallAndWrenchDetachRules()
+        {
+            // 1. Exhaustive decision matrix for ResolveTurretAddonInstallReason
+            Assert(Patches.ExteriorMountPatches.ResolveTurretAddonInstallReason(
+                    TurretAddonTier.None, true, false, true, false, TurretAddonTier.Small, TurretAddonTier.None)
+                == Patches.ExteriorMountPatches.TurretAddonInstallReason.InvalidModule, "None module -> InvalidModule");
+            Assert(Patches.ExteriorMountPatches.ResolveTurretAddonInstallReason(
+                    TurretAddonTier.Small, false, false, true, false, TurretAddonTier.Small, TurretAddonTier.None)
+                == Patches.ExteriorMountPatches.TurretAddonInstallReason.NoTurretTargetInRange, "No target -> NoTurretTargetInRange");
+            Assert(Patches.ExteriorMountPatches.ResolveTurretAddonInstallReason(
+                    TurretAddonTier.Small, true, false, false, false, TurretAddonTier.Small, TurretAddonTier.None)
+                == Patches.ExteriorMountPatches.TurretAddonInstallReason.HostileTeam, "Hostile sub -> HostileTeam");
+            Assert(Patches.ExteriorMountPatches.ResolveTurretAddonInstallReason(
+                    TurretAddonTier.Small, true, true, true, false, TurretAddonTier.None, TurretAddonTier.None)
+                == Patches.ExteriorMountPatches.TurretAddonInstallReason.EmptyHardpoint, "Empty hardpoint -> EmptyHardpoint");
+            Assert(Patches.ExteriorMountPatches.ResolveTurretAddonInstallReason(
+                    TurretAddonTier.Small, true, false, true, false, TurretAddonTier.Small, TurretAddonTier.Small)
+                == Patches.ExteriorMountPatches.TurretAddonInstallReason.AlreadyInstalled, "Already equipped -> AlreadyInstalled");
+            Assert(Patches.ExteriorMountPatches.ResolveTurretAddonInstallReason(
+                    TurretAddonTier.Small, true, false, true, true, TurretAddonTier.Small, TurretAddonTier.None)
+                == Patches.ExteriorMountPatches.TurretAddonInstallReason.BrokenTarget, "Broken turret -> BrokenTarget");
+            Assert(Patches.ExteriorMountPatches.ResolveTurretAddonInstallReason(
+                    TurretAddonTier.Small, true, false, true, false, TurretAddonTier.Large, TurretAddonTier.None)
+                == Patches.ExteriorMountPatches.TurretAddonInstallReason.WrongTurretSize, "Small module on Large turret -> WrongTurretSize");
+            Assert(Patches.ExteriorMountPatches.ResolveTurretAddonInstallReason(
+                    TurretAddonTier.Large, true, false, true, false, TurretAddonTier.Small, TurretAddonTier.None)
+                == Patches.ExteriorMountPatches.TurretAddonInstallReason.WrongTurretSize, "Large module on Small turret -> WrongTurretSize");
+            Assert(Patches.ExteriorMountPatches.ResolveTurretAddonInstallReason(
+                    TurretAddonTier.Large, true, false, true, false, TurretAddonTier.Large, TurretAddonTier.None)
+                == Patches.ExteriorMountPatches.TurretAddonInstallReason.Ready, "Matching unequipped healthy friendly turret -> Ready");
+
+            // 2. Wrench eligibility (wrench / deattachtool allowed; multitool & screwdriver rejected)
+            var wrench = CreateTestTaggedItem(7401, "wrench", "wrenchitem", "wrench");
+            var heavyWrench = CreateTestTaggedItem(7402, "heavywrench", "deattachtool");
+            var multitool = CreateTestTaggedItem(7403, "multitool", "wrench", "deattachtool", "multitool");
+            var screwdriver = CreateTestTaggedItem(7404, "screwdriver", "screwdriver");
+
+            Assert(Patches.ExteriorMountPatches.IsValidTurretDetachWrench(wrench), "Standard wrench valid");
+            Assert(Patches.ExteriorMountPatches.IsValidTurretDetachWrench(heavyWrench), "deattachtool valid");
+            Assert(!Patches.ExteriorMountPatches.IsValidTurretDetachWrench(multitool), "multitool must be rejected");
+            Assert(!Patches.ExteriorMountPatches.IsValidTurretDetachWrench(screwdriver), "screwdriver must be rejected");
+            Assert(!Patches.ExteriorMountPatches.IsValidTurretDetachWrench(null), "null tool rejected");
+
+            // 3. Interactable anchor resolution: direct Turret (EVA), linked Periscope (Controller), linked Loader (turretammosource)
+            var sub = CreateTestSubmarine();
+            var turretItem = CreateTestTaggedItem(7410, "coilgun", "turret", "smallturret");
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(turretItem, sub);
+            AttachMockTurret(turretItem, new Vector2(180f, 360f));
+
+            var periscope = CreateTestTaggedItem(7411, "periscope", "periscope");
+            AttachMockController(periscope, canBePicked: false, state: false);
+            periscope.linkedTo.Add(turretItem);
+
+            var loader = CreateTestTaggedItem(7412, "coilgunloader", "turretammosource");
+            loader.linkedTo.Add(turretItem);
+
+            var unrelated = CreateTestTaggedItem(7413, "junctionbox", "junctionbox");
+
+            Assert(Patches.ExteriorMountPatches.TryResolveTurretFromInteractable(turretItem, out var r1) && ReferenceEquals(r1, turretItem),
+                "Direct EVA turret resolves itself");
+            Assert(Patches.ExteriorMountPatches.TryResolveTurretFromInteractable(periscope, out var r2) && ReferenceEquals(r2, turretItem),
+                "Linked Periscope resolves its weapon turret");
+            Assert(Patches.ExteriorMountPatches.TryResolveTurretFromInteractable(loader, out var r3) && ReferenceEquals(r3, turretItem),
+                "Linked turretammosource loader resolves its weapon turret");
+            Assert(!Patches.ExteriorMountPatches.TryResolveTurretFromInteractable(unrelated, out _),
+                "Unrelated item resolves no turret");
+        }
+
+        private static void TurretAddon_ShipyardUnlockAndRefund_And_PeriscopeAuth()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            // 1. Shipyard unlock progression & 75% refund math
+            Assert(!SubmarineShieldManager.IsShipyardTurretAddonUnlocked(TurretAddonTier.Small, 0f, false),
+                "Small turret addon locked at Biome 1 (diff 0) without recipe");
+            Assert(SubmarineShieldManager.IsShipyardTurretAddonUnlocked(TurretAddonTier.Small, 0f, true),
+                "Small turret addon unlocked when recipe is unlocked");
+            Assert(SubmarineShieldManager.IsShipyardTurretAddonUnlocked(TurretAddonTier.Small, 15f, false),
+                "Small turret addon unlocked at Biome 2 (diff 15)");
+            Assert(!SubmarineShieldManager.IsShipyardTurretAddonUnlocked(TurretAddonTier.Large, 15f, false),
+                "Heavy turret addon still locked at Biome 2 (diff 15) without recipe");
+            Assert(!SubmarineShieldManager.IsShipyardTurretAddonUnlocked(TurretAddonTier.Large, 34.9f, false),
+                "Heavy turret addon still locked below diff 35 without recipe");
+            Assert(SubmarineShieldManager.IsShipyardTurretAddonUnlocked(TurretAddonTier.Large, 35f, false),
+                "Heavy turret addon unlocked at Biome 3 (diff 35)");
+            Assert(SubmarineShieldManager.IsShipyardTurretAddonUnlocked(TurretAddonTier.Large, 0f, true),
+                "Heavy turret addon unlocked when recipe is unlocked");
+            Assert(!SubmarineShieldManager.IsShipyardTurretAddonUnlocked(TurretAddonTier.None, 100f, true),
+                "TurretAddonTier.None is never unlocked");
+            Assert(!SubmarineShieldManager.IsShipyardTurretAddonUnlocked(TurretAddonTier.Small, float.NaN, false),
+                "NaN difficulty safely evaluates as locked");
+
+            Assert(SubmarineShieldManager.ComputeShipyardTurretAddonRefund(ShieldDefinitions.TurretAddonSmallBasePrice) == 2400,
+                "Small 75% refund == 2,400 mk");
+            Assert(SubmarineShieldManager.ComputeShipyardTurretAddonRefund(ShieldDefinitions.TurretAddonLargeBasePrice) == 4125,
+                "Heavy 75% refund == 4,125 mk");
+            Assert(SubmarineShieldManager.ComputeShipyardTurretAddonRefund(0) == 0 &&
+                   SubmarineShieldManager.ComputeShipyardTurretAddonRefund(-500) == 0,
+                "Non-positive install price refunds 0");
+
+            // 2. Shipyard quote evaluation (EmptyHardpoint, InvalidTurret, AlreadyInstalled, NotInstalled)
+            var sub = CreateTestSubmarine();
+            var coilgun = CreateTestTaggedItem(7501, "coilgun", "turret", "smallturret");
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(coilgun, sub);
+            AttachMockTurret(coilgun, new Vector2(180f, 360f));
+
+            var hardpoint = CreateTestTaggedItem(7502, "turrethardpoint", "hardpoint");
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(hardpoint, sub);
+            AttachMockTurret(hardpoint, new Vector2(180f, 360f));
+
+            Assert(SubmarineShieldManager.EvaluateShipyardTurretAddonInstall(null, null).Reason ==
+                   SubmarineShieldManager.ShipyardTurretAddonBlockReason.InvalidTurret, "Null turret -> InvalidTurret");
+            Assert(SubmarineShieldManager.EvaluateShipyardTurretAddonInstall(hardpoint, null).Reason ==
+                   SubmarineShieldManager.ShipyardTurretAddonBlockReason.EmptyHardpoint, "Empty hardpoint -> EmptyHardpoint");
+            Assert(SubmarineShieldManager.EvaluateShipyardTurretAddonRemove(coilgun, null).Reason ==
+                   SubmarineShieldManager.ShipyardTurretAddonBlockReason.NotInstalled, "Unequipped turret remove -> NotInstalled");
+
+            ShieldStateStore.SetTurretAddonTier(coilgun, TurretAddonTier.Small);
+            Assert(SubmarineShieldManager.EvaluateShipyardTurretAddonInstall(coilgun, null).Reason ==
+                   SubmarineShieldManager.ShipyardTurretAddonBlockReason.AlreadyInstalled, "Equipped turret install -> AlreadyInstalled");
+
+            // 3. Periscope toggle authorization
+            var periscope = CreateTestTaggedItem(7510, "periscope", "periscope");
+            var ctrl = AttachMockController(periscope, canBePicked: false, state: false);
+            periscope.linkedTo.Add(coilgun);
+
+            var gunner = CreateInteractiveTestCharacter(CharacterTeamType.Team1, isDead: false, sub: sub);
+            typeof(Character).GetField("_selectedItem", TestInstFlags)?.SetValue(gunner, periscope);
+            typeof(Controller).GetField("user", TestInstFlags)?.SetValue(ctrl, gunner);
+
+            Assert(ShieldControlDispatcher.CanCharacterControlTurretViaPeriscope(gunner, periscope, coilgun),
+                "Live gunner operating linked periscope may toggle equipped turret shield");
+
+            var deadGunner = CreateInteractiveTestCharacter(CharacterTeamType.Team1, isDead: true, sub: sub);
+            typeof(Character).GetField("_selectedItem", TestInstFlags)?.SetValue(deadGunner, periscope);
+            Assert(!ShieldControlDispatcher.CanCharacterControlTurretViaPeriscope(deadGunner, periscope, coilgun),
+                "Dead gunner cannot toggle turret shield");
+
+            var bystander = CreateInteractiveTestCharacter(CharacterTeamType.Team1, isDead: false, sub: sub);
+            Assert(!ShieldControlDispatcher.CanCharacterControlTurretViaPeriscope(bystander, periscope, coilgun),
+                "Character not operating periscope cannot toggle turret shield");
+
+            var unequippedTurret = CreateTestTaggedItem(7511, "railgun", "turret", "largeturret");
+            AttachMockTurret(unequippedTurret, new Vector2(0f, 180f));
+            periscope.linkedTo.Add(unequippedTurret);
+            Assert(!ShieldControlDispatcher.CanCharacterControlTurretViaPeriscope(gunner, periscope, unequippedTurret),
+                "Periscope cannot toggle shield on unequipped turret");
+        }
+
+        private static void TurretAddon_BridgeConsoleIntegration_PowerOnlyAndRestrictions()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            // 1. IsConsoleManagedShield includes turret add-ons, excludes legacy standalone emitters & breach-seals
+            Assert(SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdTurretShieldAddonSmall)),
+                "aegis_turret_addon_small must be console-managed");
+            Assert(SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdTurretShieldAddonLarge)),
+                "aegis_turret_addon_large must be console-managed");
+            Assert(!SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdSubEmitterSmall)),
+                "Legacy subshield_emitter_small remains Periscope-only");
+            Assert(!SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdSubEmitterLarge)),
+                "Legacy subshield_emitter_large remains Periscope-only");
+
+            // 2. Console target discovery & Power-only command filtering
+            var sub = CreateTestSubmarine();
+            var console = CreateTestItem(7600, ShieldDefinitions.IdSubConsole, sub);
+            var core = CreateTestItem(7601, ShieldDefinitions.IdSubCore360, sub);
+            var coilgun = CreateTestTaggedItem(7602, "coilgun", "turret", "smallturret");
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(coilgun, sub);
+            AttachMockTurret(coilgun, new Vector2(180f, 360f));
+
+            ShieldStateStore.RegisterStateForTesting(core, new ShieldRuntimeState(core, RequireDef(ShieldDefinitions.IdSubCore360)));
+            var addonState = ShieldStateStore.SetTurretAddonTier(coilgun, TurretAddonTier.Small, resetHpToFull: true)!;
+            addonState.FacingAngleDeg = 90f;
+
+            var targets = SubmarineShieldManager.GetConsoleTargetShields(console);
+            Assert(targets.Count == 2 && targets[0].Item.ID == core.ID && targets[1].Item.ID == coilgun.ID,
+                $"Console discovers Core (7601) and equipped Turret Add-on (7602) in deterministic order (got count={targets.Count})");
+
+            var mgr = new SubmarineShieldManager();
+            Assert(!addonState.IsEnabled, "Turret addon starts OFF");
+            Assert(mgr.HandleConsoleControl(console, ShieldControlOp.SetEnabled, 1f, coilgun.ID) && addonState.IsEnabled,
+                "Bridge Console SetEnabled(1) turns turret addon ON");
+            Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFocusMode, 1f, coilgun.ID) && !addonState.FocusMode,
+                "Bridge Console rejects SetFocusMode on turret addon");
+            Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetOvercharge, 1f, coilgun.ID) && !addonState.OverchargeMode,
+                "Bridge Console rejects SetOvercharge on turret addon");
+            Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFacingAngle, 215f, coilgun.ID) && MathF.Abs(addonState.FacingAngleDeg - 90f) < 1e-3f,
+                "Bridge Console rejects SetFacingAngle on turret addon (aimed strictly by turret barrel)");
+            Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 1f, coilgun.ID) && !addonState.FixedMode,
+                "Bridge Console rejects SetFixedMode on turret addon");
+            Assert(mgr.HandleConsoleControl(console, ShieldControlOp.SetEnabled, 0f, coilgun.ID) && !addonState.IsEnabled,
+                "Bridge Console SetEnabled(0) turns turret addon OFF");
         }
     }
 }

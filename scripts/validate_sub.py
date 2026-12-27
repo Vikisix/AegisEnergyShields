@@ -29,7 +29,7 @@ from baro_paths import resolve_baro_paths
 
 BARO_ROOT, DLC_ROOT = resolve_baro_paths()
 
-ALL_19_BASE_AEGIS_ITEMS = {
+ALL_BASE_AEGIS_ITEMS = {
     "aegis_directional_shield",
     "helios_personal_shield",
     "sanctuary_dome_projector",
@@ -41,11 +41,10 @@ ALL_19_BASE_AEGIS_ITEMS = {
     "aegis_abyss_divingsuit",
     "subshield_core_360",
     "subshield_phase_emp",
-    "subshield_emitter_small",
-    "subshield_emitter_large",
+    "bastion_turret_module_small",
+    "bastion_turret_module_large",
     "subshield_breachseal",
     "subshield_capacitor",
-    "subshield_capacitor_loader",
     "subshield_console",
     "subshield_retrofit_small",
     "subshield_retrofit_large",
@@ -389,10 +388,20 @@ def main() -> int:
                     "(SwappableProsthetic never clears HiddenInGame on deploy)"
                 )
 
-    # 3. Verify ALL 19/19 Base Aegis Items are present & >= 1 hidden container (loosevent/loosepanel) for traitor events
-    missing_aegis = sorted(ALL_19_BASE_AEGIS_ITEMS - used_item_idents)
+    # 3. Verify ALL active Base Aegis Items + pre-installed small & large turret shield add-ons & >= 1 hidden container
+    missing_aegis = sorted(ALL_BASE_AEGIS_ITEMS - used_item_idents)
     if missing_aegis:
         errors.append(f"Missing required Aegis items in tutorial sub ({len(missing_aegis)}): {missing_aegis}")
+    installed_addon_tiers = {
+        it.attrib.get("aegis_turret_addon", "").strip().lower()
+        for it in items.values()
+        if it.attrib.get("aegis_turret_addon")
+    }
+    for req_tier in ("small", "large"):
+        if req_tier not in installed_addon_tiers:
+            errors.append(
+                f"Tutorial sub missing pre-installed turret with aegis_turret_addon='{req_tier}'"
+            )
     hidden_containers = [
         iid for iid, it in items.items()
         if it.attrib.get("identifier", "") in ("loosevent", "loosepanel", "loosepanel2")
@@ -556,7 +565,7 @@ def main() -> int:
         "subshield_core_360", "subshield_phase_emp", "subshield_capacitor",
         "subshield_capacitor_loader", "subshield_breachseal", "sanctuary_dome_projector",
         "fabricator", "deconstructor", "medcabinet", "mediumsteelcabinet", "steelcabinet",
-        "coilgunloader", "supercapacitor", "engine", "pump", "smallpump", "divingsuitlocker",
+        "coilgunloader", "flakcannonloader", "supercapacitor", "engine", "pump", "smallpump", "divingsuitlocker",
         "terminal", "periscope",
     }
     placed_boxes: List[Tuple[int, str, int, int, int, int]] = []

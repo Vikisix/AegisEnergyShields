@@ -64,6 +64,8 @@ namespace AegisEnergyShields
                 ShieldDefinitions.IdSubCore360,
                 ShieldDefinitions.IdSubEmitterSmall,
                 ShieldDefinitions.IdSubEmitterLarge,
+                ShieldDefinitions.IdTurretShieldAddonSmall,
+                ShieldDefinitions.IdTurretShieldAddonLarge,
                 ShieldDefinitions.IdSubRetrofitSmall,
                 ShieldDefinitions.IdSubRetrofitLarge,
                 ShieldDefinitions.IdSubBreachSeal,

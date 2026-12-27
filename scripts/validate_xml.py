@@ -56,6 +56,12 @@ REQUIRED_SETTING_KEYS = {
     "aegis.setting.shownumericreadouts.tooltip",
     "aegis.setting.showoverheadshieldbars.name",
     "aegis.setting.showoverheadshieldbars.tooltip",
+    "aegis.setting.personalshieldhudmode.name",
+    "aegis.setting.personalshieldhudmode.tooltip",
+    "aegis.setting.personalshieldtogglekey.name",
+    "aegis.setting.personalshieldtogglekey.tooltip",
+    "aegis.setting.vanguarddischargekey.name",
+    "aegis.setting.vanguarddischargekey.tooltip",
 }
 
 EXPECTED_PLUGIN_ASSEMBLIES = [
@@ -141,6 +147,22 @@ REQUIRED_UI_TELEMETRY_KEYS = {
     "shield.ui.aim.ventral",
     "shield.ui.aim.preaim",
     "shield.tooltip.domeradius",
+    "shield.ui.hudmode.dockedcompact",
+    "shield.ui.hudmode.autohidenominal",
+    "shield.ui.hudmode.hidden",
+    "shield.ui.keybind.pressanykey",
+    "shield.ui.keybind.unbound",
+    "shield.ui.keybind.unbindtip",
+    "shield.ui.clickorkey",
+    "shield.ui.clickonly",
+    "shield.ui.discharge.clickorkey",
+    "shield.ui.confirmoff.depth",
+    "shield.ui.confirmoff.short",
+    "shield.ui.aimtag",
+    "shield.ui.interference.pip",
+    "shield.ui.slottip.status",
+    "shield.ui.slottip.toggle",
+    "shield.ui.slottip.discharge",
     "shield.ui.target.none",
     "shield.ui.target.tooltip",
     "shield.ui.emp",
@@ -210,6 +232,18 @@ HOLDABLE_SUB_ITEMS_REQUIRING_PREFERRED_CONTAINER = {
     "subshield_console",
     "subshield_retrofit_small",
     "subshield_retrofit_large",
+    "bastion_turret_module_small",
+    "bastion_turret_module_large",
+}
+
+VIRTUAL_TURRET_ADDON_SHIELD_IDS = {
+    "aegis_turret_addon_small",
+    "aegis_turret_addon_large",
+}
+
+DEPRECATED_STANDALONE_EMITTER_IDS = {
+    "subshield_emitter_small",
+    "subshield_emitter_large",
 }
 
 EXTERIOR_NON_AI_REPAIRABLE_SHIELDS = {
@@ -1012,7 +1046,7 @@ def validate_csharp_localization_keys(
         r'TextManager\.GetWithVariables|TextManager\.GetWithVariable|TextManager\.Get)\s*\('
     )
     mod_prefix_lit_re = re.compile(
-        r'"((?:shield\.ui\.|shield\.tooltip\.|shield\.hud\.|shield\.periscope\.|aegis\.retrofit\.|aegis\.notify\.|aegis\.setting\.)[A-Za-z0-9_.-]+)"'
+        r'"((?:shield\.ui\.|shield\.tooltip\.|shield\.hud\.|shield\.periscope\.|shield\.turretaddon\.|aegis\.retrofit\.|aegis\.notify\.|aegis\.setting\.)[A-Za-z0-9_.-]+)"'
     )
     placeholder_lit_re = re.compile(r'"(\[[A-Za-z0-9_]+\])"')
     replace_chain_re = re.compile(r'\.Replace\s*\(\s*"(\[[A-Za-z0-9_]+\])"')
@@ -1671,24 +1705,23 @@ def main() -> int:
                             if dead_pin in out_pins:
                                 err(f"Dead console pin regression in {ipath.name} ({iid}): unexpected removed <output name='{dead_pin}' />")
 
-            # Barotrauma UI authenticity: slim personal strip GuiFrame minsize parity with ShieldInterfaceHud
-            expected_personal_strip_minsizes = {
-                "aegis_directional_shield": "196,58",
-                "aegis_prosthetic_arm": "196,58",
-                "helios_personal_shield": "200,64",
-                "aegis_combat_divingsuit": "200,64",
-                "aegis_abyss_divingsuit": "200,64",
-                "vanguard_phase_harness": "210,88",
+            # Option 3 docked personal shield HUD: wearable personal shields must NOT carry legacy
+            # <CustomInterface> shells (prevents top-left panel regressions and phantom hand-carried strips;
+            # sanctuary_dome_projector and subshield_console retain their <CustomInterface> panels).
+            wearable_personal_shields_no_ci = {
+                "aegis_directional_shield",
+                "aegis_prosthetic_arm",
+                "helios_personal_shield",
+                "aegis_combat_divingsuit",
+                "aegis_abyss_divingsuit",
+                "vanguard_phase_harness",
             }
-            if iid in expected_personal_strip_minsizes:
-                ci_strip = item.find("CustomInterface")
-                gf_strip = ci_strip.find("GuiFrame") if ci_strip is not None else None
-                actual_minsize = gf_strip.attrib.get("minsize", "") if gf_strip is not None else ""
-                if actual_minsize != expected_personal_strip_minsizes[iid]:
+            if iid in wearable_personal_shields_no_ci:
+                if item.find("CustomInterface") is not None:
                     err(
-                        f"Personal strip slim-size regression in {ipath.name} ({iid}): "
-                        f"<CustomInterface><GuiFrame minsize='{actual_minsize}'> must be "
-                        f"'{expected_personal_strip_minsizes[iid]}'"
+                        f"Personal shield HUD regression in {ipath.name} ({iid}): "
+                        "wearable personal shields must NOT define <CustomInterface> "
+                        "(managed by PersonalShieldDockedHud and keybinds)"
                     )
 
             # Playtest Bug #2, #4, #6 regression checks on PersonalShields.xml
@@ -2083,6 +2116,12 @@ def main() -> int:
                                 f"Shipyard swap regression in Content/Items/{sub_xml_name} ({iid}): "
                                 "<SwappableItem> must include <SchematicSprite texture='...' sourcerect='...' />"
                             )
+                        if iid in DEPRECATED_STANDALONE_EMITTER_IDS:
+                            if sw_el.attrib.get("canbebought", "").strip().lower() != "false":
+                                err(
+                                    f"Legacy deprecation regression in Content/Items/{sub_xml_name} ({iid}): "
+                                    "legacy standalone emitter <SwappableItem> must set canbebought='false'"
+                                )
                 if iid == "subshield_breachseal":
                     if item_el.find("UpgradePreviewSprite") is None:
                         err(
@@ -2290,8 +2329,18 @@ def main() -> int:
                 continue
             for sh in grp.findall("Shield"):
                 sid = sh.attrib.get("identifier", "")
-                if sid not in item_ids:
+                if sid not in item_ids and not (group_tag == "SubmarineShields" and sid in VIRTUAL_TURRET_ADDON_SHIELD_IDS):
                     err(f"ShieldDefinitions.xml <{group_tag}> references unknown item '{sid}'")
+                if group_tag == "SubmarineShields" and sid in VIRTUAL_TURRET_ADDON_SHIELD_IDS:
+                    expected_mount = "TurretAddonSmall" if sid == "aegis_turret_addon_small" else "TurretAddonLarge"
+                    if sh.attrib.get("mount", "") != expected_mount:
+                        err(f"Turret addon regression: ShieldDefinitions.xml '{sid}' must set mount='{expected_mount}'")
+                    if sh.attrib.get("defaultEnabled", "").lower() != "false":
+                        err(f"Turret addon regression: ShieldDefinitions.xml '{sid}' must set defaultEnabled='false'")
+                    if sh.attrib.get("supportsOvercharge", "").lower() != "false":
+                        err(f"Turret addon regression: ShieldDefinitions.xml '{sid}' must set supportsOvercharge='false'")
+                    if sh.attrib.get("supportsSteering", "").lower() != "true":
+                        err(f"Turret addon regression: ShieldDefinitions.xml '{sid}' must set supportsSteering='true'")
                 if "defaultEnabled" not in sh.attrib:
                     err(f"ShieldDefinitions.xml <{group_tag}> '{sid}' missing defaultEnabled attribute")
                 if group_tag == "PersonalShields":

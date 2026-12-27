@@ -226,6 +226,18 @@
       64,
       64
     ],
+    "bastion_turret_module_large" : [
+      320,
+      192,
+      64,
+      64
+    ],
+    "bastion_turret_module_small" : [
+      256,
+      192,
+      64,
+      64
+    ],
     "blueprint_recipe_abyss_divingsuit" : [
       0,
       320,
@@ -1028,6 +1040,18 @@
     ]
   },
   "SubShieldTurrets.png" : {
+    "bastion_turret_module_large" : [
+      704,
+      904,
+      240,
+      112
+    ],
+    "bastion_turret_module_small" : [
+      448,
+      560,
+      192,
+      80
+    ],
     "emitter_large_barrel" : [
       704,
       256,
@@ -1075,6 +1099,54 @@
       0,
       128,
       256
+    ],
+    "turret_hub_large" : [
+      704,
+      640,
+      144,
+      144
+    ],
+    "turret_hub_large_emissive" : [
+      864,
+      640,
+      144,
+      144
+    ],
+    "turret_hub_small" : [
+      704,
+      792,
+      96,
+      96
+    ],
+    "turret_hub_small_emissive" : [
+      808,
+      792,
+      96,
+      96
+    ],
+    "turret_sponson_large" : [
+      448,
+      256,
+      128,
+      304
+    ],
+    "turret_sponson_large_emissive" : [
+      576,
+      256,
+      128,
+      304
+    ],
+    "turret_sponson_small" : [
+      256,
+      0,
+      96,
+      224
+    ],
+    "turret_sponson_small_emissive" : [
+      928,
+      0,
+      96,
+      224
     ]
   }
 }

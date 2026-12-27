@@ -1235,10 +1235,25 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     # 7. STATION 1 — BRIDGE & TACTICAL CONTROL (Upper Bow, x = +432..+1200)
     #    Bow hatch open at x = +744..+872
     # =========================================================================
-    sb.add_wall_label("aegis.tutorial.header.1", 460, UPPER_TOP - 32, 420, 26)
-    sb.add_tutorial_terminal("aegis.tutorial.station1", 452, UPPER_BOT + 128)
+    sb.add_wall_label("aegis.tutorial.header.1", 532, UPPER_TOP - 32, 400, 26)
+    sb.add_tutorial_terminal("aegis.tutorial.station1", 444, UPPER_TOP - 8)
 
-    # 3 Bridge Periscopes (Small Bastion, Heavy Bastion, Bow Coilgun)
+    # Dorsal Shielded Coilgun Ammo Loader right beside Dorsal Periscope (x = 440..522, y = 20..196)
+    coilgun_loader_dorsal = sb.add_item(
+        "coilgunloader",
+        440,
+        UPPER_BOT + 176,
+        82,
+        176,
+        scale="0.5",
+        depth="0.82",
+        tags="turretammosource,coilgunequipment",
+        pins=[("out", "condition_out"), ("out", "contained_conditions")],
+    )
+    coilgun_ammo_dorsal = sb.add_contained_item("coilgunammobox", 454, UPPER_BOT + 60, 47, 39)
+    sb.set_contained(coilgun_loader_dorsal, [coilgun_ammo_dorsal], slots=1, auto_fill=False)
+
+    # 3 Bridge Periscopes (Dorsal Shielded Coilgun, Ventral Shielded Flak Cannon, Bow Unshielded Coilgun)
     periscope_small = sb.add_item("periscope", 532, UPPER_BOT + 101, 67, 101, scale="0.5", depth="0.6", tags="periscope", pins=[("out", "position_out"), ("out", "trigger_out")])
     periscope_large = sb.add_item("periscope", 603, UPPER_BOT + 101, 67, 101, scale="0.5", depth="0.6", tags="periscope", pins=[("out", "position_out"), ("out", "trigger_out")])
     periscope_coilgun = sb.add_item("periscope", 674, UPPER_BOT + 101, 67, 101, scale="0.5", depth="0.6", tags="periscope", pins=[("out", "position_out"), ("out", "trigger_out")])
@@ -1277,7 +1292,21 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         marker_color=(126, 242, 255),
     )
 
-    bridge_hp_display = sb.add_text_display("100", 894, UPPER_BOT + 170)
+    bridge_hp_display = sb.add_text_display("100", 886, UPPER_BOT + 158)
+
+    # Ventral Heavy Shielded Flak Cannon Supercapacitor mounted cleanly above Bridge Console (x = 940..1017, y = 184..264)
+    supercap_ventral = sb.add_item(
+        "supercapacitor",
+        940,
+        UPPER_TOP - 12,
+        77,
+        80,
+        scale="0.5",
+        depth="0.82",
+        tags="supercapacitor",
+        components=[ET.Element("PowerContainer", {"Capacity": "20", "Charge": "20", "MaxOutPut": "20000000", "MaxRechargeSpeed": "1000", "RechargeSpeed": "400", "ExponentialRechargeSpeed": "True", "Efficiency": "0.1"})],
+        pins=[("out", "power_out"), ("in", "power_in"), ("out", "charge"), ("out", "charge_%"), ("out", "charge_rate"), ("in", "set_rate"), ("out", "condition_out")],
+    )
 
     # Nav Terminal right beside Bow Window (x = 984..1176, y = 20..172)
     nav_terminal = sb.add_item(
@@ -1381,7 +1410,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
 
     cap_phase = sb.add_item(
         "subshield_capacitor",
-        -200,
+        -204,
         LOWER_BOT + 220,
         64,
         80,
@@ -1407,38 +1436,38 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         marker_color=(215, 145, 255),
     )
 
-    loader_small = sb.add_item(
-        "subshield_capacitor_loader",
-        -130,
+    # Dorsal Shielded Coilgun Supercapacitor cleanly wall-mounted beside Heavy Core Cap (-134..-57, y = -128..-48)
+    supercap_dorsal = sb.add_item(
+        "supercapacitor",
+        -134,
         LOWER_BOT + 220,
-        64,
+        77,
         80,
         scale="0.5",
-        depth="0.78",
-        tags="turretammosource,shieldcapacitor,aegis_shield_capacitor",
-        components=[
-            ET.Element("PowerContainer", {"Capacity": "500", "Charge": "125", "MaxOutput": "3500", "MaxRechargeSpeed": "700", "RechargeSpeed": "350", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
-        ],
-        pins=[("in", "power_in"), ("out", "power_out"), ("out", "charge_%"), ("in", "set_rate"), ("out", "condition_out")],
+        depth="0.82",
+        tags="supercapacitor",
+        components=[ET.Element("PowerContainer", {"Capacity": "20", "Charge": "20", "MaxOutPut": "20000000", "MaxRechargeSpeed": "1000", "RechargeSpeed": "400", "ExponentialRechargeSpeed": "True", "Efficiency": "0.1"})],
+        pins=[("out", "power_out"), ("in", "power_in"), ("out", "charge"), ("out", "charge_%"), ("out", "charge_rate"), ("in", "set_rate"), ("out", "condition_out")],
     )
 
-    # Zone 2B (right of middle hatch, x = +70..+738):
-    # Station 2 Tutorial Terminal (+72..+144) + Loader Large above (+76..+140)
-    sb.add_tutorial_terminal("aegis.tutorial.station2", 72, LOWER_BOT + 124)
-    loader_large = sb.add_item(
-        "subshield_capacitor_loader",
+    # Zone 2B (right of middle hatch, x = +68..+738):
+    # Ventral Shielded Flak Cannon Loader (+68..+144) + Bow Unshielded Coilgun Loader (+150..+232)
+    flak_loader_ventral = sb.add_item(
+        "flakcannonloader",
+        68,
+        LOWER_BOT + 174,
         76,
-        LOWER_BOT + 220,
-        64,
-        80,
+        174,
         scale="0.5",
-        depth="0.78",
-        tags="turretammosource,shieldcapacitor,aegis_shield_capacitor",
-        components=[
-            ET.Element("PowerContainer", {"Capacity": "500", "Charge": "125", "MaxOutput": "3500", "MaxRechargeSpeed": "700", "RechargeSpeed": "350", "ExponentialRechargeSpeed": "False", "Efficiency": "0.8"}),
-        ],
-        pins=[("in", "power_in"), ("out", "power_out"), ("out", "charge_%"), ("in", "set_rate"), ("out", "condition_out")],
+        depth="0.82",
+        tags="turretammosource,flakcannonequipment",
+        pins=[("out", "condition_out"), ("out", "contained_conditions")],
     )
+    flak_ammo_ventral = sb.add_contained_item("flakcannonammobox", 82, LOWER_BOT + 60, 47, 39)
+    sb.set_contained(flak_loader_ventral, [flak_ammo_ventral], slots=1, auto_fill=False)
+
+    # Station 2 Tutorial Terminal wall-mounted above Reactor left side (+248..+320, y = -98..-34)
+    sb.add_tutorial_terminal("aegis.tutorial.station2", 248, LOWER_BOT + 234)
 
     # Coilgun Loader (+150..+232) & Supercapacitor wall-mounted next to Reactor
     coilgun_loader = sb.add_item(
@@ -1609,7 +1638,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     )
     autotrack_relay = sb.add_power_relay(718, LOWER_BOT + 154, is_on=False)
 
-    # Coilgun Supercapacitor cleanly wall-mounted in Station 2 above OxyGen (-380..-303, y = -72..+8 -> wait ceiling is -28! Put at x = -280..-203, wait oxy_gen top is -76 -> keep at x = +420..+497 above reactor? No, reactor top is -100, so y = -94..-14 hits -28! Put coilgun_cap neatly in Station 1 at x = 1020..1097, y = 180..260 right beside jb_upper!)
+    # Bow Coilgun Supercapacitor cleanly wall-mounted in Station 1 at x = 1026..1103, y = 184..264 right beside jb_upper
     coilgun_cap = sb.add_item(
         "supercapacitor",
         1026,
@@ -1619,7 +1648,7 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         scale="0.5",
         depth="0.82",
         tags="supercapacitor",
-        components=[ET.Element("PowerContainer", {"Capacity": "20", "Charge": "20", "MaxOutPut": "20000000", "RechargeSpeed": "50", "MaxRechargeSpeed": "100"})],
+        components=[ET.Element("PowerContainer", {"Capacity": "20", "Charge": "20", "MaxOutPut": "20000000", "MaxRechargeSpeed": "1000", "RechargeSpeed": "400", "ExponentialRechargeSpeed": "True", "Efficiency": "0.1"})],
         pins=[("out", "power_out"), ("in", "power_in"), ("out", "charge"), ("out", "charge_%"), ("out", "charge_rate"), ("in", "set_rate"), ("out", "condition_out")],
     )
 
@@ -1802,6 +1831,9 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         sb.add_contained_item("bluewire", -748, UPPER_BOT + 100, 21, 8),
         sb.add_contained_item("redwire", -748, UPPER_BOT + 100, 21, 8),
         sb.add_contained_item("redwire", -748, UPPER_BOT + 100, 21, 8),
+        # Spare Bastion Turret Shield Emitter modules for hands-on install & wrench-remove testing
+        sb.add_contained_item("bastion_turret_module_small", -748, UPPER_BOT + 100, 96, 40),
+        sb.add_contained_item("bastion_turret_module_large", -748, UPPER_BOT + 100, 120, 56),
     ]
     sb.set_contained(locker_eva, eva_tools, slots=20, auto_fill=False)
 
@@ -2008,71 +2040,37 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     )
 
     # =========================================================================
-    # 12. EXTERIOR HULL HARDPOINTS (Small Bastion, Heavy Bastion, Clamped Retrofit, Coilgun)
+    # 12. EXTERIOR HULL HARDPOINTS (Dorsal Shielded Coilgun, Ventral Shielded Flak Cannon, Clamped Retrofit, Unshielded Bow Coilgun)
     # =========================================================================
-    emitter_small = sb.add_item(
-        "subshield_emitter_small",
+    coilgun_dorsal = sb.add_item(
+        "coilgun",
         100,
-        460,
-        128,
-        128,
+        458,
+        124,
+        124,
         scale="0.5",
         depth="0.01",
-        tags="shieldemitter,smallshieldemitter,aegis_sub_shield,aegis_directional",
-        extra_attrs={"aegis_angle": "90.0", "aegis_mount_center": "90.0", "aegis_mount_sweep": "180.0", "aegis_enabled": "false"},
-        components=[ET.Element("Powered", {"PowerConsumption": "450", "MinVoltage": "0.4", "IsActive": "False", "VulnerableToEMP": "True"})],
-        pins=[
-            ("in", "power_in"),
-            ("in", "position_in"),
-            ("in", "trigger_in"),
-            ("in", "toggle"),
-            ("in", "set_state"),
-            ("in", "set_angle"),
-            ("in", "set_recharge_rate"),
-            ("in", "overcharge_in"),
-            ("out", "shield_hp_out"),
-            ("out", "capacitor_charge_out"),
-            ("out", "state_out"),
-            ("out", "hit_detected_out"),
-            ("out", "impact_angle_out"),
-            ("out", "overload_out"),
-            ("out", "power_load_out"),
-            ("out", "condition_out"),
-        ],
+        tags="turret,smallturret",
+        extra_attrs={"aegis_turret_addon": "small", "aegis_enabled": "false"},
+        components=[ET.Element("Turret", {"RotationLimits": "180,360"})],
+        pins=[("in", "power_in"), ("in", "position_in"), ("in", "trigger_in")],
         marker_color=(126, 242, 255),
     )
 
-    emitter_large = sb.add_item(
-        "subshield_emitter_large",
+    flak_ventral = sb.add_item(
+        "flakcannon",
         420,
-        -326,
-        224,
-        192,
+        -296,
+        252,
+        252,
         scale="0.5",
         depth="0.01",
         rotation="180",
         flipped_y=False,
-        tags="shieldemitter,largeshieldemitter,aegis_sub_shield,aegis_directional",
-        extra_attrs={"aegis_angle": "270.0", "aegis_mount_center": "270.0", "aegis_mount_sweep": "180.0", "aegis_enabled": "false"},
-        components=[ET.Element("Powered", {"PowerConsumption": "750", "MinVoltage": "0.4", "IsActive": "False", "VulnerableToEMP": "True"})],
-        pins=[
-            ("in", "power_in"),
-            ("in", "position_in"),
-            ("in", "trigger_in"),
-            ("in", "toggle"),
-            ("in", "set_state"),
-            ("in", "set_angle"),
-            ("in", "set_recharge_rate"),
-            ("in", "overcharge_in"),
-            ("out", "shield_hp_out"),
-            ("out", "capacitor_charge_out"),
-            ("out", "state_out"),
-            ("out", "hit_detected_out"),
-            ("out", "impact_angle_out"),
-            ("out", "overload_out"),
-            ("out", "power_load_out"),
-            ("out", "condition_out"),
-        ],
+        tags="turret,largeturret",
+        extra_attrs={"aegis_turret_addon": "large", "aegis_enabled": "false"},
+        components=[ET.Element("Turret", {"RotationLimits": "0,180"})],
+        pins=[("in", "power_in"), ("in", "position_in"), ("in", "trigger_in")],
         marker_color=(126, 242, 255),
     )
 
@@ -2117,13 +2115,14 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         124,
         scale="0.5",
         depth="0.01",
-        tags="turret",
+        tags="turret,smallturret",
+        components=[ET.Element("Turret", {"RotationLimits": "180,360"})],
         pins=[("in", "power_in"), ("in", "position_in"), ("in", "trigger_in")],
         marker_color=(245, 198, 92),
     )
 
-    sb.link_items(emitter_small, loader_small, bidirectional=True)
-    sb.link_items(emitter_large, loader_large, bidirectional=True)
+    sb.link_items(coilgun_dorsal, coilgun_loader_dorsal, bidirectional=True)
+    sb.link_items(flak_ventral, flak_loader_ventral, bidirectional=True)
     sb.link_items(coilgun, coilgun_loader, bidirectional=True)
 
     # =========================================================================
@@ -2142,18 +2141,18 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     sb.add_wire(jb_propulsion, "power", pump_ballast_bow, "power_in", color_id="redwire")
     sb.add_wire(jb_propulsion, "power", pump_bilge, "power_in", color_id="redwire")
 
-    # JB3 Shield Cores & Hardpoints (5/5): jb_main, cap_360, cap_phase, loader_small, loader_large
+    # JB3 Shield Cores & Hardpoints (5/5): jb_main, cap_360, cap_phase, supercap_dorsal, supercap_ventral
     sb.add_wire(jb_shields, "power", cap_360, "power_in", color_id="redwire")
     sb.add_wire(cap_360, "power_out", core_360, "power_in", color_id="redwire")
 
     sb.add_wire(jb_shields, "power", cap_phase, "power_in", color_id="redwire")
     sb.add_wire(cap_phase, "power_out", phase_core, "power_in", color_id="redwire")
 
-    sb.add_wire(jb_shields, "power", loader_small, "power_in", color_id="redwire")
-    sb.add_wire(loader_small, "power_out", emitter_small, "power_in", color_id="redwire")
+    sb.add_wire(jb_shields, "power", supercap_dorsal, "power_in", color_id="redwire")
+    sb.add_wire(supercap_dorsal, "power_out", coilgun_dorsal, "power_in", color_id="redwire")
 
-    sb.add_wire(jb_shields, "power", loader_large, "power_in", color_id="redwire")
-    sb.add_wire(loader_large, "power_out", emitter_large, "power_in", color_id="redwire")
+    sb.add_wire(jb_shields, "power", supercap_ventral, "power_in", color_id="redwire")
+    sb.add_wire(supercap_ventral, "power_out", flak_ventral, "power_in", color_id="redwire")
 
     # JB4 Aux (5/5): jb_main, oxy_gen, coilgun_cap, relay_lights_upper, relay_lights_lower
     sb.add_wire(jb_aux, "power", oxy_gen, "power_in", color_id="redwire")
@@ -2207,10 +2206,10 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
     sb.add_wire(nav_terminal, "signal_out3", reactor, "shutdown", color_id="greenwire")
 
     # Periscope Steering & Triggers (Blue wires)
-    sb.add_wire(periscope_small, "position_out", emitter_small, "position_in", color_id="bluewire")
-    sb.add_wire(periscope_small, "trigger_out", emitter_small, "trigger_in", color_id="bluewire")
-    sb.add_wire(periscope_large, "position_out", emitter_large, "position_in", color_id="bluewire")
-    sb.add_wire(periscope_large, "trigger_out", emitter_large, "trigger_in", color_id="bluewire")
+    sb.add_wire(periscope_small, "position_out", coilgun_dorsal, "position_in", color_id="bluewire")
+    sb.add_wire(periscope_small, "trigger_out", coilgun_dorsal, "trigger_in", color_id="bluewire")
+    sb.add_wire(periscope_large, "position_out", flak_ventral, "position_in", color_id="bluewire")
+    sb.add_wire(periscope_large, "trigger_out", flak_ventral, "trigger_in", color_id="bluewire")
     sb.add_wire(periscope_coilgun, "position_out", coilgun, "position_in", color_id="bluewire")
     sb.add_wire(periscope_coilgun, "trigger_out", coilgun, "trigger_in", color_id="bluewire")
 
@@ -2330,17 +2329,17 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
         sb.add_waypoint(1400, 0),
         sb.add_waypoint(1400, -240),
         sb.add_waypoint(1400, -480),
-        sb.add_waypoint(1200, -525),
-        sb.add_waypoint(960, -540),
-        sb.add_waypoint(720, -540),
-        sb.add_waypoint(480, -540),
-        sb.add_waypoint(240, -540),
-        sb.add_waypoint(0, -540),
-        sb.add_waypoint(-240, -540),
-        sb.add_waypoint(-480, -540),
-        sb.add_waypoint(-720, -540),
-        sb.add_waypoint(-960, -540),
-        sb.add_waypoint(-1180, -520),
+        sb.add_waypoint(1200, -560),
+        sb.add_waypoint(960, -580),
+        sb.add_waypoint(720, -580),
+        sb.add_waypoint(480, -580),
+        sb.add_waypoint(240, -580),
+        sb.add_waypoint(0, -580),
+        sb.add_waypoint(-240, -580),
+        sb.add_waypoint(-480, -580),
+        sb.add_waypoint(-720, -580),
+        sb.add_waypoint(-960, -580),
+        sb.add_waypoint(-1180, -555),
         sb.add_waypoint(-1400, -480),
         sb.add_waypoint(-1400, -280),
         sb.add_waypoint(-1400, -80),
@@ -2352,9 +2351,9 @@ def build_aegis_proving_ground() -> Tuple[bytes, dict]:
 
     desc = (
         "AEV-01 Aegis Proving Ground — Official Tutorial & Testing Vessel for Aegis Energy Shields (open in Submarine Editor -> Test Mode). "
-        "Features 4 guided interactive stations covering all 19 base mod items: Bridge Shield Console & Periscopes "
+        "Features 4 guided interactive stations covering all base mod items: Bridge Shield Console & Periscopes with Shielded Coilgun & Flak Cannon "
         "(Station 1), Capacitor-Buffered Aegis-360 Base & Aegis-720 Heavy Shield Cores + Auto-Track Demo (Station 2), Personal Shields Armory "
-        "(Station 3), and Breach-Seal, Wired Sanctuary Dome & EVA Exterior Retrofit Airlock (Station 4)."
+        "(Station 3), and Breach-Seal, Wired Sanctuary Dome, Spare Turret Shield Modules & EVA Exterior Retrofit Airlock (Station 4)."
     )
     xml_bytes = sb.build_xml(name="AEV-01 Aegis Proving Ground", description=desc)
 

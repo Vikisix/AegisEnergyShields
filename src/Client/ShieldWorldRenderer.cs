@@ -33,7 +33,66 @@ namespace AegisEnergyShields.Client
 
         private static readonly Rectangle RectHitRipple = new Rectangle(0, 256, 128, 128);
         private static readonly Rectangle RectGlowFlare = new Rectangle(128, 256, 128, 128);
+        internal static readonly Rectangle RectDirectionalShieldIcon = new Rectangle(384, 0, 128, 128);
         private static readonly Vector2 AtlasFxOrigin = new Vector2(64f, 64f);
+
+        // Turret-mounted Bastion Shield addon sprite layout inside SubShieldTurrets.png (1024x1024, verified via sprite_manifest.json)
+        private static readonly Rectangle RectAddonSponsonSmall = new Rectangle(256, 0, 96, 224);
+        private static readonly Rectangle RectAddonSponsonSmallEmissive = new Rectangle(928, 0, 96, 224);
+        private static readonly Rectangle RectAddonHubSmall = new Rectangle(704, 792, 96, 96);
+        private static readonly Rectangle RectAddonHubSmallEmissive = new Rectangle(808, 792, 96, 96);
+        private static readonly Rectangle RectAddonSponsonLarge = new Rectangle(448, 256, 128, 304);
+        private static readonly Rectangle RectAddonSponsonLargeEmissive = new Rectangle(576, 256, 128, 304);
+        private static readonly Rectangle RectAddonHubLarge = new Rectangle(704, 640, 144, 144);
+        private static readonly Rectangle RectAddonHubLargeEmissive = new Rectangle(864, 640, 144, 144);
+
+        // Exact inner mounting rail origins & top emitter tip lens centroids (measured from packed cells in SubShieldTurrets.png)
+        private const float AddonSmallBracketOriginX = 8f;    // inner bolted rail at x=6 (+2px overlap into carriage)
+        private const float AddonSmallPivotOriginY = 190f;    // 224 * 0.85 pivot
+        private const float AddonSmallTipCentroidX = 45.7f;
+        private const float AddonSmallTipCentroidY = 20.9f;
+        private const float AddonLargeBracketOriginX = 6f;    // inner bolted rail at x=4 (+2px overlap into carriage)
+        private const float AddonLargePivotOriginY = 258f;    // 304 * 0.85 pivot
+        private const float AddonLargeTipCentroidX = 60.3f;
+        private const float AddonLargeTipCentroidY = 34.0f;
+
+        private readonly struct TurretAddonGeometry
+        {
+            public readonly Vector2 PivotDraw;
+            public readonly Vector2 FwdDraw;
+            public readonly Vector2 RightDraw;
+            public readonly Vector2 LeftPosDraw;
+            public readonly Vector2 RightPosDraw;
+            public readonly Vector2 LeftTipDraw;
+            public readonly Vector2 RightTipDraw;
+            public readonly float DrawRot;
+            public readonly float Scale;
+            public readonly bool IsLarge;
+
+            public TurretAddonGeometry(
+                Vector2 pivotDraw,
+                Vector2 fwdDraw,
+                Vector2 rightDraw,
+                Vector2 leftPosDraw,
+                Vector2 rightPosDraw,
+                Vector2 leftTipDraw,
+                Vector2 rightTipDraw,
+                float drawRot,
+                float scale,
+                bool isLarge)
+            {
+                PivotDraw = pivotDraw;
+                FwdDraw = fwdDraw;
+                RightDraw = rightDraw;
+                LeftPosDraw = leftPosDraw;
+                RightPosDraw = rightPosDraw;
+                LeftTipDraw = leftTipDraw;
+                RightTipDraw = rightTipDraw;
+                DrawRot = drawRot;
+                Scale = scale;
+                IsLarge = isLarge;
+            }
+        }
 
         // Rotating turret barrel sprites inside SubShieldTurrets.png (shared with Item.Sprite.Texture — never disposed by us)
         private static readonly Identifier PrefabIdSubEmitterSmall = new Identifier(ShieldDefinitions.IdSubEmitterSmall);
@@ -329,6 +388,7 @@ namespace AegisEnergyShields.Client
         private readonly VertexPositionColorTexture[] _meshVerts = new VertexPositionColorTexture[MaxMeshQuads * 4];
         private readonly HashSet<ushort> _projectingSealIds = new HashSet<ushort>();
         private readonly Dictionary<ushort, float> _visualBarrelAngles = new Dictionary<ushort, float>();
+        private readonly Dictionary<Identifier, float> _turretSponsonSpanCache = new Dictionary<Identifier, float>(16);
         private readonly Dictionary<ushort, SmoothedPersonalAura> _personalAuraCache = new Dictionary<ushort, SmoothedPersonalAura>();
         private readonly Dictionary<ushort, BladeAnimState> _bladeAnimStates = new Dictionary<ushort, BladeAnimState>();
         private readonly Dictionary<ushort, BucklerAnimState> _bucklerAnimStates = new Dictionary<ushort, BucklerAnimState>(8);
@@ -348,7 +408,20 @@ namespace AegisEnergyShields.Client
         private Texture2D? _hexGridTexture;
         private Texture2D? _hardlightFieldTexture;
         private Texture2D? _uiAtlasTexture;
+        private Texture2D? _turretAtlasTexture;
         private double _nextTextureRetryTime;
+
+        internal Texture2D? UiAtlasTexture
+        {
+            get
+            {
+                if (_uiAtlasTexture == null || _uiAtlasTexture.IsDisposed)
+                {
+                    EnsureTexturesLoaded();
+                }
+                return _uiAtlasTexture is { IsDisposed: false } tex ? tex : null;
+            }
+        }
 
         private float _screenBreakFlashTimer;
         private float _screenBreakFlashDuration = 0.75f;
@@ -405,6 +478,7 @@ namespace AegisEnergyShields.Client
             _bladeEmbers.Clear();
             _projectingSealIds.Clear();
             _visualBarrelAngles.Clear();
+            _turretSponsonSpanCache.Clear();
             _personalAuraCache.Clear();
             _bladeAnimStates.Clear();
             _bucklerAnimStates.Clear();
@@ -901,6 +975,7 @@ namespace AegisEnergyShields.Client
                 var state = subShields[i];
                 var item = state?.Item;
                 if (state == null || item == null || item.Removed || item.ParentInventory != null) { continue; }
+                if (state.IsTurretAddon) { continue; }
                 if (state.ShieldDef.Category != ShieldCategory.SubmarineDirectional || !state.ShieldDef.SupportsSteering) { continue; }
 
                 SubmarineShieldManager.GetTurretMountLimits(
@@ -976,6 +1051,10 @@ namespace AegisEnergyShields.Client
                     var state = all[i];
                     var item = state?.Item;
                     if (state == null || item == null || item.Removed) { continue; }
+
+                    // Never mutate vanilla/modded weapon turret muzzle/spotlight LightComponents;
+                    // turret-mounted Bastion Shields render their own post-lighting additive emissive masks.
+                    if (state.IsTurretAddon) { continue; }
 
                     if (state.ShieldDef.Category == ShieldCategory.SubmarineBreachSeal)
                     {
@@ -1440,6 +1519,13 @@ namespace AegisEnergyShields.Client
                 new[] { typeof(SpriteBatch), typeof(bool), typeof(bool), typeof(Color?), typeof(float?) },
                 preferredExactLength: 6);
 
+        internal static MethodInfo? FindTurretDrawMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(Turret),
+                nameof(Turret.Draw),
+                new[] { typeof(SpriteBatch), typeof(bool), typeof(float), typeof(Color?) },
+                preferredExactLength: 4);
+
         internal static void RegisterPatches(Harmony harmony)
         {
             HarmonyTargetResolver.TryPatch(
@@ -1462,6 +1548,197 @@ namespace AegisEnergyShields.Client
                 typeof(ShieldWorldRenderer),
                 "ShieldWorldRenderer: Could not locate Item.Draw(SpriteBatch, bool, bool, Color?, float?, ...).",
                 postfix: nameof(ItemDrawPostfix));
+
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindTurretDrawMethod(),
+                typeof(ShieldWorldRenderer),
+                "ShieldWorldRenderer: Could not locate Turret.Draw(SpriteBatch, bool, float, Color?).",
+                postfix: nameof(TurretDrawPostfix));
+        }
+
+        private float ResolveTurretSponsonHalfSpanTexPx(Turret turret, TurretAddonTier tier)
+        {
+            bool isLarge = tier == TurretAddonTier.Large;
+            Identifier prefabId = turret.Item?.Prefab?.Identifier ?? Identifier.Empty;
+            if (!prefabId.IsEmpty && _turretSponsonSpanCache.TryGetValue(prefabId, out float cached))
+            {
+                return cached;
+            }
+
+            float measuredWidth = 0f;
+            if (turret.RailSprite != null && turret.RailSpriteSpin <= 0.001f)
+            {
+                measuredWidth = MathF.Max(measuredWidth, turret.RailSprite.size.X);
+            }
+            if (turret.BarrelSprite != null)
+            {
+                measuredWidth = MathF.Max(measuredWidth, turret.BarrelSprite.size.X);
+            }
+
+            float minSpan = isLarge ? 108f : 44f;
+            float maxSpan = isLarge ? 162f : 84f;
+            float fallbackSpan = isLarge ? 128f : 62f;
+            float resolved = measuredWidth > 1f
+                ? Math.Clamp(measuredWidth * 0.44f, minSpan, maxSpan)
+                : fallbackSpan;
+
+            if (!prefabId.IsEmpty)
+            {
+                _turretSponsonSpanCache[prefabId] = resolved;
+            }
+            return resolved;
+        }
+
+        private TurretAddonGeometry ComputeTurretAddonGeometry(Turret turret, TurretAddonTier tier)
+        {
+            bool isLarge = tier == TurretAddonTier.Large;
+            float scale = turret.Item?.Scale ?? 0.5f;
+            if (!float.IsFinite(scale) || scale <= 0.01f) { scale = 0.5f; }
+
+            // Exact draw-space trunnion pivot incorporating rotation, scale, FlipX/Y, and Submarine.DrawPosition (NEVER recoil!)
+            Vector2 pivotDraw = turret.GetDrawPos();
+            float barrelRot = turret.BarrelRotation;
+            Vector2 fwdDraw = new Vector2(MathF.Cos(barrelRot), MathF.Sin(barrelRot));
+            Vector2 rightDraw = new Vector2(-fwdDraw.Y, fwdDraw.X);
+            float drawRot = barrelRot + MathHelper.PiOver2;
+
+            float halfSpanTexPx = ResolveTurretSponsonHalfSpanTexPx(turret, tier);
+            float mountFwdTexPx = isLarge ? 18f : 12f;
+
+            Vector2 mountCenter = pivotDraw + fwdDraw * (mountFwdTexPx * scale);
+            Vector2 rightPos = mountCenter + rightDraw * (halfSpanTexPx * scale);
+            Vector2 leftPos = mountCenter - rightDraw * (halfSpanTexPx * scale);
+
+            float bracketX = isLarge ? AddonLargeBracketOriginX : AddonSmallBracketOriginX;
+            float pivotY = isLarge ? AddonLargePivotOriginY : AddonSmallPivotOriginY;
+            float tipX = isLarge ? AddonLargeTipCentroidX : AddonSmallTipCentroidX;
+            float tipY = isLarge ? AddonLargeTipCentroidY : AddonSmallTipCentroidY;
+            float tipFwdTexPx = pivotY - tipY;
+            float tipOutTexPx = tipX - bracketX;
+
+            Vector2 rightTip = rightPos + fwdDraw * (tipFwdTexPx * scale) + rightDraw * (tipOutTexPx * scale);
+            Vector2 leftTip = leftPos + fwdDraw * (tipFwdTexPx * scale) - rightDraw * (tipOutTexPx * scale);
+
+            return new TurretAddonGeometry(
+                pivotDraw,
+                fwdDraw,
+                rightDraw,
+                leftPos,
+                rightPos,
+                leftTip,
+                rightTip,
+                drawRot,
+                scale,
+                isLarge);
+        }
+
+        private static void ResolveTurretAddonSpriteOrigins(
+            bool isLarge,
+            out Rectangle sponsonRect,
+            out Vector2 rightSponsonOrigin,
+            out Vector2 leftSponsonOrigin,
+            out Rectangle hubRect,
+            out Vector2 hubOrigin)
+        {
+            sponsonRect = isLarge ? RectAddonSponsonLarge : RectAddonSponsonSmall;
+            hubRect = isLarge ? RectAddonHubLarge : RectAddonHubSmall;
+
+            // Sponson is authored pointing straight UP with the bolted mounting bracket along the LEFT edge.
+            float bracketX = isLarge ? AddonLargeBracketOriginX : AddonSmallBracketOriginX;
+            float pivotY = isLarge ? AddonLargePivotOriginY : AddonSmallPivotOriginY;
+            rightSponsonOrigin = new Vector2(bracketX, pivotY);
+            // MonoGame FlipHorizontally mirrors around texture X -> invert origin.X so the mirrored bracket bolts flush on the left flank!
+            leftSponsonOrigin = new Vector2(sponsonRect.Width - bracketX, pivotY);
+            hubOrigin = new Vector2(hubRect.Width * 0.5f, hubRect.Height * 0.5f);
+        }
+
+        // ---- Harmony Postfix: Turret.Draw (Pass A: Scene-Lit Bolted Bastion Shield Sponsons & Trunnion Hub) ----
+
+        private static void TurretDrawPostfix(
+            Turret __instance,
+            SpriteBatch spriteBatch,
+            bool editing,
+            float itemDepth,
+            Color? overrideColor)
+        {
+            var inst = Instance;
+            if (inst == null || __instance == null || spriteBatch == null) { return; }
+
+            Item? item = __instance.Item;
+            if (item == null || item.Removed || !item.Visible || item.ParentInventory != null) { return; }
+            if (!editing && item.IsHidden) { return; }
+
+            TurretAddonTier tier = ShieldStateStore.GetTurretAddonTier(item);
+            if (tier == TurretAddonTier.None) { return; }
+
+            inst.EnsureTexturesLoaded();
+            Texture2D? atlasTex = inst._turretAtlasTexture;
+            if (atlasTex == null || atlasTex.IsDisposed) { return; }
+
+            try
+            {
+                TurretAddonGeometry geom = inst.ComputeTurretAddonGeometry(__instance, tier);
+                ResolveTurretAddonSpriteOrigins(
+                    geom.IsLarge,
+                    out Rectangle sponsonRect,
+                    out Vector2 rightSponsonOrigin,
+                    out Vector2 leftSponsonOrigin,
+                    out Rectangle hubRect,
+                    out Vector2 hubOrigin);
+
+                Color drawColor = overrideColor ?? item.SpriteColor;
+                if (editing && SubEditorScreen.TransparentWiringMode && SubEditorScreen.IsWiringMode())
+                {
+                    drawColor *= 0.15f;
+                }
+
+                float baseDepth = itemDepth >= 0f ? itemDepth : item.GetDrawDepth();
+                float sponsonDepth = Math.Clamp(baseDepth + 0.0015f, 0.001f, 0.999f);
+                float hubDepth = Math.Clamp(baseDepth - 0.0004f, 0.001f, 0.999f);
+
+                // Left & Right mirrored emitter sponsons flanking the barrel/rail (behind base dome rim)
+                spriteBatch.Draw(
+                    atlasTex,
+                    geom.RightPosDraw,
+                    sponsonRect,
+                    drawColor,
+                    geom.DrawRot,
+                    rightSponsonOrigin,
+                    geom.Scale,
+                    SpriteEffects.None,
+                    sponsonDepth);
+
+                spriteBatch.Draw(
+                    atlasTex,
+                    geom.LeftPosDraw,
+                    sponsonRect,
+                    drawColor,
+                    geom.DrawRot,
+                    leftSponsonOrigin,
+                    geom.Scale,
+                    SpriteEffects.FlipHorizontally,
+                    sponsonDepth);
+
+                // Center bolted trunnion clamp hub cap (in front of turret base)
+                spriteBatch.Draw(
+                    atlasTex,
+                    geom.PivotDraw,
+                    hubRect,
+                    drawColor,
+                    geom.DrawRot,
+                    hubOrigin,
+                    geom.Scale,
+                    SpriteEffects.None,
+                    hubDepth);
+            }
+            catch (Exception ex)
+            {
+                ClientShieldDrawUtils.LogThrottledClientWarning(
+                    "ShieldWorldRenderer.TurretDraw",
+                    $"ShieldWorldRenderer.TurretDrawPostfix error on {item.Prefab?.Identifier}",
+                    ex);
+            }
         }
 
         // ---- Harmony Postfix: Item.Draw (Rotating Bastion Shield Turret Barrels + Behind-Arm Prosthetic Occlusion) ----
@@ -1630,6 +1907,7 @@ namespace AegisEnergyShields.Client
                     cam.Transform);
 
                 inst.DrawSubmarineShields(spriteBatch, cam, now);
+                inst.DrawTurretAddonEmissives(spriteBatch, cam, now);
                 inst.DrawPeriscopeTurretStops(spriteBatch, cam);
                 inst.DrawExteriorRetrofitPlacementPreview(spriteBatch, cam, now);
                 inst.DrawBreachSeals(spriteBatch, cam, now);
@@ -1733,7 +2011,8 @@ namespace AegisEnergyShields.Client
             bool hexReady = _hexGridTexture is { IsDisposed: false };
             bool fieldReady = _hardlightFieldTexture is { IsDisposed: false };
             bool atlasReady = _uiAtlasTexture is { IsDisposed: false };
-            if (hexReady && fieldReady && atlasReady) { return; }
+            bool turretAtlasReady = _turretAtlasTexture is { IsDisposed: false };
+            if (hexReady && fieldReady && atlasReady && turretAtlasReady) { return; }
 
             double now = Timing.TotalTime;
             if (now < _nextTextureRetryTime) { return; }
@@ -1787,6 +2066,19 @@ namespace AegisEnergyShields.Client
                         AegisShieldsMod.LogWarning($"ShieldWorldRenderer: Missing texture at {atlasPath}");
                     }
                 }
+
+                if (!turretAtlasReady)
+                {
+                    string turretAtlasPath = Path.Combine(modDir, "Content", "Textures", "SubShieldTurrets.png");
+                    if (File.Exists(turretAtlasPath))
+                    {
+                        _turretAtlasTexture = TextureLoader.FromFile(turretAtlasPath, compress: false, mipmap: false);
+                    }
+                    else
+                    {
+                        AegisShieldsMod.LogWarning($"ShieldWorldRenderer: Missing texture at {turretAtlasPath}");
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -1825,6 +2117,16 @@ namespace AegisEnergyShields.Client
             }
             catch { }
             _uiAtlasTexture = null;
+
+            try
+            {
+                if (_turretAtlasTexture != null && !_turretAtlasTexture.IsDisposed)
+                {
+                    _turretAtlasTexture.Dispose();
+                }
+            }
+            catch { }
+            _turretAtlasTexture = null;
             _nextTextureRetryTime = 0.0;
         }
     }

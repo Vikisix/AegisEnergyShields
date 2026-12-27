@@ -66,6 +66,10 @@ namespace AegisEnergyShields
         public CharacterTeamType OwnerTeam { get; set; } = CharacterTeamType.Team1;
         public bool HasExplicitOwnerTeam { get; set; }
 
+        /// <summary>Turret-mounted Bastion Shield Emitter tier attached to an existing weapon turret (None for standalone prefabs).</summary>
+        public TurretAddonTier TurretAddon { get; set; } = TurretAddonTier.None;
+        public bool IsTurretAddon => TurretAddon != TurretAddonTier.None;
+
         // Auxiliary runtime & telemetry fields (not persisted)
         public bool HasPower { get; set; } = false;
         public bool SyncedIsRecharging { get; set; }
@@ -109,6 +113,12 @@ namespace AegisEnergyShields
             Item = item;
             ShieldDef = def;
             IsEnabled = def.DefaultEnabled;
+            if (ShieldDefinitions.IsTurretAddonDefinition(def))
+            {
+                TurretAddon = def.Identifier.Equals(ShieldDefinitions.IdTurretShieldAddonLarge, StringComparison.OrdinalIgnoreCase)
+                    ? TurretAddonTier.Large
+                    : TurretAddonTier.Small;
+            }
             MountSweepDeg = (def.Category == ShieldCategory.SubmarineDirectional && !def.SupportsSteering)
                 ? Math.Clamp(def.ArcWidthDegrees, 10f, 360f)
                 : (def.DefaultSweepDegrees > 1f ? Math.Clamp(def.DefaultSweepDegrees, 10f, 360f) : 180f);
@@ -230,6 +240,35 @@ namespace AegisEnergyShields
         /// <summary>Bit mask for DeployableDome OwnerTeam encoding inside 16-bit packed state flags (bits 12..13).</summary>
         public const ushort FlagOwnerTeamMask = 0x3000;
 
+        /// <summary>Bit offset for TurretAddonTier encoding inside 16-bit packed state flags (bits 14..15).</summary>
+        public const int FlagTurretAddonShift = 14;
+
+        /// <summary>Bit mask for TurretAddonTier encoding inside 16-bit packed state flags (bits 14..15).</summary>
+        public const ushort FlagTurretAddonMask = 0xC000;
+
+        /// <summary>Encodes <see cref="TurretAddonTier"/> into bits 14..15 (0=None, 1=Small, 2=Large).</summary>
+        public static ushort EncodeTurretAddonBits(TurretAddonTier tier)
+        {
+            return tier switch
+            {
+                TurretAddonTier.Small => (ushort)(1 << FlagTurretAddonShift),
+                TurretAddonTier.Large => (ushort)(2 << FlagTurretAddonShift),
+                _ => 0
+            };
+        }
+
+        /// <summary>Decodes <see cref="TurretAddonTier"/> from bits 14..15 of packed state flags.</summary>
+        public static TurretAddonTier DecodeTurretAddonBits(ushort flags)
+        {
+            int code = (flags >> FlagTurretAddonShift) & 0x3;
+            return code switch
+            {
+                1 => TurretAddonTier.Small,
+                2 => TurretAddonTier.Large,
+                _ => TurretAddonTier.None
+            };
+        }
+
         /// <summary>Encodes DeployableDome <see cref="OwnerTeam"/> into bits 12..13 (0=unset, 1=Team1, 2=Team2, 3=FriendlyNPC).</summary>
         public static ushort EncodeOwnerTeamBits(CharacterTeamType team, bool hasExplicitOwnerTeam)
         {
@@ -293,6 +332,10 @@ namespace AegisEnergyShields
             if (ShieldDef != null && ShieldDef.Category == ShieldCategory.DeployableDome && HasExplicitOwnerTeam)
             {
                 f |= EncodeOwnerTeamBits(OwnerTeam, true);
+            }
+            if (TurretAddon != TurretAddonTier.None)
+            {
+                f |= EncodeTurretAddonBits(TurretAddon);
             }
             return f;
         }
@@ -364,6 +407,16 @@ namespace AegisEnergyShields
                 {
                     HasExplicitOwnerTeam = false;
                 }
+            }
+
+            TurretAddonTier syncedAddonTier = DecodeTurretAddonBits(flags);
+            if (syncedAddonTier != TurretAddonTier.None)
+            {
+                TurretAddon = syncedAddonTier;
+            }
+            else if (ShieldDef != null && ShieldDefinitions.IsTurretAddonDefinition(ShieldDef))
+            {
+                TurretAddon = TurretAddonTier.None;
             }
 
             bool empActive = (flags & (1 << 6)) != 0;
@@ -536,8 +589,16 @@ namespace AegisEnergyShields
         private static readonly object SyncLock = new object();
         private const int ExplosionScopePoolCap = 4;
 
+        private sealed class TurretAddonRecord
+        {
+            public TurretAddonTier Tier;
+        }
+
         private static ConditionalWeakTable<Item, ShieldRuntimeState> StateTable =
             new ConditionalWeakTable<Item, ShieldRuntimeState>();
+
+        private static ConditionalWeakTable<Item, TurretAddonRecord> TurretAddonTable =
+            new ConditionalWeakTable<Item, TurretAddonRecord>();
 
         private static List<ShieldRuntimeState> _activePersonalShields = new List<ShieldRuntimeState>();
         private static List<ShieldRuntimeState> _activeDomes = new List<ShieldRuntimeState>();
@@ -608,6 +669,130 @@ namespace AegisEnergyShields
                 return false;
             }
             return StateTable.TryGetValue(item, out state!);
+        }
+
+        /// <summary>Returns the installed <see cref="TurretAddonTier"/> on <paramref name="item"/>, or <see cref="TurretAddonTier.None"/>.</summary>
+        public static TurretAddonTier GetTurretAddonTier(Item? item)
+        {
+            if (item == null || item.Removed) { return TurretAddonTier.None; }
+            return TurretAddonTable.TryGetValue(item, out var rec) && rec != null
+                ? rec.Tier
+                : TurretAddonTier.None;
+        }
+
+        /// <summary>Returns <c>true</c> if <paramref name="item"/> currently has a Bastion Turret Shield Add-on installed.</summary>
+        public static bool IsTurretShieldAddon(Item? item) =>
+            GetTurretAddonTier(item) != TurretAddonTier.None;
+
+        /// <summary>
+        /// Installs, updates, or detaches a Bastion Turret Shield Add-on on an existing weapon turret <paramref name="item"/>.
+        /// Keeps <see cref="ActiveSubShields"/> and <see cref="AllTrackedStates"/> synchronized and notifies
+        /// <see cref="ShieldEventHub"/> (including <see cref="ShieldEventHub.RaiseTurretAddonDetached"/> on detach
+        /// so Multiplayer servers immediately broadcast a clear record to clients).
+        /// </summary>
+        public static ShieldRuntimeState? SetTurretAddonTier(
+            Item? item,
+            TurretAddonTier tier,
+            bool resetHpToFull = true)
+        {
+            if (item == null || item.Removed) { return null; }
+
+            if (tier == TurretAddonTier.None)
+            {
+                bool hadAddon = false;
+                lock (SyncLock)
+                {
+                    if (TurretAddonTable.TryGetValue(item, out var rec) && rec != null && rec.Tier != TurretAddonTier.None)
+                    {
+                        hadAddon = true;
+                    }
+                    TurretAddonTable.Remove(item);
+
+                    if (StateTable.TryGetValue(item, out var prevState) && prevState != null)
+                    {
+                        prevState.TurretAddon = TurretAddonTier.None;
+                        prevState.IsEnabled = false;
+                        prevState.LivePowerDemandKw = 0f;
+                        RemoveFromCategoryLists(prevState);
+                        StateTable.Remove(item);
+                    }
+                }
+
+                SubmarineShieldManager.ClearTurretAddonItemCaches(item);
+                if (hadAddon)
+                {
+                    ShieldEventHub.RaiseTurretAddonDetached(item.ID);
+                }
+                return null;
+            }
+
+            if (!ShieldDefinitions.TryGetTurretAddonDefinition(tier, out var def))
+            {
+                return null;
+            }
+
+            ShieldRuntimeState state;
+            lock (SyncLock)
+            {
+                var rec = TurretAddonTable.GetOrCreateValue(item);
+                rec.Tier = tier;
+
+                if (StateTable.TryGetValue(item, out var existing) && existing != null)
+                {
+                    state = existing;
+                    bool categoryChanged = state.ShieldDef == null || state.ShieldDef.Category != def.Category;
+                    state.ShieldDef = def;
+                    state.TurretAddon = tier;
+                    if (categoryChanged)
+                    {
+                        RemoveFromCategoryLists(state);
+                        RegisterInCategoryList(state);
+                    }
+                    float newMaxHp = ShieldDefinitions.GetEffectiveMaxHp(
+                        def,
+                        hasFulguriumCell: false,
+                        capacityUpgradeLevel: SubmarineShieldManager.GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdCapacity),
+                        itemQuality: 0);
+                    state.MaxHp = newMaxHp;
+                    if (resetHpToFull)
+                    {
+                        state.CurrentHp = newMaxHp;
+                        state.LockoutTimer = 0f;
+                        state.EmpLockoutTimer = 0f;
+                        state.RechargeDelayTimer = 0f;
+                    }
+                    else
+                    {
+                        state.CurrentHp = Math.Clamp(state.CurrentHp, 0f, newMaxHp);
+                    }
+                }
+                else
+                {
+                    state = new ShieldRuntimeState(item, def)
+                    {
+                        TurretAddon = tier,
+                        IsEnabled = def.DefaultEnabled
+                    };
+                    float upgradedMaxHp = ShieldDefinitions.GetEffectiveMaxHp(
+                        def,
+                        hasFulguriumCell: false,
+                        capacityUpgradeLevel: SubmarineShieldManager.GetUpgradeLevel(item, ShieldDefinitions.UpgradeIdCapacity),
+                        itemQuality: 0);
+                    state.MaxHp = upgradedMaxHp;
+                    state.CurrentHp = upgradedMaxHp;
+                    StateTable.Add(item, state);
+                    RegisterInCategoryList(state);
+                }
+            }
+
+            var turret = item.GetComponent<Turret>();
+            if (turret != null)
+            {
+                SubmarineShieldManager.SyncTurretAddonGeometry(state, turret);
+            }
+            state.MarkDirty();
+            ShieldEventHub.RaiseShieldStateChanged(state);
+            return state;
         }
 
         public static ShieldRuntimeState? FindByItemId(ushort itemId)
@@ -711,6 +896,7 @@ namespace AegisEnergyShields
                 ExplosionStack.Clear();
                 ExplosionScopePool.Clear();
                 StateTable.Clear();
+                TurretAddonTable.Clear();
                 CharacterOverflowTable.Clear();
             }
         }
@@ -787,6 +973,7 @@ namespace AegisEnergyShields
         {
             private readonly bool _active;
             private readonly ConditionalWeakTable<Item, ShieldRuntimeState> _stateTable;
+            private readonly ConditionalWeakTable<Item, TurretAddonRecord> _turretAddonTable;
             private readonly List<ShieldRuntimeState> _personal;
             private readonly List<ShieldRuntimeState> _domes;
             private readonly List<ShieldRuntimeState> _subs;
@@ -802,6 +989,7 @@ namespace AegisEnergyShields
                 lock (SyncLock)
                 {
                     _stateTable = StateTable;
+                    _turretAddonTable = TurretAddonTable;
                     _personal = _activePersonalShields;
                     _domes = _activeDomes;
                     _subs = _activeSubShields;
@@ -812,6 +1000,7 @@ namespace AegisEnergyShields
                     _charOverflow = CharacterOverflowTable;
 
                     StateTable = new ConditionalWeakTable<Item, ShieldRuntimeState>();
+                    TurretAddonTable = new ConditionalWeakTable<Item, TurretAddonRecord>();
                     _activePersonalShields = new List<ShieldRuntimeState>();
                     _activeDomes = new List<ShieldRuntimeState>();
                     _activeSubShields = new List<ShieldRuntimeState>();
@@ -829,6 +1018,7 @@ namespace AegisEnergyShields
                 lock (SyncLock)
                 {
                     StateTable = _stateTable;
+                    TurretAddonTable = _turretAddonTable;
                     _activePersonalShields = _personal;
                     _activeDomes = _domes;
                     _activeSubShields = _subs;
@@ -879,6 +1069,7 @@ namespace AegisEnergyShields
                 _activeBreachSeals.Clear();
                 _allTracked.Clear();
                 StateTable.Clear();
+                TurretAddonTable.Clear();
 
                 if (snapshot == null) { return; }
                 for (int i = 0; i < snapshot.Count; i++)
@@ -894,6 +1085,10 @@ namespace AegisEnergyShields
                         continue;
                     }
                     StateTable.AddOrUpdate(st.Item, st);
+                    if (st.TurretAddon != TurretAddonTier.None)
+                    {
+                        TurretAddonTable.GetOrCreateValue(st.Item).Tier = st.TurretAddon;
+                    }
                     RegisterInCategoryList(st);
                 }
             }
@@ -1028,10 +1223,41 @@ namespace AegisEnergyShields
                 postfix: nameof(ItemLoadPostfix));
         }
 
+        internal static string FormatTurretAddonAttribute(TurretAddonTier tier) => tier switch
+        {
+            TurretAddonTier.Small => "small",
+            TurretAddonTier.Large => "large",
+            _ => string.Empty
+        };
+
+        internal static bool TryParseTurretAddonAttribute(XElement? el, out TurretAddonTier tier)
+        {
+            tier = TurretAddonTier.None;
+            if (el == null) { return false; }
+            string? raw = GetAttributeValueIgnoreCase(el, "aegis_turret_addon");
+            if (string.IsNullOrWhiteSpace(raw)) { return false; }
+
+            if (raw.Equals("small", StringComparison.OrdinalIgnoreCase) || raw.Equals("1", StringComparison.Ordinal))
+            {
+                tier = TurretAddonTier.Small;
+                return true;
+            }
+            if (raw.Equals("large", StringComparison.OrdinalIgnoreCase) || raw.Equals("heavy", StringComparison.OrdinalIgnoreCase) || raw.Equals("2", StringComparison.Ordinal))
+            {
+                tier = TurretAddonTier.Large;
+                return true;
+            }
+            return false;
+        }
+
         internal static void SaveStateToXml(ShieldRuntimeState state, XElement target)
         {
             if (state == null || target == null) { return; }
 
+            if (state.TurretAddon != TurretAddonTier.None)
+            {
+                target.SetAttributeValue("aegis_turret_addon", FormatTurretAddonAttribute(state.TurretAddon));
+            }
             target.SetAttributeValue("aegis_angle", state.FacingAngleDeg.ToString("F1", CultureInfo.InvariantCulture));
             target.SetAttributeValue("aegis_fixed", state.FixedMode ? "true" : "false");
             target.SetAttributeValue("aegis_recharge", ClampPersistedRechargeRate(state.RechargeRatePct).ToString("F3", CultureInfo.InvariantCulture));
@@ -1303,6 +1529,42 @@ namespace AegisEnergyShields
                 return;
             }
 
+            XElement? xel = element.Element;
+            if (xel != null && TryParseTurretAddonAttribute(xel, out TurretAddonTier savedAddonTier))
+            {
+                try
+                {
+                    bool isSwap = IsPrefabSwapElement(xel, prefabId);
+                    if (ShieldDefinitions.TryClassifyWeaponTurret(__result, out TurretAddonTier liveTier))
+                    {
+                        TurretAddonTier resolvedTier = liveTier == savedAddonTier ? savedAddonTier : liveTier;
+                        var addonState = SetTurretAddonTier(__result, resolvedTier, resetHpToFull: isSwap);
+                        if (addonState != null)
+                        {
+                            LoadStateFromXml(addonState, xel, isPrefabSwap: isSwap);
+                            addonState.TurretAddon = resolvedTier;
+                            var turretComp = __result.GetComponent<Turret>();
+                            if (turretComp != null)
+                            {
+                                SubmarineShieldManager.SyncTurretAddonGeometry(addonState, turretComp);
+                            }
+                            addonState.MarkDirty();
+                        }
+                    }
+                    else if (isSwap && __result.Submarine != null)
+                    {
+                        // Turret was uninstalled back to an empty hardpoint via Outpost pendingswap:
+                        // defer returning the detached physical module item once the round starts.
+                        SubmarineShieldManager.EnqueuePendingTurretModuleReturn(__result.Submarine, __result.Position, savedAddonTier);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AegisShieldsMod.LogError($"Item.Load turret addon persistence error on {__result.Prefab?.Identifier}: {ex.Message}");
+                }
+                return;
+            }
+
             if (!ShieldDefinitions.TryGet(__result, out _)) { return; }
 
             try
@@ -1310,7 +1572,6 @@ namespace AegisEnergyShields
                 var state = GetOrCreate(__result);
                 if (state == null) { return; }
 
-                XElement? xel = element.Element;
                 if (xel == null) { return; }
 
                 bool isPrefabSwap = IsPrefabSwapElement(xel, prefabId);

@@ -208,7 +208,18 @@ DESCENDANTS_LUMA_ATLASES = (
 )
 # Runtime C# / regression-synced manifest cells that are not referenced directly via XML sourcerects
 RUNTIME_WHITELISTED_CELLS: dict[str, set[str]] = {
-    "SubShieldTurrets.png": {"emitter_small_barrel", "emitter_large_barrel"},
+    "SubShieldTurrets.png": {
+        "emitter_small_barrel",
+        "emitter_large_barrel",
+        "turret_sponson_small",
+        "turret_sponson_small_emissive",
+        "turret_hub_small",
+        "turret_hub_small_emissive",
+        "turret_sponson_large",
+        "turret_sponson_large_emissive",
+        "turret_hub_large",
+        "turret_hub_large_emissive",
+    },
     "AegisUIAtlas.png": {"fx_hit_ripple", "fx_glow_flare"},
     "hex_grid.png": {"hex_grid_tile"},
     "hardlight_field.png": {"hardlight_field_tile"},
@@ -979,6 +990,94 @@ def validate_console_emissive_retention(
         )
 
 
+def validate_turret_addon_sprites(
+    pixels: bytearray,
+    atlas_w: int,
+    atlas_h: int,
+    tur_manifest: dict[str, list[int]] | None,
+    errors: list[str],
+) -> None:
+    """
+    Regression guards for Turret-Mounted Bastion Shield Retrofit cells in SubShieldTurrets.png:
+    - Pairwise non-overlap check across ALL manifest cells in SubShieldTurrets.png.
+    - Unpowered base sprites (sponsons & hubs) must have zero baked bright cyan glow left.
+    - Emissive masks (sponsons & hubs) must be crisp pure neutral-white (|R-G|<5, |G-B|<5, meanLuma>=245)
+      for dynamic ApplyBaroHardlightPalette tinting without cyan contamination.
+    """
+    if not tur_manifest:
+        errors.append("Turret addon regression: missing SubShieldTurrets.png manifest entries")
+        return
+
+    items = [(k, tuple(int(v) for v in r)) for k, r in sorted(tur_manifest.items())]
+    for i in range(len(items)):
+        k1, (x1, y1, w1, h1) = items[i]
+        for j in range(i + 1, len(items)):
+            k2, (x2, y2, w2, h2) = items[j]
+            if x1 < x2 + w2 and x1 + w1 > x2 and y1 < y2 + h2 and y1 + h1 > y2:
+                errors.append(
+                    f"SubShieldTurrets.png cell overlap: {k1} {(x1, y1, w1, h1)} overlaps {k2} {(x2, y2, w2, h2)}"
+                )
+
+    for base_key in (
+        "turret_sponson_small",
+        "turret_sponson_large",
+        "turret_hub_small",
+        "turret_hub_large",
+    ):
+        raw = tur_manifest.get(base_key)
+        if raw is None:
+            errors.append(f"Turret addon regression: missing base cell '{base_key}'")
+            continue
+        rx, ry, rw, rh = (int(v) for v in raw)
+        baked_cyan = 0
+        for y in range(ry, ry + rh):
+            row = (y * atlas_w + rx) * 4
+            for x in range(rw):
+                idx = row + x * 4
+                r, g, b, a = pixels[idx], pixels[idx + 1], pixels[idx + 2], pixels[idx + 3]
+                if a > 40 and max(r, g, b) > 110 and (g - r) > 25 and (b - r) > 25:
+                    baked_cyan += 1
+        if baked_cyan > 0:
+            errors.append(
+                f"Turret addon regression ({base_key}): found {baked_cyan} baked bright cyan pixels "
+                "(unpowered base lenses/slits must be darkened smoked slate glass)"
+            )
+
+    for em_key in (
+        "turret_sponson_small_emissive",
+        "turret_sponson_large_emissive",
+        "turret_hub_small_emissive",
+        "turret_hub_large_emissive",
+    ):
+        raw = tur_manifest.get(em_key)
+        if raw is None:
+            errors.append(f"Turret addon regression: missing emissive cell '{em_key}'")
+            continue
+        rx, ry, rw, rh = (int(v) for v in raw)
+        lit = 0
+        sum_r = sum_g = sum_b = 0.0
+        for y in range(ry, ry + rh):
+            row = (y * atlas_w + rx) * 4
+            for x in range(rw):
+                idx = row + x * 4
+                r, g, b, a = pixels[idx], pixels[idx + 1], pixels[idx + 2], pixels[idx + 3]
+                if a > 40:
+                    lit += 1
+                    sum_r += r
+                    sum_g += g
+                    sum_b += b
+        if lit < 30:
+            errors.append(f"Turret addon regression ({em_key}): too few emissive pixels (lit={lit} < 30)")
+        else:
+            mr, mg, mb = sum_r / lit, sum_g / lit, sum_b / lit
+            luma = 0.299 * mr + 0.587 * mg + 0.114 * mb
+            if abs(mr - mg) >= 5.0 or abs(mg - mb) >= 5.0 or luma < 245.0:
+                errors.append(
+                    f"Turret addon regression ({em_key}): emissive mask must be pure neutral white "
+                    f"(mean RGB=({mr:.1f},{mg:.1f},{mb:.1f}), luma={luma:.1f})"
+                )
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     mod_dir = (Path(sys.argv[1]) if len(sys.argv) > 1 else repo_root / "mod").resolve()
@@ -1200,6 +1299,22 @@ def main() -> int:
             hel_errs = len(errors) - prev_hel_err_count
             hel_status = "OK" if hel_errs == 0 else f"FAIL ({hel_errs} error(s))"
             print(f"  [{hel_status}] Helios-360 belt snug-width & emissive-bleed regression checks (3 cells).")
+
+    # 2e2. Turret-Mounted Bastion Shield Retrofit non-overlap, smoked-base & neutral-white emissive guards
+    if "SubShieldTurrets.png" in loaded_pngs:
+        t_meta, t_pixels = loaded_pngs["SubShieldTurrets.png"]
+        if t_pixels is not None:
+            prev_tur_err_count = len(errors)
+            validate_turret_addon_sprites(
+                t_pixels,
+                t_meta["width"],
+                t_meta["height"],
+                manifest.get("SubShieldTurrets.png"),
+                errors,
+            )
+            tur_errs = len(errors) - prev_tur_err_count
+            tur_status = "OK" if tur_errs == 0 else f"FAIL ({tur_errs} error(s))"
+            print(f"  [{tur_status}] Turret-Mounted Bastion Shield non-overlap & neutral-white emissive checks (10 new cells).")
 
     # 2f. Bespoke Capacitor Overhaul upgrade medallion check in AegisUIAtlas.png (384,384,128,128)
     if "AegisUIAtlas.png" in loaded_pngs:

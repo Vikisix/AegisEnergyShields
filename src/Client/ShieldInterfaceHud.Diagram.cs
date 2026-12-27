@@ -526,6 +526,9 @@ namespace AegisEnergyShields.Client
 
                         float localRxUi = Math.Clamp(localRadiusPx * uiScaleX, 14f, maxClipR);
                         float localRyUi = Math.Clamp(localRadiusPx * uiScaleY, 14f, maxClipR);
+                        float dirFacingDeg = st.IsTurretAddon
+                            ? ResolveLiveTurretBearingDeg(st, mountCenterDeg)
+                            : ShieldMath.NormalizeAngleDeg(mountCenterDeg);
 
                         DrawDirectionalOverlayOnDiagram(
                             sb,
@@ -533,7 +536,7 @@ namespace AegisEnergyShields.Client
                             pinUi,
                             localRxUi,
                             localRyUi,
-                            ShieldMath.NormalizeAngleDeg(mountCenterDeg),
+                            dirFacingDeg,
                             effectiveArcDeg,
                             now,
                             alphaScale,
@@ -1004,6 +1007,25 @@ namespace AegisEnergyShields.Client
                         backgroundPadding: 4,
                         font: font);
                 }
+            }
+            else if (panel.SelectedUnitIsTurretAddon)
+            {
+                int deg = ((int)Math.Round(ShieldMath.NormalizeAngleDeg(panel.TurretAddonBearingDeg))) % 360;
+                if (panel.CacheDiagramCaptionMode != 2 || panel.CacheDiagramCaptionDeg != deg)
+                {
+                    panel.CacheDiagramCaptionMode = 2;
+                    panel.CacheDiagramCaptionDeg = deg;
+                    panel.CacheDiagramCaptionText = $"{GetLoc("shield.ui.turretshield", "Turret Shield")} · {deg:D3}°";
+                }
+                Vector2 turretSz = font.MeasureString(panel.CacheDiagramCaptionText);
+                GUI.DrawString(
+                    sb,
+                    new Vector2(clipRect.Left + inset, clipRect.Bottom - turretSz.Y - inset),
+                    panel.CacheDiagramCaptionText,
+                    UiBlue,
+                    backgroundColor: Color.Black * 0.75f,
+                    backgroundPadding: 4,
+                    font: font);
             }
             else if (panel.SelectedUnitIsFixedBarrier)
             {

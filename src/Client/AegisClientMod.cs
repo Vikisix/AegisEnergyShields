@@ -18,6 +18,8 @@ namespace AegisEnergyShields.Client
         public static ShieldWorldRenderer? Renderer { get; private set; }
         public static ShieldSonarOverlay? SonarOverlay { get; private set; }
         public static ShieldInterfaceHud? InterfaceHud { get; private set; }
+        public static PersonalShieldDockedHud? PersonalDockedHud { get; private set; }
+        internal static PersonalShieldInputController? PersonalInput { get; private set; }
 
         private static bool _initialized;
 
@@ -38,7 +40,14 @@ namespace AegisEnergyShields.Client
             InterfaceHud = new ShieldInterfaceHud();
             InterfaceHud.Initialize(harmony);
 
+            PersonalInput = new PersonalShieldInputController();
+            PersonalInput.Initialize(harmony);
+
+            PersonalDockedHud = new PersonalShieldDockedHud();
+            PersonalDockedHud.Initialize(harmony);
+
             BlueprintShopTooltipPatch.Register(harmony);
+            TurretShieldShipyardPatch.Register(harmony);
 
             Net = new ShieldClientNet();
             Net.Initialize();
@@ -52,16 +61,30 @@ namespace AegisEnergyShields.Client
             Renderer?.OnLoadCompleted();
             SonarOverlay?.OnLoadCompleted();
             InterfaceHud?.OnLoadCompleted();
+            PersonalInput?.OnLoadCompleted();
+            PersonalDockedHud?.OnLoadCompleted();
             Net?.OnLoadCompleted();
         }
 
         internal static void Stop()
         {
             ShieldInterfaceHud.ClearScratchLists();
+            PersonalShieldDockedHud.ClearScratchLists();
             ClientShieldDrawUtils.ResetLogThrottle();
 
             if (!_initialized) { return; }
             _initialized = false;
+
+            try { TurretShieldShipyardPatch.Stop(); }
+            catch (Exception ex) { AegisShieldsMod.LogError($"TurretShieldShipyardPatch.Stop() failed: {ex.Message}"); }
+
+            try { PersonalDockedHud?.Stop(); }
+            catch (Exception ex) { AegisShieldsMod.LogError($"PersonalShieldDockedHud.Stop() failed: {ex.Message}"); }
+            PersonalDockedHud = null;
+
+            try { PersonalInput?.Stop(); }
+            catch (Exception ex) { AegisShieldsMod.LogError($"PersonalShieldInputController.Stop() failed: {ex.Message}"); }
+            PersonalInput = null;
 
             try { Net?.Stop(); }
             catch (Exception ex) { AegisShieldsMod.LogError($"ShieldClientNet.Stop() failed: {ex.Message}"); }

@@ -1202,6 +1202,156 @@ func splitBreachSealHousingAndWhiteLens(_ fitted: RGBAImage) -> (housingOnly: RG
     return (housing, mask)
 }
 
+/// Splits cyan hardlight emitter optics/slits/rings on Turret-Mounted Bastion Shield attachments
+/// into (1) an unpowered dark-smoked-glass hardware base sprite and (2) a pure neutral-white
+/// (255,255,255,A) emissive mask with soft radial bloom for dynamic ApplyBaroHardlightPalette tinting.
+func splitTurretAddonBaseAndWhiteEmissive(_ fitted: RGBAImage) -> (unpoweredBase: RGBAImage, whiteEmissive: RGBAImage) {
+    let w = fitted.width, h = fitted.height
+    let n = w * h
+
+    var isEmitter = [Bool](repeating: false, count: n)
+    var queue = [Int]()
+    queue.reserveCapacity(n / 8)
+
+    // Pass 1: Seed with unmistakable glowing cyan emitter pixels (never steel, copper/brass, or dark plum)
+    for p in 0..<n {
+        let i = p * 4
+        let a = Int(fitted.data[i + 3])
+        if a < 24 { continue }
+        let r = Double(fitted.data[i])
+        let g = Double(fitted.data[i + 1])
+        let b = Double(fitted.data[i + 2])
+        let maxC = max(r, max(g, b))
+        let minC = min(r, min(g, b))
+        let sat = maxC > 1.0 ? (maxC - minC) / maxC : 0.0
+        if maxC > 68.0 && sat > 0.24 && g > r + 18.0 && b > r + 16.0 {
+            isEmitter[p] = true
+            queue.append(p)
+        }
+    }
+
+    // Pass 2: BFS-grow into contiguous softer cyan borders and hot white-cyan lens center specular cores
+    var head = 0
+    while head < queue.count {
+        let p = queue[head]; head += 1
+        let x = p % w, y = p / w
+        for dy in -1...1 {
+            let ny = y + dy
+            if ny < 0 || ny >= h { continue }
+            for dx in -1...1 where !(dx == 0 && dy == 0) {
+                let nx = x + dx
+                if nx < 0 || nx >= w { continue }
+                let np = ny * w + nx
+                if isEmitter[np] { continue }
+                let ni = np * 4
+                if fitted.data[ni + 3] < 20 { continue }
+                let r = Double(fitted.data[ni])
+                let g = Double(fitted.data[ni + 1])
+                let b = Double(fitted.data[ni + 2])
+                let maxC = max(r, max(g, b))
+                let minC = min(r, min(g, b))
+                let sat = maxC > 1.0 ? (maxC - minC) / maxC : 0.0
+                let luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                let isSoftCyan = (maxC > 58.0 && sat > 0.18 && g > r + 14.0 && b > r + 12.0)
+                let isHotCenter = (luma > 0.78 && g >= r + 6.0 && b >= r + 6.0)
+                if isSoftCyan || isHotCenter {
+                    isEmitter[np] = true
+                    queue.append(np)
+                }
+            }
+        }
+    }
+
+    // Pass 3: Darken emitter pixels on base sprite into realistic smoked slate glass,
+    // neutralize immediate 2px cyan bezel bounce, and emit crisp pure-white core mask.
+    var base = fitted
+    var coreMask = RGBAImage(width: w, height: h)
+
+    for y in 0..<h {
+        for x in 0..<w {
+            let p = y * w + x
+            let i = p * 4
+            let a = Int(fitted.data[i + 3])
+            if a == 0 { continue }
+            let r = Double(fitted.data[i])
+            let g = Double(fitted.data[i + 1])
+            let b = Double(fitted.data[i + 2])
+            let maxC = max(r, max(g, b))
+            let minC = min(r, min(g, b))
+            let sat = maxC > 1.0 ? (maxC - minC) / maxC : 0.0
+            let luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+
+            if isEmitter[p] {
+                // Dark smoked unpowered slate glass preserving subtle convex highlight modulation
+                let glassR = 24.0 + 34.0 * luma
+                let glassG = 30.0 + 40.0 * luma
+                let glassB = 36.0 + 46.0 * luma
+                base.data[i]     = UInt8(max(0, min(255, Int(glassR.rounded()))))
+                base.data[i + 1] = UInt8(max(0, min(255, Int(glassG.rounded()))))
+                base.data[i + 2] = UInt8(max(0, min(255, Int(glassB.rounded()))))
+
+                let intensity = min(1.0, max(0.35, 0.35 + 0.70 * luma + 0.20 * sat))
+                let mA = UInt8(max(0, min(255, Int((Double(a) * intensity).rounded()))))
+                coreMask.data[i]     = 255
+                coreMask.data[i + 1] = 255
+                coreMask.data[i + 2] = 255
+                coreMask.data[i + 3] = mA
+            } else if g > r + 10.0 && b > r + 10.0 && sat > 0.13 {
+                // Check if within 3px of an emitter pixel -> strip faint cyan bezel reflection into neutral steel
+                var nearEmit = false
+                outerLoop: for dy in -3...3 {
+                    let ny = y + dy
+                    if ny < 0 || ny >= h { continue }
+                    for dx in -3...3 {
+                        let nx = x + dx
+                        if nx < 0 || nx >= w { continue }
+                        if isEmitter[ny * w + nx] { nearEmit = true; break outerLoop }
+                    }
+                }
+                if nearEmit {
+                    let sl = r * 0.68 + min(g, b) * 0.32
+                    base.data[i]     = UInt8(max(0, min(255, Int((sl * 0.92).rounded()))))
+                    base.data[i + 1] = UInt8(max(0, min(255, Int((sl * 0.99).rounded()))))
+                    base.data[i + 2] = UInt8(max(0, min(255, Int((sl * 1.06).rounded()))))
+                }
+            }
+        }
+    }
+
+    // Pass 4: Add soft 2px neutral-white radial bloom around extracted optics for crisp additive lighting
+    var bloomMask = coreMask
+    let radius = 2
+    for y in 0..<h {
+        for x in 0..<w {
+            let di = bloomMask.idx(x, y)
+            if coreMask.data[di + 3] >= 220 { continue }
+            var sumA = 0.0, wSum = 0.0
+            for dy in -radius...radius {
+                let ny = y + dy
+                if ny < 0 || ny >= h { continue }
+                for dx in -radius...radius {
+                    let nx = x + dx
+                    if nx < 0 || nx >= w { continue }
+                    let wt = 1.0 / (1.0 + Double(dx * dx + dy * dy))
+                    sumA += Double(coreMask.data[coreMask.idx(nx, ny) + 3]) * wt
+                    wSum += wt
+                }
+            }
+            if sumA > 1.0 {
+                let ba = min(175.0, (sumA / wSum) * 1.30)
+                if ba > Double(bloomMask.data[di + 3]) {
+                    bloomMask.data[di]     = 255
+                    bloomMask.data[di + 1] = 255
+                    bloomMask.data[di + 2] = 255
+                    bloomMask.data[di + 3] = UInt8(min(255, Int(ba.rounded())))
+                }
+            }
+        }
+    }
+
+    return (base, bloomMask)
+}
+
 func cropFraction(_ src: RGBAImage, yStart: Double, yEnd: Double) -> RGBAImage {
     let w = src.width, h = src.height
     var minY = h, maxY = -1, minX = w, maxX = -1
@@ -2917,8 +3067,14 @@ let sEmitSmBase    = fetch("subshield_emitter_small_base", hint: .magenta)
 let sEmitSmBarrel  = fetch("subshield_emitter_small_barrel", hint: .magenta)
 let sEmitLgBase    = fetch("subshield_emitter_large_base", hint: .magenta)
 let sEmitLgBarrel  = fetch("subshield_emitter_large_barrel", hint: .magenta)
-let sRetroSmall    = fetch("subshield_retrofit_small", hint: .magenta)
-let sRetroLarge    = fetch("subshield_retrofit_large", hint: .magenta)
+let sRetroSmall          = fetch("subshield_retrofit_small", hint: .magenta)
+let sRetroLarge          = fetch("subshield_retrofit_large", hint: .magenta)
+let sTurretSponsonSmall  = fetch("bastion_sponson_small", hint: .magenta)
+let sTurretHubSmall      = fetch("bastion_hub_small", hint: .magenta)
+let sTurretSponsonLarge  = fetch("bastion_sponson_large", hint: .magenta)
+let sTurretHubLarge      = fetch("bastion_hub_large", hint: .magenta)
+let sTurretModSmall      = fetch("bastion_turret_module_small", hint: .magenta)
+let sTurretModLarge      = fetch("bastion_turret_module_large", hint: .magenta)
 
 // Dedicated capacitor loader icon: weathered Descendants gunmetal + oxidized copper hardpoint feed manifold
 let sCapLoader: RGBAImage = {
@@ -3126,6 +3282,40 @@ blit(tLgBarrel,  into: &turAtlas, x: 704, y: 256); record("SubShieldTurrets.png"
 blit(tLgGlow,    into: &turAtlas, x: 0,   y: 640); record("SubShieldTurrets.png", "emitter_large_emissive", 0,   640, 256, 384)
 blit(tLgBaseDmg, into: &turAtlas, x: 256, y: 640); record("SubShieldTurrets.png", "emitter_large_damaged",  256, 640, 448, 384)
 
+// Turret-Mounted Bastion Shield Retrofit Attachments (packed strictly in unused SubShieldTurrets.png regions)
+// Small turret flanking sponson fin (single right-side fin, C# mirrors for left) + neutral-white emissive mask
+let (tSponSmBase, tSponSmGlow) = splitTurretAddonBaseAndWhiteEmissive(
+    trimAndFit(sTurretSponsonSmall, targetW: 96, targetH: 224, pad: 4)
+)
+blit(tSponSmBase, into: &turAtlas, x: 256, y: 0); record("SubShieldTurrets.png", "turret_sponson_small",          256, 0,   96,  224)
+blit(tSponSmGlow, into: &turAtlas, x: 928, y: 0); record("SubShieldTurrets.png", "turret_sponson_small_emissive", 928, 0,   96,  224)
+
+// Heavy turret flanking sponson fin (single right-side fin, C# mirrors for left) + neutral-white emissive mask
+let (tSponLgBase, tSponLgGlow) = splitTurretAddonBaseAndWhiteEmissive(
+    trimAndFit(sTurretSponsonLarge, targetW: 128, targetH: 304, pad: 4)
+)
+blit(tSponLgBase, into: &turAtlas, x: 448, y: 256); record("SubShieldTurrets.png", "turret_sponson_large",          448, 256, 128, 304)
+blit(tSponLgGlow, into: &turAtlas, x: 576, y: 256); record("SubShieldTurrets.png", "turret_sponson_large_emissive", 576, 256, 128, 304)
+
+// Physical Holdable Retrofit Module world sprites (bastion_turret_module_small & bastion_turret_module_large)
+let tModSmWorld = trimAndFit(sTurretModSmall, targetW: 192, targetH: 80, pad: 2)
+let tModLgWorld = trimAndFit(sTurretModLarge, targetW: 240, targetH: 112, pad: 2)
+blit(tModSmWorld, into: &turAtlas, x: 448, y: 560); record("SubShieldTurrets.png", "bastion_turret_module_small",   448, 560, 192, 80)
+blit(tModLgWorld, into: &turAtlas, x: 704, y: 904); record("SubShieldTurrets.png", "bastion_turret_module_large",   704, 904, 240, 112)
+
+// Circular trunnion clamp hub caps (Small 96x96 & Heavy 144x144) + pure neutral-white LED/ring emissive masks
+let (tHubLgBase, tHubLgGlow) = splitTurretAddonBaseAndWhiteEmissive(
+    trimAndFit(sTurretHubLarge, targetW: 144, targetH: 144, pad: 2)
+)
+blit(tHubLgBase, into: &turAtlas, x: 704, y: 640); record("SubShieldTurrets.png", "turret_hub_large",          704, 640, 144, 144)
+blit(tHubLgGlow, into: &turAtlas, x: 864, y: 640); record("SubShieldTurrets.png", "turret_hub_large_emissive", 864, 640, 144, 144)
+
+let (tHubSmBase, tHubSmGlow) = splitTurretAddonBaseAndWhiteEmissive(
+    trimAndFit(sTurretHubSmall, targetW: 96, targetH: 96, pad: 2)
+)
+blit(tHubSmBase, into: &turAtlas, x: 704, y: 792); record("SubShieldTurrets.png", "turret_hub_small",          704, 792, 96,  96)
+blit(tHubSmGlow, into: &turAtlas, x: 808, y: 792); record("SubShieldTurrets.png", "turret_hub_small_emissive", 808, 792, 96,  96)
+
 turAtlas.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("SubShieldTurrets.png"))
 
 // -----------------------------------------------------------------------------
@@ -3202,9 +3392,11 @@ let iconSpecs: [(Int, Int, String, RGBAImage, UInt32, IconCardStyle, CGFloat)] =
     (5, 2, "blueprint_subshield_console",        sConsole,    Palette.cyan,    .catalogSlate,   0.0),
     (6, 2, "blueprint_sanctuary_dome_projector", sSanctuary,  Palette.emerald, .catalogSlate,   0.0),
     (7, 2, "aegis_data_blueprint",               sDataDrive,  Palette.cyan,    .none,           0.0),
-    // Row 3 (Deployed Prosthetic Weapon Hotbar Icons — 45° diagonal for crisp 64x64 readability!)
-    (0, 3, "aegis_energy_blade",                 sEnergyBlade, Palette.cyan,   .none,         -42.0),
-    (1, 3, "aegis_arc_emitter",                  sArcEmitter,  Palette.violet, .none,         -42.0),
+    // Row 3 (Deployed Prosthetic Weapon Hotbar Icons + Bastion Turret Shield Retrofit Modules)
+    (0, 3, "aegis_energy_blade",                 sEnergyBlade,    Palette.cyan,   .none, -42.0),
+    (1, 3, "aegis_arc_emitter",                  sArcEmitter,     Palette.violet, .none, -42.0),
+    (4, 3, "bastion_turret_module_small",        sTurretModSmall, Palette.cyan,   .none,   0.0),
+    (5, 3, "bastion_turret_module_large",        sTurretModLarge, Palette.cyan,   .none,   0.0),
     // Row 4 (Outpost-Buyable Fabrication Recipe Blueprints — Barotrauma Folded Cobalt-Indigo Sheet)
     (0, 4, "blueprint_recipe_directional_shield", sAegisDir,    Palette.recipeGold, .recipeBlueprint, -42.0),
     (1, 4, "blueprint_recipe_helios_belt",        sHelios,      Palette.recipeGold, .recipeBlueprint, -35.0),

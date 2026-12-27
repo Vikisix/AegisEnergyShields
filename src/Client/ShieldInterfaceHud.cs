@@ -11,9 +11,9 @@ using Microsoft.Xna.Framework.Graphics;
 namespace AegisEnergyShields.Client
 {
     /// <summary>
-    /// Standard Barotrauma-native machine and equipment HUD layer for Aegis Energy Shields
+    /// Standard Barotrauma-native machine and turret HUD layer for Aegis Energy Shields
     /// (<c>subshield_console</c>, Periscope Gunner HUD for Bastion Shield Turrets, EVA Retrofit Placement HUD,
-    /// <c>sanctuary_dome_projector</c>, and personal wearables).
+    /// and <c>sanctuary_dome_projector</c>). Personal wearable shields render via <see cref="PersonalShieldDockedHud"/>.
     /// </summary>
     public sealed partial class ShieldInterfaceHud
     {
@@ -22,12 +22,12 @@ namespace AegisEnergyShields.Client
         // Standard Barotrauma UI palette (live GUIStyle lookups + subtle Descendants plum/teal;
         // switches cleanly to Okabe-Ito protanopia/deuteranopia-safe hues when ColorblindSafeMode is enabled)
         private static bool IsColorblindSafe => ShieldDefinitions.Settings.ColorblindSafeMode;
-        private static Color UiTextNormal => GUIStyle.TextColorNormal.Value;
-        private static Color UiTextBright => GUIStyle.TextColorBright.Value;
-        private static Color UiGreen => IsColorblindSafe ? CbSkyBlue : GUIStyle.Green.Value;
-        private static Color UiBlue => IsColorblindSafe ? CbSkyBlue : GUIStyle.Blue.Value;
-        private static Color UiOrange => IsColorblindSafe ? CbGoldYellow : GUIStyle.Orange.Value;
-        private static Color UiRed => IsColorblindSafe ? CbVermilion : GUIStyle.Red.Value;
+        internal static Color UiTextNormal => GUIStyle.TextColorNormal.Value;
+        internal static Color UiTextBright => GUIStyle.TextColorBright.Value;
+        internal static Color UiGreen => IsColorblindSafe ? CbSkyBlue : GUIStyle.Green.Value;
+        internal static Color UiBlue => IsColorblindSafe ? CbSkyBlue : GUIStyle.Blue.Value;
+        internal static Color UiOrange => IsColorblindSafe ? CbGoldYellow : GUIStyle.Orange.Value;
+        internal static Color UiRed => IsColorblindSafe ? CbVermilion : GUIStyle.Red.Value;
 
         private static readonly Color CbSkyBlue = new Color(86, 196, 240, 255);
         private static readonly Color CbGoldYellow = new Color(245, 204, 68, 255);
@@ -38,15 +38,15 @@ namespace AegisEnergyShields.Client
         private static readonly Color UiVioletBase = new Color(172, 122, 196, 255);
         private static readonly Color UiVioletDimBase = new Color(122, 92, 146, 255);
         private static readonly Color UiMarineTealBase = new Color(102, 184, 174, 255);
-        private static Color UiViolet => IsColorblindSafe ? CbMagenta : UiVioletBase;
-        private static Color UiVioletDim => IsColorblindSafe ? CbMagentaDim : UiVioletDimBase;
-        private static Color UiMarineTeal => IsColorblindSafe ? CbSkyBlue : UiMarineTealBase;
+        internal static Color UiViolet => IsColorblindSafe ? CbMagenta : UiVioletBase;
+        internal static Color UiVioletDim => IsColorblindSafe ? CbMagentaDim : UiVioletDimBase;
+        internal static Color UiMarineTeal => IsColorblindSafe ? CbSkyBlue : UiMarineTealBase;
         private static readonly Color UiOverchargeIce = new Color(156, 214, 224, 255);
-        private static readonly Color UiMutedWarm = new Color(170, 165, 142, 255);
+        internal static readonly Color UiMutedWarm = new Color(170, 165, 142, 255);
         private static readonly Color UiPanelTint = new Color(225, 232, 238, 255);
 
         private const double SliderPostDragGuardSec = 0.60;
-        private const double SwitchPostClickGuardSec = 0.35;
+        internal const double SwitchPostClickGuardSec = 0.35;
         private const double HitTickFadeDurationSec = 3.5;
         private const int MaxDiagramArcSegments = 48;
 
@@ -54,9 +54,6 @@ namespace AegisEnergyShields.Client
         {
             None = 0,
             SubConsole = 1,
-            PersonalDirectional = 2,
-            PersonalHelios = 3,
-            PersonalVanguard = 4,
             DeployableDome = 5
         }
 
@@ -80,7 +77,6 @@ namespace AegisEnergyShields.Client
             public Point CachedMiniMapHostSize;
             public bool MiniMapBuildAttempted;
             public Vector2 DiagramCenterUi;
-            public bool HiddenForBagStow;
 
             // Console cardinal quick-aim bar (Bow / Dorsal / Stern / Ventral) for Focus-capable cores
             public GUIFrame? QuickAimBar;
@@ -102,6 +98,8 @@ namespace AegisEnergyShields.Client
             public GUIFrame? PowerLoadTileFrame;
             public bool SelectedUnitIsFixedBarrier;
             public float FixedBarrierBearingDeg;
+            public bool SelectedUnitIsTurretAddon;
+            public float TurretAddonBearingDeg;
             public float TileCaptionBaseScale = 1.0f;
 
             // Dynamic console tile captions (relabelled cleanly when cycling Cores / Fixed Retrofits)
@@ -131,8 +129,6 @@ namespace AegisEnergyShields.Client
 
             public GUIButton? OverchargeSwitch;
             public GUITickBox? OverchargeLed;
-
-            public GUIButton? DischargeButton;
 
             public GUIScrollBar? RechargeSlider;
             public GUIFrame? RechargeSliderTrackFill;
@@ -178,8 +174,6 @@ namespace AegisEnergyShields.Client
             public string CachePowerLoadTooltip = string.Empty;
             public string CacheRechargeTooltip = string.Empty;
             public string CacheFocusSwitchTooltip = string.Empty;
-            public string CachePersonalIntegrityTooltip = string.Empty;
-            public string CachePersonalPhaseTooltip = string.Empty;
 
             public int CacheHpInt = int.MinValue;
             public int CacheMaxHpInt = int.MinValue;
@@ -209,11 +203,10 @@ namespace AegisEnergyShields.Client
 
         private static readonly List<ShieldRuntimeState> ConsoleTargetScratch = new List<ShieldRuntimeState>(8);
         private static readonly List<ShieldRuntimeState> ValidTargetScratch = new List<ShieldRuntimeState>(8);
-        private static readonly List<(CustomInterface Ci, DiegeticPanel Panel, int Width, int Height)> PersonalStripLayoutScratch =
-            new List<(CustomInterface, DiegeticPanel, int, int)>(8);
         private static readonly Dictionary<string, string> LocCache = new Dictionary<string, string>(64, StringComparer.Ordinal);
         private static LanguageIdentifier _cachedLocLanguage = LanguageIdentifier.None;
         private static int _locVersion;
+        internal static int CurrentLocVersion => _locVersion;
 
         private readonly ConditionalWeakTable<CustomInterface, DiegeticPanel> _panels =
             new ConditionalWeakTable<CustomInterface, DiegeticPanel>();
@@ -225,6 +218,18 @@ namespace AegisEnergyShields.Client
         private GUIProgressBar? _periscopeIntegrityBar;
         private GUIProgressBar? _periscopeCapacitorBar;
         private GUIFrame? _retrofitPromptFrame;
+        private GUIFrame? _turretPodFrame;
+        private GUIButton? _turretToggleButton;
+        private GUITickBox? _turretToggleLed;
+        private GUITextBlock? _turretToggleLabel;
+        private GUITextBlock? _turretStatusLabel;
+        private GUIProgressBar? _turretIntegrityBar;
+        private GUICustomComponent? _turretIconDrawComp;
+        private Item? _activePeriscopeItem;
+        private Item? _activeTurretItem;
+        private double _turretToggleLockUntil;
+        private bool _turretToggleOptimisticEnabled;
+        private Color _turretIconTint = Color.White;
         private bool _initialized;
 
         public void Initialize(Harmony harmony)
@@ -255,11 +260,6 @@ namespace AegisEnergyShields.Client
                 {
                     if (_panels.TryGetValue(ci, out var panel))
                     {
-                        if (panel.HiddenForBagStow && ci.GuiFrame != null)
-                        {
-                            try { ci.GuiFrame.Visible = true; } catch { }
-                            panel.HiddenForBagStow = false;
-                        }
                         ClearPanelDelegatesAndChildren(panel);
                     }
                     try
@@ -309,7 +309,6 @@ namespace AegisEnergyShields.Client
         {
             ConsoleTargetScratch.Clear();
             ValidTargetScratch.Clear();
-            PersonalStripLayoutScratch.Clear();
         }
 
         private static void ClearLocalizationCaches()
@@ -317,10 +316,11 @@ namespace AegisEnergyShields.Client
             LocCache.Clear();
             _locVersion++;
             ResetPeriscopeHudCache();
+            ResetTurretPodHudCache();
             ResetRetrofitHudCache();
         }
 
-        private static void EnsureLocCacheLanguageCurrent()
+        internal static void EnsureLocCacheLanguageCurrent()
         {
             try
             {
@@ -356,7 +356,6 @@ namespace AegisEnergyShields.Client
                 if (panel.PowerButton != null) { panel.PowerButton.OnClicked = null; }
                 if (panel.FocusSwitch != null) { panel.FocusSwitch.OnClicked = null; }
                 if (panel.OverchargeSwitch != null) { panel.OverchargeSwitch.OnClicked = null; }
-                if (panel.DischargeButton != null) { panel.DischargeButton.OnClicked = null; }
                 if (panel.RechargeSlider != null)
                 {
                     panel.RechargeSlider.OnMoved = null;
@@ -378,6 +377,8 @@ namespace AegisEnergyShields.Client
                 panel.IsDraggingAim = false;
                 panel.SelectedUnitIsFixedBarrier = false;
                 panel.FixedBarrierBearingDeg = 0f;
+                panel.SelectedUnitIsTurretAddon = false;
+                panel.TurretAddonBearingDeg = 0f;
                 panel.CachedSub = null;
                 panel.HasCachedDockedBorders = false;
                 panel.CachedDockedBorders = Rectangle.Empty;
@@ -389,8 +390,6 @@ namespace AegisEnergyShields.Client
                 panel.CachePowerLoadTooltip = string.Empty;
                 panel.CacheRechargeTooltip = string.Empty;
                 panel.CacheFocusSwitchTooltip = string.Empty;
-                panel.CachePersonalIntegrityTooltip = string.Empty;
-                panel.CachePersonalPhaseTooltip = string.Empty;
                 panel.TargetLabelFrame = null;
                 panel.PowerLoadTileFrame = null;
 
@@ -409,7 +408,7 @@ namespace AegisEnergyShields.Client
             catch { }
         }
 
-        private static void ClearComponentTreeCallbacks(GUIComponent? root)
+        internal static void ClearComponentTreeCallbacks(GUIComponent? root)
         {
             if (root == null) { return; }
             try
@@ -451,11 +450,34 @@ namespace AegisEnergyShields.Client
             DisposeOverlayWidgets();
             ClearScratchLists();
             ResetPeriscopeHudCache();
+            ResetTurretPodHudCache();
             ResetRetrofitHudCache();
         }
 
         private void DisposeOverlayWidgets()
         {
+            _activePeriscopeItem = null;
+            _activeTurretItem = null;
+            _turretToggleLockUntil = 0.0;
+            _turretToggleOptimisticEnabled = false;
+
+            if (_turretToggleButton != null)
+            {
+                try { _turretToggleButton.OnClicked = null; } catch { }
+            }
+            if (_turretIconDrawComp != null)
+            {
+                try { _turretIconDrawComp.OnDraw = null; _turretIconDrawComp.OnUpdate = null; } catch { }
+            }
+            ClearComponentTreeCallbacks(_turretPodFrame);
+            DisposeSingleOverlayWidget(ref _turretPodFrame);
+            _turretToggleButton = null;
+            _turretToggleLed = null;
+            _turretToggleLabel = null;
+            _turretStatusLabel = null;
+            _turretIntegrityBar = null;
+            _turretIconDrawComp = null;
+
             DisposeSingleOverlayWidget(ref _periscopeFrame);
             DisposeSingleOverlayWidget(ref _periscopeIntegrityBar);
             DisposeSingleOverlayWidget(ref _periscopeCapacitorBar);
@@ -491,6 +513,13 @@ namespace AegisEnergyShields.Client
                 typeof(ShieldInterfaceHud),
                 "ShieldInterfaceHud: Failed to locate CustomInterface.UpdateHUDComponentSpecific(Character, float, Camera).",
                 postfix: nameof(UpdateHudPostfix));
+
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(Controller), nameof(Controller.AddToGUIUpdateList), new[] { typeof(int) }),
+                typeof(ShieldInterfaceHud),
+                "ShieldInterfaceHud: Failed to locate Controller.AddToGUIUpdateList(int).",
+                postfix: nameof(ControllerAddToGuiUpdateListPostfix));
 
             HarmonyTargetResolver.TryPatch(
                 harmony,
@@ -546,20 +575,11 @@ namespace AegisEnergyShields.Client
                 return PanelArchetype.None;
             }
 
-            // Submarine shield generators/emitters are managed exclusively via subshield_console
-            switch (def.Category)
-            {
-                case ShieldCategory.PersonalDirectional:
-                    return PanelArchetype.PersonalDirectional;
-                case ShieldCategory.Personal360:
-                    return def.PhaseDischargeRadiusPx > 0f
-                        ? PanelArchetype.PersonalVanguard
-                        : PanelArchetype.PersonalHelios;
-                case ShieldCategory.DeployableDome:
-                    return PanelArchetype.DeployableDome;
-                default:
-                    return PanelArchetype.None;
-            }
+            // Submarine shield generators/emitters are managed via subshield_console;
+            // Personal wearables render via PersonalShieldDockedHud rather than CustomInterface.
+            return def.Category == ShieldCategory.DeployableDome
+                ? PanelArchetype.DeployableDome
+                : PanelArchetype.None;
         }
 
         private static void UpdateHudPostfix(CustomInterface __instance)
@@ -577,22 +597,6 @@ namespace AegisEnergyShields.Client
                     __instance.uiElementContainer.Visible = false;
                 }
 
-                // Hide Aegis-IV directional buckler HUD whenever stowed in Bag (only show when held in hand / prosthetic)
-                if (panel.Archetype == PanelArchetype.PersonalDirectional && IsDirectionalShieldStowedInBag(panel.Item))
-                {
-                    panel.HiddenForBagStow = true;
-                    panel.RootFrame.Visible = false;
-                    if (__instance.GuiFrame != null) { __instance.GuiFrame.Visible = false; }
-                    panel.IsDraggingAim = false;
-                    return;
-                }
-
-                if (panel.HiddenForBagStow)
-                {
-                    panel.HiddenForBagStow = false;
-                    if (__instance.GuiFrame != null) { __instance.GuiFrame.Visible = true; }
-                }
-
                 if (__instance.GuiFrame != null)
                 {
                     panel.RootFrame.Visible = __instance.GuiFrame.Visible;
@@ -602,19 +606,11 @@ namespace AegisEnergyShields.Client
                         return;
                     }
 
-                    // Dynamic screen-safe vertical stacker for ALL active personal shield HUD strips
-                    // (eliminates off-screen prosthetic clipping at all resolutions and 720p/800p strip overlap)
-                    if (IsPersonalStripArchetype(panel.Archetype))
-                    {
-                        inst.RepackActivePersonalStrips();
-                    }
-
                     // Keep root container synchronized if GuiFrame resizes without re-invoking CreateGUI
                     Point frameSize = __instance.GuiFrame.Rect.Size;
                     if (frameSize != panel.CachedGuiFrameSize && frameSize.X > 40 && frameSize.Y > 40)
                     {
-                        bool isMachinePanel = panel.Archetype == PanelArchetype.SubConsole || panel.Archetype == PanelArchetype.DeployableDome;
-                        ComputeInnerFrameRect(__instance, isMachinePanel, out Point innerSize, out Point innerOffset);
+                        ComputeInnerFrameRect(__instance, out Point innerSize, out Point innerOffset);
                         panel.RootFrame.RectTransform.NonScaledSize = innerSize;
                         panel.RootFrame.RectTransform.AbsoluteOffset = innerOffset;
                         panel.RootFrame.ForceLayoutRecalculation();
@@ -674,7 +670,7 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        private static string GetLoc(string tag, string fallback)
+        internal static string GetLoc(string tag, string fallback)
         {
             EnsureLocCacheLanguageCurrent();
             if (LocCache.TryGetValue(tag, out string? cached))
@@ -708,11 +704,6 @@ namespace AegisEnergyShields.Client
             catch { }
             return fallback;
         }
-
-        private static bool IsPersonalStripArchetype(PanelArchetype archetype) =>
-            archetype == PanelArchetype.PersonalDirectional ||
-            archetype == PanelArchetype.PersonalHelios ||
-            archetype == PanelArchetype.PersonalVanguard;
 
         private static string GetLocWithVars(string tag, string var1, string val1, string var2, string val2, string fallback)
         {

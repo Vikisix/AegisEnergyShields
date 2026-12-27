@@ -97,7 +97,7 @@
     <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.01" sourcerect="0,0,256,256" canflipy="false" origin="0.5,0.5" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.009" sourcerect="656,0,256,256" canflipy="false" origin="0.5,0.5" maxcondition="50" fadein="true" />
     <MinimapIcon name="Command_Aegis_EmitterSmall" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
-    <SwappableItem price="6000" replacementonuninstall="turrethardpoint" origin="128,215" swapidentifier="basicturret">
+    <SwappableItem price="6000" canbebought="false" replacementonuninstall="turrethardpoint" origin="128,215" swapidentifier="basicturret">
       <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="0,0,256,389" />
       <SwapConnectedItem tag="periscope" swapto="periscope" />
       <SwapConnectedItem tag="turretammosource" swapto="subshield_capacitor_loader" />
@@ -145,7 +145,7 @@
     <Sprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.01" sourcerect="0,256,448,384" canflipy="false" origin="0.5,0.5" />
     <BrokenSprite texture="%ModDir%/Content/Textures/SubShieldTurrets.png" depth="0.009" sourcerect="256,640,448,384" canflipy="false" origin="0.5,0.5" maxcondition="50" fadein="true" />
     <MinimapIcon name="Command_Aegis_EmitterLarge" texture="%ModDir%/Content/Textures/AegisUIAtlas.png" sourcerect="384,0,128,128" />
-    <SwappableItem price="7500" replacementonuninstall="largeturrethardpoint" origin="224,371" swapidentifier="largeturret">
+    <SwappableItem price="7500" canbebought="false" replacementonuninstall="largeturrethardpoint" origin="224,371" swapidentifier="largeturret">
       <SchematicSprite texture="%ModDir%/Content/Textures/AegisSchematics.png" sourcerect="256,0,256,389" />
       <SwapConnectedItem tag="periscope" swapto="periscope" />
       <SwapConnectedItem tag="turretammosource" swapto="subshield_capacitor_loader" />

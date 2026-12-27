@@ -40,12 +40,6 @@
       <Replace tag="[item]" value="entityname.subshield_console" />
     </Unlock>
     <Unlock tag="technologyunlock.swappableitem">
-      <Replace tag="[item]" value="entityname.subshield_emitter_small" />
-    </Unlock>
-    <Unlock tag="technologyunlock.swappableitem">
-      <Replace tag="[item]" value="entityname.subshield_emitter_large" />
-    </Unlock>
-    <Unlock tag="technologyunlock.swappableitem">
       <Replace tag="[item]" value="entityname.subshield_core_360" />
     </Unlock>
     <Unlock tag="technologyunlock.swappableitem">
@@ -65,6 +59,12 @@
     </Unlock>
     <Unlock tag="technologyunlock.recipe">
       <Replace tag="[item]" value="entityname.subshield_retrofit_large" />
+    </Unlock>
+    <Unlock tag="technologyunlock.recipe">
+      <Replace tag="[item]" value="entityname.bastion_turret_module_small" />
+    </Unlock>
+    <Unlock tag="technologyunlock.recipe">
+      <Replace tag="[item]" value="entityname.bastion_turret_module_large" />
     </Unlock>
   </Technology>
 

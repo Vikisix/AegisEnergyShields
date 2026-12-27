@@ -51,12 +51,6 @@
       <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
       <Containable items="mobilebattery" />
     </ItemContainer>
-    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.125,0.060" minsize="196,58" maxsize="340,100" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.31" style="ItemUI" hidedragicons="true" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-    </CustomInterface>
     <LightComponent range="185" lightcolor="78,184,212,135" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <LightTexture texture="Content/Lights/pointlight_falloff.png" origin="0.5,0.5" size="1.0,1.0" />
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="128,0,64,296" origin="0.5,0.5" alpha="1.0" />
@@ -110,12 +104,6 @@
       <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
       <Containable items="mobilebattery" />
     </ItemContainer>
-    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.130,0.064" minsize="200,64" maxsize="350,106" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.18" style="ItemUI" hidedragicons="true" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-    </CustomInterface>
     <LightComponent range="140" lightcolor="98,196,212,110" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="192,64,112,56" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
@@ -245,15 +233,6 @@
       <SlotIcon slotindex="1" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
       <Containable items="mobilebattery" />
     </ItemContainer>
-    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.135,0.088" minsize="210,88" maxsize="360,138" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" hidedragicons="true" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-      <Button text="shield.phasedischarge">
-        <StatusEffect type="OnUse" target="This" />
-      </Button>
-    </CustomInterface>
     <LightComponent range="160" lightcolor="184,124,200,130" powerconsumption="0" IsOn="false" castshadows="false" allowingameediting="false">
       <sprite texture="%ModDir%/Content/Textures/PersonalShields.png" sourcerect="320,256,128,180" origin="0.5,0.5" alpha="1.0" />
     </LightComponent>
@@ -316,12 +295,6 @@
       <SlotIcon slotindex="0" texture="Content/UI/StatusMonitorUI.png" sourcerect="128,448,64,64" origin="0.5,0.5" />
       <Containable items="mobilebattery" />
     </ItemContainer>
-    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.125,0.060" minsize="196,58" maxsize="340,100" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.44" style="ItemUI" hidedragicons="true" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-    </CustomInterface>
   </Item>
 
   <!-- 6. Aegis Hardlight Blade Arm (Tier 2 Toggleable SwappableProsthetic Energy Blade Arm) -->
@@ -720,12 +693,6 @@
         <Containable items="mobilebattery" />
       </SubContainer>
     </ItemContainer>
-    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.130,0.064" minsize="200,64" maxsize="350,106" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" hidedragicons="true" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-    </CustomInterface>
     <aitarget maxsightrange="1500" />
   </Item>
 
@@ -881,12 +848,6 @@
         <Containable items="mobilebattery" />
       </SubContainer>
     </ItemContainer>
-    <CustomInterface canbeselected="false" drawhudwhenequipped="true" allowuioverlap="true" ElementStates="true">
-      <GuiFrame relativesize="0.130,0.064" minsize="200,64" maxsize="350,106" anchor="CenterLeft" pivot="BottomLeft" relativeoffset="0.006,-0.05" style="ItemUI" hidedragicons="true" />
-      <TickBox text="shield.toggleactive" ContinuousSignal="false">
-        <StatusEffect type="OnUse" target="This" />
-      </TickBox>
-    </CustomInterface>
     <aitarget maxsightrange="1500" />
   </Item>
 </Items>

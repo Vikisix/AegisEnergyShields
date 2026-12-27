@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
+using Barotrauma.Items.Components;
 using Barotrauma.Networking;
 using Barotrauma.Plugins;
 using Microsoft.Xna.Framework;
@@ -19,6 +20,17 @@ namespace AegisEnergyShields
         SubmarineDirectional,
         SubmarineBreachSeal,
         SubmarinePhaseEmp
+    }
+
+    /// <summary>
+    /// Tier of an Aegis Bastion Shield Emitter add-on bolted onto an existing submarine weapon turret.
+    /// Encoded into reserved bits 14..15 of <see cref="AegisShieldStateRecord.Flags"/>.
+    /// </summary>
+    public enum TurretAddonTier : byte
+    {
+        None = 0,
+        Small = 1,
+        Large = 2
     }
 
     /// <summary>Global gameplay multipliers loaded from <c>&lt;GlobalRules&gt;</c> in <c>Content/ShieldDefinitions.xml</c>.</summary>
@@ -199,6 +211,11 @@ namespace AegisEnergyShields
         public bool ColorblindSafeMode { get; set; } = false;
         public bool ShowNumericReadouts { get; set; } = false;
         public bool ShowOverheadShieldBars { get; set; } = false;
+
+        // Client-local NoSync personal HUD & keybind preferences
+        public PersonalShieldHudMode PersonalShieldHudMode { get; set; } = PersonalShieldHudMode.DockedCompact;
+        public string PersonalShieldToggleKey { get; set; } = "F";
+        public string VanguardDischargeKey { get; set; } = "K";
     }
 
     /// <summary>
@@ -228,6 +245,9 @@ namespace AegisEnergyShields
         public const string SettingColorblindSafeMode = "ColorblindSafeMode";
         public const string SettingShowNumericReadouts = "ShowNumericReadouts";
         public const string SettingShowOverheadShieldBars = "ShowOverheadShieldBars";
+        public const string SettingPersonalShieldHudMode = "PersonalShieldHudMode";
+        public const string SettingPersonalShieldToggleKey = "PersonalShieldToggleKey";
+        public const string SettingVanguardDischargeKey = "VanguardDischargeKey";
 
         // Canonical Personal Shield identifiers
         public const string IdAegisDirectional = "aegis_directional_shield";
@@ -254,6 +274,31 @@ namespace AegisEnergyShields
         public const string IdSubPhaseEmp = "subshield_phase_emp";
         public const string IdSubCapacitor = "subshield_capacitor";
         public const string IdSubConsole = "subshield_console";
+
+        // Turret-Mounted Bastion Shield Retrofit Module items & runtime ShieldDefinitions
+        public const string IdTurretShieldModuleSmall = "bastion_turret_module_small";
+        public const string IdTurretShieldModuleLarge = "bastion_turret_module_large";
+        public const string IdTurretShieldAddonSmall = "aegis_turret_addon_small";
+        public const string IdTurretShieldAddonLarge = "aegis_turret_addon_large";
+        public const string MountTurretAddonSmall = "TurretAddonSmall";
+        public const string MountTurretAddonLarge = "TurretAddonLarge";
+        public const int TurretAddonSmallBasePrice = 3200;
+        public const int TurretAddonLargeBasePrice = 5500;
+        public const float TurretAddonShipyardRefundFraction = 0.75f;
+
+        private static readonly Identifier TagTurret = new Identifier("turret");
+        private static readonly Identifier TagSmallTurret = new Identifier("smallturret");
+        private static readonly Identifier TagLargeTurret = new Identifier("largeturret");
+        private static readonly Identifier TagHardpoint = new Identifier("hardpoint");
+        private static readonly Identifier TagAlien = new Identifier("alien");
+        private static readonly Identifier TagSearchlight = new Identifier("searchlight");
+        private static readonly Identifier TagEngine = new Identifier("engine");
+        private static readonly Identifier TagDepthChargeLauncher = new Identifier("depthchargelauncher");
+        private static readonly Identifier TagBoardingLauncher = new Identifier("boardinglauncher");
+        private static readonly Identifier TagShieldEmitter = new Identifier("shieldemitter");
+        private static readonly Identifier TagAegisSubShield = new Identifier("aegis_sub_shield");
+        private static readonly Identifier SwapIdBasicTurret = new Identifier("basicturret");
+        private static readonly Identifier SwapIdLargeTurret = new Identifier("largeturret");
 
         // Affliction identifiers
         public const string AfflictionShieldActive = "energyshield_active";
@@ -417,6 +462,40 @@ namespace AegisEnergyShields
         private static BooleanSetting? _settingColorblindSafeMode;
         private static BooleanSetting? _settingShowNumericReadouts;
         private static BooleanSetting? _settingShowOverheadShieldBars;
+        private static AegisCycleStringSetting? _settingPersonalShieldHudMode;
+        private static AegisKeyBindSetting? _settingPersonalShieldToggleKey;
+        private static AegisKeyBindSetting? _settingVanguardDischargeKey;
+
+        public static AegisCycleStringSetting? PersonalShieldHudModeSetting => _settingPersonalShieldHudMode;
+        public static AegisKeyBindSetting? PersonalShieldToggleKeySetting => _settingPersonalShieldToggleKey;
+        public static AegisKeyBindSetting? VanguardDischargeKeySetting => _settingVanguardDischargeKey;
+
+        public static PersonalShieldHudMode GetPersonalShieldHudMode()
+        {
+            if (_settingPersonalShieldHudMode != null)
+            {
+                return _settingPersonalShieldHudMode.CurrentMode;
+            }
+            return Settings != null ? Settings.PersonalShieldHudMode : PersonalShieldHudMode.DockedCompact;
+        }
+
+        public static string GetPersonalShieldToggleKeyDisplay()
+        {
+            if (_settingPersonalShieldToggleKey != null)
+            {
+                return _settingPersonalShieldToggleKey.GetDisplayLabel();
+            }
+            return AegisKeyBindSetting.FormatDisplayLabel(Settings != null ? Settings.PersonalShieldToggleKey : "F");
+        }
+
+        public static string GetVanguardDischargeKeyDisplay()
+        {
+            if (_settingVanguardDischargeKey != null)
+            {
+                return _settingVanguardDischargeKey.GetDisplayLabel();
+            }
+            return AegisKeyBindSetting.FormatDisplayLabel(Settings != null ? Settings.VanguardDischargeKey : "K");
+        }
 
         private static readonly ShieldModSettings DefaultSettingsSnapshot = new ShieldModSettings();
 
@@ -566,6 +645,9 @@ namespace AegisEnergyShields
             private readonly BooleanSetting? _sColorblindSafe;
             private readonly BooleanSetting? _sNumericReadouts;
             private readonly BooleanSetting? _sOverheadBars;
+            private readonly AegisCycleStringSetting? _sPersonalHudMode;
+            private readonly AegisKeyBindSetting? _sPersonalToggleKey;
+            private readonly AegisKeyBindSetting? _sVanguardDischargeKey;
 
             internal IsolatedTestScope(bool active)
             {
@@ -597,6 +679,9 @@ namespace AegisEnergyShields
                 _sColorblindSafe = _settingColorblindSafeMode;
                 _sNumericReadouts = _settingShowNumericReadouts;
                 _sOverheadBars = _settingShowOverheadShieldBars;
+                _sPersonalHudMode = _settingPersonalShieldHudMode;
+                _sPersonalToggleKey = _settingPersonalShieldToggleKey;
+                _sVanguardDischargeKey = _settingVanguardDischargeKey;
 
                 Definitions = new Dictionary<string, ShieldDefinition>(StringComparer.OrdinalIgnoreCase);
                 SoundDefs = new Dictionary<string, ShieldSoundDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -643,14 +728,18 @@ namespace AegisEnergyShields
                 _settingColorblindSafeMode = _sColorblindSafe;
                 _settingShowNumericReadouts = _sNumericReadouts;
                 _settingShowOverheadShieldBars = _sOverheadBars;
+                _settingPersonalShieldHudMode = _sPersonalHudMode;
+                _settingPersonalShieldToggleKey = _sPersonalToggleKey;
+                _settingVanguardDischargeKey = _sVanguardDischargeKey;
             }
         }
 
         internal static IsolatedTestScope BeginIsolatedTestScope() => new IsolatedTestScope(true);
 
         /// <summary>
-        /// Constructs the 15 native Barotrauma <see cref="ISetting"/> instances for Aegis Energy Shields
-        /// (7 server-authoritative gameplay settings + 8 client-local UI/audio/accessibility settings)
+        /// Constructs the 18 native Barotrauma <see cref="ISetting"/> instances for Aegis Energy Shields
+        /// (7 server-authoritative gameplay settings + 8 client-local UI/audio/accessibility settings +
+        /// 3 client-local <see cref="SettingSyncMode.NoSync"/> personal HUD mode &amp; keybind settings)
         /// with explicit UI visibility (<c>ShowInUI = true</c>), slider mode on floats (<c>UseSlider = true</c>),
         /// localized labels/tooltips, and dedicated-server admin edit permissions (<c>ManageSettings</c>).
         /// </summary>
@@ -718,7 +807,22 @@ namespace AegisEnergyShields
             CreateBoolSetting(
                 SettingShowOverheadShieldBars, false, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
                 "aegis.setting.showoverheadshieldbars.name", "Show Overhead Personal Shield Bars",
-                "aegis.setting.showoverheadshieldbars.tooltip", "Displays floating world-space shield progress bars above the controlled character in addition to the diegetic hardlight aura and personal HUD strip.")
+                "aegis.setting.showoverheadshieldbars.tooltip", "Displays floating world-space shield progress bars above the controlled character in addition to the diegetic hardlight aura and personal HUD strip."),
+            new AegisCycleStringSetting(
+                new Identifier(SettingPersonalShieldHudMode),
+                PersonalShieldHudModeUtil.ValueDockedCompact,
+                GetLocalizedOrFallback("aegis.setting.personalshieldhudmode.name", "Personal Shield HUD Mode"),
+                GetLocalizedOrFallback("aegis.setting.personalshieldhudmode.tooltip", "Controls how the personal shield HUD bar displays above your health bar: Docked Compact, Auto-Hide When Nominal, or Hidden (Hotkeys Only).")),
+            new AegisKeyBindSetting(
+                new Identifier(SettingPersonalShieldToggleKey),
+                "F",
+                GetLocalizedOrFallback("aegis.setting.personalshieldtogglekey.name", "Toggle Personal Shield Key"),
+                GetLocalizedOrFallback("aegis.setting.personalshieldtogglekey.tooltip", "Hotkey to toggle your active 360° personal shield (or held Buckler) without pulling mouse aim off targets. Right-click to unbind.")),
+            new AegisKeyBindSetting(
+                new Identifier(SettingVanguardDischargeKey),
+                "K",
+                GetLocalizedOrFallback("aegis.setting.vanguarddischargekey.name", "Vanguard Phase Discharge Key"),
+                GetLocalizedOrFallback("aegis.setting.vanguarddischargekey.tooltip", "Hotkey to trigger the Vanguard Phase-Capacitor Harness radial stun discharge when Phase Charge is at least 35%. Right-click to unbind."))
         };
 
         private static FloatSetting CreateFloatSetting(
@@ -776,7 +880,7 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Registers all 15 Aegis Energy Shields settings with Barotrauma's native <see cref="ISettingsService"/>.
+        /// Registers all 18 Aegis Energy Shields settings with Barotrauma's native <see cref="ISettingsService"/>.
         /// Must be called from <see cref="IBarotraumaPlugin.Init"/> so <c>PluginInfoFile.FinalizeLoad()</c>
         /// populates persisted values automatically.
         /// </summary>
@@ -800,6 +904,9 @@ namespace AegisEnergyShields
             _settingColorblindSafeMode = created[12] as BooleanSetting;
             _settingShowNumericReadouts = created[13] as BooleanSetting;
             _settingShowOverheadShieldBars = created[14] as BooleanSetting;
+            _settingPersonalShieldHudMode = created[15] as AegisCycleStringSetting;
+            _settingPersonalShieldToggleKey = created[16] as AegisKeyBindSetting;
+            _settingVanguardDischargeKey = created[17] as AegisKeyBindSetting;
 
             if (settingsService != null)
             {
@@ -838,6 +945,9 @@ namespace AegisEnergyShields
             bool colorblindSafe = ReadNativeSetting(_settingColorblindSafeMode, SettingColorblindSafeMode, defaults.ColorblindSafeMode, static s => s.Value);
             bool showNumericReadouts = ReadNativeSetting(_settingShowNumericReadouts, SettingShowNumericReadouts, defaults.ShowNumericReadouts, static s => s.Value);
             bool showOverheadBars = ReadNativeSetting(_settingShowOverheadShieldBars, SettingShowOverheadShieldBars, defaults.ShowOverheadShieldBars, static s => s.Value);
+            string hudModeRaw = ReadNativeSetting(_settingPersonalShieldHudMode, SettingPersonalShieldHudMode, PersonalShieldHudModeUtil.ValueDockedCompact, static s => s.Value);
+            string toggleKeyRaw = ReadNativeSetting(_settingPersonalShieldToggleKey, SettingPersonalShieldToggleKey, defaults.PersonalShieldToggleKey, static s => s.Value);
+            string dischargeKeyRaw = ReadNativeSetting(_settingVanguardDischargeKey, SettingVanguardDischargeKey, defaults.VanguardDischargeKey, static s => s.Value);
 
             var target = Settings ?? (Settings = new ShieldModSettings());
             target.PersonalShieldHpScale = SanitizeFloat(personalHp, 1.0f, 0.25f, 3.0f);
@@ -855,6 +965,9 @@ namespace AegisEnergyShields
             target.ColorblindSafeMode = colorblindSafe;
             target.ShowNumericReadouts = showNumericReadouts;
             target.ShowOverheadShieldBars = showOverheadBars;
+            target.PersonalShieldHudMode = PersonalShieldHudModeUtil.Parse(hudModeRaw);
+            target.PersonalShieldToggleKey = AegisKeyBindSetting.NormalizeValue(toggleKeyRaw);
+            target.VanguardDischargeKey = AegisKeyBindSetting.NormalizeValue(dischargeKeyRaw);
         }
 
         internal static ShieldModSettings BuildSanitizedSettings(
@@ -973,7 +1086,202 @@ namespace AegisEnergyShields
                 def = null!;
                 return false;
             }
-            return TryGet(item.Prefab.Identifier.Value, out def);
+            if (TryGet(item.Prefab.Identifier.Value, out def))
+            {
+                return true;
+            }
+            TurretAddonTier addonTier = ShieldStateStore.GetTurretAddonTier(item);
+            if (addonTier != TurretAddonTier.None)
+            {
+                return TryGetTurretAddonDefinition(addonTier, out def);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Returns <c>true</c> if <paramref name="identifier"/> is one of the physical Holdable
+        /// Bastion Turret Shield Retrofit Modules (<c>bastion_turret_module_small</c> or
+        /// <c>bastion_turret_module_large</c>), outputting its corresponding <see cref="TurretAddonTier"/>.
+        /// </summary>
+        public static bool IsTurretShieldModuleIdentifier(string? identifier, out TurretAddonTier tier)
+        {
+            if (string.IsNullOrWhiteSpace(identifier))
+            {
+                tier = TurretAddonTier.None;
+                return false;
+            }
+            if (identifier.Equals(IdTurretShieldModuleSmall, StringComparison.OrdinalIgnoreCase))
+            {
+                tier = TurretAddonTier.Small;
+                return true;
+            }
+            if (identifier.Equals(IdTurretShieldModuleLarge, StringComparison.OrdinalIgnoreCase))
+            {
+                tier = TurretAddonTier.Large;
+                return true;
+            }
+            tier = TurretAddonTier.None;
+            return false;
+        }
+
+        /// <summary>Returns <c>true</c> when <paramref name="def"/> is a turret-mounted Bastion Shield Add-on definition.</summary>
+        public static bool IsTurretAddonDefinition(ShieldDefinition? def)
+        {
+            if (def == null) { return false; }
+            if (!string.IsNullOrEmpty(def.Mount) &&
+                (def.Mount.Equals(MountTurretAddonSmall, StringComparison.OrdinalIgnoreCase) ||
+                 def.Mount.Equals(MountTurretAddonLarge, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+            return !string.IsNullOrEmpty(def.Identifier) &&
+                   (def.Identifier.Equals(IdTurretShieldAddonSmall, StringComparison.OrdinalIgnoreCase) ||
+                    def.Identifier.Equals(IdTurretShieldAddonLarge, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Maps a <see cref="TurretAddonTier"/> to its runtime <see cref="ShieldDefinition"/> identifier.</summary>
+        public static string GetTurretAddonDefinitionId(TurretAddonTier tier) => tier switch
+        {
+            TurretAddonTier.Small => IdTurretShieldAddonSmall,
+            TurretAddonTier.Large => IdTurretShieldAddonLarge,
+            _ => string.Empty
+        };
+
+        /// <summary>Maps a <see cref="TurretAddonTier"/> to its physical Holdable retrofit module item identifier.</summary>
+        public static string GetTurretModuleItemId(TurretAddonTier tier) => tier switch
+        {
+            TurretAddonTier.Small => IdTurretShieldModuleSmall,
+            TurretAddonTier.Large => IdTurretShieldModuleLarge,
+            _ => string.Empty
+        };
+
+        /// <summary>Resolves the runtime <see cref="ShieldDefinition"/> for a turret-mounted Bastion shield tier.</summary>
+        public static bool TryGetTurretAddonDefinition(TurretAddonTier tier, out ShieldDefinition def)
+        {
+            string id = GetTurretAddonDefinitionId(tier);
+            if (string.IsNullOrEmpty(id))
+            {
+                def = null!;
+                return false;
+            }
+            return TryGet(id, out def);
+        }
+
+        /// <summary>
+        /// Pure testable weapon-turret classifier supporting all vanilla turrets, Home &amp; Harbor DLC turrets,
+        /// and third-party modded turrets while excluding empty hardpoints, alien turrets, searchlights,
+        /// plasma thrusters, depth charge tubes, wrecked turrets, and fixed zero-sweep launchers.
+        /// </summary>
+        public static bool TryClassifyWeaponTurret(
+            bool hasTurretComponent,
+            string? prefabIdentifier,
+            string? swapIdentifier,
+            bool hasTurretTag,
+            bool hasSmallTag,
+            bool hasLargeTag,
+            bool hasExcludedTag,
+            bool hasZeroSweep,
+            bool canFire,
+            out TurretAddonTier tier)
+        {
+            tier = TurretAddonTier.None;
+            if (!hasTurretComponent || hasExcludedTag || hasZeroSweep || !canFire)
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(prefabIdentifier) &&
+                (prefabIdentifier.EndsWith("wrecked", StringComparison.OrdinalIgnoreCase) ||
+                 prefabIdentifier.IndexOf("hardpoint", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 prefabIdentifier.Equals("searchlight", StringComparison.OrdinalIgnoreCase) ||
+                 prefabIdentifier.Equals("plasmathruster", StringComparison.OrdinalIgnoreCase) ||
+                 prefabIdentifier.Equals("depthchargetube", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            bool isLargeSwap = !string.IsNullOrWhiteSpace(swapIdentifier) &&
+                               swapIdentifier.Equals("largeturret", StringComparison.OrdinalIgnoreCase);
+            bool isBasicSwap = !string.IsNullOrWhiteSpace(swapIdentifier) &&
+                               swapIdentifier.Equals("basicturret", StringComparison.OrdinalIgnoreCase);
+
+            if (hasLargeTag || isLargeSwap)
+            {
+                tier = TurretAddonTier.Large;
+                return true;
+            }
+            if (hasSmallTag || isBasicSwap || hasTurretTag)
+            {
+                tier = TurretAddonTier.Small;
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Classifies an existing Barotrauma submarine weapon turret (<c>coilgun</c>, <c>chaingun</c>,
+        /// <c>pulselaser</c>, <c>cuttinglaserturret</c>, <c>swarmlauncher</c>, <c>railgun</c>, <c>flakcannon</c>,
+        /// <c>doublecoilgun</c>, <c>thalescannon</c>, <c>torpedolauncher</c>, and modded weapon turrets) as
+        /// <see cref="TurretAddonTier.Small"/> or <see cref="TurretAddonTier.Large"/>, rejecting empty hardpoints,
+        /// alien turrets, searchlights, engines, depth charge tubes, wrecked turrets, and fixed zero-sweep launchers.
+        /// </summary>
+        public static bool TryClassifyWeaponTurret(Item? item, out TurretAddonTier tier)
+        {
+            tier = TurretAddonTier.None;
+            if (item == null || item.Removed || item.Prefab == null) { return false; }
+
+            var turret = item.GetComponent<Turret>();
+            if (turret == null) { return false; }
+
+            bool hasExcludedTag =
+                item.HasTag(TagHardpoint) ||
+                item.HasTag(TagAlien) ||
+                item.HasTag(TagSearchlight) ||
+                item.HasTag(TagEngine) ||
+                item.HasTag(TagDepthChargeLauncher) ||
+                item.HasTag(TagBoardingLauncher) ||
+                item.HasTag(TagShieldEmitter) ||
+                item.HasTag(TagAegisSubShield);
+
+            bool hasSmallTag = item.HasTag(TagSmallTurret);
+            bool hasLargeTag = item.HasTag(TagLargeTurret);
+            bool hasTurretTag = item.HasTag(TagTurret);
+
+            string? prefabId = item.Prefab.Identifier.Value;
+            string? swapId = item.Prefab.SwappableItem?.SwapIdentifier.Value;
+
+            // Fixed tubes (e.g. depthchargetube with RotationLimits=(90,90)) have zero sweep;
+            // allow (0,0) only when RotationLimits was not initialized in a lightweight synthetic test fixture.
+            Vector2 limits = turret.RotationLimits;
+            bool hasZeroSweep =
+                float.IsFinite(limits.X) &&
+                float.IsFinite(limits.Y) &&
+                MathF.Abs(limits.Y - limits.X) < 1.0f &&
+                (MathF.Abs(limits.X) > 0.01f || MathF.Abs(limits.Y) > 0.01f);
+
+            bool canFire = turret.ProjectileCount > 0 || turret.LaunchWithoutProjectile;
+
+            return TryClassifyWeaponTurret(
+                hasTurretComponent: true,
+                prefabIdentifier: prefabId,
+                swapIdentifier: swapId,
+                hasTurretTag: hasTurretTag,
+                hasSmallTag: hasSmallTag,
+                hasLargeTag: hasLargeTag,
+                hasExcludedTag: hasExcludedTag,
+                hasZeroSweep: hasZeroSweep,
+                canFire: canFire,
+                out tier);
+        }
+
+        internal static bool IsEmptyTurretHardpoint(Item? item)
+        {
+            if (item == null || item.Removed || item.Prefab == null) { return false; }
+            if (item.HasTag(TagHardpoint)) { return true; }
+            string? id = item.Prefab.Identifier.Value;
+            return !string.IsNullOrEmpty(id) &&
+                   id.IndexOf("hardpoint", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         public static bool TryGetSound(string eventName, out ShieldSoundDefinition sound)
@@ -1092,6 +1400,10 @@ namespace AegisEnergyShields
             _settingColorblindSafeMode = null;
             _settingShowNumericReadouts = null;
             _settingShowOverheadShieldBars = null;
+            AegisKeyBindSetting.DisposeAllUi();
+            _settingPersonalShieldHudMode = null;
+            _settingPersonalShieldToggleKey = null;
+            _settingVanguardDischargeKey = null;
         }
 
         public static bool IsBypassedAffliction(string? identifier, string? afflictionType = null, bool isBuff = false)
@@ -1632,6 +1944,62 @@ namespace AegisEnergyShields
                 SupportsSteering = true,
                 SupportsFixedMode = false,
                 SupportsOvercharge = true,
+                ConditionWearPer100Dmg = 0.45f,
+                ShieldColor = new Color(126, 242, 255, 255)
+            });
+
+            // Turret-Mounted Bastion Shield Emitter Add-on — Small (bolted onto existing small/single weapon turrets)
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdTurretShieldAddonSmall,
+                Category = ShieldCategory.SubmarineDirectional,
+                Mount = MountTurretAddonSmall,
+                DefaultEnabled = false,
+                ActiveWearPerSec = 0.05f,
+                MaxHp = 550f,
+                RadiusPx = 320f,
+                ArcWidthDegrees = 75f,
+                DefaultSweepDegrees = 180f,
+                RechargeDelay = 4.0f,
+                CollapseLockout = 9.0f,
+                EmpLockoutDuration = 8.0f,
+                RechargeRate = 22f,
+                IdlePowerConsumptionKw = 400f,
+                MaxRechargePowerKw = 450f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                SupportsSteering = true,
+                SupportsFixedMode = false,
+                SupportsOvercharge = false,
+                SupportsFocusMode = false,
+                ConditionWearPer100Dmg = 0.50f,
+                ShieldColor = new Color(126, 242, 255, 255)
+            });
+
+            // Turret-Mounted Bastion Shield Emitter Add-on — Heavy (bolted onto existing heavy/large weapon turrets)
+            AddDef(new ShieldDefinition
+            {
+                Identifier = IdTurretShieldAddonLarge,
+                Category = ShieldCategory.SubmarineDirectional,
+                Mount = MountTurretAddonLarge,
+                DefaultEnabled = false,
+                ActiveWearPerSec = 0.08f,
+                MaxHp = 1050f,
+                RadiusPx = 440f,
+                ArcWidthDegrees = 90f,
+                DefaultSweepDegrees = 180f,
+                RechargeDelay = 4.5f,
+                CollapseLockout = 10.0f,
+                EmpLockoutDuration = 9.0f,
+                RechargeRate = 32f,
+                IdlePowerConsumptionKw = 700f,
+                MaxRechargePowerKw = 550f,
+                EmpMultiplier = 3.5f,
+                EnergyMultiplier = 1.5f,
+                SupportsSteering = true,
+                SupportsFixedMode = false,
+                SupportsOvercharge = false,
+                SupportsFocusMode = false,
                 ConditionWearPer100Dmg = 0.45f,
                 ShieldColor = new Color(126, 242, 255, 255)
             });

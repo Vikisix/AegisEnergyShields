@@ -35,6 +35,10 @@ namespace AegisEnergyShields
         public const ushort FlagOwnerTeamShift = ShieldRuntimeState.FlagOwnerTeamShift;
         public const ushort FlagOwnerTeamMask = ShieldRuntimeState.FlagOwnerTeamMask;
 
+        /// <summary>Bits 14..15 of <see cref="Flags"/> carry the 2-bit <see cref="TurretAddonTier"/> for turret-mounted Bastion shield retrofits (0=None, 1=Small, 2=Large).</summary>
+        public const int FlagTurretAddonShift = ShieldRuntimeState.FlagTurretAddonShift;
+        public const ushort FlagTurretAddonMask = ShieldRuntimeState.FlagTurretAddonMask;
+
         [NetworkSerialize]
         public ushort ItemId;
 
@@ -96,6 +100,15 @@ namespace AegisEnergyShields
         }
 
         public static CharacterTeamType DecodeOwnerTeam(ushort flags) => DecodeOwnerTeam(flags, out _);
+
+        public static ushort PackTurretAddonFlags(ushort baseFlags, TurretAddonTier tier)
+        {
+            ushort cleared = (ushort)(baseFlags & ~FlagTurretAddonMask);
+            return (ushort)(cleared | ShieldRuntimeState.EncodeTurretAddonBits(tier));
+        }
+
+        public static TurretAddonTier DecodeTurretAddon(ushort flags) =>
+            ShieldRuntimeState.DecodeTurretAddonBits(flags);
 
         public static ushort EncodeLockoutTenths(float seconds)
         {

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Barotrauma.Items.Components;
 using Barotrauma.Networking;
 using FarseerPhysics;
@@ -27,6 +28,71 @@ namespace AegisEnergyShields.Patches
         public const float DefaultLargePodHalfHeightPx = 28.0f;
         public const int MaxAttachedCoresPerSub = 1;
         public const int MaxAttachedRetrofitsPerSub = 2;
+        public const float MaxTurretAddonEvaReachPx = 155f;
+        public const float MaxTurretAddonInteriorCursorPadPx = 75f;
+        public const float WrenchDetachHoldDurationSec = 1.5f;
+        private const double TurretAddonActionDebounceSec = 0.35;
+        private const double FeedbackMessageCooldownSec = 1.6;
+        private static readonly Identifier TagWrench = new Identifier("wrench");
+        private static readonly Identifier TagWrenchItem = new Identifier("wrenchitem");
+        private static readonly Identifier TagDeattachTool = new Identifier("deattachtool");
+        private static readonly Identifier TagMultitool = new Identifier("multitool");
+        private static readonly Identifier TagTurretAmmoSource = new Identifier("turretammosource");
+
+        public enum TurretAddonInstallReason
+        {
+            Ready = 0,
+            InvalidModule = 1,
+            NoTurretTargetInRange = 2,
+            EmptyHardpoint = 3,
+            WrongTurretSize = 4,
+            AlreadyInstalled = 5,
+            HostileTeam = 6,
+            BrokenTarget = 7
+        }
+
+        public enum TurretAddonDetachReason
+        {
+            Ready = 0,
+            InvalidTool = 1,
+            NoEquippedTurretInRange = 2,
+            HostileTeam = 3,
+            RewiringLocked = 4
+        }
+
+        public readonly struct TurretAddonInstallCandidate
+        {
+            public TurretAddonInstallReason Reason { get; init; }
+            public bool IsReady => Reason == TurretAddonInstallReason.Ready;
+            public TurretAddonTier ModuleTier { get; init; }
+            public TurretAddonTier TargetTurretTier { get; init; }
+            public Item? InteractAnchor { get; init; }
+            public Item? TargetTurret { get; init; }
+            public bool IsInteriorInstall => InteractAnchor != null && TargetTurret != null && !ReferenceEquals(InteractAnchor, TargetTurret);
+        }
+
+        public readonly struct TurretAddonDetachCandidate
+        {
+            public TurretAddonDetachReason Reason { get; init; }
+            public bool IsReady => Reason == TurretAddonDetachReason.Ready;
+            public TurretAddonTier InstalledTier { get; init; }
+            public Item? InteractAnchor { get; init; }
+            public Item? TargetTurret { get; init; }
+            public bool IsInteriorDetach => InteractAnchor != null && TargetTurret != null && !ReferenceEquals(InteractAnchor, TargetTurret);
+        }
+
+        private struct WrenchDetachHoldState
+        {
+            public ushort TargetTurretId;
+            public float HeldSec;
+            public double LastTickTime;
+        }
+
+        private static readonly Dictionary<ushort, double> _lastTurretAddonActionByChar = new Dictionary<ushort, double>();
+        private static readonly Dictionary<ushort, WrenchDetachHoldState> _wrenchDetachHoldByChar = new Dictionary<ushort, WrenchDetachHoldState>();
+#if CLIENT
+        private static double _lastFeedbackMsgTime = -999.0;
+#endif
 
         public enum ExteriorMountBlockReason
         {
@@ -91,6 +157,11 @@ namespace AegisEnergyShields.Patches
             _placementCacheUserPos = Vector2.Zero;
             _placementCacheResult = default;
             _freshAttachContext = default;
+            _lastTurretAddonActionByChar.Clear();
+            _wrenchDetachHoldByChar.Clear();
+#if CLIENT
+            _lastFeedbackMsgTime = -999.0;
+#endif
         }
 
         internal static MethodInfo? FindCanBeAttachedDirectMethod() =>
@@ -111,6 +182,13 @@ namespace AegisEnergyShields.Patches
             HarmonyTargetResolver.FindMethodByPrefix(
                 typeof(Holdable),
                 nameof(Holdable.Use),
+                new[] { typeof(float), typeof(Character) },
+                preferredExactLength: 2);
+
+        internal static MethodInfo? FindMeleeWeaponUseMethod() =>
+            HarmonyTargetResolver.FindMethodByPrefix(
+                typeof(MeleeWeapon),
+                nameof(MeleeWeapon.Use),
                 new[] { typeof(float), typeof(Character) },
                 preferredExactLength: 2);
 
@@ -167,7 +245,8 @@ namespace AegisEnergyShields.Patches
                 prefix: nameof(AttachToWallPrefix),
                 postfix: nameof(AttachToWallPostfix));
 
-            // 4. Holdable.Use(float, Character) Prefix + Finalizer — captures live attacher team & physical EVA position
+            // 4. Holdable.Use(float, Character) Prefix + Finalizer — captures live attacher team & physical EVA position,
+            //    and handles per-turret Bastion Shield Module installation & Wrench detachment
             HarmonyTargetResolver.TryPatch(
                 harmony,
                 FindHoldableUseMethod(),
@@ -175,6 +254,14 @@ namespace AegisEnergyShields.Patches
                 "ExteriorMountPatches: failed to locate Holdable.Use(float, Character).",
                 prefix: nameof(HoldableUsePrefix),
                 finalizer: nameof(HoldableUseFinalizer));
+
+            // 4b. MeleeWeapon.Use(float, Character) Prefix — suppresses wrench swing while actively unbolting a turret shield
+            HarmonyTargetResolver.TryPatch(
+                harmony,
+                FindMeleeWeaponUseMethod(),
+                patchType,
+                "ExteriorMountPatches: failed to locate MeleeWeapon.Use(float, Character).",
+                prefix: nameof(MeleeWeaponUsePrefix));
 
             // 5. Network sync attach hooks — prevent false isReload=true when Drop() clears Picker
 #if CLIENT
@@ -710,15 +797,819 @@ namespace AegisEnergyShields.Patches
             return TryGetSharedMountLimitGroup(item.Prefab?.Identifier.Value, out _, out _);
         }
 
-        private static void HoldableUsePrefix(Holdable __instance, Character character, out FreshAttachContext __state)
+        private static bool HoldableUsePrefix(
+            Holdable __instance,
+            float deltaTime,
+            Character character,
+            ref bool __result,
+            out FreshAttachContext __state)
         {
+            __state = _freshAttachContext;
             var item = __instance?.Item;
-            if (__instance != null && ShouldTrackAttachContext(item) && character != null && !character.Removed)
+            if (__instance == null || item == null || item.Removed)
+            {
+                return true;
+            }
+
+            // 1. Turret-Mounted Bastion Shield Retrofit Module installation (RMB + LMB on Periscope / Loader / EVA Turret)
+            if (ShieldDefinitions.IsTurretShieldModuleIdentifier(item.Prefab?.Identifier.Value, out _))
+            {
+                if (character == null || character.Removed || character.IsDead || character.IsBot || !character.IsKeyDown(InputType.Aim))
+                {
+                    __result = false;
+                    return false;
+                }
+
+                if (TryHandleModuleUseAttempt(item, character))
+                {
+                    __result = true;
+                }
+                else
+                {
+                    __result = false;
+                }
+                return false;
+            }
+
+            // 2. Wrench continuous hold (1.5 s RMB + LMB) to detach an installed Bastion Turret Shield Add-on
+            if (IsValidTurretDetachWrench(item) &&
+                character != null && !character.Removed && !character.IsDead && !character.IsBot &&
+                character.IsKeyDown(InputType.Aim))
+            {
+                if (TryStepWrenchDetachHold(item, character, deltaTime, out bool completed))
+                {
+                    __result = completed;
+                    return false;
+                }
+            }
+
+            if (ShouldTrackAttachContext(item) && character != null && !character.Removed)
             {
                 PushFreshAttachContext(item, character.TeamID, character.WorldPosition, isNetworkSync: false, out __state);
-                return;
+                return true;
             }
-            __state = _freshAttachContext;
+            return true;
+        }
+
+        private static bool MeleeWeaponUsePrefix(MeleeWeapon __instance, Character character, ref bool __result)
+        {
+            try
+            {
+                if (__instance?.Item == null || character == null || character.Removed || character.IsBot)
+                {
+                    return true;
+                }
+                if (!character.IsKeyDown(InputType.Aim) || !IsValidTurretDetachWrench(__instance.Item))
+                {
+                    return true;
+                }
+
+                // Suppress wrench melee swing only when actively holding to detach an equipped turret shield
+                if (GetWrenchDetachProgress(character) > 0.001f)
+                {
+                    __result = false;
+                    return false;
+                }
+
+                var cand = EvaluateTurretAddonDetach(__instance.Item, character, character.CursorWorldPosition);
+                if (cand.IsReady && IsCursorTightlyOverAnchor(cand.InteractAnchor, character.CursorWorldPosition))
+                {
+                    __result = false;
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"ExteriorMountPatches.MeleeWeaponUsePrefix error: {ex.Message}");
+            }
+            return true;
+        }
+
+        // ---- Turret-Mounted Bastion Shield Add-on Installation & Wrench Detachment ----
+
+        /// <summary>Returns <c>true</c> if <paramref name="toolItem"/> is a valid wrench/deattachtool (excluding multitool).</summary>
+        public static bool IsValidTurretDetachWrench(Item? toolItem)
+        {
+            if (toolItem == null || toolItem.Removed || toolItem.Prefab == null) { return false; }
+            string id = toolItem.Prefab.Identifier.Value ?? string.Empty;
+            if (id.Equals("multitool", StringComparison.OrdinalIgnoreCase) || toolItem.HasTag(TagMultitool))
+            {
+                return false;
+            }
+            return id.Equals("wrench", StringComparison.OrdinalIgnoreCase) ||
+                   toolItem.HasTag(TagWrench) ||
+                   toolItem.HasTag(TagWrenchItem) ||
+                   toolItem.HasTag(TagDeattachTool);
+        }
+
+        internal static Item? FindHeldTurretDetachWrench(Character? character)
+        {
+            if (character == null || character.Removed) { return null; }
+            foreach (var held in character.HeldItems)
+            {
+                if (IsValidTurretDetachWrench(held))
+                {
+                    return held;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Side-effect-free Periscope -&gt; Turret resolver. Never calls <see cref="Controller.GetFocusTarget"/>
+        /// (which emits a live <c>position_out</c> signal and would rotate idle turrets when hovering nearby!).
+        /// Inspects <c>Controller.focusTarget</c>, direct <c>linkedTo</c>, direct <c>position_out</c> recipients,
+        /// and recursive <see cref="ConnectionPanel"/> wiring (supporting Periscope -&gt; Relay -&gt; Turret setups
+        /// as well as broken turrets).
+        /// </summary>
+        public static Item? ResolvePeriscopeTargetTurretSideEffectFree(Item? periscopeItem)
+        {
+            if (periscopeItem == null || periscopeItem.Removed) { return null; }
+            var ctrl = periscopeItem.GetComponent<Controller>();
+            if (ctrl == null) { return null; }
+
+            if (ctrl.focusTarget != null && !ctrl.focusTarget.Removed && ctrl.focusTarget.GetComponent<Turret>() != null)
+            {
+                return ctrl.focusTarget;
+            }
+
+            if (periscopeItem.linkedTo != null)
+            {
+                for (int i = 0; i < periscopeItem.linkedTo.Count; i++)
+                {
+                    if (periscopeItem.linkedTo[i] is Item linked && !linked.Removed && linked.GetComponent<Turret>() != null)
+                    {
+                        return linked;
+                    }
+                }
+            }
+
+            var connections = periscopeItem.Connections;
+            if (connections != null)
+            {
+                Connection? posOut = null;
+                for (int i = 0; i < connections.Count; i++)
+                {
+                    var c = connections[i];
+                    if (c != null && string.Equals(c.Name, "position_out", StringComparison.OrdinalIgnoreCase))
+                    {
+                        posOut = c;
+                        break;
+                    }
+                }
+
+                if (posOut != null)
+                {
+                    var recipients = posOut.Recipients;
+                    if (recipients != null)
+                    {
+                        for (int i = 0; i < recipients.Count; i++)
+                        {
+                            Item? rItem = recipients[i]?.Item;
+                            if (rItem != null && !rItem.Removed && rItem.GetComponent<Turret>() != null)
+                            {
+                                return rItem;
+                            }
+                        }
+                    }
+
+                    try
+                    {
+                        foreach (var panel in periscopeItem.GetConnectedComponentsRecursive<ConnectionPanel>(posOut, ignoreInactiveRelays: false, allowTraversingBackwards: false))
+                        {
+                            if (panel?.Item != null && !panel.Item.Removed && panel.Item.GetComponent<Turret>() != null)
+                            {
+                                return panel.Item;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Resolves the submarine weapon turret associated with an interactable anchor:
+        /// returns the turret directly (EVA), the focus/wired/linked turret of a Periscope (<see cref="Controller"/>),
+        /// or the linked turret of a weapon Ammo Loader (<c>turretammosource</c>).
+        /// </summary>
+        public static bool TryResolveTurretFromInteractable(Item? anchor, out Item? turret)
+        {
+            turret = null;
+            if (anchor == null || anchor.Removed || anchor.ParentInventory != null) { return false; }
+
+            if (anchor.GetComponent<Turret>() != null)
+            {
+                turret = anchor;
+                return true;
+            }
+
+            if (anchor.GetComponent<Controller>() != null)
+            {
+                turret = ResolvePeriscopeTargetTurretSideEffectFree(anchor);
+                return turret != null;
+            }
+
+            if (anchor.linkedTo != null && (anchor.HasTag(TagTurretAmmoSource) || anchor.GetComponent<ItemContainer>() != null))
+            {
+                for (int i = 0; i < anchor.linkedTo.Count; i++)
+                {
+                    if (anchor.linkedTo[i] is Item linked && !linked.Removed && linked.GetComponent<Turret>() != null)
+                    {
+                        turret = linked;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Pure testable decision resolver for Bastion Turret Shield Module installation eligibility.</summary>
+        public static TurretAddonInstallReason ResolveTurretAddonInstallReason(
+            TurretAddonTier moduleTier,
+            bool hasTargetTurret,
+            bool isEmptyHardpoint,
+            bool isCompatibleTeam,
+            bool isBroken,
+            TurretAddonTier targetTurretTier,
+            TurretAddonTier existingInstalledTier)
+        {
+            if (moduleTier == TurretAddonTier.None)
+            {
+                return TurretAddonInstallReason.InvalidModule;
+            }
+            if (!hasTargetTurret)
+            {
+                return TurretAddonInstallReason.NoTurretTargetInRange;
+            }
+            if (!isCompatibleTeam)
+            {
+                return TurretAddonInstallReason.HostileTeam;
+            }
+            if (isEmptyHardpoint)
+            {
+                return TurretAddonInstallReason.EmptyHardpoint;
+            }
+            if (targetTurretTier == TurretAddonTier.None)
+            {
+                return TurretAddonInstallReason.NoTurretTargetInRange;
+            }
+            if (existingInstalledTier != TurretAddonTier.None)
+            {
+                return TurretAddonInstallReason.AlreadyInstalled;
+            }
+            if (isBroken)
+            {
+                return TurretAddonInstallReason.BrokenTarget;
+            }
+            if (targetTurretTier != moduleTier)
+            {
+                return TurretAddonInstallReason.WrongTurretSize;
+            }
+            return TurretAddonInstallReason.Ready;
+        }
+
+        private static bool IsAnchorWithinCharacterReach(Item anchor, Character user, bool isDirectTurret)
+        {
+            if (anchor == null || anchor.Removed || user == null || user.Removed) { return false; }
+
+            if (!isDirectTurret)
+            {
+                if (user.CanInteractWith(anchor)) { return true; }
+                // Fallback proximity check for headless tests or periscopes/loaders in the same hull
+                if (ReferenceEquals(user.Submarine, anchor.Submarine) &&
+                    Vector2.DistanceSquared(user.WorldPosition, anchor.WorldPosition) <= 135f * 135f)
+                {
+                    return true;
+                }
+                return false;
+            }
+
+            // Direct exterior EVA turret reach: user must be outside hull (or within direct hull reach in tests)
+            float maxDist = MaxTurretAddonEvaReachPx + Math.Max(anchor.Rect.Width, anchor.Rect.Height) * 0.5f;
+            if (Vector2.DistanceSquared(user.WorldPosition, anchor.WorldPosition) > maxDist * maxDist)
+            {
+                return false;
+            }
+            if (user.CurrentHull != null && anchor.CurrentHull == null)
+            {
+                // Inside sub: require interacting through Periscope or Ammo Loader rather than clipping through hull walls
+                return false;
+            }
+            return true;
+        }
+
+        private static bool IsCursorTightlyOverAnchor(Item? anchor, Vector2 cursorWorldPos)
+        {
+            if (anchor == null || anchor.Removed) { return false; }
+            Rectangle wr = anchor.WorldRect;
+            float pad = MaxTurretAddonInteriorCursorPadPx;
+            float minX = wr.X - pad;
+            float maxX = wr.X + wr.Width + pad;
+            float maxY = wr.Y + pad;
+            float minY = wr.Y - wr.Height - pad;
+            if (cursorWorldPos.X >= minX && cursorWorldPos.X <= maxX &&
+                cursorWorldPos.Y >= minY && cursorWorldPos.Y <= maxY)
+            {
+                return true;
+            }
+            return Vector2.DistanceSquared(anchor.WorldPosition, cursorWorldPos) <= pad * pad;
+        }
+
+        /// <summary>
+        /// Evaluates whether <paramref name="user"/> holding <paramref name="moduleItem"/>
+        /// (<c>bastion_turret_module_small</c> or <c>bastion_turret_module_large</c>) can install it onto a
+        /// reachable weapon turret (via its interior Periscope/Ammo Loader or directly in EVA).
+        /// Shared by authoritative install hooks, client HUD prompts, and tests.
+        /// </summary>
+        public static TurretAddonInstallCandidate EvaluateTurretAddonInstall(
+            Item? moduleItem,
+            Character? user,
+            Vector2 cursorWorldPos)
+        {
+            if (moduleItem == null || moduleItem.Removed || user == null || user.Removed ||
+                !ShieldDefinitions.IsTurretShieldModuleIdentifier(moduleItem.Prefab?.Identifier.Value, out TurretAddonTier moduleTier))
+            {
+                return new TurretAddonInstallCandidate
+                {
+                    Reason = TurretAddonInstallReason.InvalidModule,
+                    ModuleTier = TurretAddonTier.None
+                };
+            }
+
+            Vector2 probePos = (cursorWorldPos == Vector2.Zero || !float.IsFinite(cursorWorldPos.X) || !float.IsFinite(cursorWorldPos.Y))
+                ? user.WorldPosition
+                : cursorWorldPos;
+
+            var items = Item.ItemList;
+            if (items == null || items.Count == 0)
+            {
+                return new TurretAddonInstallCandidate
+                {
+                    Reason = TurretAddonInstallReason.NoTurretTargetInRange,
+                    ModuleTier = moduleTier
+                };
+            }
+
+            TurretAddonInstallCandidate best = new TurretAddonInstallCandidate
+            {
+                Reason = TurretAddonInstallReason.NoTurretTargetInRange,
+                ModuleTier = moduleTier
+            };
+            float bestScore = float.MaxValue;
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                Item anchor = items[i];
+                if (anchor == null || anchor.Removed || anchor.ParentInventory != null) { continue; }
+                if (!TryResolveTurretFromInteractable(anchor, out Item? turret) || turret == null) { continue; }
+
+                bool isDirectTurret = ReferenceEquals(anchor, turret);
+                if (!IsAnchorWithinCharacterReach(anchor, user, isDirectTurret)) { continue; }
+
+                bool isEmptyHardpoint = ShieldDefinitions.IsEmptyTurretHardpoint(turret);
+                bool classified = ShieldDefinitions.TryClassifyWeaponTurret(turret, out TurretAddonTier targetTier);
+                if (!classified && !isEmptyHardpoint) { continue; }
+
+                CharacterTeamType subTeam = turret.Submarine != null ? turret.Submarine.TeamID : CharacterTeamType.None;
+                bool compatibleTeam = turret.Submarine == null || IsCompatibleMountTeam(subTeam, user.TeamID);
+                bool isBroken = turret.Condition <= 0.1f;
+                TurretAddonTier installedTier = ShieldStateStore.GetTurretAddonTier(turret);
+
+                TurretAddonInstallReason reason = ResolveTurretAddonInstallReason(
+                    moduleTier,
+                    hasTargetTurret: true,
+                    isEmptyHardpoint: isEmptyHardpoint,
+                    isCompatibleTeam: compatibleTeam,
+                    isBroken: isBroken,
+                    targetTurretTier: targetTier,
+                    existingInstalledTier: installedTier);
+
+                float distSq = Vector2.DistanceSquared(anchor.WorldPosition, probePos);
+                // Prefer Ready candidates over blocked ones, and closer anchors to the player's cursor
+                float priorityBias = reason == TurretAddonInstallReason.Ready ? 0f : 1_000_000f;
+                float score = priorityBias + distSq;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = new TurretAddonInstallCandidate
+                    {
+                        Reason = reason,
+                        ModuleTier = moduleTier,
+                        TargetTurretTier = targetTier,
+                        InteractAnchor = anchor,
+                        TargetTurret = turret
+                    };
+                }
+            }
+
+            return best;
+        }
+
+        /// <summary>
+        /// Evaluates whether <paramref name="user"/> holding a valid wrench can detach an installed
+        /// Bastion Turret Shield Add-on from a reachable turret (directly in EVA or via its Periscope/Loader).
+        /// </summary>
+        public static TurretAddonDetachCandidate EvaluateTurretAddonDetach(
+            Item? toolItem,
+            Character? user,
+            Vector2 cursorWorldPos)
+        {
+            if (toolItem == null || toolItem.Removed || user == null || user.Removed || !IsValidTurretDetachWrench(toolItem))
+            {
+                return new TurretAddonDetachCandidate { Reason = TurretAddonDetachReason.InvalidTool };
+            }
+
+            Vector2 probePos = (cursorWorldPos == Vector2.Zero || !float.IsFinite(cursorWorldPos.X) || !float.IsFinite(cursorWorldPos.Y))
+                ? user.WorldPosition
+                : cursorWorldPos;
+
+            var items = Item.ItemList;
+            if (items == null || items.Count == 0)
+            {
+                return new TurretAddonDetachCandidate { Reason = TurretAddonDetachReason.NoEquippedTurretInRange };
+            }
+
+            bool rewiringBlockedByServer = false;
+            if (AegisShieldsMod.Instance != null)
+            {
+                rewiringBlockedByServer = IsServerRewiringDisabled();
+            }
+
+            TurretAddonDetachCandidate best = new TurretAddonDetachCandidate
+            {
+                Reason = TurretAddonDetachReason.NoEquippedTurretInRange
+            };
+            float bestScore = float.MaxValue;
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                Item anchor = items[i];
+                if (anchor == null || anchor.Removed || anchor.ParentInventory != null) { continue; }
+                if (!TryResolveTurretFromInteractable(anchor, out Item? turret) || turret == null) { continue; }
+
+                TurretAddonTier installed = ShieldStateStore.GetTurretAddonTier(turret);
+                if (installed == TurretAddonTier.None) { continue; }
+
+                bool isDirectTurret = ReferenceEquals(anchor, turret);
+                if (!IsAnchorWithinCharacterReach(anchor, user, isDirectTurret)) { continue; }
+
+                CharacterTeamType subTeam = turret.Submarine != null ? turret.Submarine.TeamID : CharacterTeamType.None;
+                bool compatibleTeam = turret.Submarine == null || IsCompatibleMountTeam(subTeam, user.TeamID);
+
+                bool panelLocked = rewiringBlockedByServer;
+                if (!panelLocked)
+                {
+                    var panel = turret.GetComponent<ConnectionPanel>() ?? anchor.GetComponent<ConnectionPanel>();
+                    if (panel != null && !panel.AlwaysAllowRewiring && (panel.Locked || panel.TemporarilyLocked))
+                    {
+                        panelLocked = true;
+                    }
+                }
+
+                TurretAddonDetachReason reason = !compatibleTeam
+                    ? TurretAddonDetachReason.HostileTeam
+                    : (panelLocked ? TurretAddonDetachReason.RewiringLocked : TurretAddonDetachReason.Ready);
+
+                float distSq = Vector2.DistanceSquared(anchor.WorldPosition, probePos);
+                float priorityBias = reason == TurretAddonDetachReason.Ready ? 0f : 1_000_000f;
+                float score = priorityBias + distSq;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = new TurretAddonDetachCandidate
+                    {
+                        Reason = reason,
+                        InstalledTier = installed,
+                        InteractAnchor = anchor,
+                        TargetTurret = turret
+                    };
+                }
+            }
+
+            return best;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool IsServerRewiringDisabled()
+        {
+            try
+            {
+                var settings = GameMain.NetworkMember?.ServerSettings;
+                return settings != null && !settings.AllowRewiring;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Returns normalized wrench-detachment hold progress (<c>0..1</c>) for <paramref name="user"/>
+        /// so client HUD overlays can display a live Barotrauma progress bar while unbolting a turret shield.
+        /// </summary>
+        public static float GetWrenchDetachProgress(Character? user)
+        {
+            if (user == null || user.Removed) { return 0f; }
+            if (!_wrenchDetachHoldByChar.TryGetValue(user.ID, out var hold)) { return 0f; }
+            double now = Timing.TotalTime;
+            if (now > 0.0 && (now < hold.LastTickTime || (now - hold.LastTickTime) > 0.25))
+            {
+                _wrenchDetachHoldByChar.Remove(user.ID);
+                return 0f;
+            }
+            return Math.Clamp(hold.HeldSec / WrenchDetachHoldDurationSec, 0f, 1f);
+        }
+
+        /// <summary>
+        /// Authoritatively installs a held Bastion Turret Shield Module onto the evaluated compatible turret,
+        /// consuming the physical module item and registering the turret's runtime shield (OFF by default).
+        /// </summary>
+        public static bool TryInstallTurretAddonFromModule(
+            Item? moduleItem,
+            Character? user,
+            Vector2 cursorWorldPos,
+            out TurretAddonInstallCandidate result)
+        {
+            result = EvaluateTurretAddonInstall(moduleItem, user, cursorWorldPos);
+            if (!AegisShieldsMod.IsAuthoritative || !result.IsReady ||
+                moduleItem == null || moduleItem.Removed ||
+                result.TargetTurret == null || result.TargetTurret.Removed)
+            {
+                return false;
+            }
+
+            var state = ShieldStateStore.SetTurretAddonTier(result.TargetTurret, result.ModuleTier, resetHpToFull: true);
+            if (state == null)
+            {
+                return false;
+            }
+            state.IsEnabled = false;
+            state.MarkDirty();
+            ShieldEventHub.RaiseShieldStateChanged(state);
+
+            SubmarineShieldManager.Instance?.NotifyTurretAddonChanged(result.TargetTurret);
+
+            ShieldEventHub.RaiseShieldAudioCue(new ShieldAudioCueEventArgs(
+                result.TargetTurret.ID,
+                "BreachSealClamp",
+                result.InteractAnchor?.WorldPosition ?? result.TargetTurret.WorldPosition,
+                volumeScale: 0.85f,
+                isSubmarine: true));
+
+            RemoveConsumedModuleItem(moduleItem);
+            return true;
+        }
+
+        /// <summary>
+        /// Authoritatively detaches an installed Bastion Turret Shield Add-on from the evaluated turret using a wrench,
+        /// turning the shield OFF first, clearing its addon tier (syncing detach to MP clients), and returning the
+        /// corresponding physical module item to <paramref name="user"/>'s inventory or world position.
+        /// </summary>
+        public static bool TryDetachTurretAddonWithWrench(
+            Item? toolItem,
+            Character? user,
+            Vector2 cursorWorldPos,
+            out TurretAddonDetachCandidate result)
+        {
+            result = EvaluateTurretAddonDetach(toolItem, user, cursorWorldPos);
+            if (!AegisShieldsMod.IsAuthoritative || !result.IsReady ||
+                result.TargetTurret == null || result.TargetTurret.Removed)
+            {
+                return false;
+            }
+
+            TurretAddonTier detachedTier = result.InstalledTier;
+            Item targetTurret = result.TargetTurret;
+            Vector2 cuePos = result.InteractAnchor?.WorldPosition ?? targetTurret.WorldPosition;
+
+            if (ShieldStateStore.TryGet(targetTurret, out var prevState) && prevState != null)
+            {
+                prevState.IsEnabled = false;
+                prevState.LivePowerDemandKw = 0f;
+            }
+
+            ShieldStateStore.SetTurretAddonTier(targetTurret, TurretAddonTier.None);
+            SubmarineShieldManager.Instance?.NotifyTurretAddonChanged(targetTurret);
+
+            ShieldEventHub.RaiseShieldAudioCue(new ShieldAudioCueEventArgs(
+                targetTurret.ID,
+                "BucklerRetract",
+                cuePos,
+                volumeScale: 0.85f,
+                isSubmarine: true));
+
+            SpawnDetachedTurretModuleForCharacter(detachedTier, user, cuePos);
+            return true;
+        }
+
+        private static bool TryHandleModuleUseAttempt(Item moduleItem, Character character)
+        {
+            double now = Timing.TotalTime;
+            if (_lastTurretAddonActionByChar.TryGetValue(character.ID, out double lastTime) &&
+                now >= lastTime && (now - lastTime) < TurretAddonActionDebounceSec)
+            {
+                return false;
+            }
+
+            if (AegisShieldsMod.IsAuthoritative)
+            {
+                bool installed = TryInstallTurretAddonFromModule(moduleItem, character, character.CursorWorldPosition, out var cand);
+                if (installed)
+                {
+                    _lastTurretAddonActionByChar[character.ID] = now;
+                    EmitClientLocalFeedback(
+                        character,
+                        "shield.turretaddon.installed",
+                        "Bastion turret shield installed.",
+                        Color.LightGreen,
+                        turretName: cand.TargetTurret?.Name);
+                    return true;
+                }
+
+                EmitInstallFailureFeedback(character, cand.Reason, cand.ModuleTier);
+                return false;
+            }
+
+            // Multiplayer client: show local feedback if invalid (server executes Holdable.Use authoritatively via synced Aim+Use)
+            var preview = EvaluateTurretAddonInstall(moduleItem, character, character.CursorWorldPosition);
+            if (!preview.IsReady)
+            {
+                EmitInstallFailureFeedback(character, preview.Reason, preview.ModuleTier);
+            }
+            return false;
+        }
+
+        private static bool TryStepWrenchDetachHold(Item wrenchItem, Character character, float deltaTime, out bool completed)
+        {
+            completed = false;
+            var cand = EvaluateTurretAddonDetach(wrenchItem, character, character.CursorWorldPosition);
+            if (!cand.IsReady || cand.TargetTurret == null || !IsCursorTightlyOverAnchor(cand.InteractAnchor, character.CursorWorldPosition))
+            {
+                _wrenchDetachHoldByChar.Remove(character.ID);
+                return false;
+            }
+
+            double now = Timing.TotalTime;
+            _wrenchDetachHoldByChar.TryGetValue(character.ID, out var hold);
+            bool continuous = hold.TargetTurretId == cand.TargetTurret.ID &&
+                              (now <= 0.0 || (now >= hold.LastTickTime && (now - hold.LastTickTime) <= 0.25));
+            float stepDt = float.IsFinite(deltaTime) && deltaTime > 0f ? Math.Min(deltaTime, 0.1f) : (1f / 60f);
+            hold.TargetTurretId = cand.TargetTurret.ID;
+            hold.HeldSec = continuous ? hold.HeldSec + stepDt : stepDt;
+            hold.LastTickTime = now;
+
+            if (hold.HeldSec >= WrenchDetachHoldDurationSec)
+            {
+                _wrenchDetachHoldByChar.Remove(character.ID);
+                if (AegisShieldsMod.IsAuthoritative)
+                {
+                    completed = TryDetachTurretAddonWithWrench(wrenchItem, character, character.CursorWorldPosition, out var detached);
+                    if (completed)
+                    {
+                        _lastTurretAddonActionByChar[character.ID] = now;
+                        EmitClientLocalFeedback(
+                            character,
+                            "shield.turretaddon.detached",
+                            "Bastion turret shield detached.",
+                            Color.Cyan,
+                            turretName: detached.TargetTurret?.Name);
+                    }
+                }
+                return true;
+            }
+
+            _wrenchDetachHoldByChar[character.ID] = hold;
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RemoveConsumedModuleItem(Item moduleItem)
+        {
+            if (moduleItem == null || moduleItem.Removed) { return; }
+            try
+            {
+                if (AegisShieldsMod.Instance != null && Entity.Spawner != null)
+                {
+                    Entity.Spawner.AddItemToRemoveQueue(moduleItem);
+                    return;
+                }
+            }
+            catch { }
+
+            try
+            {
+                moduleItem.Remove();
+            }
+            catch { }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void SpawnDetachedTurretModuleForCharacter(TurretAddonTier tier, Character? user, Vector2 fallbackWorldPos)
+        {
+            string moduleId = ShieldDefinitions.GetTurretModuleItemId(tier);
+            if (string.IsNullOrEmpty(moduleId)) { return; }
+            if (AegisShieldsMod.Instance == null) { return; }
+
+            try
+            {
+                if (!ItemPrefab.Prefabs.TryGet(new Identifier(moduleId), out ItemPrefab? prefab) || prefab == null)
+                {
+                    return;
+                }
+                if (Entity.Spawner == null) { return; }
+
+                if (user != null && !user.Removed && user.Inventory != null)
+                {
+                    Entity.Spawner.AddItemToSpawnQueue(prefab, user.Inventory, spawnIfInventoryFull: true);
+                }
+                else
+                {
+                    Entity.Spawner.AddItemToSpawnQueue(prefab, fallbackWorldPos);
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"SpawnDetachedTurretModuleForCharacter failed: {ex.Message}");
+            }
+        }
+
+        private static void EmitInstallFailureFeedback(Character character, TurretAddonInstallReason reason, TurretAddonTier moduleTier)
+        {
+            switch (reason)
+            {
+                case TurretAddonInstallReason.WrongTurretSize:
+                    EmitClientLocalFeedback(
+                        character,
+                        "shield.turretaddon.install.wrongsize",
+                        "Wrong turret size — requires a [size] weapon turret.",
+                        Color.Orange,
+                        moduleTier: moduleTier);
+                    break;
+                case TurretAddonInstallReason.AlreadyInstalled:
+                    EmitClientLocalFeedback(character, "shield.turretaddon.install.alreadyinstalled", "Turret already has a Bastion shield emitter installed.", Color.Orange);
+                    break;
+                case TurretAddonInstallReason.EmptyHardpoint:
+                    EmitClientLocalFeedback(character, "shield.turretaddon.install.emptyhardpoint", "Install a weapon on this hardpoint first.", Color.Orange);
+                    break;
+                case TurretAddonInstallReason.HostileTeam:
+                    EmitClientLocalFeedback(character, "shield.turretaddon.install.hostile", "Cannot install shield module on a hostile submarine.", Color.Red);
+                    break;
+                case TurretAddonInstallReason.BrokenTarget:
+                    EmitClientLocalFeedback(character, "shield.turretaddon.install.broken", "Repair the turret before installing a Bastion shield module.", Color.Orange);
+                    break;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void EmitClientLocalFeedback(
+            Character character,
+            string textTag,
+            string fallback,
+            Color color,
+            TurretAddonTier moduleTier = TurretAddonTier.None,
+            string? turretName = null)
+        {
+#if CLIENT
+            if (AegisShieldsMod.Instance == null) { return; }
+            try
+            {
+                if (Character.Controlled == null || !ReferenceEquals(Character.Controlled, character)) { return; }
+                double now = Timing.TotalTime;
+                if (now >= _lastFeedbackMsgTime && (now - _lastFeedbackMsgTime) < FeedbackMessageCooldownSec)
+                {
+                    return;
+                }
+                _lastFeedbackMsgTime = now;
+                string text = TextManager.Get(textTag).Fallback(fallback).Value;
+                if (moduleTier != TurretAddonTier.None && text.IndexOf("[size]", StringComparison.Ordinal) >= 0)
+                {
+                    string sizeText = moduleTier == TurretAddonTier.Large
+                        ? TextManager.Get("shield.turretaddon.tier.large").Fallback("Heavy").Value
+                        : TextManager.Get("shield.turretaddon.tier.small").Fallback("Small").Value;
+                    text = text.Replace("[size]", sizeText, StringComparison.Ordinal);
+                }
+                if (text.IndexOf("[turret]", StringComparison.Ordinal) >= 0)
+                {
+                    string safeTurret = !string.IsNullOrWhiteSpace(turretName)
+                        ? turretName
+                        : TextManager.Get("shield.turretaddon.turretfallback").Fallback("turret").Value;
+                    text = text.Replace("[turret]", safeTurret, StringComparison.Ordinal);
+                }
+                GUI.AddMessage(text, color);
+            }
+            catch { }
+#else
+            _ = character;
+            _ = textTag;
+            _ = fallback;
+            _ = color;
+            _ = moduleTier;
+            _ = turretName;
+#endif
         }
 
         private static Exception? HoldableUseFinalizer(FreshAttachContext __state, Exception? __exception)

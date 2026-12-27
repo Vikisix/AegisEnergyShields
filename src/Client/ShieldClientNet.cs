@@ -324,6 +324,66 @@ namespace AegisEnergyShields.Client
         }
 
         /// <summary>
+        /// Convenience helper for toggling a weapon turret's Bastion Shield from its linked Periscope.
+        /// </summary>
+        public static bool SendPeriscopeTurretShieldToggle(Item? periscope, Item? turret, bool desiredEnabled)
+        {
+            if (periscope == null || periscope.Removed || turret == null || turret.Removed) { return false; }
+            return SendOrApplyControl(
+                periscope,
+                ShieldControlOp.SetEnabled,
+                desiredEnabled ? 1f : 0f,
+                isContinuousDrag: false,
+                isDragEnd: false,
+                targetItemId: turret.ID);
+        }
+
+        /// <summary>
+        /// Convenience helper for installing a Bastion Shield addon on a weapon turret in the Outpost Shipyard Customize tab.
+        /// </summary>
+        public static bool SendShipyardTurretAddonInstall(Item? turret, TurretAddonTier tier)
+        {
+            if (turret == null || turret.Removed || tier == TurretAddonTier.None) { return false; }
+            return SendOrApplyControl(
+                turret,
+                ShieldControlOp.TurretAddonShipyardInstall,
+                (float)tier,
+                isContinuousDrag: false,
+                isDragEnd: false,
+                targetItemId: turret.ID);
+        }
+
+        /// <summary>
+        /// Convenience helper for removing a Bastion Shield addon from a weapon turret in the Outpost Shipyard Customize tab.
+        /// </summary>
+        public static bool SendShipyardTurretAddonRemove(Item? turret)
+        {
+            if (turret == null || turret.Removed) { return false; }
+            return SendOrApplyControl(
+                turret,
+                ShieldControlOp.TurretAddonShipyardRemove,
+                0f,
+                isContinuousDrag: false,
+                isDragEnd: false,
+                targetItemId: turret.ID);
+        }
+
+        /// <summary>
+        /// Convenience helper for detaching a Bastion Shield addon via wrench (EVA or interior periscope/loader).
+        /// </summary>
+        public static bool SendTurretAddonDetach(Item? interactAnchor, Item? turret)
+        {
+            if (interactAnchor == null || interactAnchor.Removed || turret == null || turret.Removed) { return false; }
+            return SendOrApplyControl(
+                interactAnchor,
+                ShieldControlOp.TurretAddonDetach,
+                0f,
+                isContinuousDrag: false,
+                isDragEnd: false,
+                targetItemId: turret.ID);
+        }
+
+        /// <summary>
         /// Dispatches a diegetic machine UI control command.
         /// In Singleplayer (<see cref="AegisShieldsMod.IsAuthoritative"/>), invokes
         /// <see cref="ShieldControlDispatcher.ApplyControl"/> directly with zero network round-trip.
@@ -662,12 +722,50 @@ namespace AegisEnergyShields.Client
         private void ScanClientShieldItems(double now)
         {
             var items = Item.ItemList;
+            bool anyTurretAddonChanged = false;
             if (items != null)
             {
                 for (int i = 0; i < items.Count; i++)
                 {
                     var item = items[i];
                     if (item == null || item.Removed) { continue; }
+
+                    // Resolve deferred MP state batches for weapon turrets that streamed in after the packet arrived
+                    if (_pendingUnmatchedStates.TryGetValue(item.ID, out var pendingTurret) &&
+                        item.GetComponent<Turret>() != null)
+                    {
+                        _pendingUnmatchedStates.Remove(item.ID);
+                        if (now <= pendingTurret.ExpireTime)
+                        {
+                            TurretAddonTier syncedTier = AegisShieldStateRecord.DecodeTurretAddon(pendingTurret.Record.Flags);
+                            TurretAddonTier prevTier = ShieldStateStore.GetTurretAddonTier(item);
+                            if (syncedTier == TurretAddonTier.None)
+                            {
+                                if (prevTier != TurretAddonTier.None)
+                                {
+                                    ShieldStateStore.SetTurretAddonTier(item, TurretAddonTier.None);
+                                    _clientLockouts.Remove(item.ID);
+                                    anyTurretAddonChanged = true;
+                                }
+                                continue;
+                            }
+
+                            var addonState = ShieldStateStore.SetTurretAddonTier(item, syncedTier, resetHpToFull: false);
+                            if (prevTier != syncedTier)
+                            {
+                                anyTurretAddonChanged = true;
+                            }
+                            if (addonState != null &&
+                                float.IsFinite(pendingTurret.Record.Hp) &&
+                                float.IsFinite(pendingTurret.Record.MaxHp) &&
+                                pendingTurret.Record.MaxHp > 0f)
+                            {
+                                ApplyStateRecord(addonState, in pendingTurret.Record, now);
+                            }
+                        }
+                        continue;
+                    }
+
                     if (ShieldDefinitions.TryGet(item, out _))
                     {
                         var st = ShieldStateStore.GetOrCreate(item);
@@ -681,6 +779,11 @@ namespace AegisEnergyShields.Client
                         }
                     }
                 }
+            }
+
+            if (anyTurretAddonChanged)
+            {
+                TurretShieldShipyardPatch.NotifyTurretAddonChanged();
             }
 
             // Expire stale pending records whose items never spawned within TTL
@@ -765,15 +868,54 @@ namespace AegisEnergyShields.Client
 
                 int safeCount = Math.Min(entries.Length, AegisStateBatchPacket.MaxEntries);
                 double now = Timing.TotalTime;
+                bool anyTurretAddonChanged = false;
 
                 for (int i = 0; i < safeCount; i++)
                 {
                     AegisShieldStateRecord rec = entries[i];
-                    if (!float.IsFinite(rec.Hp) || !float.IsFinite(rec.MaxHp) || rec.MaxHp <= 0f) { continue; }
+                    TurretAddonTier syncedTier = AegisShieldStateRecord.DecodeTurretAddon(rec.Flags);
 
                     var state = ShieldStateStore.FindByItemId(rec.ItemId);
+                    Item? liveItem = state?.Item;
+                    if (liveItem == null || liveItem.Removed)
+                    {
+                        liveItem = Entity.FindEntityByID(rec.ItemId) as Item;
+                    }
+
+                    // Turret-mounted Bastion Shield addon sync (equip / tier change / explicit detach clear record)
+                    if (liveItem != null && !liveItem.Removed && liveItem.GetComponent<Turret>() != null)
+                    {
+                        TurretAddonTier prevTier = ShieldStateStore.GetTurretAddonTier(liveItem);
+                        if (syncedTier == TurretAddonTier.None)
+                        {
+                            _pendingUnmatchedStates.Remove(rec.ItemId);
+                            if (prevTier != TurretAddonTier.None)
+                            {
+                                ShieldStateStore.SetTurretAddonTier(liveItem, TurretAddonTier.None);
+                                _clientLockouts.Remove(rec.ItemId);
+                                anyTurretAddonChanged = true;
+                            }
+                            continue;
+                        }
+
+                        if (prevTier != syncedTier || state == null)
+                        {
+                            state = ShieldStateStore.SetTurretAddonTier(liveItem, syncedTier, resetHpToFull: false);
+                            if (prevTier != syncedTier)
+                            {
+                                anyTurretAddonChanged = true;
+                            }
+                        }
+                    }
+
+                    if (!float.IsFinite(rec.Hp) || !float.IsFinite(rec.MaxHp) || rec.MaxHp <= 0f)
+                    {
+                        // Still allow a pending detach/attach record for a not-yet-streamed turret item to be buffered only if valid HP or attach
+                        continue;
+                    }
+
                     if (state == null &&
-                        Entity.FindEntityByID(rec.ItemId) is Item liveItem &&
+                        liveItem != null &&
                         !liveItem.Removed &&
                         ShieldDefinitions.TryGet(liveItem, out _))
                     {
@@ -792,6 +934,11 @@ namespace AegisEnergyShields.Client
 
                     _pendingUnmatchedStates.Remove(rec.ItemId);
                     ApplyStateRecord(state, in rec, now);
+                }
+
+                if (anyTurretAddonChanged)
+                {
+                    TurretShieldShipyardPatch.NotifyTurretAddonChanged();
                 }
             }
             catch (Exception ex)

@@ -5,13 +5,12 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Barotrauma.Items.Components;
-#if SERVER
 using Barotrauma.Networking;
-#endif
 using Barotrauma.Plugins;
 using FarseerPhysics;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
+using NetClient = Barotrauma.Networking.Client;
 
 namespace AegisEnergyShields
 {
@@ -26,6 +25,42 @@ namespace AegisEnergyShields
     public sealed class SubmarineShieldManager : IAegisSharedModule
     {
         public static SubmarineShieldManager? Instance { get; private set; }
+
+        public enum ShipyardTurretAddonBlockReason
+        {
+            Ready = 0,
+            NotInCampaign = 1,
+            NotDockedAtOutpost = 2,
+            NoPermission = 3,
+            InvalidTurret = 4,
+            EmptyHardpoint = 5,
+            AlreadyInstalled = 6,
+            NotInstalled = 7,
+            TechOrBiomeLocked = 8,
+            InsufficientFunds = 9
+        }
+
+        public readonly struct ShipyardTurretAddonQuote
+        {
+            public ShipyardTurretAddonBlockReason Reason { get; init; }
+            public bool CanExecute => Reason == ShipyardTurretAddonBlockReason.Ready;
+            public TurretAddonTier Tier { get; init; }
+            public int Price { get; init; }
+            public int RefundAmount { get; init; }
+        }
+
+        private struct TurretRmbToggleState
+        {
+            public bool AimHeld;
+            public double LastToggleTime;
+        }
+
+        private readonly struct PendingTurretModuleReturn
+        {
+            public Submarine Submarine { get; init; }
+            public Vector2 LocalPos { get; init; }
+            public TurretAddonTier Tier { get; init; }
+        }
 
         public sealed class ConsoleRuntimeState
         {
@@ -100,8 +135,19 @@ namespace AegisEnergyShields
         private static readonly Identifier UpgradeIdentReboot = new Identifier(ShieldDefinitions.UpgradeIdReboot);
         private static readonly Identifier UpgradeIdentHardening = new Identifier(ShieldDefinitions.UpgradeIdHardening);
         private static readonly Identifier UpgradeIdentCapacitorOverhaul = new Identifier(ShieldDefinitions.UpgradeIdCapacitorOverhaul);
+        private static readonly Identifier UpgradeCatShieldGenerators = new Identifier("shieldgenerators");
+        private static readonly Identifier TagShieldGenerator = new Identifier("shieldgenerator");
+        private static readonly Identifier TagShieldEmitter = new Identifier("shieldemitter");
 
         private const float LinkedCapacitorMinCharge = 0.01f;
+        private const float TurretSmallAddonMinDifficulty = 15f;
+        private const float TurretLargeAddonMinDifficulty = 35f;
+        private const double TurretRmbToggleDebounceSec = 0.25;
+
+        private static readonly List<PendingTurretModuleReturn> _pendingTurretModuleReturns =
+            new List<PendingTurretModuleReturn>(4);
+        private static readonly HashSet<PowerContainer> _turretFeedSeenCapsScratch =
+            new HashSet<PowerContainer>();
 
         private static readonly List<ShieldRuntimeState> _syncConsoleTargetsScratch = new List<ShieldRuntimeState>(8);
         private static bool _syncConsoleScratchInUse;
@@ -124,6 +170,8 @@ namespace AegisEnergyShields
         private readonly Dictionary<ushort, (float AngleDeg, double HitTime)> _lastSubImpact =
             new Dictionary<ushort, (float, double)>();
         private readonly Dictionary<Item, PeriscopeTriggerState> _periscopeTriggerStates = new Dictionary<Item, PeriscopeTriggerState>();
+        private readonly Dictionary<Item, TurretRmbToggleState> _turretRmbStates = new Dictionary<Item, TurretRmbToggleState>();
+        private readonly HashSet<Item> _turretBrownoutLatched = new HashSet<Item>();
 
         [ThreadStatic]
         private static Gap? _activeSealedGapInRoomToOut;
@@ -314,6 +362,8 @@ namespace AegisEnergyShields
             _coreEnableStartTime.Clear();
             _lastSubImpact.Clear();
             _periscopeTriggerStates.Clear();
+            _turretRmbStates.Clear();
+            _turretBrownoutLatched.Clear();
             _activeSealedGapInRoomToOut = null;
             _activeCustomInterfaceServerActor = null;
             _sealedGaps.Clear();
@@ -351,7 +401,52 @@ namespace AegisEnergyShields
             _subCoreStackScratch.Clear();
             _crushCoveringCoresScratch.Clear();
             _subCrushCollapseLockoutUntil.Clear();
+            _pendingTurretModuleReturns.Clear();
+            _turretFeedSeenCapsScratch.Clear();
             ShieldMath.ClearSubmarineEnvelopeCache();
+        }
+
+        internal static void ClearTurretAddonItemCaches(Item? item)
+        {
+            var mgr = Instance;
+            if (mgr == null || item == null) { return; }
+            mgr._livePowerDemandKw.Remove(item);
+            mgr._capacitorCache.Remove(item);
+            mgr._lastSyncedTelemetryKw.Remove(item);
+            mgr._lastSyncedTelemetryCapPct.Remove(item);
+            mgr._hitPulseUntil.Remove(item);
+            mgr._turretRmbStates.Remove(item);
+            mgr._turretBrownoutLatched.Remove(item);
+        }
+
+        internal void NotifyTurretAddonChanged(Item? turret)
+        {
+            if (turret == null || turret.Removed) { return; }
+            if (ShieldStateStore.IsTurretShieldAddon(turret))
+            {
+                if (!_capacitorCache.TryGetValue(turret, out var binding))
+                {
+                    binding = new CapacitorBinding();
+                    _capacitorCache[turret] = binding;
+                }
+                ResolveCapacitorBinding(turret, binding);
+            }
+            else
+            {
+                ClearTurretAddonItemCaches(turret);
+            }
+            SyncConsolesOnSubmarine(turret.Submarine);
+        }
+
+        internal static void EnqueuePendingTurretModuleReturn(Submarine? sub, Vector2 localPos, TurretAddonTier tier)
+        {
+            if (sub == null || sub.Removed || tier == TurretAddonTier.None) { return; }
+            _pendingTurretModuleReturns.Add(new PendingTurretModuleReturn
+            {
+                Submarine = sub,
+                LocalPos = localPos,
+                Tier = tier
+            });
         }
 
         private void HandleRoundStarted()
@@ -391,6 +486,15 @@ namespace AegisEnergyShields
                 self,
                 "SubmarineShieldManager: could not locate Powered.GetCurrentPowerConsumption(Connection).",
                 postfix: nameof(PoweredGetConsumptionPostfix));
+
+            // 1b. Turret overrides GetCurrentPowerConsumption(Connection conn = null) to return 0f directly,
+            //     so turret-mounted Bastion shields must patch Turret's override explicitly (never mutating Turret.IsActive!).
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(Turret), nameof(Turret.GetCurrentPowerConsumption), new[] { typeof(Connection) }),
+                self,
+                "SubmarineShieldManager: could not locate Turret.GetCurrentPowerConsumption(Connection).",
+                postfix: nameof(TurretGetConsumptionPostfix));
 
             // 2. ConnectionPanel signal inputs for submarine shields & console
             Patches.HarmonyTargetResolver.TryPatch(
@@ -600,6 +704,41 @@ namespace AegisEnergyShields
 
             try
             {
+                // Case 0: Turret-mounted Bastion Shield Add-on swap preservation (e.g., coilgun -> pulselaser)
+                TurretAddonTier oldAddonTier = ShieldStateStore.GetTurretAddonTier(oldItem);
+                if (oldAddonTier != TurretAddonTier.None)
+                {
+                    bool wasEnabled = false;
+                    float savedRecharge = 1.0f;
+                    if (ShieldStateStore.TryGet(oldItem, out var oldAddonState) && oldAddonState != null)
+                    {
+                        wasEnabled = oldAddonState.IsEnabled;
+                        savedRecharge = oldAddonState.RechargeRatePct;
+                    }
+
+                    ShieldStateStore.SetTurretAddonTier(oldItem, TurretAddonTier.None);
+
+                    if (ShieldDefinitions.TryClassifyWeaponTurret(newItem, out TurretAddonTier newTurretTier) &&
+                        newTurretTier == oldAddonTier)
+                    {
+                        var transferred = ShieldStateStore.SetTurretAddonTier(newItem, oldAddonTier, resetHpToFull: true);
+                        if (transferred != null)
+                        {
+                            transferred.IsEnabled = wasEnabled;
+                            transferred.RechargeRatePct = savedRecharge;
+                            transferred.MarkDirty();
+                            ShieldEventHub.RaiseShieldStateChanged(transferred);
+                        }
+                        Instance?.NotifyTurretAddonChanged(newItem);
+                    }
+                    else if (newItem.Submarine != null)
+                    {
+                        // Swapped back to an empty hardpoint or incompatible tier: return the physical module item cleanly
+                        EnqueuePendingTurretModuleReturn(newItem.Submarine, newItem.Position, oldAddonTier);
+                    }
+                    return;
+                }
+
                 // Case 1: Any item -> submarine shield (turret -> emitter, emitter <-> emitter, core <-> core, retrofit <-> retrofit)
                 if (ShieldDefinitions.TryGet(newItem, out var newDef) && newDef.IsSubmarine)
                 {
@@ -727,10 +866,42 @@ namespace AegisEnergyShields
         {
             if (def == null) { return 360f; }
             if (float.IsFinite(def.RadiusPx) && def.RadiusPx > 1f) { return def.RadiusPx; }
+            if (def.Identifier.Equals(ShieldDefinitions.IdTurretShieldAddonSmall, StringComparison.OrdinalIgnoreCase)) { return 320f; }
+            if (def.Identifier.Equals(ShieldDefinitions.IdTurretShieldAddonLarge, StringComparison.OrdinalIgnoreCase)) { return 440f; }
             if (def.Identifier.Equals(ShieldDefinitions.IdSubEmitterLarge, StringComparison.OrdinalIgnoreCase)) { return 500f; }
             if (def.Identifier.Equals(ShieldDefinitions.IdSubRetrofitSmall, StringComparison.OrdinalIgnoreCase)) { return 300f; }
             if (def.Identifier.Equals(ShieldDefinitions.IdSubRetrofitLarge, StringComparison.OrdinalIgnoreCase)) { return 440f; }
             return 360f;
+        }
+
+        /// <summary>
+        /// Synchronizes a turret-mounted Bastion shield's mount limits and live facing bearing directly from
+        /// the host weapon's <see cref="Turret.RotationLimits"/> and <see cref="Turret.BarrelRotation"/>.
+        /// Works identically on Singleplayer, Server, and Multiplayer clients (including post-<c>Submarine.FlipX</c>).
+        /// </summary>
+        public static void SyncTurretAddonGeometry(ShieldRuntimeState? state, Turret? turret)
+        {
+            if (state == null || turret == null) { return; }
+
+            Vector2 limits = turret.RotationLimits;
+            if (float.IsFinite(limits.X) && float.IsFinite(limits.Y) &&
+                MathF.Abs(limits.Y - limits.X) >= 1.0f)
+            {
+                ShieldMath.ConvertTurretRotationLimitsToWorld(
+                    limits.X,
+                    limits.Y,
+                    out float mountCenterDeg,
+                    out float mountSweepDeg);
+                state.MountCenterDeg = mountCenterDeg;
+                state.MountSweepDeg = mountSweepDeg;
+                state.HasExplicitMountLimits = true;
+            }
+
+            if (float.IsFinite(turret.BarrelRotation))
+            {
+                float barrelWorldDeg = ShieldMath.NormalizeAngleDeg(-MathHelper.ToDegrees(turret.BarrelRotation));
+                state.FacingAngleDeg = barrelWorldDeg;
+            }
         }
 
         /// <summary>
@@ -757,6 +928,15 @@ namespace AegisEnergyShields
 
             var def = state.ShieldDef;
             localRadiusPx = GetTurretLocalRadiusPx(def);
+
+            if (state.IsTurretAddon && state.Item != null && !state.Item.Removed)
+            {
+                var hostTurret = state.Item.GetComponent<Turret>();
+                if (hostTurret != null)
+                {
+                    SyncTurretAddonGeometry(state, hostTurret);
+                }
+            }
 
             if (def.Category != ShieldCategory.SubmarineDirectional)
             {
@@ -931,6 +1111,17 @@ namespace AegisEnergyShields
         private static void SyncClientPoweredActive(ShieldRuntimeState? st)
         {
             if (st?.Item == null || st.Item.Removed) { return; }
+            if (st.IsTurretAddon)
+            {
+                // Keep client turret shield bearing synced at 60 FPS with host Turret.BarrelRotation;
+                // NEVER touch Turret.IsActive!
+                var hostTurret = st.Item.GetComponent<Turret>();
+                if (hostTurret != null)
+                {
+                    SyncTurretAddonGeometry(st, hostTurret);
+                }
+                return;
+            }
             bool mounted = st.Item.Submarine != null && ShieldManagerHelpers.IsItemMounted(st.Item);
             SyncAttachableAllowSwapping(st.Item, mounted);
             SyncBreachSealController(st.Item, mounted, st.IsEnabled, syncNetworkEvent: false);
@@ -949,6 +1140,11 @@ namespace AegisEnergyShields
         private void TickServer(float dt)
         {
             if (!AegisShieldsMod.IsAuthoritative || dt <= 0f) { return; }
+
+            if (_pendingTurretModuleReturns.Count > 0)
+            {
+                FlushPendingTurretModuleReturns();
+            }
 
             double now = Timing.TotalTime;
             if (now - _lastScanTime >= 0.5)
@@ -1017,15 +1213,22 @@ namespace AegisEnergyShields
                     continue;
                 }
 
-                if (ShieldDefinitions.TryGet(id, out var def) && def.IsSubmarine)
+                if (ShieldDefinitions.TryGet(item, out var def) && def.IsSubmarine)
                 {
+                    bool isTurretAddon = ShieldStateStore.IsTurretShieldAddon(item);
                     bool mounted = item.Submarine != null && ShieldManagerHelpers.IsItemMounted(item);
-                    SyncAttachableAllowSwapping(item, mounted);
+                    if (!isTurretAddon)
+                    {
+                        SyncAttachableAllowSwapping(item, mounted);
+                    }
                     var state = ShieldStateStore.GetOrCreate(item);
                     if (state != null)
                     {
-                        SyncBreachSealController(item, mounted, state.IsEnabled, syncNetworkEvent: false);
-                        if (def.Category == ShieldCategory.SubmarineDirectional && !state.HasExplicitMountLimits)
+                        if (!isTurretAddon)
+                        {
+                            SyncBreachSealController(item, mounted, state.IsEnabled, syncNetworkEvent: false);
+                        }
+                        if (def.Category == ShieldCategory.SubmarineDirectional && (!state.HasExplicitMountLimits || isTurretAddon))
                         {
                             GetTurretMountLimits(state, out _, out _, out _, out _);
                         }
@@ -1049,6 +1252,23 @@ namespace AegisEnergyShields
             PruneRemovedItemKeys(_lastToggleSignalTime);
             PruneRemovedItemKeys(_coreEnableStartTime);
             PruneRemovedItemKeys(_periscopeTriggerStates);
+            PruneRemovedItemKeys(_turretRmbStates);
+            if (_turretBrownoutLatched.Count > 0)
+            {
+                _staleItemScratch.Clear();
+                foreach (var latchedItem in _turretBrownoutLatched)
+                {
+                    if (latchedItem == null || latchedItem.Removed || !ShieldStateStore.IsTurretShieldAddon(latchedItem))
+                    {
+                        _staleItemScratch.Add(latchedItem!);
+                    }
+                }
+                for (int i = 0; i < _staleItemScratch.Count; i++)
+                {
+                    _turretBrownoutLatched.Remove(_staleItemScratch[i]);
+                }
+                _staleItemScratch.Clear();
+            }
         }
 
         private static void PruneRemovedItemKeys<TValue>(Dictionary<Item, TValue> dict)
@@ -1262,12 +1482,23 @@ namespace AegisEnergyShields
                 state.MarkDirty();
             }
 
+            bool isTurretAddon = state.IsTurretAddon;
+            Turret? hostTurret = isTurretAddon ? item.GetComponent<Turret>() : null;
+            if (isTurretAddon && hostTurret != null)
+            {
+                SyncTurretAddonGeometry(state, hostTurret);
+                StepTurretPeriscopeRmbToggle(state, hostTurret, now);
+            }
+
             // Check mount validity: if holdable & attachable, must be attached (never active while carried/in crate)
             bool mounted = item.Submarine != null && ShieldManagerHelpers.IsItemMounted(item);
-            SyncAttachableAllowSwapping(item, mounted);
-            SyncBreachSealController(item, mounted, state.IsEnabled, syncNetworkEvent: false);
+            if (!isTurretAddon)
+            {
+                SyncAttachableAllowSwapping(item, mounted);
+                SyncBreachSealController(item, mounted, state.IsEnabled, syncNetworkEvent: false);
+            }
 
-            // Read Shipyard upgrade levels (MapEntity.GetUpgrade(Identifier))
+            // Read Shipyard upgrade levels (MapEntity.GetUpgrade(Identifier), plus unified shieldgenerators for turret add-ons)
             int capLevel = GetUpgradeLevel(item, UpgradeIdentCapacity);
             int rechargeLevel = GetUpgradeLevel(item, UpgradeIdentRecharge);
             int effLevel = GetUpgradeLevel(item, UpgradeIdentEfficiency);
@@ -1286,9 +1517,10 @@ namespace AegisEnergyShields
 
             state.IsUnderwater = item.CurrentHull == null || item.InWater;
 
-            // Sync primary Powered.IsActive so turned-OFF or interference-disabled shields draw 0 kW and show no InsufficientPower warning (Bug 2C)
+            // Sync primary Powered.IsActive so turned-OFF or interference-disabled shields draw 0 kW and show no InsufficientPower warning (Bug 2C).
+            // NEVER mutate Turret.IsActive on turret-mounted Bastion shields (Turret.IsActive drives barrel rotation & reload!).
             bool broken = item.Condition <= 0.1f;
-            var powered = GetPrimaryPowered(item);
+            var powered = isTurretAddon ? null : GetPrimaryPowered(item);
             if (powered != null)
             {
                 powered.IsActive = state.IsEnabled && !state.IsInterferenceDisabled && mounted && !broken;
@@ -1348,15 +1580,81 @@ namespace AegisEnergyShields
             PowerContainer? displayCap = inlineCap ?? linkedCap;
 
             float capPct = -1f;
-            if (displayCap != null && displayCap.Capacity > 0.001f)
-            {
-                capPct = Math.Clamp((displayCap.Charge / displayCap.Capacity) * 100f, 0f, 100f);
-            }
-            state.LinkedCapacitorChargePct = capPct;
-            state.LastVoltage = powered != null ? powered.Voltage : 0f;
+            bool hasTurretConnectedCap = false;
+            float turretCapEfficiency = 1.0f;
+            bool gridPowered;
 
-            bool gridPowered = powered == null || powered.Voltage >= Math.Max(0.1f, powered.MinVoltage) || powered.HasPower;
-            bool hasLinkedBackup = linkedCap != null && linkedCap.Charge > LinkedCapacitorMinCharge;
+            if (isTurretAddon && hostTurret != null)
+            {
+                InspectTurretPowerFeed(
+                    hostTurret,
+                    out float totalCapCharge,
+                    out float totalCapCapacity,
+                    out turretCapEfficiency,
+                    out hasTurretConnectedCap);
+
+                if (hasTurretConnectedCap && totalCapCapacity > 0.001f)
+                {
+                    capPct = Math.Clamp((totalCapCharge / totalCapCapacity) * 100f, 0f, 100f);
+                }
+                else if (displayCap != null && displayCap.Capacity > 0.001f)
+                {
+                    capPct = Math.Clamp((displayCap.Charge / displayCap.Capacity) * 100f, 0f, 100f);
+                }
+
+                state.LinkedCapacitorChargePct = capPct;
+                state.LastVoltage = hostTurret.Voltage;
+
+                if (hasTurretConnectedCap)
+                {
+                    bool hasGrid = hostTurret.powerIn?.Grid != null;
+                    float reengageMin = Math.Min(0.40f, totalCapCapacity * 0.03f);
+                    if (_turretBrownoutLatched.Contains(item))
+                    {
+                        if (hasGrid && totalCapCharge >= reengageMin)
+                        {
+                            _turretBrownoutLatched.Remove(item);
+                            gridPowered = true;
+                        }
+                        else
+                        {
+                            gridPowered = false;
+                        }
+                    }
+                    else if (!hasGrid || totalCapCharge <= LinkedCapacitorMinCharge)
+                    {
+                        if (state.IsEnabled)
+                        {
+                            _turretBrownoutLatched.Add(item);
+                        }
+                        gridPowered = false;
+                    }
+                    else
+                    {
+                        gridPowered = true;
+                    }
+                }
+                else
+                {
+                    // Turret wired directly to a Reactor/Junction Box grid (no Supercapacitor):
+                    // allow 1-tick bootstrap when transitioning from 0 load so Powered.UpdatePower resolves real Voltage.
+                    bool hasGrid = hostTurret.powerIn?.Grid != null;
+                    bool hadLoadLastTick = _livePowerDemandKw.TryGetValue(item, out float prevLoadKw) && prevLoadKw > 0.1f;
+                    gridPowered = hasGrid && (hostTurret.Voltage >= 0.4f || (!hadLoadLastTick && state.IsEnabled));
+                }
+            }
+            else
+            {
+                if (displayCap != null && displayCap.Capacity > 0.001f)
+                {
+                    capPct = Math.Clamp((displayCap.Charge / displayCap.Capacity) * 100f, 0f, 100f);
+                }
+                state.LinkedCapacitorChargePct = capPct;
+                state.LastVoltage = powered != null ? powered.Voltage : 0f;
+                gridPowered = powered == null || powered.Voltage >= Math.Max(0.1f, powered.MinVoltage) || powered.HasPower;
+            }
+
+            bool hasLinkedBackup = !isTurretAddon && linkedCap != null && linkedCap.Charge > LinkedCapacitorMinCharge;
             bool hasPower = mounted && !broken && state.IsEnabled && !state.IsInterferenceDisabled && (gridPowered || hasLinkedBackup);
             state.HasPower = hasPower;
 
@@ -1364,6 +1662,7 @@ namespace AegisEnergyShields
             {
                 _livePowerDemandKw[item] = 0f;
                 _coreEnableStartTime.Remove(item);
+                _turretBrownoutLatched.Remove(item);
                 state.GridBrownoutTimer = 0f;
                 state.LivePowerDemandKw = 0f;
                 state.ActiveSealedBreachCount = 0;
@@ -1379,7 +1678,7 @@ namespace AegisEnergyShields
                 if (state.EmpLockoutTimer > 0f) { state.EmpLockoutTimer = Math.Max(0f, state.EmpLockoutTimer - dt * 0.5f); }
 
                 CheckTelemetryDirtyAndNotify(state, hpOrTimerChanged: false);
-                if (emitSignals) { EmitShieldOutputs(state, now, displayCap); }
+                if (emitSignals && !isTurretAddon) { EmitShieldOutputs(state, now, displayCap); }
                 return;
             }
 
@@ -1506,7 +1805,9 @@ namespace AegisEnergyShields
                 {
                     float voltageScale = powered != null
                         ? Math.Clamp(powered.Voltage, 0.25f, 1.0f)
-                        : 1f;
+                        : (hostTurret != null && !hasTurretConnectedCap
+                            ? Math.Clamp(hostTurret.Voltage > 0.01f ? hostTurret.Voltage : 1f, 0.25f, 1.0f)
+                            : 1f);
                     availableEnergyHp = rechargeRate * dt * voltageScale;
                 }
             }
@@ -1541,9 +1842,14 @@ namespace AegisEnergyShields
             }
 
             // Re-sample display capacitor percentage after any linked capacitor discharge this tick
-            if (displayCap != null && displayCap.Capacity > 0.001f)
+            // (preserve upgrade-aware multi-capacitor aggregation already computed for turret-mounted shields).
+            if (!(isTurretAddon && hasTurretConnectedCap) && displayCap != null)
             {
-                state.LinkedCapacitorChargePct = Math.Clamp((displayCap.Charge / displayCap.Capacity) * 100f, 0f, 100f);
+                float capMax = displayCap.GetCapacity();
+                if (capMax > 0.001f)
+                {
+                    state.LinkedCapacitorChargePct = Math.Clamp((displayCap.Charge / capMax) * 100f, 0f, 100f);
+                }
             }
 
             // Apply active thermal wear (Base Aegis-360 0.10%/s, Heavy Aegis-720 0.18%/s while ON + Overcharge 2.5%/s; 0 while OFF).
@@ -1592,17 +1898,221 @@ namespace AegisEnergyShields
                     isSubmarine: true));
             }
 
-            // Store dynamic grid demand for primary Powered.GetCurrentPowerConsumption and UI telemetry
-            // For inline capacitors (JB -> Cap -> Shield), gridKw == totalDemandKw so native PowerGrid drains the capacitor!
-            float clampedGridKw = Math.Max(0f, gridKw);
-            _livePowerDemandKw[item] = clampedGridKw;
-            state.LivePowerDemandKw = Math.Max(0f, totalDemandKw);
+            // Store dynamic grid demand for primary Powered / Turret GetCurrentPowerConsumption and UI telemetry.
+            // For turret-mounted Bastion shields wired to a 10%-efficiency vanilla Supercapacitor, scale the cap-side
+            // grid load by cap efficiency (e.g. 400 kW reactor-equiv -> 40 kW cap-side -> 400 kW reactor recharge),
+            // while reporting honest reactor-equivalent kW in state.LivePowerDemandKw.
+            float clampedGridKw = hasPower ? Math.Max(0f, gridKw) : 0f;
+            _livePowerDemandKw[item] = isTurretAddon
+                ? ComputeTurretGridPowerDrawKw(clampedGridKw, turretCapEfficiency, hasTurretConnectedCap)
+                : clampedGridKw;
+            state.LivePowerDemandKw = hasPower ? Math.Max(0f, totalDemandKw) : 0f;
 
             CheckTelemetryDirtyAndNotify(state, hpOrTimerChanged);
 
-            if (emitSignals)
+            if (emitSignals && !isTurretAddon)
             {
                 EmitShieldOutputs(state, now, displayCap);
+            }
+        }
+
+        /// <summary>
+        /// Pure supercapacitor-efficiency power normalization for turret-mounted Bastion shields:
+        /// vanilla <c>supercapacitor</c> has <c>efficiency = 0.1</c> (10%), so drawing <c>P * eff</c> kW from
+        /// <c>supercapacitor.power_out</c> pulls <c>P</c> kW of reactor-side power through <c>supercapacitor.power_in</c>.
+        /// When wired directly to a Junction Box or high-efficiency Battery (<c>eff &gt; 0.25</c>), draws full
+        /// <paramref name="reactorEquivKw"/> to prevent power-bypass exploits.
+        /// </summary>
+        public static float ComputeTurretGridPowerDrawKw(
+            float reactorEquivKw,
+            float connectedCapEfficiency,
+            bool hasConnectedCapacitor)
+        {
+            if (!float.IsFinite(reactorEquivKw) || reactorEquivKw <= 0f) { return 0f; }
+            if (hasConnectedCapacitor &&
+                float.IsFinite(connectedCapEfficiency) &&
+                connectedCapEfficiency > 0.01f &&
+                connectedCapEfficiency <= 0.25f)
+            {
+                return reactorEquivKw * connectedCapEfficiency;
+            }
+            return reactorEquivKw;
+        }
+
+        /// <summary>
+        /// Pure rising-edge debounced <c>RMB</c> (<see cref="InputType.Aim"/>) toggle state machine for human gunners
+        /// operating a Periscope attached to a Bastion-equipped weapon turret.
+        /// </summary>
+        public static bool StepPeriscopeRmbToggle(
+            ref bool prevAimHeld,
+            ref double lastToggleTime,
+            bool curAimHeld,
+            double now,
+            double debounceSec = TurretRmbToggleDebounceSec)
+        {
+            bool toggled = false;
+            double safeDebounce = double.IsFinite(debounceSec) && debounceSec >= 0.0 ? debounceSec : TurretRmbToggleDebounceSec;
+            if (curAimHeld && !prevAimHeld)
+            {
+                bool cooledDown = !double.IsFinite(lastToggleTime) ||
+                                  lastToggleTime < 0.0 ||
+                                  now < lastToggleTime ||
+                                  (now - lastToggleTime) >= safeDebounce;
+                if (cooledDown)
+                {
+                    lastToggleTime = now;
+                    toggled = true;
+                }
+            }
+            prevAimHeld = curAimHeld;
+            return toggled;
+        }
+
+        private void StepTurretPeriscopeRmbToggle(ShieldRuntimeState state, Turret turret, double now)
+        {
+            Character? humanOperator = FindHumanPeriscopeOperator(turret);
+            if (humanOperator == null)
+            {
+                if (_turretRmbStates.TryGetValue(state.Item, out var stale) && stale.AimHeld)
+                {
+                    stale.AimHeld = false;
+                    _turretRmbStates[state.Item] = stale;
+                }
+                return;
+            }
+
+            bool curAimHeld = humanOperator.IsKeyDown(InputType.Aim);
+            if (!_turretRmbStates.TryGetValue(state.Item, out var rmb))
+            {
+                rmb = new TurretRmbToggleState { AimHeld = false, LastToggleTime = -999.0 };
+            }
+
+            bool toggled = StepPeriscopeRmbToggle(ref rmb.AimHeld, ref rmb.LastToggleTime, curAimHeld, now, TurretRmbToggleDebounceSec);
+            _turretRmbStates[state.Item] = rmb;
+
+            if (toggled)
+            {
+                state.IsEnabled = !state.IsEnabled;
+                if (!state.IsEnabled)
+                {
+                    state.OverchargeMode = false;
+                }
+                EmitAuthoritativeToggleCue(state.Item);
+                state.MarkDirty();
+                ShieldEventHub.RaiseShieldStateChanged(state);
+                SyncConsolesOnSubmarine(state.Item.Submarine);
+            }
+        }
+
+        private static Character? FindHumanPeriscopeOperator(Turret turret)
+        {
+            Item? turretItem = turret?.Item;
+            if (turretItem == null || turretItem.Removed) { return null; }
+
+            Character? candidate = turret!.User;
+            if (IsHumanOperatingTurretPeriscope(candidate, turretItem))
+            {
+                return candidate;
+            }
+
+            // Fallback: scan live characters operating a Periscope targeting this turret
+            // (avoids Item.FindController()'s ImmutableArray<Identifier>? 9.0.0.0 signature on Server
+            // and handles frames before the gunner moves the mouse, including through relays).
+            var chars = Character.CharacterList;
+            if (chars != null)
+            {
+                for (int i = 0; i < chars.Count; i++)
+                {
+                    Character? ch = chars[i];
+                    if (IsHumanOperatingTurretPeriscope(ch, turretItem))
+                    {
+                        return ch;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static bool IsHumanOperatingTurretPeriscope(Character? ch, Item turretItem)
+        {
+            if (ch == null || ch.Removed || ch.IsDead || ch.IsIncapacitated || ch.IsBot) { return false; }
+            Item? sel = ch.SelectedItem ?? ch.SelectedSecondaryItem;
+            if (sel == null || sel.Removed) { return false; }
+            if (sel.GetComponent<Controller>() == null) { return false; }
+            Item? target = Patches.ExteriorMountPatches.ResolvePeriscopeTargetTurretSideEffectFree(sel);
+            return ReferenceEquals(target, turretItem);
+        }
+
+        private static void InspectTurretPowerFeed(
+            Turret turret,
+            out float totalCharge,
+            out float totalCapacity,
+            out float effectiveEfficiency,
+            out bool hasConnectedCapacitor)
+        {
+            totalCharge = 0f;
+            totalCapacity = 0f;
+            effectiveEfficiency = 1.0f;
+            hasConnectedCapacitor = false;
+
+            List<Connection>? gridConns = turret?.powerIn?.Grid?.Connections ?? turret?.powerIn?.Recipients;
+            if (gridConns == null || gridConns.Count == 0) { return; }
+
+            float maxCapEfficiency = 0f;
+            bool hasNonCapacitorPowerSource = false;
+            _turretFeedSeenCapsScratch.Clear();
+
+            for (int i = 0; i < gridConns.Count; i++)
+            {
+                var conn = gridConns[i];
+                if (conn?.Item == null || conn.Item.Removed || !conn.IsPower) { continue; }
+                if (ReferenceEquals(conn.Item, turret!.Item)) { continue; }
+
+                if (conn.IsOutput)
+                {
+                    var pc = conn.Item.GetComponent<PowerContainer>();
+                    if (pc != null)
+                    {
+                        if (IsUsableCapacitor(pc) && _turretFeedSeenCapsScratch.Add(pc))
+                        {
+                            hasConnectedCapacitor = true;
+                            totalCharge += Math.Max(0f, pc.Charge);
+                            totalCapacity += Math.Max(0f, pc.GetCapacity());
+                            float eff = float.IsFinite(pc.Efficiency) && pc.Efficiency > 0.001f ? pc.Efficiency : 1.0f;
+                            if (eff > maxCapEfficiency)
+                            {
+                                maxCapEfficiency = eff;
+                            }
+                        }
+                        continue;
+                    }
+
+                    // Any Reactor (vanilla Reactor or DLC ReactorBase), Relay, or other non-PowerContainer power output
+                    // merged onto this grid disables the 10%-efficiency supercapacitor discount to prevent mixed-grid exploits.
+                    if (conn.Item.GetComponent<ReactorBase>() != null ||
+                        conn.Item.GetComponent<RelayComponent>() != null ||
+                        conn.Item.GetComponent<PowerTransfer>() == null)
+                    {
+                        hasNonCapacitorPowerSource = true;
+                    }
+                }
+            }
+
+            _turretFeedSeenCapsScratch.Clear();
+
+            if (hasNonCapacitorPowerSource)
+            {
+                effectiveEfficiency = 1.0f;
+                hasConnectedCapacitor = false;
+            }
+            else if (hasConnectedCapacitor && maxCapEfficiency > 0.001f)
+            {
+                effectiveEfficiency = maxCapEfficiency;
+            }
+            else
+            {
+                effectiveEfficiency = 1.0f;
             }
         }
 
@@ -3422,6 +3932,34 @@ namespace AegisEnergyShields
                 return HandleConsoleControl(item, op, value, targetItemId);
             }
 
+            // Periscope HUD button toggle for turret-mounted Bastion shield
+            if (op == ShieldControlOp.SetEnabled &&
+                targetItemId != 0 &&
+                item.GetComponent<Controller>() != null &&
+                Entity.FindEntityByID(targetItemId) is Item targetTurret &&
+                !targetTurret.Removed &&
+                ShieldStateStore.IsTurretShieldAddon(targetTurret))
+            {
+                var targetState = ShieldStateStore.GetOrCreate(targetTurret);
+                if (targetState == null) { return false; }
+
+                bool nextEnabled = value >= 0.5f;
+                bool changed = targetState.IsEnabled != nextEnabled;
+                targetState.IsEnabled = nextEnabled;
+                if (!nextEnabled)
+                {
+                    targetState.OverchargeMode = false;
+                }
+                if (changed)
+                {
+                    EmitAuthoritativeToggleCue(targetTurret);
+                }
+                targetState.MarkDirty();
+                ShieldEventHub.RaiseShieldStateChanged(targetState);
+                SyncConsolesOnSubmarine(targetTurret.Submarine);
+                return true;
+            }
+
             return false;
         }
 
@@ -3555,6 +4093,7 @@ namespace AegisEnergyShields
 
                 case ShieldControlOp.SetFacingAngle:
                 {
+                    if (ShieldDefinitions.IsTurretAddonDefinition(def)) { return false; }
                     if (!def.SupportsSteering && !def.SupportsFocusMode) { return false; }
                     if (def.Category == ShieldCategory.SubmarineDirectional && target.FixedMode) { return false; }
                     target.FacingAngleDeg = ClampFacingForShield(target, value);
@@ -3933,9 +4472,10 @@ namespace AegisEnergyShields
 
         /// <summary>
         /// Returns true ONLY for submarine shields managed by the Bridge <c>subshield_console</c>:
-        /// 360° Hull Cores (<c>subshield_core_360</c>, <c>subshield_phase_emp</c>) and Fixed EVA Retrofit Barriers
-        /// (<c>subshield_retrofit_small/large</c>). Steerable Bastion Shield Turrets are operated via their wired
-        /// Periscope ("gun control"), and Breach-Seal Projectors are toggled locally with 1 click (<c>[E]</c>).
+        /// 360° Hull Cores (<c>subshield_core_360</c>, <c>subshield_phase_emp</c>), Fixed EVA Retrofit Barriers
+        /// (<c>subshield_retrofit_small/large</c>), and Turret-Mounted Bastion Shield Add-ons
+        /// (<c>aegis_turret_addon_small/large</c>, Power toggle only). Legacy standalone steerable Bastion Shield
+        /// Turrets remain Periscope-only, and Breach-Seal Projectors are toggled locally with 1 click (<c>[E]</c>).
         /// </summary>
         public static bool IsConsoleManagedShield(ShieldDefinition? def)
         {
@@ -3946,7 +4486,7 @@ namespace AegisEnergyShields
                 case ShieldCategory.SubmarinePhaseEmp:
                     return true;
                 case ShieldCategory.SubmarineDirectional:
-                    return !def.SupportsSteering;
+                    return !def.SupportsSteering || ShieldDefinitions.IsTurretAddonDefinition(def);
                 default:
                     return false;
             }
@@ -4213,7 +4753,8 @@ namespace AegisEnergyShields
                         anyOverchargeCapable = true;
                         anyOvercharge |= t.OverchargeMode;
                     }
-                    if (t.ShieldDef.SupportsSteering || t.ShieldDef.SupportsFocusMode)
+                    if ((t.ShieldDef.SupportsSteering && !ShieldDefinitions.IsTurretAddonDefinition(t.ShieldDef)) ||
+                        t.ShieldDef.SupportsFocusMode)
                     {
                         aimableCount++;
                         singleAimAngle = t.FacingAngleDeg;
@@ -4273,10 +4814,75 @@ namespace AegisEnergyShields
         internal static int GetUpgradeLevel(Item? item, Identifier upgradeId)
         {
             if (item == null || item.Removed || upgradeId.IsEmpty) { return 0; }
+            int directLevel = 0;
             try
             {
                 var upg = item.GetUpgrade(upgradeId);
-                return upg != null ? Math.Max(0, upg.Level) : 0;
+                directLevel = upg != null ? Math.Max(0, upg.Level) : 0;
+            }
+            catch
+            {
+                directLevel = 0;
+            }
+
+            if (directLevel > 0 || !ShieldStateStore.IsTurretShieldAddon(item))
+            {
+                return directLevel;
+            }
+
+            // Unified shieldgenerators Shipyard upgrade scaling for turret-mounted Bastion shields:
+            // read submarine-level Campaign UpgradeManager progress and/or highest mounted shield core/emitter on the sub.
+            int best = 0;
+            if (AegisShieldsMod.Instance != null)
+            {
+                best = Math.Max(best, TryReadCampaignShieldGeneratorUpgradeLevel(item.Submarine, upgradeId));
+            }
+
+            Submarine? sub = item.Submarine;
+            if (sub != null && !sub.Removed)
+            {
+                var all = ShieldStateStore.ActiveSubShields;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    Item? other = all[i]?.Item;
+                    if (other == null || other.Removed || ReferenceEquals(other, item) || !ReferenceEquals(other.Submarine, sub))
+                    {
+                        continue;
+                    }
+                    try
+                    {
+                        if (!other.HasTag(TagShieldGenerator) && !other.HasTag(TagShieldEmitter))
+                        {
+                            continue;
+                        }
+                        var otherUpg = other.GetUpgrade(upgradeId);
+                        if (otherUpg != null && otherUpg.Level > best)
+                        {
+                            best = otherUpg.Level;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            return best;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int TryReadCampaignShieldGeneratorUpgradeLevel(Submarine? sub, Identifier upgradeId)
+        {
+            try
+            {
+                var campaign = GameMain.GameSession?.Campaign;
+                var upgMgr = campaign?.UpgradeManager;
+                if (upgMgr == null) { return 0; }
+                var prefab = UpgradePrefab.Find(upgradeId);
+                var category = UpgradeCategory.Find(UpgradeCatShieldGenerators);
+                if (prefab == null || category == null) { return 0; }
+
+                SubmarineInfo? info = sub?.Info ?? Submarine.MainSub?.Info;
+                return info != null
+                    ? Math.Max(0, upgMgr.GetRealUpgradeLevelForSub(prefab, category, info))
+                    : Math.Max(0, upgMgr.GetRealUpgradeLevel(prefab, category));
             }
             catch
             {
@@ -4447,8 +5053,8 @@ namespace AegisEnergyShields
             binding.LinkedCap = null;
             if (item == null || item.Removed) { return; }
 
-            // 1. Inline upstream capacitor wired directly from capacitor power_out -> shield power_in
-            var primaryPowered = GetPrimaryPowered(item);
+            // 1. Inline upstream capacitor wired directly from capacitor power_out -> shield/turret power_in
+            Powered? primaryPowered = GetPrimaryPowered(item) ?? (ShieldStateStore.IsTurretShieldAddon(item) ? item.GetComponent<Turret>() : null);
             var recipients = primaryPowered?.powerIn?.Recipients;
             if (recipients != null)
             {
@@ -4536,6 +5142,485 @@ namespace AegisEnergyShields
             catch (Exception ex)
             {
                 AegisShieldsMod.LogWarning($"Powered.GetCurrentPowerConsumption postfix error: {ex.Message}");
+            }
+        }
+
+        private static void TurretGetConsumptionPostfix(Turret __instance, Connection conn, ref float __result)
+        {
+            try
+            {
+                var mgr = Instance;
+                if (mgr == null || __instance?.Item == null || !ReferenceEquals(conn, __instance.powerIn))
+                {
+                    return;
+                }
+                if (!ShieldStateStore.IsTurretShieldAddon(__instance.Item))
+                {
+                    return;
+                }
+
+                if (mgr._livePowerDemandKw.TryGetValue(__instance.Item, out float dynamicCapSideKw))
+                {
+                    __result += Math.Max(0f, dynamicCapSideKw);
+                    return;
+                }
+
+                // Multiplayer client prediction (where TickServer does not populate _livePowerDemandKw)
+                if (!AegisShieldsMod.IsAuthoritative &&
+                    ShieldStateStore.TryGet(__instance.Item, out var state) &&
+                    state != null &&
+                    state.IsTurretAddon &&
+                    state.IsEnabled &&
+                    state.HasPower &&
+                    !state.IsInterferenceDisabled &&
+                    __instance.Item.Condition > 0.1f &&
+                    state.LivePowerDemandKw > 0.01f)
+                {
+                    InspectTurretPowerFeed(__instance, out _, out _, out float capEff, out bool hasCap);
+                    __result += ComputeTurretGridPowerDrawKw(state.LivePowerDemandKw, capEff, hasCap);
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"Turret.GetCurrentPowerConsumption postfix error: {ex.Message}");
+            }
+        }
+
+        // ---- Shipyard Customize-Tab Per-Turret Bastion Shield Add-on API ----
+
+        /// <summary>
+        /// Pure testable campaign progression unlock check for Shipyard Customize-tab turret shield installation:
+        /// Small unlocks with recipe OR Home &amp; Harbor hull containment tech OR Biome 2+ (difficulty &gt;= 15);
+        /// Heavy unlocks with recipe OR Biome 3+ (difficulty &gt;= 35).
+        /// </summary>
+        public static bool IsShipyardTurretAddonUnlocked(
+            TurretAddonTier tier,
+            float campaignDifficulty,
+            bool hasModuleRecipeUnlocked)
+        {
+            if (tier == TurretAddonTier.None) { return false; }
+            if (hasModuleRecipeUnlocked) { return true; }
+            float safeDiff = float.IsFinite(campaignDifficulty) ? campaignDifficulty : 0f;
+            return tier == TurretAddonTier.Large
+                ? safeDiff >= TurretLargeAddonMinDifficulty
+                : safeDiff >= TurretSmallAddonMinDifficulty;
+        }
+
+        /// <summary>Computes the 75% Shipyard removal refund for an installed turret shield add-on.</summary>
+        public static int ComputeShipyardTurretAddonRefund(int installPrice)
+        {
+            if (installPrice <= 0) { return 0; }
+            return Math.Max(0, (int)MathF.Round(installPrice * ShieldDefinitions.TurretAddonShipyardRefundFraction));
+        }
+
+        private static int ResolveShipyardTurretAddonPrice(TurretAddonTier tier, Location? location, CampaignMode? campaign = null)
+        {
+            int basePrice = tier == TurretAddonTier.Large
+                ? ShieldDefinitions.TurretAddonLargeBasePrice
+                : ShieldDefinitions.TurretAddonSmallBasePrice;
+
+            try
+            {
+                string moduleId = ShieldDefinitions.GetTurretModuleItemId(tier);
+                if (!string.IsNullOrEmpty(moduleId) &&
+                    ItemPrefab.Prefabs.TryGet(new Identifier(moduleId), out ItemPrefab? modulePrefab) &&
+                    modulePrefab != null)
+                {
+                    int prefabBase = modulePrefab.DefaultPrice?.Price ?? 0;
+                    if (prefabBase > 0)
+                    {
+                        basePrice = prefabBase;
+                    }
+                }
+            }
+            catch { }
+
+            int adjusted = basePrice;
+            try
+            {
+                if (location != null)
+                {
+                    adjusted = location.GetAdjustedMechanicalCost(basePrice);
+                }
+                if (campaign?.Settings != null)
+                {
+                    float mult = campaign.Settings.ShipyardPriceMultiplier;
+                    if (float.IsFinite(mult) && mult > 0f)
+                    {
+                        adjusted = (int)MathF.Round(adjusted * mult);
+                    }
+                }
+            }
+            catch { }
+
+            return Math.Max(1, adjusted);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryGetDockedCampaignContext(
+            Item turret,
+            NetClient? client,
+            out CampaignMode? campaign,
+            out bool isDockedAtOutpost,
+            out bool hasPermission,
+            out float difficulty,
+            out bool hasRecipe,
+            out int balance,
+            out Location? currentLocation,
+            TurretAddonTier targetTier)
+        {
+            campaign = null;
+            isDockedAtOutpost = false;
+            hasPermission = false;
+            difficulty = 0f;
+            hasRecipe = false;
+            balance = 0;
+            currentLocation = null;
+
+            try
+            {
+                var session = GameMain.GameSession;
+                campaign = session?.Campaign;
+                if (campaign == null) { return false; }
+
+                isDockedAtOutpost = Level.IsLoadedFriendlyOutpost ||
+                                    (Level.Loaded != null && Level.Loaded.Type == LevelData.LevelType.Outpost);
+                hasPermission = campaign.UpgradeManager?.HasPermissionToManageUpgrades(client) ?? true;
+                difficulty = ResolveCampaignDifficulty(campaign);
+                currentLocation = campaign.CurrentLocation ?? campaign.Map?.CurrentLocation;
+
+                string moduleId = ShieldDefinitions.GetTurretModuleItemId(targetTier);
+                if (session != null && !string.IsNullOrEmpty(moduleId))
+                {
+                    hasRecipe = IsRecipeUnlockedForTeam(
+                        session,
+                        turret.Submarine?.TeamID ?? CharacterTeamType.Team1,
+                        moduleId);
+                }
+
+                var wallet = campaign.GetWallet(client);
+                balance = wallet?.Balance ?? campaign.Bank.Balance;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Evaluates whether a Bastion Turret Shield Add-on can be purchased &amp; installed onto
+        /// <paramref name="turret"/> via the Outpost Shipyard Customize tab, returning the exact block reason and price.
+        /// </summary>
+        public static ShipyardTurretAddonQuote EvaluateShipyardTurretAddonInstall(
+            Item? turret,
+            Character? actor,
+            NetClient? client = null)
+        {
+            if (turret == null || turret.Removed)
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.InvalidTurret };
+            }
+            if (ShieldDefinitions.IsEmptyTurretHardpoint(turret))
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.EmptyHardpoint };
+            }
+            if (!ShieldDefinitions.TryClassifyWeaponTurret(turret, out TurretAddonTier tier))
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.InvalidTurret };
+            }
+            if (ShieldStateStore.IsTurretShieldAddon(turret))
+            {
+                return new ShipyardTurretAddonQuote
+                {
+                    Reason = ShipyardTurretAddonBlockReason.AlreadyInstalled,
+                    Tier = ShieldStateStore.GetTurretAddonTier(turret)
+                };
+            }
+            if (AegisShieldsMod.Instance == null)
+            {
+                return new ShipyardTurretAddonQuote
+                {
+                    Reason = ShipyardTurretAddonBlockReason.NotInCampaign,
+                    Tier = tier
+                };
+            }
+
+            if (!TryGetDockedCampaignContext(
+                    turret,
+                    client,
+                    out CampaignMode? campaign,
+                    out bool isDocked,
+                    out bool hasPerm,
+                    out float diff,
+                    out bool hasRecipe,
+                    out int balance,
+                    out Location? loc,
+                    tier) ||
+                campaign == null)
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.NotInCampaign, Tier = tier };
+            }
+
+            int price = ResolveShipyardTurretAddonPrice(tier, loc, campaign);
+            if (!isDocked)
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.NotDockedAtOutpost, Tier = tier, Price = price };
+            }
+            if (Submarine.MainSub != null && !Submarine.MainSub.IsEntityFoundOnThisSub(turret, includingConnectedSubs: true))
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.InvalidTurret, Tier = tier, Price = price };
+            }
+            if (!hasPerm)
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.NoPermission, Tier = tier, Price = price };
+            }
+            if (!IsShipyardTurretAddonUnlocked(tier, diff, hasRecipe))
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.TechOrBiomeLocked, Tier = tier, Price = price };
+            }
+            if (balance < price)
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.InsufficientFunds, Tier = tier, Price = price };
+            }
+
+            _ = actor;
+            return new ShipyardTurretAddonQuote
+            {
+                Reason = ShipyardTurretAddonBlockReason.Ready,
+                Tier = tier,
+                Price = price,
+                RefundAmount = ComputeShipyardTurretAddonRefund(price)
+            };
+        }
+
+        /// <summary>
+        /// Evaluates whether an installed Bastion Turret Shield Add-on can be uninstalled from <paramref name="turret"/>
+        /// via the Outpost Shipyard Customize tab, returning the exact block reason and 75% refund amount.
+        /// </summary>
+        public static ShipyardTurretAddonQuote EvaluateShipyardTurretAddonRemove(
+            Item? turret,
+            Character? actor,
+            NetClient? client = null)
+        {
+            if (turret == null || turret.Removed)
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.InvalidTurret };
+            }
+            TurretAddonTier installedTier = ShieldStateStore.GetTurretAddonTier(turret);
+            if (installedTier == TurretAddonTier.None)
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.NotInstalled };
+            }
+            if (AegisShieldsMod.Instance == null)
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.NotInCampaign, Tier = installedTier };
+            }
+
+            if (!TryGetDockedCampaignContext(
+                    turret,
+                    client,
+                    out CampaignMode? campaign,
+                    out bool isDocked,
+                    out bool hasPerm,
+                    out _,
+                    out _,
+                    out _,
+                    out Location? loc,
+                    installedTier) ||
+                campaign == null)
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.NotInCampaign, Tier = installedTier };
+            }
+
+            int price = ResolveShipyardTurretAddonPrice(installedTier, loc, campaign);
+            int refund = ComputeShipyardTurretAddonRefund(price);
+            if (!isDocked)
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.NotDockedAtOutpost, Tier = installedTier, Price = price, RefundAmount = refund };
+            }
+            if (Submarine.MainSub != null && !Submarine.MainSub.IsEntityFoundOnThisSub(turret, includingConnectedSubs: true))
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.InvalidTurret, Tier = installedTier, Price = price, RefundAmount = refund };
+            }
+            if (!hasPerm)
+            {
+                return new ShipyardTurretAddonQuote { Reason = ShipyardTurretAddonBlockReason.NoPermission, Tier = installedTier, Price = price, RefundAmount = refund };
+            }
+
+            _ = actor;
+            return new ShipyardTurretAddonQuote
+            {
+                Reason = ShipyardTurretAddonBlockReason.Ready,
+                Tier = installedTier,
+                Price = price,
+                RefundAmount = refund
+            };
+        }
+
+        /// <summary>
+        /// Server/SP-authoritative Shipyard Customize-tab per-turret Bastion Shield installation.
+        /// Deducts currency via <c>CampaignMode.TryPurchase</c>, installs the add-on immediately, and broadcasts sync.
+        /// </summary>
+        public static bool TryExecuteShipyardTurretAddonInstall(
+            Item? turret,
+            Character? actor,
+            NetClient? client,
+            out ShipyardTurretAddonQuote quote)
+        {
+            quote = EvaluateShipyardTurretAddonInstall(turret, actor, client);
+            if (!AegisShieldsMod.IsAuthoritative || !quote.CanExecute || turret == null || turret.Removed)
+            {
+                return false;
+            }
+
+            if (!TryPurchaseFromCampaign(client, quote.Price))
+            {
+                quote = new ShipyardTurretAddonQuote
+                {
+                    Reason = ShipyardTurretAddonBlockReason.InsufficientFunds,
+                    Tier = quote.Tier,
+                    Price = quote.Price
+                };
+                return false;
+            }
+
+            var state = ShieldStateStore.SetTurretAddonTier(turret, quote.Tier, resetHpToFull: true);
+            if (state == null) { return false; }
+            state.IsEnabled = false;
+            state.MarkDirty();
+            ShieldEventHub.RaiseShieldStateChanged(state);
+            Instance?.NotifyTurretAddonChanged(turret);
+            return true;
+        }
+
+        /// <summary>
+        /// Server/SP-authoritative Shipyard Customize-tab per-turret Bastion Shield removal.
+        /// Uninstalls the add-on immediately, broadcasts the detach clear record, and refunds 75% to the campaign/client wallet.
+        /// </summary>
+        public static bool TryExecuteShipyardTurretAddonRemove(
+            Item? turret,
+            Character? actor,
+            NetClient? client,
+            out ShipyardTurretAddonQuote quote)
+        {
+            quote = EvaluateShipyardTurretAddonRemove(turret, actor, client);
+            if (!AegisShieldsMod.IsAuthoritative || !quote.CanExecute || turret == null || turret.Removed)
+            {
+                return false;
+            }
+
+            if (ShieldStateStore.TryGet(turret, out var prevState) && prevState != null)
+            {
+                prevState.IsEnabled = false;
+                prevState.LivePowerDemandKw = 0f;
+            }
+
+            ShieldStateStore.SetTurretAddonTier(turret, TurretAddonTier.None);
+            Instance?.NotifyTurretAddonChanged(turret);
+            TryRefundToCampaign(client, quote.RefundAmount);
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryPurchaseFromCampaign(NetClient? client, int price)
+        {
+            try
+            {
+                var campaign = GameMain.GameSession?.Campaign;
+                if (campaign == null) { return false; }
+                return campaign.TryPurchase(client!, price);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void TryRefundToCampaign(NetClient? client, int refund)
+        {
+            if (refund <= 0) { return; }
+            try
+            {
+                var campaign = GameMain.GameSession?.Campaign;
+                if (campaign == null) { return; }
+                var wallet = campaign.GetWallet(client);
+                if (wallet != null)
+                {
+                    wallet.Give(refund);
+                }
+                else
+                {
+                    campaign.Bank.Give(refund);
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"TryRefundToCampaign failed: {ex.Message}");
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void FlushPendingTurretModuleReturns()
+        {
+            if (_pendingTurretModuleReturns.Count == 0) { return; }
+            if (AegisShieldsMod.Instance == null)
+            {
+                _pendingTurretModuleReturns.Clear();
+                return;
+            }
+
+            try
+            {
+                if (Entity.Spawner == null) { return; }
+
+                for (int i = _pendingTurretModuleReturns.Count - 1; i >= 0; i--)
+                {
+                    var req = _pendingTurretModuleReturns[i];
+                    _pendingTurretModuleReturns.RemoveAt(i);
+                    if (req.Submarine == null || req.Submarine.Removed) { continue; }
+
+                    string moduleId = ShieldDefinitions.GetTurretModuleItemId(req.Tier);
+                    if (string.IsNullOrEmpty(moduleId) ||
+                        !ItemPrefab.Prefabs.TryGet(new Identifier(moduleId), out ItemPrefab? prefab) ||
+                        prefab == null)
+                    {
+                        continue;
+                    }
+
+                    // Prefer spawning inside the nearest interior hull on the submarine so the refunded module
+                    // doesn't sink into the ocean outside an uninstalled hardpoint!
+                    Vector2 spawnLocal = req.LocalPos;
+                    Vector2 worldRef = req.Submarine.Position + req.LocalPos;
+                    Hull? nearestHull = null;
+                    float bestDistSq = float.MaxValue;
+                    var hulls = Hull.HullList;
+                    if (hulls != null)
+                    {
+                        for (int h = 0; h < hulls.Count; h++)
+                        {
+                            var hull = hulls[h];
+                            if (hull == null || hull.Removed || !ReferenceEquals(hull.Submarine, req.Submarine)) { continue; }
+                            float dSq = Vector2.DistanceSquared(hull.WorldPosition, worldRef);
+                            if (dSq < bestDistSq)
+                            {
+                                bestDistSq = dSq;
+                                nearestHull = hull;
+                            }
+                        }
+                    }
+                    if (nearestHull != null)
+                    {
+                        spawnLocal = nearestHull.Position;
+                    }
+
+                    Entity.Spawner.AddItemToSpawnQueue(prefab, spawnLocal, req.Submarine);
+                }
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"FlushPendingTurretModuleReturns failed: {ex.Message}");
             }
         }
 

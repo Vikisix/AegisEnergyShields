@@ -23,8 +23,7 @@ namespace AegisEnergyShields.Client
             ci.uiElementContainer.IgnoreLayoutGroups = true;
 
             bool isSub = archetype == PanelArchetype.SubConsole;
-            bool isMachinePanel = isSub || archetype == PanelArchetype.DeployableDome;
-            ComputeInnerFrameRect(ci, isMachinePanel, out Point innerSize, out Point innerOffset);
+            ComputeInnerFrameRect(ci, out Point innerSize, out Point innerOffset);
 
             var rootRt = new RectTransform(innerSize, ci.GuiFrame.RectTransform, Anchor.Center)
             {
@@ -54,10 +53,6 @@ namespace AegisEnergyShields.Client
             {
                 BuildSanctuaryDomeMachinePanel(panel);
             }
-            else
-            {
-                BuildPersonalStripPanel(panel);
-            }
 
             _panels.Add(ci, panel);
             PruneDeadWeakRefs(_trackedRoots, rootFrame);
@@ -67,35 +62,23 @@ namespace AegisEnergyShields.Client
             RefreshPanelState(panel, allowMiniMapBuild: false);
         }
 
-        private static void ComputeInnerFrameRect(CustomInterface ci, bool isMachinePanel, out Point innerSize, out Point innerOffset)
+        private static void ComputeInnerFrameRect(CustomInterface ci, out Point innerSize, out Point innerOffset)
         {
             Point frameSize = ci.GuiFrame.Rect.Size;
             Point margin = GUIStyle.ItemFrameMargin;
             Point offset = GUIStyle.ItemFrameOffset;
 
-            if (isMachinePanel)
+            int w = frameSize.X - margin.X;
+            int h = frameSize.Y - margin.Y;
+            if (w < 180 || h < 140)
             {
-                int w = frameSize.X - margin.X;
-                int h = frameSize.Y - margin.Y;
-                if (w < 180 || h < 140)
-                {
-                    Point fallback = ci.uiElementContainer.Rect.Size;
-                    w = Math.Max(180, fallback.X > 60 ? fallback.X : frameSize.X - 24);
-                    h = Math.Max(140, fallback.Y > 60 ? fallback.Y : frameSize.Y - 40);
-                    offset = ci.uiElementContainer.RectTransform.AbsoluteOffset;
-                }
-                innerSize = new Point(w, h);
-                innerOffset = offset;
-                return;
+                Point fallback = ci.uiElementContainer.Rect.Size;
+                w = Math.Max(180, fallback.X > 60 ? fallback.X : frameSize.X - 24);
+                h = Math.Max(140, fallback.Y > 60 ? fallback.Y : frameSize.Y - 40);
+                offset = ci.uiElementContainer.RectTransform.AbsoluteOffset;
             }
-
-            // Compact personal HUD strips: preserve sleek 58..138 px micro-bar height cleanly without clipping
-            int pw = Math.Max(140, frameSize.X - Math.Min(margin.X, 14));
-            int ph = Math.Max(36, frameSize.Y - Math.Min(margin.Y, 14));
-            innerSize = new Point(pw, ph);
-            innerOffset = new Point(
-                Math.Clamp(offset.X, -8, 8),
-                Math.Clamp(offset.Y, -6, 8));
+            innerSize = new Point(w, h);
+            innerOffset = offset;
         }
 
         // ---- Submarine Console Two-Column Standard Barotrauma Machine Panel ----
@@ -1182,229 +1165,6 @@ namespace AegisEnergyShields.Client
             slider.OnMoved = (sb, _) => HandleSliderEvent(sb, isDragEnd: false);
             slider.OnReleased = (sb, _) => HandleSliderEvent(sb, isDragEnd: true);
             sliderOut = slider;
-        }
-
-        // ---- Compact Standard Personal Wearable HUD Strips ----
-
-        private void BuildPersonalStripPanel(DiegeticPanel panel)
-        {
-            var col = new GUILayoutGroup(
-                new RectTransform(Vector2.One, panel.RootFrame.RectTransform, Anchor.Center),
-                isHorizontal: false,
-                childAnchor: Anchor.TopCenter)
-            {
-                Stretch = true,
-                AbsoluteSpacing = 2,
-                CanBeFocused = false
-            };
-
-            panel.AutoScaledTextBlocks.Clear();
-            panel.TileCaptionBlocks.Clear();
-            var autoScaleBlocks = panel.AutoScaledTextBlocks;
-
-            switch (panel.Archetype)
-            {
-                case PanelArchetype.PersonalDirectional:
-                case PanelArchetype.PersonalHelios:
-                    BuildPersonalTopBarRow(panel, col, 0.56f, autoScaleBlocks);
-                    BuildPersonalFooterPillRow(panel, col, 0.40f, autoScaleBlocks);
-                    break;
-
-                case PanelArchetype.PersonalVanguard:
-                    BuildPersonalTopBarRow(panel, col, 0.36f, autoScaleBlocks);
-                    BuildCompactProgressBarRow(col, 0.22f, autoScaleBlocks, out panel.SecondaryBar, out panel.SecondaryValueText);
-                    BuildVanguardDischargeRow(panel, col, 0.38f, autoScaleBlocks);
-                    break;
-            }
-
-            col.ForceLayoutRecalculation();
-            FinalizeAutoScaledTextBlocks(autoScaleBlocks, tileCaptions: null, out _);
-        }
-
-        private void BuildPersonalTopBarRow(
-            DiegeticPanel panel,
-            GUILayoutGroup parent,
-            float heightFrac,
-            List<GUITextBlock> autoScaleBlocks)
-        {
-            var row = new GUILayoutGroup(
-                new RectTransform(new Vector2(1.0f, heightFrac), parent.RectTransform),
-                isHorizontal: true,
-                childAnchor: Anchor.CenterLeft)
-            {
-                Stretch = true,
-                AbsoluteSpacing = 4,
-                CanBeFocused = false
-            };
-
-            var pwrBtn = new GUIButton(
-                new RectTransform(new Vector2(0.92f, 0.92f), row.RectTransform, scaleBasis: ScaleBasis.Smallest),
-                string.Empty,
-                style: "PowerButton")
-            {
-                ClickSound = GUISoundType.UISwitch,
-                CanBeFocused = true,
-                ToolTip = GetLoc("PowerLabel", "Power")
-            };
-            pwrBtn.OnClicked = (_, _) =>
-            {
-                ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetEnabled, ref panel.PowerLockUntil);
-                return true;
-            };
-
-            var pwrLed = CreateIndicatorLed(
-                new RectTransform(new Vector2(0.68f, 0.68f), row.RectTransform, scaleBasis: ScaleBasis.Smallest),
-                "IndicatorLightPower");
-
-            panel.PowerButton = pwrBtn;
-            panel.PowerLed = pwrLed;
-
-            panel.IntegrityBar = new GUIProgressBar(
-                new RectTransform(new Vector2(0.72f, 0.88f), row.RectTransform),
-                barSize: 1.0f,
-                color: UiBlue,
-                style: "GUIProgressBar",
-                showFrame: true)
-            {
-                CanBeFocused = true
-            };
-
-            panel.IntegrityValueText = new GUITextBlock(
-                new RectTransform(new Vector2(0.94f, 0.86f), panel.IntegrityBar.RectTransform, Anchor.Center),
-                string.Empty,
-                textColor: UiTextBright,
-                font: GUIStyle.SmallFont,
-                textAlignment: Alignment.Center)
-            {
-                Padding = new Vector4(4f, 0f, 4f, 0f),
-                AutoScaleHorizontal = true,
-                AutoScaleVertical = true,
-                Shadow = true,
-                CanBeFocused = false
-            };
-            autoScaleBlocks.Add(panel.IntegrityValueText);
-        }
-
-        private static void BuildCompactProgressBarRow(
-            GUILayoutGroup parent,
-            float heightFrac,
-            List<GUITextBlock> autoScaleBlocks,
-            out GUIProgressBar bar,
-            out GUITextBlock valueText)
-        {
-            bar = new GUIProgressBar(
-                new RectTransform(new Vector2(1.0f, heightFrac), parent.RectTransform),
-                barSize: 0.0f,
-                color: UiViolet,
-                style: "GUIProgressBar",
-                showFrame: true)
-            {
-                CanBeFocused = true
-            };
-
-            valueText = new GUITextBlock(
-                new RectTransform(new Vector2(0.94f, 0.86f), bar.RectTransform, Anchor.Center),
-                string.Empty,
-                textColor: UiTextBright,
-                font: GUIStyle.SmallFont,
-                textAlignment: Alignment.Center)
-            {
-                Padding = new Vector4(4f, 0f, 4f, 0f),
-                AutoScaleHorizontal = true,
-                AutoScaleVertical = true,
-                Shadow = true,
-                CanBeFocused = false
-            };
-            autoScaleBlocks.Add(valueText);
-        }
-
-        private static void BuildPersonalFooterPillRow(
-            DiegeticPanel panel,
-            GUILayoutGroup parent,
-            float heightFrac,
-            List<GUITextBlock> autoScaleBlocks)
-        {
-            var frame = new GUIFrame(
-                new RectTransform(new Vector2(1.0f, heightFrac), parent.RectTransform),
-                style: "InnerFrameDark")
-            {
-                CanBeFocused = false
-            };
-
-            panel.StatusValueText = new GUITextBlock(
-                new RectTransform(new Vector2(0.96f, 0.82f), frame.RectTransform, Anchor.Center),
-                string.Empty,
-                textColor: UiTextNormal,
-                font: GUIStyle.SmallFont,
-                textAlignment: Alignment.Center)
-            {
-                Padding = new Vector4(3f, 0f, 3f, 0f),
-                AutoScaleHorizontal = true,
-                AutoScaleVertical = true,
-                CanBeFocused = false
-            };
-            autoScaleBlocks.Add(panel.StatusValueText);
-        }
-
-        private static void BuildVanguardDischargeRow(
-            DiegeticPanel panel,
-            GUILayoutGroup parent,
-            float heightFrac,
-            List<GUITextBlock> autoScaleBlocks)
-        {
-            var row = new GUILayoutGroup(
-                new RectTransform(new Vector2(1.0f, heightFrac), parent.RectTransform),
-                isHorizontal: true,
-                childAnchor: Anchor.CenterLeft)
-            {
-                Stretch = true,
-                AbsoluteSpacing = 4,
-                CanBeFocused = false
-            };
-
-            var dischargeBtn = new GUIButton(
-                new RectTransform(new Vector2(0.54f, 0.96f), row.RectTransform),
-                GetLoc("shield.ui.discharge", "Discharge"),
-                textAlignment: Alignment.Center,
-                style: "DeviceButton")
-            {
-                ClickSound = GUISoundType.UISwitch,
-                CanBeFocused = true
-            };
-            if (dischargeBtn.TextBlock != null)
-            {
-                dischargeBtn.TextBlock.Font = GUIStyle.SmallFont;
-                dischargeBtn.TextBlock.Padding = new Vector4(4f, 0f, 4f, 0f);
-                dischargeBtn.TextBlock.AutoScaleHorizontal = true;
-                dischargeBtn.TextBlock.AutoScaleVertical = true;
-                autoScaleBlocks.Add(dischargeBtn.TextBlock);
-            }
-            dischargeBtn.OnClicked = (_, _) =>
-            {
-                ShieldClientNet.SendOrApplyControl(panel.Item, ShieldControlOp.TriggerPhaseDischarge, 1f);
-                return true;
-            };
-            panel.DischargeButton = dischargeBtn;
-
-            var cellBox = new GUIFrame(
-                new RectTransform(new Vector2(0.46f, 0.96f), row.RectTransform),
-                style: "InnerFrameDark")
-            {
-                CanBeFocused = false
-            };
-            panel.StatusValueText = new GUITextBlock(
-                new RectTransform(new Vector2(0.92f, 0.78f), cellBox.RectTransform, Anchor.Center),
-                string.Empty,
-                textColor: UiTextNormal,
-                font: GUIStyle.SmallFont,
-                textAlignment: Alignment.Center)
-            {
-                Padding = new Vector4(4f, 0f, 4f, 0f),
-                AutoScaleHorizontal = true,
-                AutoScaleVertical = true,
-                CanBeFocused = false
-            };
-            autoScaleBlocks.Add(panel.StatusValueText);
         }
 
         private enum CardinalAimDirection : byte

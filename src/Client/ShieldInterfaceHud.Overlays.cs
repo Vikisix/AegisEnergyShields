@@ -44,6 +44,37 @@ namespace AegisEnergyShields.Client
         private const double PeriscopeHintFadeStartSec = 3.2;
         private const double PeriscopeHintFadeEndSec = 4.2;
 
+        // Zero-allocation steady-state string caches for the docked Periscope Weapon-Turret Shield Pod
+        private static ushort _turretPodCacheItemId;
+        private static long _turretPodCacheHeaderKey = long.MinValue;
+        private static string _turretPodCacheHeaderText = string.Empty;
+        private static int _turretPodCacheBtnKey = int.MinValue;
+        private static string _turretPodCacheBtnText = string.Empty;
+        private static long _turretPodCacheTipKey = long.MinValue;
+        private static string _turretPodCacheTipText = string.Empty;
+        private static double _turretPodMountTime;
+        private static double _turretPodLastDrawTime;
+        private static int _turretPodHintAvailW = int.MinValue;
+        private static string _turretPodHintRaw = string.Empty;
+        private static string _turretPodHintDisplay = string.Empty;
+        private static Vector2 _turretPodHintDisplaySize;
+        private static Rectangle _turretPodLastRect;
+
+        // Zero-allocation steady-state string caches for Turret Shield Module Install & Wrench Detach HUDs
+        private static ushort _turretPromptCacheItemId;
+        private static ushort _turretPromptCacheTargetId;
+        private static int _turretPromptCacheMode; // 1 = install, 2 = detach
+        private static int _turretPromptCacheReason = int.MinValue;
+        private static int _turretPromptCachePct = int.MinValue;
+        private static bool _turretPromptCacheAiming;
+        private static LocalizedString? _turretPromptCacheLocalized;
+        private static string _turretPromptCacheResolved = string.Empty;
+        private static Color _turretPromptCacheAccent = Color.White;
+        private static int _turretPromptCacheMaxW = int.MinValue;
+        private static string _turretPromptCacheDisplaySrc = string.Empty;
+        private static string _turretPromptCacheDisplay = string.Empty;
+        private static Vector2 _turretPromptCacheDisplaySize;
+
         // Zero-allocation steady-state string caches for the EVA Retrofit Placement HUD
         private static ushort _retrofitHudCacheItemId;
         private static bool _retrofitHudCacheAiming;
@@ -93,6 +124,38 @@ namespace AegisEnergyShields.Client
             _periscopeLastDrawTime = 0.0;
         }
 
+        private static void ResetTurretPodHudCache()
+        {
+            _turretPodCacheItemId = 0;
+            _turretPodCacheHeaderKey = long.MinValue;
+            _turretPodCacheHeaderText = string.Empty;
+            _turretPodCacheBtnKey = int.MinValue;
+            _turretPodCacheBtnText = string.Empty;
+            _turretPodCacheTipKey = long.MinValue;
+            _turretPodCacheTipText = string.Empty;
+            _turretPodMountTime = 0.0;
+            _turretPodLastDrawTime = 0.0;
+            _turretPodHintAvailW = int.MinValue;
+            _turretPodHintRaw = string.Empty;
+            _turretPodHintDisplay = string.Empty;
+            _turretPodHintDisplaySize = Vector2.Zero;
+            _turretPodLastRect = Rectangle.Empty;
+
+            _turretPromptCacheItemId = 0;
+            _turretPromptCacheTargetId = 0;
+            _turretPromptCacheMode = 0;
+            _turretPromptCacheReason = int.MinValue;
+            _turretPromptCachePct = int.MinValue;
+            _turretPromptCacheAiming = false;
+            _turretPromptCacheLocalized = null;
+            _turretPromptCacheResolved = string.Empty;
+            _turretPromptCacheAccent = Color.White;
+            _turretPromptCacheMaxW = int.MinValue;
+            _turretPromptCacheDisplaySrc = string.Empty;
+            _turretPromptCacheDisplay = string.Empty;
+            _turretPromptCacheDisplaySize = Vector2.Zero;
+        }
+
         private static void ResetRetrofitHudCache()
         {
             _retrofitHudCacheItemId = 0;
@@ -109,7 +172,7 @@ namespace AegisEnergyShields.Client
             _retrofitHudCacheDisplaySize = Vector2.Zero;
         }
 
-        // ---- Harmony Postfix: Holdable.DrawHUD (EVA Exterior Retrofit Placement Prompt HUD) ----
+        // ---- Harmony Postfix: Holdable.DrawHUD (EVA Retrofit + Turret Shield Module + Wrench Detach Prompt HUD) ----
 
         private static void HoldableDrawHudPostfix(Holdable __instance, SpriteBatch spriteBatch, Character character)
         {
@@ -118,24 +181,365 @@ namespace AegisEnergyShields.Client
             if (Screen.Selected == GameMain.SubEditorScreen) { return; }
 
             Item? item = __instance.Item;
-            if (item == null || item.Removed || !__instance.Attachable || __instance.Attached) { return; }
-            if (!item.HasTag(ExteriorMountPatches.ExteriorMountableTag)) { return; }
-            if (!character.HasEquippedItem(item)) { return; }
+            if (item == null || item.Removed || !character.HasEquippedItem(item)) { return; }
 
-            // Enforce RightHand-first single retrofit HUD draw when holding two unattached retrofit kits
-            if (!ShieldWorldRenderer.TryGetLocalHeldExteriorRetrofit(requireAiming: false, out _, out Item? primaryRetrofit, out _) ||
-                !ReferenceEquals(primaryRetrofit, item))
+            // 1. Existing EVA Exterior Hull Retrofit Kit prompt
+            if (__instance.Attachable && !__instance.Attached && item.HasTag(ExteriorMountPatches.ExteriorMountableTag))
+            {
+                if (!ShieldWorldRenderer.TryGetLocalHeldExteriorRetrofit(requireAiming: false, out _, out Item? primaryRetrofit, out _) ||
+                    !ReferenceEquals(primaryRetrofit, item))
+                {
+                    return;
+                }
+
+                try
+                {
+                    DrawRetrofitPlacementHud(spriteBatch, __instance, item, character);
+                }
+                catch (Exception ex)
+                {
+                    ClientShieldDrawUtils.LogThrottledClientWarning("ShieldInterfaceHud.RetrofitHud", "ShieldInterfaceHud Retrofit Placement HUD draw error", ex);
+                }
+                return;
+            }
+
+            // 2. Physical Turret-Mounted Bastion Shield Module install prompt
+            if (ShieldDefinitions.IsTurretShieldModuleIdentifier(item.Prefab?.Identifier.Value, out TurretAddonTier modTier))
+            {
+                if (!IsPrimaryHeldMatchingItem(character, item, static it => ShieldDefinitions.IsTurretShieldModuleIdentifier(it.Prefab?.Identifier.Value, out _)))
+                {
+                    return;
+                }
+
+                try
+                {
+                    DrawTurretAddonInstallHud(spriteBatch, item, modTier, character);
+                }
+                catch (Exception ex)
+                {
+                    ClientShieldDrawUtils.LogThrottledClientWarning("ShieldInterfaceHud.TurretInstallHud", "ShieldInterfaceHud Turret Module Install HUD draw error", ex);
+                }
+                return;
+            }
+
+            // 3. Wrench detach prompt when near/targeting an equipped weapon turret, its loader, or its periscope
+            if (ExteriorMountPatches.IsValidTurretDetachWrench(item))
+            {
+                if (!IsPrimaryHeldMatchingItem(character, item, ExteriorMountPatches.IsValidTurretDetachWrench))
+                {
+                    return;
+                }
+
+                try
+                {
+                    DrawTurretAddonDetachHud(spriteBatch, item, character);
+                }
+                catch (Exception ex)
+                {
+                    ClientShieldDrawUtils.LogThrottledClientWarning("ShieldInterfaceHud.TurretDetachHud", "ShieldInterfaceHud Wrench Detach HUD draw error", ex);
+                }
+            }
+        }
+
+        private static bool IsPrimaryHeldMatchingItem(Character character, Item item, Func<Item, bool> predicate)
+        {
+            var inv = character.Inventory;
+            if (inv == null) { return false; }
+
+            Item? right = inv.GetItemInLimbSlot(InvSlotType.RightHand);
+            if (right != null && !right.Removed && predicate(right))
+            {
+                return ReferenceEquals(right, item);
+            }
+
+            Item? left = inv.GetItemInLimbSlot(InvSlotType.LeftHand);
+            if (left != null && !left.Removed && predicate(left))
+            {
+                return ReferenceEquals(left, item);
+            }
+
+            return false;
+        }
+
+        private static void DrawTurretAddonInstallHud(
+            SpriteBatch sb,
+            Item moduleItem,
+            TurretAddonTier moduleTier,
+            Character character)
+        {
+            EnsureLocCacheLanguageCurrent();
+            var smallFont = GUIStyle.SmallFont ?? GUIStyle.Font;
+            if (smallFont == null || GUI.WhiteTexture == null) { return; }
+
+            bool isAiming = character.IsKeyDown(InputType.Aim);
+            var candidate = ExteriorMountPatches.EvaluateTurretAddonInstall(moduleItem, character, character.CursorWorldPosition);
+            ushort targetId = candidate.TargetTurret?.ID ?? 0;
+            int reasonInt = (int)candidate.Reason;
+
+            bool dirty =
+                _turretPromptCacheMode != 1 ||
+                _turretPromptCacheItemId != moduleItem.ID ||
+                _turretPromptCacheTargetId != targetId ||
+                _turretPromptCacheReason != reasonInt ||
+                _turretPromptCacheAiming != isAiming ||
+                _turretPromptCacheLocalized == null;
+
+            if (dirty)
+            {
+                _turretPromptCacheMode = 1;
+                _turretPromptCacheItemId = moduleItem.ID;
+                _turretPromptCacheTargetId = targetId;
+                _turretPromptCacheReason = reasonInt;
+                _turretPromptCacheAiming = isAiming;
+
+                string turretName = candidate.TargetTurret?.Name
+                    ?? candidate.InteractAnchor?.Name
+                    ?? GetLoc("shield.turretaddon.turretfallback", "turret");
+                string reqSize = moduleTier == TurretAddonTier.Large
+                    ? GetLoc("shield.turretaddon.tier.large", "Heavy")
+                    : GetLoc("shield.turretaddon.tier.small", "Small");
+
+                string rawTemplate;
+                switch (candidate.Reason)
+                {
+                    case ExteriorMountPatches.TurretAddonInstallReason.Ready:
+                        _turretPromptCacheAccent = UiMarineTeal;
+                        rawTemplate = GetLoc(
+                                "shield.turretaddon.install.ready",
+                                "READY — Hold [[aim]] + [[shoot]] to install Bastion Shield on [turret]")
+                            .Replace("[turret]", turretName, StringComparison.Ordinal);
+                        break;
+                    case ExteriorMountPatches.TurretAddonInstallReason.WrongTurretSize:
+                        _turretPromptCacheAccent = UiOrange;
+                        rawTemplate = GetLoc(
+                                "shield.turretaddon.install.wrongsize",
+                                "Wrong turret size — requires a [size] weapon turret")
+                            .Replace("[size]", reqSize, StringComparison.Ordinal);
+                        break;
+                    case ExteriorMountPatches.TurretAddonInstallReason.AlreadyInstalled:
+                        _turretPromptCacheAccent = UiOrange;
+                        rawTemplate = GetLoc(
+                            "shield.turretaddon.install.alreadyinstalled",
+                            "Bastion Shield already installed on this turret");
+                        break;
+                    case ExteriorMountPatches.TurretAddonInstallReason.EmptyHardpoint:
+                        _turretPromptCacheAccent = UiOrange;
+                        rawTemplate = GetLoc(
+                            "shield.turretaddon.install.emptyhardpoint",
+                            "Install a weapon on this hardpoint before attaching a Bastion Shield");
+                        break;
+                    case ExteriorMountPatches.TurretAddonInstallReason.HostileTeam:
+                        _turretPromptCacheAccent = UiRed;
+                        rawTemplate = GetLoc(
+                            "shield.turretaddon.install.hostile",
+                            "Cannot install on a hostile submarine turret");
+                        break;
+                    case ExteriorMountPatches.TurretAddonInstallReason.BrokenTarget:
+                        _turretPromptCacheAccent = UiOrange;
+                        rawTemplate = GetLoc(
+                            "shield.turretaddon.install.broken",
+                            "Repair turret before installing Bastion Shield");
+                        break;
+                    default:
+                        _turretPromptCacheAccent = isAiming ? UiOrange : UiBlue;
+                        rawTemplate = GetLoc(
+                            "shield.turretaddon.install.notarget",
+                            "Bastion Turret Shield: Approach a turret (EVA) or its periscope/loader, then hold [[aim]] + [[shoot]] to install");
+                        break;
+                }
+
+                try
+                {
+                    _turretPromptCacheLocalized = TextManager.ParseInputTypes(rawTemplate, useColorHighlight: false);
+                    _turretPromptCacheResolved = _turretPromptCacheLocalized?.Value ?? rawTemplate;
+                }
+                catch
+                {
+                    _turretPromptCacheLocalized = null;
+                    _turretPromptCacheResolved = rawTemplate;
+                }
+                _turretPromptCacheMaxW = int.MinValue;
+            }
+            else if (_turretPromptCacheLocalized != null)
+            {
+                _turretPromptCacheResolved = _turretPromptCacheLocalized.Value;
+            }
+
+            if (string.IsNullOrEmpty(_turretPromptCacheResolved)) { return; }
+
+            Color textCol = candidate.IsReady
+                ? _turretPromptCacheAccent
+                : (isAiming ? Color.Lerp(UiTextNormal, _turretPromptCacheAccent, 0.50f) : UiTextNormal);
+            DrawCachedTurretPromptPill(sb, smallFont, _turretPromptCacheResolved, _turretPromptCacheAccent, textCol, progress01: 0f);
+        }
+
+        private static void DrawTurretAddonDetachHud(
+            SpriteBatch sb,
+            Item wrenchItem,
+            Character character)
+        {
+            EnsureLocCacheLanguageCurrent();
+            var smallFont = GUIStyle.SmallFont ?? GUIStyle.Font;
+            if (smallFont == null || GUI.WhiteTexture == null) { return; }
+
+            var candidate = ExteriorMountPatches.EvaluateTurretAddonDetach(wrenchItem, character, character.CursorWorldPosition);
+            if (candidate.TargetTurret == null ||
+                candidate.Reason == ExteriorMountPatches.TurretAddonDetachReason.NoEquippedTurretInRange ||
+                candidate.Reason == ExteriorMountPatches.TurretAddonDetachReason.InvalidTool)
             {
                 return;
             }
 
-            try
+            bool isAiming = character.IsKeyDown(InputType.Aim);
+            float progress = Math.Clamp(ExteriorMountPatches.GetWrenchDetachProgress(character), 0f, 1f);
+
+            // Suppress non-actionable block warnings unless the player is actively aiming with the wrench
+            if (!candidate.IsReady && !isAiming && progress <= 0.01f)
             {
-                DrawRetrofitPlacementHud(spriteBatch, __instance, item, character);
+                return;
             }
-            catch (Exception ex)
+
+            ushort targetId = candidate.TargetTurret.ID;
+            int reasonInt = (int)candidate.Reason;
+            int pctInt = progress > 0.01f ? (int)MathF.Round(progress * 100f) : -1;
+
+            bool dirty =
+                _turretPromptCacheMode != 2 ||
+                _turretPromptCacheItemId != wrenchItem.ID ||
+                _turretPromptCacheTargetId != targetId ||
+                _turretPromptCacheReason != reasonInt ||
+                _turretPromptCachePct != pctInt ||
+                _turretPromptCacheAiming != isAiming ||
+                _turretPromptCacheLocalized == null;
+
+            if (dirty)
             {
-                ClientShieldDrawUtils.LogThrottledClientWarning("ShieldInterfaceHud.RetrofitHud", "ShieldInterfaceHud Retrofit Placement HUD draw error", ex);
+                _turretPromptCacheMode = 2;
+                _turretPromptCacheItemId = wrenchItem.ID;
+                _turretPromptCacheTargetId = targetId;
+                _turretPromptCacheReason = reasonInt;
+                _turretPromptCachePct = pctInt;
+                _turretPromptCacheAiming = isAiming;
+
+                string turretName = candidate.TargetTurret.Name ?? GetLoc("shield.turretaddon.turretfallback", "turret");
+                string rawTemplate;
+                if (pctInt >= 0)
+                {
+                    _turretPromptCacheAccent = UiBlue;
+                    rawTemplate = GetLoc(
+                            "shield.turretaddon.detach.progress",
+                            "Detaching Bastion Shield from [turret]… [pct]%")
+                        .Replace("[turret]", turretName, StringComparison.Ordinal)
+                        .Replace("[pct]", pctInt.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+                }
+                else if (candidate.IsReady)
+                {
+                    _turretPromptCacheAccent = UiOrange;
+                    rawTemplate = GetLoc(
+                            "shield.turretaddon.detach.ready",
+                            "Hold [[aim]] + [[shoot]] to detach Bastion Shield from [turret]")
+                        .Replace("[turret]", turretName, StringComparison.Ordinal);
+                }
+                else if (candidate.Reason == ExteriorMountPatches.TurretAddonDetachReason.HostileTeam)
+                {
+                    _turretPromptCacheAccent = UiRed;
+                    rawTemplate = GetLoc(
+                        "shield.turretaddon.install.hostile",
+                        "Cannot modify a hostile submarine turret");
+                }
+                else
+                {
+                    _turretPromptCacheAccent = UiOrange;
+                    rawTemplate = GetLoc(
+                        "shield.turretaddon.detach.locked",
+                        "Cannot detach Bastion Shield while rewiring is locked");
+                }
+
+                try
+                {
+                    _turretPromptCacheLocalized = TextManager.ParseInputTypes(rawTemplate, useColorHighlight: false);
+                    _turretPromptCacheResolved = _turretPromptCacheLocalized?.Value ?? rawTemplate;
+                }
+                catch
+                {
+                    _turretPromptCacheLocalized = null;
+                    _turretPromptCacheResolved = rawTemplate;
+                }
+                _turretPromptCacheMaxW = int.MinValue;
+            }
+            else if (_turretPromptCacheLocalized != null)
+            {
+                _turretPromptCacheResolved = _turretPromptCacheLocalized.Value;
+            }
+
+            if (string.IsNullOrEmpty(_turretPromptCacheResolved)) { return; }
+
+            Color textCol = pctInt >= 0 ? UiTextBright : Color.Lerp(UiTextNormal, _turretPromptCacheAccent, 0.40f);
+            DrawCachedTurretPromptPill(sb, smallFont, _turretPromptCacheResolved, _turretPromptCacheAccent, textCol, progress);
+        }
+
+        private static void DrawCachedTurretPromptPill(
+            SpriteBatch sb,
+            GUIFont smallFont,
+            string promptText,
+            Color accentCol,
+            Color textCol,
+            float progress01)
+        {
+            int padX = Math.Max(12, GUI.IntScale(14f));
+            int padY = Math.Max(7, GUI.IntScale(8f));
+            int indicatorW = Math.Max(4, GUI.IntScale(4f));
+            int indicatorGap = Math.Max(8, GUI.IntScale(9f));
+            int maxScreenW = Math.Max(260, GameMain.GraphicsWidth - 32);
+
+            int maxTextW = Math.Max(140, maxScreenW - padX * 2 - indicatorW - indicatorGap);
+            if (maxTextW != _turretPromptCacheMaxW || !string.Equals(promptText, _turretPromptCacheDisplaySrc, StringComparison.Ordinal))
+            {
+                _turretPromptCacheMaxW = maxTextW;
+                _turretPromptCacheDisplaySrc = promptText;
+                _turretPromptCacheDisplay = smallFont.MeasureString(promptText).X <= maxTextW
+                    ? promptText
+                    : TruncateToFitFont(smallFont, promptText, maxTextW);
+                _turretPromptCacheDisplaySize = smallFont.MeasureString(_turretPromptCacheDisplay);
+            }
+
+            string displayText = _turretPromptCacheDisplay;
+            Vector2 textSz = _turretPromptCacheDisplaySize;
+            int barExtraH = progress01 > 0.01f ? Math.Max(6, GUI.IntScale(7f)) : 0;
+            int pillW = Math.Min(maxScreenW, (int)MathF.Ceiling(textSz.X) + padX * 2 + indicatorW + indicatorGap);
+            int pillH = (int)MathF.Ceiling(textSz.Y) + padY * 2 + 2 + barExtraH;
+
+            int bottomMargin = Math.Max(118, GUI.IntScale(128f));
+            int pillX = (GameMain.GraphicsWidth - pillW) / 2;
+            int pillY = Math.Max(12, GameMain.GraphicsHeight - pillH - bottomMargin);
+            var pillRect = new Rectangle(pillX, pillY, pillW, pillH);
+
+            DrawNativeStyledFrame(sb, ref Instance!._retrofitPromptFrame, pillRect, "GUIToolTip", Color.White);
+
+            int pipH = Math.Max(8, pillRect.Height - padY * 2);
+            DrawHudFilledRect(
+                sb,
+                new Rectangle(pillRect.X + padX, pillRect.Y + (pillRect.Height - pipH) / 2, indicatorW, pipH),
+                accentCol);
+
+            Vector2 textPos = new Vector2(
+                pillRect.X + padX + indicatorW + indicatorGap,
+                pillRect.Y + padY);
+            GUI.DrawString(sb, textPos + Vector2.One, displayText, Color.Black * 0.85f, font: smallFont);
+            GUI.DrawString(sb, textPos, displayText, textCol, font: smallFont);
+
+            if (progress01 > 0.01f)
+            {
+                int trackX = pillRect.X + padX + indicatorW + indicatorGap;
+                int trackW = Math.Max(40, pillRect.Right - padX - trackX);
+                int trackH = Math.Max(3, GUI.IntScale(4f));
+                int trackY = pillRect.Bottom - padY - trackH + 2;
+                DrawHudFilledRect(sb, new Rectangle(trackX, trackY, trackW, trackH), Color.Black * 0.65f);
+                int fillW = (int)MathF.Round(trackW * Math.Clamp(progress01, 0f, 1f));
+                if (fillW > 0)
+                {
+                    DrawHudFilledRect(sb, new Rectangle(trackX, trackY, fillW, trackH), accentCol);
+                }
             }
         }
 
@@ -404,6 +808,412 @@ namespace AegisEnergyShields.Client
             }
         }
 
+        // ---- Harmony Postfix: Controller.AddToGUIUpdateList (Interactive Docked Periscope Weapon-Turret Shield Pod) ----
+
+        private static void ControllerAddToGuiUpdateListPostfix(Controller __instance, int order)
+        {
+            var inst = Instance;
+            if (inst == null || __instance == null || GUI.DisableHUD) { return; }
+            if (Screen.Selected != GameMain.GameScreen) { return; }
+
+            Character? character = Character.Controlled;
+            if (character == null || character.Removed || character.IsDead) { return; }
+
+            Item? turretItem = __instance.focusTarget;
+            if (turretItem == null || turretItem.Removed || !ReferenceEquals(character.ViewTarget, turretItem)) { return; }
+
+            Turret? turret = turretItem.GetComponent<Turret>();
+            if (turret == null || !ShieldStateStore.IsTurretShieldAddon(turretItem)) { return; }
+
+            var state = ShieldStateStore.GetOrCreate(turretItem);
+            if (state == null || !state.IsTurretAddon) { return; }
+
+            try
+            {
+                inst.UpdateAndRegisterTurretShieldPod(__instance.Item, turretItem, turret, state, order);
+            }
+            catch (Exception ex)
+            {
+                ClientShieldDrawUtils.LogThrottledClientWarning("ShieldInterfaceHud.TurretPodGui", "ShieldInterfaceHud Turret Shield Pod GUI error", ex);
+            }
+        }
+
+        private void EnsureTurretShieldPodWidgets()
+        {
+            if (_turretPodFrame != null) { return; }
+
+            int initW = Math.Max(184, GUI.IntScale(210f));
+            int initH = Math.Max(46, GUI.IntScale(50f));
+
+            var podFrame = new GUIFrame(new RectTransform(new Point(initW, initH)), style: "InnerFrameDark")
+            {
+                CanBeFocused = true
+            };
+
+            var toggleBtn = new GUIButton(
+                new RectTransform(new Vector2(0.42f, 0.80f), podFrame.RectTransform, Anchor.CenterLeft)
+                {
+                    AbsoluteOffset = new Point(Math.Max(5, GUI.IntScale(6f)), 0)
+                },
+                string.Empty,
+                style: "GUIButtonSmallFreeScale")
+            {
+                ClickSound = GUISoundType.UISwitch
+            };
+            toggleBtn.OnClicked = (_, _) => HandleTurretPodToggleClicked();
+
+            int ledSz = Math.Max(11, GUI.IntScale(12f));
+            var toggleLed = CreateIndicatorLed(
+                new RectTransform(new Point(ledSz, ledSz), toggleBtn.RectTransform, Anchor.CenterLeft)
+                {
+                    AbsoluteOffset = new Point(Math.Max(4, GUI.IntScale(5f)), 0)
+                },
+                "IndicatorLightPower");
+
+            int iconSz = Math.Max(15, GUI.IntScale(17f));
+            var iconComp = new GUICustomComponent(
+                new RectTransform(new Point(iconSz, iconSz), toggleBtn.RectTransform, Anchor.CenterLeft)
+                {
+                    AbsoluteOffset = new Point(Math.Max(17, GUI.IntScale(19f)), 0)
+                },
+                onDraw: DrawTurretPodShieldIcon)
+            {
+                CanBeFocused = false
+            };
+
+            var toggleLabel = new GUITextBlock(
+                new RectTransform(new Vector2(0.46f, 0.90f), toggleBtn.RectTransform, Anchor.CenterRight)
+                {
+                    AbsoluteOffset = new Point(Math.Max(4, GUI.IntScale(5f)), 0)
+                },
+                "OFF",
+                textColor: UiMutedWarm,
+                font: GUIStyle.SmallFont ?? GUIStyle.Font,
+                textAlignment: Alignment.CenterRight)
+            {
+                Padding = Vector4.Zero,
+                AutoScaleHorizontal = true,
+                AutoScaleVertical = true,
+                CanBeFocused = false
+            };
+
+            var rightCol = new GUIFrame(
+                new RectTransform(new Vector2(0.50f, 0.80f), podFrame.RectTransform, Anchor.CenterRight)
+                {
+                    AbsoluteOffset = new Point(Math.Max(5, GUI.IntScale(6f)), 0)
+                },
+                style: null)
+            {
+                CanBeFocused = false
+            };
+
+            var statusLabel = new GUITextBlock(
+                new RectTransform(new Vector2(1.0f, 0.48f), rightCol.RectTransform, Anchor.TopCenter),
+                "SHIELD",
+                textColor: UiTextNormal,
+                font: GUIStyle.SmallFont ?? GUIStyle.Font,
+                textAlignment: Alignment.CenterLeft)
+            {
+                Padding = Vector4.Zero,
+                AutoScaleHorizontal = true,
+                AutoScaleVertical = true,
+                CanBeFocused = false
+            };
+
+            var integrityBar = new GUIProgressBar(
+                new RectTransform(new Vector2(1.0f, 0.46f), rightCol.RectTransform, Anchor.BottomCenter),
+                barSize: 1.0f,
+                color: UiBlue,
+                style: "GUIProgressBar",
+                showFrame: true)
+            {
+                CanBeFocused = true
+            };
+
+            _turretPodFrame = podFrame;
+            _turretToggleButton = toggleBtn;
+            _turretToggleLed = toggleLed;
+            _turretIconDrawComp = iconComp;
+            _turretToggleLabel = toggleLabel;
+            _turretStatusLabel = statusLabel;
+            _turretIntegrityBar = integrityBar;
+        }
+
+        private void DrawTurretPodShieldIcon(SpriteBatch sb, GUICustomComponent comp)
+        {
+            Texture2D? atlas = ShieldWorldRenderer.Instance?.UiAtlasTexture;
+            if (atlas == null || atlas.IsDisposed || comp == null) { return; }
+            Rectangle dst = comp.Rect;
+            if (dst.Width <= 0 || dst.Height <= 0) { return; }
+
+            sb.Draw(
+                atlas,
+                dst,
+                ShieldWorldRenderer.RectDirectionalShieldIcon,
+                _turretIconTint);
+        }
+
+        private bool HandleTurretPodToggleClicked()
+        {
+            Item? periscope = _activePeriscopeItem;
+            Item? turret = _activeTurretItem;
+            if (periscope == null || periscope.Removed || turret == null || turret.Removed) { return false; }
+
+            var state = ShieldStateStore.GetOrCreate(turret);
+            if (state == null || !state.IsTurretAddon) { return false; }
+
+            double now = Timing.TotalTime;
+            bool curEnabled = now < _turretToggleLockUntil
+                ? _turretToggleOptimisticEnabled
+                : state.IsEnabled;
+            bool nextEnabled = !curEnabled;
+
+            _turretToggleOptimisticEnabled = nextEnabled;
+            _turretToggleLockUntil = now + SwitchPostClickGuardSec;
+
+            if (_turretToggleButton != null) { _turretToggleButton.Selected = nextEnabled; }
+            SetLedState(_turretToggleLed, nextEnabled);
+
+            return ShieldClientNet.SendPeriscopeTurretShieldToggle(periscope, turret, nextEnabled);
+        }
+
+        private static Rectangle ComputeDockedTurretShieldPodRect(Turret turret, bool showNumeric)
+        {
+            int screenW = Math.Max(640, GameMain.GraphicsWidth);
+            int screenH = Math.Max(480, GameMain.GraphicsHeight);
+            int gapX = Math.Max(7, GUI.IntScale(8f));
+            int podW = Math.Clamp(GUI.IntScale(showNumeric ? 222f : 204f), 180, 260);
+            int podH = Math.Max(44, GUI.IntScale(showNumeric ? 52f : 48f));
+
+            Rectangle anchorRect;
+            if (turret.powerIndicator != null && turret.powerIndicator.Rect.Width > 20 && turret.powerIndicator.Rect.Height > 8)
+            {
+                anchorRect = turret.powerIndicator.Rect;
+            }
+            else
+            {
+                int fallbackW = Math.Max(100, (int)(screenW * 0.18f));
+                int fallbackH = Math.Max(20, (int)(screenH * 0.03f));
+                int fallbackBottom = screenH - Math.Max(8, (int)(screenH * 0.01f));
+                anchorRect = new Rectangle((screenW - fallbackW) / 2, fallbackBottom - fallbackH, fallbackW, fallbackH);
+            }
+
+            int x = anchorRect.Right + gapX;
+            if (x + podW > screenW - 8)
+            {
+                // Fallback to left of powerIndicator if somehow cramped on ultra-narrow windows
+                int altX = anchorRect.Left - gapX - podW;
+                x = altX >= 8 ? altX : Math.Max(8, screenW - podW - 8);
+            }
+            int y = Math.Clamp(anchorRect.Bottom - podH, 8, Math.Max(8, screenH - podH - 8));
+            return new Rectangle(x, y, podW, podH);
+        }
+
+        private void UpdateAndRegisterTurretShieldPod(
+            Item? periscopeItem,
+            Item turretItem,
+            Turret turret,
+            ShieldRuntimeState state,
+            int order)
+        {
+            EnsureLocCacheLanguageCurrent();
+            EnsureTurretShieldPodWidgets();
+            if (_turretPodFrame == null) { return; }
+
+            _activePeriscopeItem = periscopeItem;
+            _activeTurretItem = turretItem;
+
+            double now = Timing.TotalTime;
+            bool showNumeric = ShieldDefinitions.Settings.ShowNumericReadouts;
+
+            if (turretItem.ID != _turretPodCacheItemId || (now - _turretPodLastDrawTime) > 0.5)
+            {
+                ResetTurretPodHudCache();
+                _turretToggleLockUntil = 0.0;
+                _turretToggleOptimisticEnabled = false;
+                _turretPodCacheItemId = turretItem.ID;
+                _turretPodMountTime = now;
+            }
+            _turretPodLastDrawTime = now;
+
+            Rectangle podRect = ComputeDockedTurretShieldPodRect(turret, showNumeric);
+            _turretPodLastRect = podRect;
+
+            var rt = _turretPodFrame.RectTransform;
+            if (rt.NonScaledSize.X != podRect.Width || rt.NonScaledSize.Y != podRect.Height ||
+                rt.AbsoluteOffset.X != podRect.X || rt.AbsoluteOffset.Y != podRect.Y)
+            {
+                rt.NonScaledSize = new Point(podRect.Width, podRect.Height);
+                rt.AbsoluteOffset = new Point(podRect.X, podRect.Y);
+                rt.RecalculateAll(resize: true, scale: false, withChildren: true);
+            }
+
+            bool displayEnabled = now < _turretToggleLockUntil
+                ? _turretToggleOptimisticEnabled
+                : state.IsEnabled;
+
+            if (_turretToggleButton != null)
+            {
+                _turretToggleButton.Selected = displayEnabled;
+            }
+            SetLedState(_turretToggleLed, displayEnabled);
+
+            var status = state.GetStatusKind();
+            float lockoutRem = ResolveRemainingLockoutSec(state, status);
+            int lockoutTenths = lockoutRem > 0.05f ? (int)MathF.Ceiling(lockoutRem * 10f) : 0;
+
+            Color stateColor = GetIntegrityBarColor(state, status);
+            _turretIconTint = displayEnabled ? stateColor : UiMutedWarm * 0.72f;
+
+            // Button short ON/OFF label (integer-key cached)
+            int btnKey = (displayEnabled ? 1 : 0) | (_locVersion << 2);
+            if (btnKey != _turretPodCacheBtnKey)
+            {
+                _turretPodCacheBtnKey = btnKey;
+                _turretPodCacheBtnText = displayEnabled
+                    ? GetLoc("shield.ui.on", "ON")
+                    : GetLoc("shield.ui.off", "OFF");
+                if (_turretToggleLabel != null)
+                {
+                    _turretToggleLabel.Text = _turretPodCacheBtnText;
+                    _turretToggleLabel.TextColor = displayEnabled ? UiTextBright : UiMutedWarm;
+                }
+            }
+            else if (_turretToggleLabel != null)
+            {
+                Color targetBtnCol = displayEnabled ? UiTextBright : UiMutedWarm;
+                if (_turretToggleLabel.TextColor != targetBtnCol)
+                {
+                    _turretToggleLabel.TextColor = targetBtnCol;
+                }
+            }
+
+            // Right header: quiet "SHIELD" (or "+400 kW" when ShowNumericReadouts) normally; fault badge ONLY on fault
+            bool isFault =
+                status == ShieldStatusKind.Collapsed ||
+                status == ShieldStatusKind.EmpDisrupted ||
+                status == ShieldStatusKind.LowVoltage;
+            float kw = ResolveDisplayPowerKw(turretItem, state);
+            int kwInt = (int)Math.Round(kw);
+            long headerKey = ((long)_locVersion << 40)
+                | ((long)(showNumeric ? 1 : 0) << 39)
+                | ((long)(isFault ? 1 : 0) << 38)
+                | ((long)(displayEnabled ? 1 : 0) << 37)
+                | ((long)((int)status & 0x1F) << 32)
+                | ((long)(lockoutTenths & 0xFFFF) << 16)
+                | (long)(kwInt & 0xFFFF);
+
+            if (headerKey != _turretPodCacheHeaderKey)
+            {
+                _turretPodCacheHeaderKey = headerKey;
+                Color headerCol;
+                if (isFault)
+                {
+                    _turretPodCacheHeaderText = FormatPeriscopeStatusBadge(status, lockoutTenths, showTimers: lockoutTenths > 0, out headerCol);
+                }
+                else if (showNumeric && displayEnabled && kwInt > 0)
+                {
+                    string kwUnit = GetLoc("kilowatt", "kW");
+                    _turretPodCacheHeaderText = $"+{kwInt.ToString("N0", CultureInfo.InvariantCulture)} {kwUnit}";
+                    headerCol = UiTextNormal;
+                }
+                else
+                {
+                    _turretPodCacheHeaderText = GetLoc("shield.turretaddon.hud.label", "SHIELD");
+                    headerCol = displayEnabled ? UiTextNormal : UiMutedWarm;
+                }
+
+                if (_turretStatusLabel != null)
+                {
+                    _turretStatusLabel.Text = _turretPodCacheHeaderText;
+                    _turretStatusLabel.TextColor = headerCol;
+                }
+            }
+
+            // Native Integrity Progress Bar
+            float pct = state.NormalizedCharge;
+            if (_turretIntegrityBar != null)
+            {
+                _turretIntegrityBar.BarSize = pct;
+                _turretIntegrityBar.Color = stateColor;
+            }
+
+            // Rich hover tooltip (exact HP/MaxHP, live +kW load, RMB / click hint) — integer-key cached
+            int hpInt = (int)Math.Round(state.CurrentHp);
+            int maxHpInt = (int)Math.Round(state.MaxHp);
+            int pctInt = (int)Math.Round(pct * 100f);
+            long tipKey = ((long)_locVersion << 44)
+                | ((long)(hpInt & 0x7FFF) << 29)
+                | ((long)(maxHpInt & 0x7FFF) << 14)
+                | ((long)(kwInt & 0x1FFF) << 1)
+                | (long)(displayEnabled ? 1 : 0);
+
+            if (tipKey != _turretPodCacheTipKey)
+            {
+                _turretPodCacheTipKey = tipKey;
+                string kwUnit = GetLoc("kilowatt", "kW");
+                string title = GetLoc("shield.ui.turretaddon.suffix", "Bastion Shield");
+                string hint = GetLoc("shield.periscope.hint.addon", "RMB / Click: Toggle Shield");
+                string powerPart = displayEnabled && kwInt > 0
+                    ? $" · +{kwInt.ToString("N0", CultureInfo.InvariantCulture)} {kwUnit}"
+                    : string.Empty;
+                _turretPodCacheTipText = $"{title}: {hpInt.ToString("N0", CultureInfo.InvariantCulture)} / {maxHpInt.ToString("N0", CultureInfo.InvariantCulture)} ({pctInt}%){powerPart}\n{hint}";
+
+                _turretPodFrame.ToolTip = _turretPodCacheTipText;
+                if (_turretToggleButton != null) { _turretToggleButton.ToolTip = _turretPodCacheTipText; }
+                if (_turretIntegrityBar != null) { _turretIntegrityBar.ToolTip = _turretPodCacheTipText; }
+            }
+
+            // Register with Barotrauma's native GUI pipeline so GUI.Draw renders it ONCE,
+            // hover unhides the cursor + hides crosshair, tooltips render natively, and click blocks InputType.Shoot!
+            _turretPodFrame.AddToGUIUpdateList(ignoreChildren: false, order: order);
+        }
+
+        private static void DrawPeriscopeTurretAddonHint(SpriteBatch sb, Item turretItem)
+        {
+            EnsureLocCacheLanguageCurrent();
+            var smallFont = GUIStyle.SmallFont ?? GUIStyle.Font;
+            if (smallFont == null || _turretPodLastRect.Width <= 0) { return; }
+
+            double now = Timing.TotalTime;
+            if (turretItem.ID != _turretPodCacheItemId)
+            {
+                _turretPodCacheItemId = turretItem.ID;
+                _turretPodMountTime = now;
+            }
+            _turretPodLastDrawTime = now;
+
+            double mountAge = Math.Max(0.0, now - _turretPodMountTime);
+            float hintAlpha = mountAge < PeriscopeHintFadeStartSec
+                ? 0.85f
+                : (mountAge < PeriscopeHintFadeEndSec
+                    ? 0.85f * (float)(1.0 - (mountAge - PeriscopeHintFadeStartSec) / (PeriscopeHintFadeEndSec - PeriscopeHintFadeStartSec))
+                    : 0f);
+            if (hintAlpha <= 0.02f) { return; }
+
+            string hintText = GetLoc("shield.periscope.hint.addon", "RMB / Click: Toggle Shield");
+            if (string.IsNullOrEmpty(hintText)) { return; }
+
+            int maxHintW = Math.Max(_turretPodLastRect.Width + 40, 220);
+            if (maxHintW != _turretPodHintAvailW || !string.Equals(hintText, _turretPodHintRaw, StringComparison.Ordinal))
+            {
+                _turretPodHintAvailW = maxHintW;
+                _turretPodHintRaw = hintText;
+                _turretPodHintDisplay = TruncateToFitFont(smallFont, hintText, maxHintW);
+                _turretPodHintDisplaySize = smallFont.MeasureString(_turretPodHintDisplay);
+            }
+
+            float hintX = Math.Clamp(
+                _turretPodLastRect.Center.X - _turretPodHintDisplaySize.X * 0.5f,
+                8f,
+                Math.Max(8f, GameMain.GraphicsWidth - _turretPodHintDisplaySize.X - 8f));
+            float hintY = Math.Max(4f, _turretPodLastRect.Y - _turretPodHintDisplaySize.Y - 5f);
+            Vector2 hintPos = new Vector2(hintX, hintY);
+
+            GUI.DrawString(sb, hintPos + Vector2.One, _turretPodHintDisplay, Color.Black * (0.75f * hintAlpha), font: smallFont);
+            GUI.DrawString(sb, hintPos, _turretPodHintDisplay, UiMutedWarm * hintAlpha, font: smallFont);
+        }
+
         // ---- Harmony Postfix: Controller.DrawHUD (Periscope Bastion Turret Gunner HUD) ----
 
         private static void ControllerDrawHudPostfix(Controller __instance, SpriteBatch spriteBatch, Character character)
@@ -413,6 +1223,22 @@ namespace AegisEnergyShields.Client
 
             Item? emitterItem = __instance.focusTarget;
             if (emitterItem == null || emitterItem.Removed || !ReferenceEquals(character.ViewTarget, emitterItem)) { return; }
+
+            // Equipped weapon turret: docked interactive Shield Pod is drawn natively via Controller.AddToGUIUpdateList;
+            // only render the transient 4.2s fading control hint here (never draw legacy centered standalone HUD!).
+            if (emitterItem.GetComponent<Turret>() != null && ShieldStateStore.IsTurretShieldAddon(emitterItem))
+            {
+                try
+                {
+                    DrawPeriscopeTurretAddonHint(spriteBatch, emitterItem);
+                }
+                catch (Exception ex)
+                {
+                    ClientShieldDrawUtils.LogThrottledClientWarning("ShieldInterfaceHud.TurretAddonHint", "ShieldInterfaceHud Periscope addon hint draw error", ex);
+                }
+                return;
+            }
+
             if (!ShieldDefinitions.TryGet(emitterItem, out var def) || def == null) { return; }
             if (def.Category != ShieldCategory.SubmarineDirectional || !def.SupportsSteering) { return; }
 

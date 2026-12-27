@@ -222,14 +222,25 @@ namespace AegisEnergyShields.Client
                     float bandThick = Math.Clamp(sonarR * 0.14f, 3.5f, 6.5f);
                     float innerR = Math.Max(4f, sonarR - bandThick);
                     float arcDeg = Math.Clamp(effectiveArcDeg, 10f, 359f);
-                    float facingDeg = state.ShieldDef.SupportsSteering
-                        ? ShieldMath.ClampTurretBearing(
+                    float facingDeg;
+                    if (state.IsTurretAddon && item.GetComponent<Turret>() is { } weaponTurret)
+                    {
+                        // Weapon-mounted Bastion Shield aims directly along the live gun barrel (no artificial stop-margin shrink)
+                        facingDeg = ShieldMath.NormalizeAngleDeg(-MathHelper.ToDegrees(weaponTurret.BarrelRotation));
+                    }
+                    else if (state.ShieldDef.SupportsSteering)
+                    {
+                        facingDeg = ShieldMath.ClampTurretBearing(
                             state.FacingAngleDeg,
                             mountCenterDeg,
                             mountSweepDeg,
                             arcDeg,
-                            out _)
-                        : ShieldMath.NormalizeAngleDeg(mountCenterDeg);
+                            out _);
+                    }
+                    else
+                    {
+                        facingDeg = ShieldMath.NormalizeAngleDeg(mountCenterDeg);
+                    }
 
                     // Subtle dashed legal turret sweep reference arc + physical stop ticks (steerable turrets only)
                     if (state.ShieldDef.SupportsSteering && mountSweepDeg < 359f)

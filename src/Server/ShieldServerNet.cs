@@ -56,6 +56,7 @@ namespace AegisEnergyShields.Server
 
         private readonly Dictionary<ushort, BroadcastSnapshot> _lastSent = new Dictionary<ushort, BroadcastSnapshot>();
         private readonly HashSet<ushort> _dirtyItemIds = new HashSet<ushort>();
+        private readonly HashSet<ushort> _detachedTurretIds = new HashSet<ushort>();
         private readonly List<(ushort ItemId, BroadcastSnapshot Snap)> _scratchDirtyList = new List<(ushort, BroadcastSnapshot)>(32);
         private readonly List<(ushort ItemId, BroadcastSnapshot Snap)> _scratchFlushList = new List<(ushort, BroadcastSnapshot)>(32);
         private readonly Dictionary<int, Queue<double>> _hitTimestampsByBucket = new Dictionary<int, Queue<double>>();
@@ -88,6 +89,7 @@ namespace AegisEnergyShields.Server
             ShieldEventHub.OnShieldDischargeVfx += HandleShieldDischarge;
             ShieldEventHub.OnCyberWeaponVfx += HandleCyberWeaponVfx;
             ShieldEventHub.OnShieldStateChanged += HandleShieldStateChanged;
+            ShieldEventHub.OnTurretAddonDetached += HandleTurretAddonDetached;
             ShieldEventHub.OnRoundStarted += HandleRoundStarted;
             ShieldEventHub.OnRoundEnded += HandleRoundEnded;
 
@@ -115,6 +117,7 @@ namespace AegisEnergyShields.Server
             ShieldEventHub.OnShieldDischargeVfx -= HandleShieldDischarge;
             ShieldEventHub.OnCyberWeaponVfx -= HandleCyberWeaponVfx;
             ShieldEventHub.OnShieldStateChanged -= HandleShieldStateChanged;
+            ShieldEventHub.OnTurretAddonDetached -= HandleTurretAddonDetached;
             ShieldEventHub.OnRoundStarted -= HandleRoundStarted;
             ShieldEventHub.OnRoundEnded -= HandleRoundEnded;
 
@@ -194,18 +197,26 @@ namespace AegisEnergyShields.Server
                     return;
                 }
 
-                if (!ShieldControlDispatcher.CanCharacterControlItem(actor, item))
+                if (!ShieldControlDispatcher.CanCharacterControlRequest(actor, item, op, targetItemId, sender))
                 {
                     return;
                 }
 
-                bool handled = ShieldControlDispatcher.ApplyControl(item, op, rawValue, actor, targetItemId);
+                bool handled = (op == ShieldControlOp.TurretAddonShipyardInstall ||
+                                op == ShieldControlOp.TurretAddonShipyardRemove)
+                    ? ShieldControlDispatcher.ApplyShipyardTurretAddonControl(item, op, rawValue, actor, sender)
+                    : ShieldControlDispatcher.ApplyControl(item, op, rawValue, actor, targetItemId);
                 if (!handled) { return; }
 
-                // Mark affected shield dirty so delta broadcast catches per-unit console & direct commands immediately
+                // Mark affected shield dirty so delta broadcast catches per-unit console, periscope, shipyard & direct commands immediately
                 string? prefabId = item.Prefab?.Identifier.Value;
-                if (!string.IsNullOrEmpty(prefabId) &&
-                    prefabId.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase))
+                bool usesTargetId =
+                    (!string.IsNullOrEmpty(prefabId) &&
+                     prefabId.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase)) ||
+                    (op == ShieldControlOp.SetEnabled && targetItemId != 0 && item.GetComponent<Barotrauma.Items.Components.Controller>() != null) ||
+                    op == ShieldControlOp.TurretAddonDetach;
+
+                if (usesTargetId)
                 {
                     if (targetItemId != 0)
                     {
@@ -216,6 +227,8 @@ namespace AegisEnergyShields.Server
                 }
                 else
                 {
+                    var itemState = ShieldStateStore.FindByItemId(item.ID);
+                    itemState?.MarkDirty();
                     _dirtyItemIds.Add(item.ID);
                 }
 
@@ -273,6 +286,7 @@ namespace AegisEnergyShields.Server
         {
             _lastSent.Clear();
             _dirtyItemIds.Clear();
+            _detachedTurretIds.Clear();
             _scratchDirtyList.Clear();
             _scratchFlushList.Clear();
             _hitTimestampsByBucket.Clear();
@@ -288,10 +302,20 @@ namespace AegisEnergyShields.Server
             _hasDiscreteDirty = false;
         }
 
+        private void HandleTurretAddonDetached(ushort itemId)
+        {
+            if (itemId == 0) { return; }
+            _detachedTurretIds.Add(itemId);
+            _lastSent.Remove(itemId);
+            _dirtyItemIds.Remove(itemId);
+            _hasDiscreteDirty = true;
+        }
+
         private void HandleShieldStateChanged(ShieldRuntimeState state)
         {
             if (state?.Item == null || state.Item.Removed) { return; }
             ushort id = state.Item.ID;
+            _detachedTurretIds.Remove(id);
             _dirtyItemIds.Add(id);
 
             if (!_hasDiscreteDirty)
@@ -535,9 +559,34 @@ namespace AegisEnergyShields.Server
         private void BroadcastDirtyStates(IGameNetwork net, IReadOnlyList<NetClient> clients, bool flushContinuous)
         {
             var all = ShieldStateStore.AllTrackedStates;
-            if (all.Count == 0) { return; }
+            if (all.Count == 0 && _detachedTurretIds.Count == 0) { return; }
 
             _scratchFlushList.Clear();
+
+            // Flush explicit 1-shot TurretAddonTier.None clear records for detached/removed turret shields
+            if (_detachedTurretIds.Count > 0)
+            {
+                foreach (ushort detachedId in _detachedTurretIds)
+                {
+                    if (ShieldStateStore.FindByItemId(detachedId) != null) { continue; }
+                    _scratchFlushList.Add((detachedId, new BroadcastSnapshot
+                    {
+                        Hp = 0f,
+                        MaxHp = 1f,
+                        Flags = 0,
+                        AngleQuant = 0,
+                        PhaseQuant = 0,
+                        PowerKwQuant = 0,
+                        CapPctQuant = AegisShieldStateRecord.NoCapacitorByte,
+                        RechargePctQuant = 100,
+                        MountCenterQuant = 0,
+                        MountSweepQuant = 0,
+                        LockoutTenths = 0,
+                        EmpLockoutTenths = 0
+                    }));
+                }
+                _detachedTurretIds.Clear();
+            }
 
             for (int i = 0; i < all.Count; i++)
             {

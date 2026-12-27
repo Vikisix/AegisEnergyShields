@@ -254,9 +254,9 @@
     </Holdable>
   </Item>
 
-  <!-- 10. Biome 2 (Europan Ridge, diff 15): Hull Defense Engineering Bundle (Breach-Seal + Small Retrofit) -->
+  <!-- 10. Biome 2 (Europan Ridge, diff 15): Hull Defense Engineering Bundle (Breach-Seal + Small Retrofit + Small Turret Shield Module) -->
   <Item name="" description="" identifier="blueprint_recipe_hull_defense" category="Misc" tags="smallitem,blueprint"
-        UnlockedRecipeInToolTip="subshield_breachseal;subshield_retrofit_small"
+        UnlockedRecipeInToolTip="subshield_breachseal;subshield_retrofit_small;bastion_turret_module_small"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
     <Price baseprice="1600" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="15" sold="false">
       <Price storeidentifier="merchantoutpost" sold="true" />
@@ -275,7 +275,7 @@
     <Body width="110" height="44" density="8" />
     <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
       <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
-      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="subshield_breachseal,subshield_retrofit_small" disabledeltatime="true">
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="subshield_breachseal,subshield_retrofit_small,bastion_turret_module_small" disabledeltatime="true">
         <Conditional Condition="lte 0" />
         <RemoveItem />
       </StatusEffect>
@@ -309,9 +309,9 @@
     </Holdable>
   </Item>
 
-  <!-- 12. Biome 3 (Aphotic Plateau, diff 35): Bastion Heavy Hull Retrofit Emitter Schematic -->
+  <!-- 12. Biome 3 (Aphotic Plateau, diff 35): Bastion Heavy Hull & Turret Emitter Schematic -->
   <Item name="" description="" identifier="blueprint_recipe_retrofit_large" category="Misc" tags="smallitem,blueprint"
-        UnlockedRecipeInToolTip="subshield_retrofit_large"
+        UnlockedRecipeInToolTip="subshield_retrofit_large;bastion_turret_module_large"
         cargocontaineridentifier="metalcrate" scale="0.5" impactsoundtag="impact_soft">
     <Price baseprice="2200" canbespecial="false" minavailable="1" maxavailable="1" minleveldifficulty="35" sold="false">
       <Price storeidentifier="merchantcity" sold="true" />
@@ -329,7 +329,7 @@
     <Body width="110" height="44" density="8" />
     <Holdable slots="Any,RightHand+LeftHand" aimable="false" aimpos="40,-20" handle1="5,0" aimangle="260" swingamount="0,3" swingspeed="0.5" swingwhenaiming="true" msg="ItemMsgPickUpSelect">
       <StatusEffect type="OnSecondaryUse" target="This" Condition="-10" />
-      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="subshield_retrofit_large" disabledeltatime="true">
+      <StatusEffect type="OnSecondaryUse" target="This,Character" unlockrecipe="subshield_retrofit_large,bastion_turret_module_large" disabledeltatime="true">
         <Conditional Condition="lte 0" />
         <RemoveItem />
       </StatusEffect>

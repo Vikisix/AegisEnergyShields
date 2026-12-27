@@ -1,5 +1,6 @@
 using System;
 using Barotrauma.Items.Components;
+using NetClient = Barotrauma.Networking.Client;
 
 namespace AegisEnergyShields
 {
@@ -18,7 +19,10 @@ namespace AegisEnergyShields
         SetFacingAngle = 6,
         SetRechargeRate = 7,
         TriggerPhaseDischarge = 8,
-        SetDomeRadius = 9
+        SetDomeRadius = 9,
+        TurretAddonShipyardInstall = 10,
+        TurretAddonShipyardRemove = 11,
+        TurretAddonDetach = 12
     }
 
     /// <summary>
@@ -73,6 +77,9 @@ namespace AegisEnergyShields
                 case ShieldControlOp.SetRechargeRate:
                 case ShieldControlOp.TriggerPhaseDischarge:
                 case ShieldControlOp.SetDomeRadius:
+                case ShieldControlOp.TurretAddonShipyardInstall:
+                case ShieldControlOp.TurretAddonShipyardRemove:
+                case ShieldControlOp.TurretAddonDetach:
                     return true;
                 default:
                     return false;
@@ -112,6 +119,18 @@ namespace AegisEnergyShields
                 case ShieldControlOp.SetFixedMode:
                 case ShieldControlOp.TriggerPhaseDischarge:
                     return value >= 0.5f ? 1f : 0f;
+
+                case ShieldControlOp.TurretAddonShipyardInstall:
+                {
+                    int rounded = (int)MathF.Round(value);
+                    return rounded == (int)TurretAddonTier.Large
+                        ? (float)TurretAddonTier.Large
+                        : (rounded == (int)TurretAddonTier.Small ? (float)TurretAddonTier.Small : 0f);
+                }
+
+                case ShieldControlOp.TurretAddonShipyardRemove:
+                case ShieldControlOp.TurretAddonDetach:
+                    return 0f;
 
                 default:
                     return 0f;
@@ -234,6 +253,96 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
+        /// Server-authoritative validation for toggling a turret-mounted Bastion shield via its linked/wired
+        /// Periscope (<see cref="Controller"/>). Requires the actor to be alive, conscious, capable of interacting,
+        /// actively operating <paramref name="periscope"/>, and <paramref name="periscope"/> targeting the equipped
+        /// <paramref name="turret"/>.
+        /// </summary>
+        public static bool CanCharacterControlTurretViaPeriscope(Character? actor, Item? periscope, Item? turret)
+        {
+            if (actor == null || actor.Removed || actor.IsDead || actor.IsIncapacitated || !actor.CanInteract)
+            {
+                return false;
+            }
+            if (periscope == null || periscope.Removed || turret == null || turret.Removed)
+            {
+                return false;
+            }
+            if (!ShieldStateStore.IsTurretShieldAddon(turret))
+            {
+                return false;
+            }
+
+            var ctrl = periscope.GetComponent<Controller>();
+            if (ctrl == null) { return false; }
+
+            bool operatingPeriscope =
+                ReferenceEquals(actor.SelectedItem, periscope) ||
+                ReferenceEquals(actor.SelectedSecondaryItem, periscope) ||
+                ReferenceEquals(ctrl.User, actor);
+            if (!operatingPeriscope) { return false; }
+
+            Item? focusTarget = Patches.ExteriorMountPatches.ResolvePeriscopeTargetTurretSideEffectFree(periscope);
+            return ReferenceEquals(focusTarget, turret);
+        }
+
+        /// <summary>
+        /// Unified server-authoritative request authorization covering direct items (<see cref="CanCharacterControlItem"/>),
+        /// Periscope turret shield toggles (<see cref="CanCharacterControlTurretViaPeriscope"/>), Shipyard Customize-tab
+        /// per-turret install/remove requests, and wrench detachment requests.
+        /// </summary>
+        public static bool CanCharacterControlRequest(
+            Character? actor,
+            Item? item,
+            ShieldControlOp op,
+            ushort targetItemId = 0,
+            NetClient? netClient = null)
+        {
+            if (!IsValidControlOp(op) || item == null || item.Removed)
+            {
+                return false;
+            }
+
+            if (op == ShieldControlOp.TurretAddonShipyardInstall)
+            {
+                if (actor == null || actor.Removed || actor.IsDead || actor.IsIncapacitated) { return false; }
+                return SubmarineShieldManager.EvaluateShipyardTurretAddonInstall(item, actor, netClient).CanExecute;
+            }
+
+            if (op == ShieldControlOp.TurretAddonShipyardRemove)
+            {
+                if (actor == null || actor.Removed || actor.IsDead || actor.IsIncapacitated) { return false; }
+                return SubmarineShieldManager.EvaluateShipyardTurretAddonRemove(item, actor, netClient).CanExecute;
+            }
+
+            if (op == ShieldControlOp.TurretAddonDetach)
+            {
+                if (actor == null || actor.Removed || actor.IsDead || actor.IsIncapacitated || !actor.CanInteract)
+                {
+                    return false;
+                }
+                Item? wrench = Patches.ExteriorMountPatches.FindHeldTurretDetachWrench(actor);
+                if (wrench == null) { return false; }
+                Item? targetTurret = targetItemId != 0
+                    ? Entity.FindEntityByID(targetItemId) as Item
+                    : (Patches.ExteriorMountPatches.TryResolveTurretFromInteractable(item, out var resolved) ? resolved : null);
+                if (targetTurret == null || !ShieldStateStore.IsTurretShieldAddon(targetTurret)) { return false; }
+                var candidate = Patches.ExteriorMountPatches.EvaluateTurretAddonDetach(wrench, actor, item.WorldPosition);
+                return candidate.IsReady && ReferenceEquals(candidate.TargetTurret, targetTurret);
+            }
+
+            if (op == ShieldControlOp.SetEnabled &&
+                targetItemId != 0 &&
+                item.GetComponent<Controller>() != null &&
+                Entity.FindEntityByID(targetItemId) is Item targetTurretItem)
+            {
+                return CanCharacterControlTurretViaPeriscope(actor, item, targetTurretItem);
+            }
+
+            return CanCharacterControlItem(actor, item);
+        }
+
+        /// <summary>
         /// Server-authoritative ownership &amp; interaction reach check for control requests.
         /// Personal wearables require <see cref="Character.HasEquippedItem(Item, bool, InvSlotType)"/>;
         /// <c>subshield_console</c> and deployed Sanctuary Domes require active selection or interaction reach.
@@ -303,6 +412,37 @@ namespace AegisEnergyShields
             Character? actor = null,
             ushort targetItemId = 0)
         {
+            return ApplyControlInternal(item, op, value, actor, targetItemId, netClient: null);
+        }
+
+        /// <summary>
+        /// Server-authoritative Shipyard Customize-tab control entry point carrying the requesting
+        /// Multiplayer <see cref="NetClient"/> so <c>CampaignMode.TryPurchase</c> and wallet refunds target
+        /// the real player's wallet cleanly.
+        /// </summary>
+        public static bool ApplyShipyardTurretAddonControl(
+            Item? turret,
+            ShieldControlOp op,
+            float value,
+            Character? actor = null,
+            NetClient? netClient = null)
+        {
+            if (op != ShieldControlOp.TurretAddonShipyardInstall &&
+                op != ShieldControlOp.TurretAddonShipyardRemove)
+            {
+                return false;
+            }
+            return ApplyControlInternal(turret, op, value, actor, turret?.ID ?? 0, netClient);
+        }
+
+        private static bool ApplyControlInternal(
+            Item? item,
+            ShieldControlOp op,
+            float value,
+            Character? actor,
+            ushort targetItemId,
+            NetClient? netClient)
+        {
             if (!IsValidControlOp(op))
             {
                 return false;
@@ -311,6 +451,43 @@ namespace AegisEnergyShields
             if (!AegisShieldsMod.IsAuthoritative || item == null || item.Removed || item.Prefab == null)
             {
                 return false;
+            }
+
+            // Shipyard per-turret Bastion Shield Add-on install/remove
+            if (op == ShieldControlOp.TurretAddonShipyardInstall)
+            {
+                return SubmarineShieldManager.TryExecuteShipyardTurretAddonInstall(item, actor, netClient, out _);
+            }
+            if (op == ShieldControlOp.TurretAddonShipyardRemove)
+            {
+                return SubmarineShieldManager.TryExecuteShipyardTurretAddonRemove(item, actor, netClient, out _);
+            }
+
+            // Explicit wrench detachment request
+            if (op == ShieldControlOp.TurretAddonDetach)
+            {
+                if (actor == null) { return false; }
+                Item? wrench = Patches.ExteriorMountPatches.FindHeldTurretDetachWrench(actor);
+                if (wrench == null) { return false; }
+                return Patches.ExteriorMountPatches.TryDetachTurretAddonWithWrench(wrench, actor, item.WorldPosition, out _);
+            }
+
+            // Periscope HUD button toggle for turret-mounted Bastion shield
+            if (op == ShieldControlOp.SetEnabled &&
+                targetItemId != 0 &&
+                item.GetComponent<Controller>() != null)
+            {
+                Item? targetTurret = Entity.FindEntityByID(targetItemId) as Item;
+                if (targetTurret == null || targetTurret.Removed || !ShieldStateStore.IsTurretShieldAddon(targetTurret))
+                {
+                    return false;
+                }
+                if (actor != null && !CanCharacterControlTurretViaPeriscope(actor, item, targetTurret))
+                {
+                    return false;
+                }
+                float clampedPeriscopeVal = ClampControlValue(op, value, null);
+                return InvokeSubHandlers(_subControlCache, item, op, clampedPeriscopeVal, actor, targetItemId);
             }
 
             if (actor != null && !CanCharacterControlItem(actor, item))

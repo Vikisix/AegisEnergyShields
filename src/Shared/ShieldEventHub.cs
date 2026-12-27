@@ -163,6 +163,11 @@ namespace AegisEnergyShields
         private static double _onShieldStateChangedErrTime = -999.0;
         private static int _onShieldStateChangedErrSuppressed;
 
+        private static Action<ushort>? _onTurretAddonDetached;
+        private static volatile Action<ushort>[] _onTurretAddonDetachedCache = Array.Empty<Action<ushort>>();
+        private static double _onTurretAddonDetachedErrTime = -999.0;
+        private static int _onTurretAddonDetachedErrSuppressed;
+
         private static Action? _onRoundStarted;
         private static volatile Action[] _onRoundStartedCache = Array.Empty<Action>();
         private static double _onRoundStartedErrTime = -999.0;
@@ -227,6 +232,13 @@ namespace AegisEnergyShields
         {
             add { if (value != null) { lock (EventLock) { _onShieldStateChangedCache = CombineAndSnapshot(ref _onShieldStateChanged, value); } } }
             remove { if (value != null) { lock (EventLock) { _onShieldStateChangedCache = RemoveAndSnapshot(ref _onShieldStateChanged, value); } } }
+        }
+
+        /// <summary>Fired when a Bastion Turret Shield Add-on is detached or removed from an existing weapon turret.</summary>
+        public static event Action<ushort>? OnTurretAddonDetached
+        {
+            add { if (value != null) { lock (EventLock) { _onTurretAddonDetachedCache = CombineAndSnapshot(ref _onTurretAddonDetached, value); } } }
+            remove { if (value != null) { lock (EventLock) { _onTurretAddonDetachedCache = RemoveAndSnapshot(ref _onTurretAddonDetached, value); } } }
         }
 
         /// <summary>Fired after a round starts.</summary>
@@ -348,6 +360,12 @@ namespace AegisEnergyShields
         public static void RaiseShieldStateChanged(ShieldRuntimeState state) =>
             Dispatch(_onShieldStateChangedCache, state, nameof(OnShieldStateChanged), ref _onShieldStateChangedErrTime, ref _onShieldStateChangedErrSuppressed);
 
+        public static void RaiseTurretAddonDetached(ushort itemId)
+        {
+            if (itemId == 0) { return; }
+            Dispatch(_onTurretAddonDetachedCache, itemId, nameof(OnTurretAddonDetached), ref _onTurretAddonDetachedErrTime, ref _onTurretAddonDetachedErrSuppressed);
+        }
+
         public static void RaiseRoundStarted() =>
             Dispatch(_onRoundStartedCache, nameof(OnRoundStarted), ref _onRoundStartedErrTime, ref _onRoundStartedErrSuppressed);
 
@@ -377,6 +395,8 @@ namespace AegisEnergyShields
             private readonly Action<ShieldAudioCueEventArgs>[] _audioCueCache;
             private readonly Action<ShieldRuntimeState>? _stateChanged;
             private readonly Action<ShieldRuntimeState>[] _stateChangedCache;
+            private readonly Action<ushort>? _turretAddonDetached;
+            private readonly Action<ushort>[] _turretAddonDetachedCache;
             private readonly Action? _roundStarted;
             private readonly Action[] _roundStartedCache;
             private readonly Action? _roundEnded;
@@ -403,6 +423,8 @@ namespace AegisEnergyShields
                     _audioCueCache = _onShieldAudioCueCache;
                     _stateChanged = _onShieldStateChanged;
                     _stateChangedCache = _onShieldStateChangedCache;
+                    _turretAddonDetached = _onTurretAddonDetached;
+                    _turretAddonDetachedCache = _onTurretAddonDetachedCache;
                     _roundStarted = _onRoundStarted;
                     _roundStartedCache = _onRoundStartedCache;
                     _roundEnded = _onRoundEnded;
@@ -433,6 +455,8 @@ namespace AegisEnergyShields
                     _onShieldAudioCueCache = _audioCueCache;
                     _onShieldStateChanged = _stateChanged;
                     _onShieldStateChangedCache = _stateChangedCache;
+                    _onTurretAddonDetached = _turretAddonDetached;
+                    _onTurretAddonDetachedCache = _turretAddonDetachedCache;
                     _onRoundStarted = _roundStarted;
                     _onRoundStartedCache = _roundStartedCache;
                     _onRoundEnded = _roundEnded;
@@ -470,6 +494,8 @@ namespace AegisEnergyShields
             _onShieldAudioCueCache = Array.Empty<Action<ShieldAudioCueEventArgs>>();
             _onShieldStateChanged = null;
             _onShieldStateChangedCache = Array.Empty<Action<ShieldRuntimeState>>();
+            _onTurretAddonDetached = null;
+            _onTurretAddonDetachedCache = Array.Empty<Action<ushort>>();
             _onRoundStarted = null;
             _onRoundStartedCache = Array.Empty<Action>();
             _onRoundEnded = null;
@@ -495,6 +521,8 @@ namespace AegisEnergyShields
             _onShieldAudioCueErrSuppressed = 0;
             _onShieldStateChangedErrTime = -999.0;
             _onShieldStateChangedErrSuppressed = 0;
+            _onTurretAddonDetachedErrTime = -999.0;
+            _onTurretAddonDetachedErrSuppressed = 0;
             _onRoundStartedErrTime = -999.0;
             _onRoundStartedErrSuppressed = 0;
             _onRoundEndedErrTime = -999.0;
