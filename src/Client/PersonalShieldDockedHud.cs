@@ -1573,9 +1573,10 @@ namespace AegisEnergyShields.Client
                 string hint = !string.IsNullOrEmpty(disKey)
                     ? FormatLocParam(
                         ShieldInterfaceHud.GetLoc("shield.ui.discharge.clickorkey", "Click or [{key}] to discharge"),
-                        "{key}", "[key]", disKey)
+                        "{key}", string.Empty, disKey)
                     : ShieldInterfaceHud.GetLoc("shield.ui.discharge", "Discharge");
-                string tip = $"{itemName} · {phaseLbl}: {phasePctInt}%\n{hint}";
+                string rebindHint = ShieldInterfaceHud.GetLoc("shield.ui.rebindhint", "Rebind in Settings → Mod Settings");
+                string tip = $"{itemName} · {phaseLbl}: {phasePctInt}%\n{hint}\n{rebindHint}";
                 sub.CacheTooltip = tip;
                 sub.PhaseBar.ToolTip = tip;
                 sub.DischargeButton.ToolTip = tip;
@@ -1792,9 +1793,15 @@ namespace AegisEnergyShields.Client
             string toggleHint = !string.IsNullOrEmpty(keyLabel)
                 ? FormatLocParam(
                     ShieldInterfaceHud.GetLoc("shield.ui.clickorkey", "Click or [{key}] to toggle"),
-                    "{key}", "[key]", keyLabel)
+                    "{key}", string.Empty, keyLabel)
                 : ShieldInterfaceHud.GetLoc("shield.ui.clickonly", "Click to toggle");
             TipBuilder.Append('\n').Append(toggleHint);
+
+            if (!PersonalShieldManager.IsProstheticShieldDef(state.ShieldDef))
+            {
+                TipBuilder.Append('\n').Append(
+                    ShieldInterfaceHud.GetLoc("shield.ui.rebindhint", "Rebind in Settings → Mod Settings"));
+            }
 
             return TipBuilder.ToString();
         }

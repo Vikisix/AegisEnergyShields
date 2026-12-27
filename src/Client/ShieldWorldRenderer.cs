@@ -36,33 +36,29 @@ namespace AegisEnergyShields.Client
         internal static readonly Rectangle RectDirectionalShieldIcon = new Rectangle(384, 0, 128, 128);
         private static readonly Vector2 AtlasFxOrigin = new Vector2(64f, 64f);
 
-        // Turret-mounted Bastion Shield addon sprite layout inside SubShieldTurrets.png (1024x1024, verified via sprite_manifest.json)
-        private static readonly Rectangle RectAddonSponsonSmall = new Rectangle(256, 0, 96, 224);
-        private static readonly Rectangle RectAddonSponsonSmallEmissive = new Rectangle(928, 0, 96, 224);
-        private static readonly Rectangle RectAddonHubSmall = new Rectangle(704, 792, 96, 96);
-        private static readonly Rectangle RectAddonHubSmallEmissive = new Rectangle(808, 792, 96, 96);
-        private static readonly Rectangle RectAddonSponsonLarge = new Rectangle(448, 256, 128, 304);
-        private static readonly Rectangle RectAddonSponsonLargeEmissive = new Rectangle(576, 256, 128, 304);
-        private static readonly Rectangle RectAddonHubLarge = new Rectangle(704, 640, 144, 144);
-        private static readonly Rectangle RectAddonHubLargeEmissive = new Rectangle(864, 640, 144, 144);
+        // Turret-mounted Bastion Shield attach-point collar sprites inside SubShieldTurrets.png (1024x1024)
+        // Small is packed as a full symmetric collar (320x128); Large is packed as the symmetric right half (256x152,
+        // left edge X=0 is centerline seam) and drawn right + FlipHorizontally left for a seamless 512x152 collar.
+        private static readonly Rectangle RectAddonMountSmall = new Rectangle(704, 640, 320, 128);
+        private static readonly Rectangle RectAddonMountSmallEmissive = new Rectangle(704, 768, 320, 128);
+        private static readonly Rectangle RectAddonMountLargeHalf = new Rectangle(448, 256, 256, 152);
+        private static readonly Rectangle RectAddonMountLargeHalfEmissive = new Rectangle(448, 408, 256, 152);
 
-        // Exact inner mounting rail origins & top emitter tip lens centroids (measured from packed cells in SubShieldTurrets.png)
-        private const float AddonSmallBracketOriginX = 8f;    // inner bolted rail at x=6 (+2px overlap into carriage)
-        private const float AddonSmallPivotOriginY = 190f;    // 224 * 0.85 pivot
-        private const float AddonSmallTipCentroidX = 45.7f;
-        private const float AddonSmallTipCentroidY = 20.9f;
-        private const float AddonLargeBracketOriginX = 6f;    // inner bolted rail at x=4 (+2px overlap into carriage)
-        private const float AddonLargePivotOriginY = 258f;    // 304 * 0.85 pivot
-        private const float AddonLargeTipCentroidX = 60.3f;
-        private const float AddonLargeTipCentroidY = 34.0f;
+        // Exact measured anchor origins (seated flush on SwappableItem.SwapOrigin) & flanking emitter tip centroids
+        // relative to anchor in texture pixels (+X right, -Y outward from hull; verified against packed SubShieldTurrets.png).
+        private const float AddonSmallAnchorOriginX = 160f;
+        private const float AddonSmallAnchorOriginY = 122f;
+        private const float AddonSmallTipOffsetX = 120.5f;
+        private const float AddonSmallTipOffsetY = -106.8f;
+
+        private const float AddonLargeHalfAnchorOriginX = 0f;
+        private const float AddonLargeHalfAnchorOriginY = 146f;
+        private const float AddonLargeTipOffsetX = 216.8f;
+        private const float AddonLargeTipOffsetY = -127.7f;
 
         private readonly struct TurretAddonGeometry
         {
-            public readonly Vector2 PivotDraw;
-            public readonly Vector2 FwdDraw;
-            public readonly Vector2 RightDraw;
-            public readonly Vector2 LeftPosDraw;
-            public readonly Vector2 RightPosDraw;
+            public readonly Vector2 AnchorDraw;
             public readonly Vector2 LeftTipDraw;
             public readonly Vector2 RightTipDraw;
             public readonly float DrawRot;
@@ -70,22 +66,14 @@ namespace AegisEnergyShields.Client
             public readonly bool IsLarge;
 
             public TurretAddonGeometry(
-                Vector2 pivotDraw,
-                Vector2 fwdDraw,
-                Vector2 rightDraw,
-                Vector2 leftPosDraw,
-                Vector2 rightPosDraw,
+                Vector2 anchorDraw,
                 Vector2 leftTipDraw,
                 Vector2 rightTipDraw,
                 float drawRot,
                 float scale,
                 bool isLarge)
             {
-                PivotDraw = pivotDraw;
-                FwdDraw = fwdDraw;
-                RightDraw = rightDraw;
-                LeftPosDraw = leftPosDraw;
-                RightPosDraw = rightPosDraw;
+                AnchorDraw = anchorDraw;
                 LeftTipDraw = leftTipDraw;
                 RightTipDraw = rightTipDraw;
                 DrawRot = drawRot;
@@ -388,7 +376,6 @@ namespace AegisEnergyShields.Client
         private readonly VertexPositionColorTexture[] _meshVerts = new VertexPositionColorTexture[MaxMeshQuads * 4];
         private readonly HashSet<ushort> _projectingSealIds = new HashSet<ushort>();
         private readonly Dictionary<ushort, float> _visualBarrelAngles = new Dictionary<ushort, float>();
-        private readonly Dictionary<Identifier, float> _turretSponsonSpanCache = new Dictionary<Identifier, float>(16);
         private readonly Dictionary<ushort, SmoothedPersonalAura> _personalAuraCache = new Dictionary<ushort, SmoothedPersonalAura>();
         private readonly Dictionary<ushort, BladeAnimState> _bladeAnimStates = new Dictionary<ushort, BladeAnimState>();
         private readonly Dictionary<ushort, BucklerAnimState> _bucklerAnimStates = new Dictionary<ushort, BucklerAnimState>(8);
@@ -478,7 +465,6 @@ namespace AegisEnergyShields.Client
             _bladeEmbers.Clear();
             _projectingSealIds.Clear();
             _visualBarrelAngles.Clear();
-            _turretSponsonSpanCache.Clear();
             _personalAuraCache.Clear();
             _bladeAnimStates.Clear();
             _bucklerAnimStates.Clear();
@@ -1557,103 +1543,115 @@ namespace AegisEnergyShields.Client
                 postfix: nameof(TurretDrawPostfix));
         }
 
-        private float ResolveTurretSponsonHalfSpanTexPx(Turret turret, TurretAddonTier tier)
+        private static TurretAddonGeometry ComputeTurretAddonGeometry(Turret turret, TurretAddonTier tier)
         {
             bool isLarge = tier == TurretAddonTier.Large;
-            Identifier prefabId = turret.Item?.Prefab?.Identifier ?? Identifier.Empty;
-            if (!prefabId.IsEmpty && _turretSponsonSpanCache.TryGetValue(prefabId, out float cached))
+            Item? item = turret.Item;
+            float itemScale = item?.Scale ?? 0.5f;
+            if (!float.IsFinite(itemScale) || itemScale <= 0.01f) { itemScale = 0.5f; }
+
+            if (item == null)
             {
-                return cached;
+                Vector2 fallbackDraw = turret.GetDrawPos();
+                return new TurretAddonGeometry(
+                    fallbackDraw,
+                    fallbackDraw,
+                    fallbackDraw,
+                    0f,
+                    itemScale,
+                    isLarge);
             }
 
-            float measuredWidth = 0f;
-            if (turret.RailSprite != null && turret.RailSpriteSpin <= 0.001f)
-            {
-                measuredWidth = MathF.Max(measuredWidth, turret.RailSprite.size.X);
-            }
-            if (turret.BarrelSprite != null)
-            {
-                measuredWidth = MathF.Max(measuredWidth, turret.BarrelSprite.size.X);
-            }
+            float prefabScale = item.Prefab != null && float.IsFinite(item.Prefab.Scale) && item.Prefab.Scale > 0.01f
+                ? item.Prefab.Scale
+                : 0.5f;
+            // Collars are authored at Barotrauma's standard 0.5 turret scale (2 tex px per world px);
+            // normalizing by (itemScale / prefabScale) fits vanilla, sub-scaled, and 1x/4x modded turrets identically.
+            float collarScale = Math.Clamp(0.5f * (itemScale / prefabScale), 0.15f, 2.0f);
 
-            float minSpan = isLarge ? 108f : 44f;
-            float maxSpan = isLarge ? 162f : 84f;
-            float fallbackSpan = isLarge ? 128f : 62f;
-            float resolved = measuredWidth > 1f
-                ? Math.Clamp(measuredWidth * 0.44f, minSpan, maxSpan)
-                : fallbackSpan;
+            // Exact mirror of Barotrauma Item.Replace (IL_00a3..IL_00fc): anchor directly to SwappableItem.SwapOrigin
+            // relative to ItemPrefab.Size / 2 so every vanilla, DLC, and modded turret seats flush on the hull seam.
+            Sprite? sprite = item.Sprite;
+            Vector2 refSize = item.Prefab != null && item.Prefab.Size.X > 1f && item.Prefab.Size.Y > 1f
+                ? item.Prefab.Size
+                : (sprite != null && sprite.size.X > 1f && sprite.size.Y > 1f
+                    ? sprite.size
+                    : new Vector2(isLarge ? 504f : 256f, isLarge ? 504f : 256f));
 
-            if (!prefabId.IsEmpty)
-            {
-                _turretSponsonSpanCache[prefabId] = resolved;
-            }
-            return resolved;
-        }
+            SwappableItem? swappable = item.Prefab?.SwappableItem;
+            Vector2 swapOrigin = swappable != null && swappable.SwapOrigin.LengthSquared() > 1f
+                ? swappable.SwapOrigin
+                : new Vector2(refSize.X * 0.5f, refSize.Y * 0.85f);
 
-        private TurretAddonGeometry ComputeTurretAddonGeometry(Turret turret, TurretAddonTier tier)
-        {
-            bool isLarge = tier == TurretAddonTier.Large;
-            float scale = turret.Item?.Scale ?? 0.5f;
-            if (!float.IsFinite(scale) || scale <= 0.01f) { scale = 0.5f; }
+            // Mirror Item.Draw (Barotrauma.dll): vanilla turrets set <Sprite canflipy="false" /> so ventral
+            // mounts often have item.FlippedY==true alongside Rotation=180° while SpriteEffects.FlipVertically is 0.
+            // Derive actual visual flips from effective SpriteEffects, never raw item.FlippedX/FlippedY.
+            SpriteEffects effectiveEffects = (sprite?.effects ?? SpriteEffects.None) ^ item.SpriteEffects;
+            bool spriteFlippedX = (effectiveEffects & SpriteEffects.FlipHorizontally) != 0;
+            bool spriteFlippedY = (effectiveEffects & SpriteEffects.FlipVertically) != 0;
 
-            // Exact draw-space trunnion pivot incorporating rotation, scale, FlipX/Y, and Submarine.DrawPosition (NEVER recoil!)
-            Vector2 pivotDraw = turret.GetDrawPos();
-            float barrelRot = turret.BarrelRotation;
-            Vector2 fwdDraw = new Vector2(MathF.Cos(barrelRot), MathF.Sin(barrelRot));
-            Vector2 rightDraw = new Vector2(-fwdDraw.Y, fwdDraw.X);
-            float drawRot = barrelRot + MathHelper.PiOver2;
+            Vector2 localDraw = (swapOrigin - refSize * 0.5f) * itemScale;
+            if (spriteFlippedX) { localDraw.X = -localDraw.X; }
+            if (spriteFlippedY) { localDraw.Y = -localDraw.Y; }
 
-            float halfSpanTexPx = ResolveTurretSponsonHalfSpanTexPx(turret, tier);
-            float mountFwdTexPx = isLarge ? 18f : 12f;
+            float itemRot = item.RotationRad;
+            float itemCos = MathF.Cos(itemRot);
+            float itemSin = MathF.Sin(itemRot);
+            Vector2 rotatedLocalDraw = new Vector2(
+                localDraw.X * itemCos - localDraw.Y * itemSin,
+                localDraw.X * itemSin + localDraw.Y * itemCos);
 
-            Vector2 mountCenter = pivotDraw + fwdDraw * (mountFwdTexPx * scale);
-            Vector2 rightPos = mountCenter + rightDraw * (halfSpanTexPx * scale);
-            Vector2 leftPos = mountCenter - rightDraw * (halfSpanTexPx * scale);
+            Vector2 anchorDraw = WorldToDraw(item.DrawPosition) + rotatedLocalDraw;
 
-            float bracketX = isLarge ? AddonLargeBracketOriginX : AddonSmallBracketOriginX;
-            float pivotY = isLarge ? AddonLargePivotOriginY : AddonSmallPivotOriginY;
-            float tipX = isLarge ? AddonLargeTipCentroidX : AddonSmallTipCentroidX;
-            float tipY = isLarge ? AddonLargeTipCentroidY : AddonSmallTipCentroidY;
-            float tipFwdTexPx = pivotY - tipY;
-            float tipOutTexPx = tipX - bracketX;
+            // Collars are left-right symmetric: a vertically flipped custom sprite maps cleanly to +Pi rotation
+            float drawRot = spriteFlippedY ? (itemRot + MathHelper.Pi) : itemRot;
+            float cos = MathF.Cos(drawRot);
+            float sin = MathF.Sin(drawRot);
+            Vector2 rightDraw = new Vector2(cos, sin);
+            Vector2 downDraw = new Vector2(-sin, cos);
 
-            Vector2 rightTip = rightPos + fwdDraw * (tipFwdTexPx * scale) + rightDraw * (tipOutTexPx * scale);
-            Vector2 leftTip = leftPos + fwdDraw * (tipFwdTexPx * scale) - rightDraw * (tipOutTexPx * scale);
+            float tipOffX = isLarge ? AddonLargeTipOffsetX : AddonSmallTipOffsetX;
+            float tipOffY = isLarge ? AddonLargeTipOffsetY : AddonSmallTipOffsetY;
+
+            Vector2 rightTip = anchorDraw + rightDraw * (tipOffX * collarScale) + downDraw * (tipOffY * collarScale);
+            Vector2 leftTip = anchorDraw - rightDraw * (tipOffX * collarScale) + downDraw * (tipOffY * collarScale);
 
             return new TurretAddonGeometry(
-                pivotDraw,
-                fwdDraw,
-                rightDraw,
-                leftPos,
-                rightPos,
+                anchorDraw,
                 leftTip,
                 rightTip,
                 drawRot,
-                scale,
+                collarScale,
                 isLarge);
         }
 
-        private static void ResolveTurretAddonSpriteOrigins(
-            bool isLarge,
-            out Rectangle sponsonRect,
-            out Vector2 rightSponsonOrigin,
-            out Vector2 leftSponsonOrigin,
-            out Rectangle hubRect,
-            out Vector2 hubOrigin)
+        private static void DrawTurretAddonCollarSprites(
+            SpriteBatch sb,
+            Texture2D atlasTex,
+            in TurretAddonGeometry geom,
+            bool emissive,
+            Color tint,
+            float layerDepth)
         {
-            sponsonRect = isLarge ? RectAddonSponsonLarge : RectAddonSponsonSmall;
-            hubRect = isLarge ? RectAddonHubLarge : RectAddonHubSmall;
+            if (geom.IsLarge)
+            {
+                Rectangle halfRect = emissive ? RectAddonMountLargeHalfEmissive : RectAddonMountLargeHalf;
+                var rightOrigin = new Vector2(AddonLargeHalfAnchorOriginX, AddonLargeHalfAnchorOriginY);
+                var leftOrigin = new Vector2(halfRect.Width - AddonLargeHalfAnchorOriginX, AddonLargeHalfAnchorOriginY);
 
-            // Sponson is authored pointing straight UP with the bolted mounting bracket along the LEFT edge.
-            float bracketX = isLarge ? AddonLargeBracketOriginX : AddonSmallBracketOriginX;
-            float pivotY = isLarge ? AddonLargePivotOriginY : AddonSmallPivotOriginY;
-            rightSponsonOrigin = new Vector2(bracketX, pivotY);
-            // MonoGame FlipHorizontally mirrors around texture X -> invert origin.X so the mirrored bracket bolts flush on the left flank!
-            leftSponsonOrigin = new Vector2(sponsonRect.Width - bracketX, pivotY);
-            hubOrigin = new Vector2(hubRect.Width * 0.5f, hubRect.Height * 0.5f);
+                sb.Draw(atlasTex, geom.AnchorDraw, halfRect, tint, geom.DrawRot, rightOrigin, geom.Scale, SpriteEffects.None, layerDepth);
+                sb.Draw(atlasTex, geom.AnchorDraw, halfRect, tint, geom.DrawRot, leftOrigin, geom.Scale, SpriteEffects.FlipHorizontally, layerDepth);
+            }
+            else
+            {
+                Rectangle smallRect = emissive ? RectAddonMountSmallEmissive : RectAddonMountSmall;
+                var smallOrigin = new Vector2(AddonSmallAnchorOriginX, AddonSmallAnchorOriginY);
+
+                sb.Draw(atlasTex, geom.AnchorDraw, smallRect, tint, geom.DrawRot, smallOrigin, geom.Scale, SpriteEffects.None, layerDepth);
+            }
         }
 
-        // ---- Harmony Postfix: Turret.Draw (Pass A: Scene-Lit Bolted Bastion Shield Sponsons & Trunnion Hub) ----
+        // ---- Harmony Postfix: Turret.Draw (Pass A: Scene-Lit Static Hull-Mount Bastion Shield Collar) ----
 
         private static void TurretDrawPostfix(
             Turret __instance,
@@ -1678,14 +1676,7 @@ namespace AegisEnergyShields.Client
 
             try
             {
-                TurretAddonGeometry geom = inst.ComputeTurretAddonGeometry(__instance, tier);
-                ResolveTurretAddonSpriteOrigins(
-                    geom.IsLarge,
-                    out Rectangle sponsonRect,
-                    out Vector2 rightSponsonOrigin,
-                    out Vector2 leftSponsonOrigin,
-                    out Rectangle hubRect,
-                    out Vector2 hubOrigin);
+                TurretAddonGeometry geom = ComputeTurretAddonGeometry(__instance, tier);
 
                 Color drawColor = overrideColor ?? item.SpriteColor;
                 if (editing && SubEditorScreen.TransparentWiringMode && SubEditorScreen.IsWiringMode())
@@ -1694,43 +1685,9 @@ namespace AegisEnergyShields.Client
                 }
 
                 float baseDepth = itemDepth >= 0f ? itemDepth : item.GetDrawDepth();
-                float sponsonDepth = Math.Clamp(baseDepth + 0.0015f, 0.001f, 0.999f);
-                float hubDepth = Math.Clamp(baseDepth - 0.0004f, 0.001f, 0.999f);
+                float collarDepth = Math.Clamp(baseDepth - 0.0005f, 0.001f, 0.999f);
 
-                // Left & Right mirrored emitter sponsons flanking the barrel/rail (behind base dome rim)
-                spriteBatch.Draw(
-                    atlasTex,
-                    geom.RightPosDraw,
-                    sponsonRect,
-                    drawColor,
-                    geom.DrawRot,
-                    rightSponsonOrigin,
-                    geom.Scale,
-                    SpriteEffects.None,
-                    sponsonDepth);
-
-                spriteBatch.Draw(
-                    atlasTex,
-                    geom.LeftPosDraw,
-                    sponsonRect,
-                    drawColor,
-                    geom.DrawRot,
-                    leftSponsonOrigin,
-                    geom.Scale,
-                    SpriteEffects.FlipHorizontally,
-                    sponsonDepth);
-
-                // Center bolted trunnion clamp hub cap (in front of turret base)
-                spriteBatch.Draw(
-                    atlasTex,
-                    geom.PivotDraw,
-                    hubRect,
-                    drawColor,
-                    geom.DrawRot,
-                    hubOrigin,
-                    geom.Scale,
-                    SpriteEffects.None,
-                    hubDepth);
+                DrawTurretAddonCollarSprites(spriteBatch, atlasTex, in geom, emissive: false, drawColor, collarDepth);
             }
             catch (Exception ex)
             {

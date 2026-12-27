@@ -953,5 +953,147 @@ namespace AegisEnergyShields
             Assert(float.IsFinite(nanSub) && nanSub > leftFootBase && nanSub < leftArmBase,
                 $"Non-finite sub-layer must stay finite inside (LeftFoot, LeftArm), got {nanSub}");
         }
+
+        private static void TestResolveTurretArcAndHullSafeCorridor()
+        {
+            // 1. ResolveTurretArc (Option A edge-clamping: keeps full arc width inside [corridorCenter - sweep/2, corridorCenter + sweep/2])
+            // Dorsal coilgun (mc=90, ms=180 -> legal [0, 180], small addon arc=75):
+            // Aimed straight up (90 deg) -> centered at 90 deg, full 75 deg span [52.5..127.5]
+            ShieldMath.ResolveTurretArc(90f, 90f, 180f, 75f, out float cMid, out float aMid);
+            AssertNear(cMid, 90f, 0.01f, "Dorsal mid bearing unchanged");
+            AssertNear(aMid, 75f, 0.01f, "Dorsal mid preserves full 75 deg arc");
+
+            // Aimed horizontally right at 0 deg (exact AegisProvingGround coilgun_dorsal stop!) -> slides to 37.5 deg so [0..75] NEVER dips < 0 deg
+            ShieldMath.ResolveTurretArc(0f, 90f, 180f, 75f, out float cBow, out float aBow);
+            AssertNear(cBow, 37.5f, 0.01f, "Dorsal 0 deg bow stop slides arc center to 37.5 deg");
+            AssertNear(aBow, 75f, 0.01f, "Dorsal 0 deg bow stop keeps full 75 deg arc");
+            Assert(ShieldMath.IsAngleInArc(0f, cBow, aBow), "Barrel direction 0 deg stays covered at lower arc edge");
+            Assert(!ShieldMath.IsAngleInArc(355f, cBow, aBow), "Interior hull angle -5 deg (355 deg) strictly excluded");
+
+            // Aimed horizontally left at 180 deg -> slides to 142.5 deg so [105..180] NEVER dips > 180 deg
+            ShieldMath.ResolveTurretArc(180f, 90f, 180f, 75f, out float cStern, out float aStern);
+            AssertNear(cStern, 142.5f, 0.01f, "Dorsal 180 deg stern stop slides arc center to 142.5 deg");
+            AssertNear(aStern, 75f, 0.01f, "Dorsal 180 deg stern stop keeps full 75 deg arc");
+            Assert(!ShieldMath.IsAngleInArc(185f, cStern, aStern), "Interior hull angle 185 deg strictly excluded");
+
+            // Ventral flak cannon (mc=270, ms=180 -> legal [180, 360], large addon arc=90) aimed horizontally at 180 deg -> slides to 225 deg
+            ShieldMath.ResolveTurretArc(180f, 270f, 180f, 90f, out float cVentral, out float aVentral);
+            AssertNear(cVentral, 225f, 0.01f, "Ventral 180 deg stop slides large 90 deg arc center to 225 deg");
+            AssertNear(aVentral, 90f, 0.01f, "Ventral 180 deg stop keeps full 90 deg arc");
+            Assert(!ShieldMath.IsAngleInArc(175f, cVentral, aVentral), "Ventral interior angle 175 deg strictly excluded");
+
+            // Bow wraparound turret (mc=0, ms=180 -> legal [270..360) U [0..90], arc=75) aimed at 280 deg -> slides to 307.5 deg
+            ShieldMath.ResolveTurretArc(280f, 0f, 180f, 75f, out float cWrap, out float aWrap);
+            AssertNear(cWrap, 307.5f, 0.01f, "Bow wraparound 280 deg slides cleanly to 307.5 deg");
+            AssertNear(aWrap, 75f, 0.01f, "Bow wraparound preserves full 75 deg arc");
+
+            // Narrow recessed mount (Orca 102.25 deg with Heavy 105 deg emitter -> effective arc clamps to 102.25 deg, locked at center)
+            ShieldMath.ResolveTurretArc(10f, 38.945f, 102.25f, 105f, out float cRec, out float aRec);
+            AssertNear(cRec, 38.945f, 0.02f, "Narrow recessed mount locks arc center at corridor center");
+            AssertNear(aRec, 102.25f, 0.02f, "Narrow recessed mount clamps effective arc to corridor sweep");
+
+            // Non-finite sanitization
+            ShieldMath.ResolveTurretArc(float.NaN, 90f, float.PositiveInfinity, float.NaN, out float cNan, out float aNan);
+            Assert(float.IsFinite(cNan) && float.IsFinite(aNan) && aNan >= 5f,
+                $"Non-finite ResolveTurretArc inputs produce finite result ({cNan}, {aNan})");
+
+            // 2. ComputeHullSafeAngularCorridor — exact no-op on flat vanilla roof (AegisProvingGround layout)
+            // Hull rect in Barotrauma sub-local coords (+Y up): X=-400..1200, top Y=276, height=256 (bottom Y=20)
+            ReadOnlySpan<Rectangle> flatRoofHulls = stackalloc Rectangle[]
+            {
+                new Rectangle(-400, 276, 832, 256),
+                new Rectangle(432, 276, 768, 256)
+            };
+            ShieldMath.ComputeHullSafeAngularCorridor(
+                originSubLocal: new Vector2(163f, 417f),
+                innerRadiusPx: 286f,
+                outerRadiusPx: 338f,
+                mountCenterDeg: 90f,
+                mountSweepDeg: 180f,
+                hullRectsSubLocal: flatRoofHulls,
+                out float flatCenter,
+                out float flatSweep);
+            AssertNear(flatCenter, 90f, 0.01f, "Vanilla flat-roof corridor center unchanged (no-op)");
+            AssertNear(flatSweep, 180f, 0.01f, "Vanilla flat-roof corridor sweep unchanged (no-op)");
+
+            // 3. Protruding conning tower on the bow side (custom workshop sub with overly wide 180 deg limits):
+            // Tower spans X=[180..420], Y=[276..560] -> Barotrauma Rectangle(180, 560, 240, 284)
+            ReadOnlySpan<Rectangle> conningTowerHulls = stackalloc Rectangle[]
+            {
+                new Rectangle(-400, 276, 832, 256),
+                new Rectangle(180, 560, 240, 284)
+            };
+            Vector2 turretLocal = new Vector2(0f, 396f);
+            ShieldMath.ComputeHullSafeAngularCorridor(
+                turretLocal,
+                innerRadiusPx: 286f,
+                outerRadiusPx: 338f,
+                mountCenterDeg: 90f,
+                mountSweepDeg: 180f,
+                hullRectsSubLocal: conningTowerHulls,
+                out float towerCenter,
+                out float towerSweep);
+            Assert(towerSweep < 160f && towerSweep >= 100f,
+                $"Protruding conning tower must narrow corridor cleanly (got sweep={towerSweep:F1})");
+            Assert(towerCenter > 95f,
+                $"Safe corridor center must shift away from bow conning tower toward stern (got center={towerCenter:F1})");
+
+            // Aiming straight into the bow conning tower (0 deg) resolves strictly outside the tower rect!
+            ShieldMath.ResolveTurretArc(0f, towerCenter, towerSweep, 75f, out float safeAimCenter, out float safeAimArc);
+            float halfSafeArc = safeAimArc * 0.5f;
+            for (int s = 0; s <= 24; s++)
+            {
+                float deg = safeAimCenter - halfSafeArc + (safeAimArc * s / 24f);
+                Vector2 dir = ShieldMath.AngleDegToVector(deg);
+                foreach (float r in new[] { 286f, 320f, 338f })
+                {
+                    Vector2 pt = turretLocal + dir * r;
+                    bool inTower = pt.X >= 180f && pt.X <= 420f && pt.Y >= 276f && pt.Y <= 560f;
+                    bool inRoofHull = pt.X >= -400f && pt.X <= 432f && pt.Y >= 20f && pt.Y <= 276f;
+                    Assert(!inTower && !inRoofHull,
+                        $"Resolved hull-safe arc sample @ {deg:F1} deg (r={r}) must never penetrate conning tower or roof hull (pt={pt})");
+                }
+            }
+
+            // 4. Fixed EVA retrofit bolted adjacent to an L-shaped protruding stern bulkhead (X=[-420..-180], Y=[276..600])
+            ReadOnlySpan<Rectangle> stepHulls = stackalloc Rectangle[]
+            {
+                new Rectangle(-420, 600, 240, 324)
+            };
+            ShieldMath.ComputeHullSafeAngularCorridor(
+                originSubLocal: new Vector2(0f, 388f),
+                innerRadiusPx: 266f,
+                outerRadiusPx: 318f,
+                mountCenterDeg: 90f,
+                mountSweepDeg: 90f,
+                hullRectsSubLocal: stepHulls,
+                out float retCenter,
+                out float retSweep);
+            Assert(retSweep < 89f && retCenter < 90f,
+                $"Fixed retrofit adjacent to stern wall trims stern flank cleanly (center={retCenter:F1}, sweep={retSweep:F1})");
+
+            // 5. Pathological mountCenterDeg overhang fallback + empty/NaN guards
+            ReadOnlySpan<Rectangle> overheadBlock = stackalloc Rectangle[]
+            {
+                new Rectangle(-60, 760, 120, 120) // directly overhead at y=[640..760], X=[-60..60]
+            };
+            ShieldMath.ComputeHullSafeAngularCorridor(
+                originSubLocal: new Vector2(0f, 396f),
+                innerRadiusPx: 286f,
+                outerRadiusPx: 338f,
+                mountCenterDeg: 90f,
+                mountSweepDeg: 180f,
+                hullRectsSubLocal: overheadBlock,
+                out float ovCenter,
+                out float ovSweep);
+            Assert(ovSweep >= 60f && ovSweep < 100f && Math.Abs(ShieldMath.DeltaAngleDeg(ovCenter, 90f)) > 20f,
+                $"Overhead center blockage falls back to widest clear side corridor (center={ovCenter:F1}, sweep={ovSweep:F1})");
+
+            ShieldMath.ComputeHullSafeAngularCorridor(
+                new Vector2(float.NaN, 0f), 286f, 338f, 90f, 180f, conningTowerHulls,
+                out float nanCorC, out float nanCorS);
+            AssertNear(nanCorC, 90f, 0.01f, "NaN origin safely returns original center");
+            AssertNear(nanCorS, 180f, 0.01f, "NaN origin safely returns original sweep");
+        }
     }
 }

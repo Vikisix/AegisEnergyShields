@@ -138,7 +138,7 @@ namespace AegisEnergyShields.Client
                 {
                     var st = ConsoleTargetScratch[i];
                     if (st?.Item == null || st.Item.Removed || st.Item.ParentInventory != null) { continue; }
-                    if (!SubmarineShieldManager.IsConsoleManagedShield(st.ShieldDef)) { continue; }
+                    if (!SubmarineShieldManager.IsConsoleManageableShield(st)) { continue; }
                     if (ClientShieldDrawUtils.IsDetachedAttachable(st.Item)) { continue; }
                     results.Add(st);
                 }
@@ -173,8 +173,6 @@ namespace AegisEnergyShields.Client
             panel.IsDraggingAim = false;
             panel.SelectedUnitIsFixedBarrier = false;
             panel.FixedBarrierBearingDeg = 0f;
-            panel.SelectedUnitIsTurretAddon = false;
-            panel.TurretAddonBearingDeg = 0f;
             panel.AimLockUntil = 0.0;
             panel.SliderLockUntil = 0.0;
             panel.PowerLockUntil = 0.0;
@@ -260,10 +258,7 @@ namespace AegisEnergyShields.Client
 
         private static string FormatConsoleUnitDisplayName(ShieldRuntimeState state)
         {
-            string baseName = state.Item?.Name ?? state.ShieldDef.Identifier;
-            if (!state.IsTurretAddon) { return baseName; }
-            string suffix = GetLoc("shield.ui.turretaddon.suffix", "Bastion Shield");
-            return $"{baseName} · {suffix}";
+            return state.Item?.Name ?? state.ShieldDef.Identifier;
         }
 
         internal static string FormatTargetSelectorLabel(
@@ -366,8 +361,6 @@ namespace AegisEnergyShields.Client
         {
             panel.SelectedUnitIsFixedBarrier = false;
             panel.FixedBarrierBearingDeg = 0f;
-            panel.SelectedUnitIsTurretAddon = false;
-            panel.TurretAddonBearingDeg = 0f;
             panel.IsDraggingAim = false;
 
             SetDynamicCaptionIfChanged(
@@ -517,38 +510,60 @@ namespace AegisEnergyShields.Client
             }
         }
 
-        private static float ResolveLiveTurretBearingDeg(ShieldRuntimeState unit, float fallbackDeg)
+        private static void ResolveClampedTurretArc(
+            ShieldRuntimeState unit,
+            float mountCenterDeg,
+            float mountSweepDeg,
+            float effectiveArcDeg,
+            out float resolvedFacingDeg,
+            out float resolvedArcDeg)
         {
-            Turret? weaponTurret = unit.Item?.GetComponent<Turret>();
-            if (weaponTurret != null)
+            float desiredFacingDeg;
+            if (unit.IsTurretAddon && unit.Item?.GetComponent<Turret>() is { } weaponTurret)
             {
-                return ShieldMath.NormalizeAngleDeg(-MathHelper.ToDegrees(weaponTurret.BarrelRotation));
+                desiredFacingDeg = -MathHelper.ToDegrees(weaponTurret.BarrelRotation);
             }
-            return ShieldMath.NormalizeAngleDeg(float.IsFinite(unit.FacingAngleDeg) ? unit.FacingAngleDeg : fallbackDeg);
+            else
+            {
+                desiredFacingDeg = float.IsFinite(unit.FacingAngleDeg) ? unit.FacingAngleDeg : mountCenterDeg;
+            }
+
+            ShieldMath.ResolveTurretArc(
+                desiredFacingDeg,
+                mountCenterDeg,
+                mountSweepDeg,
+                effectiveArcDeg,
+                out resolvedFacingDeg,
+                out resolvedArcDeg);
         }
 
         private static void RefreshConsoleSelectedUnit(DiegeticPanel panel, ShieldRuntimeState unit, double now)
         {
             var cat = unit.ShieldDef.Category;
-            bool isTurretAddon = unit.IsTurretAddon;
-            bool isFixedBarrier = cat == ShieldCategory.SubmarineDirectional && !isTurretAddon;
+            bool isFixedBarrier = cat == ShieldCategory.SubmarineDirectional;
             bool isHeavyCore = cat == ShieldCategory.SubmarinePhaseEmp;
             bool isBaseCore = cat == ShieldCategory.Submarine360;
 
             float unitMountCenterDeg = 90f;
             float unitEffectiveArcDeg = unit.ShieldDef.ArcWidthDegrees;
-            if (isFixedBarrier || isTurretAddon)
+            if (isFixedBarrier)
             {
                 SubmarineShieldManager.GetTurretMountLimits(
                     unit,
-                    out unitMountCenterDeg,
-                    out _,
-                    out unitEffectiveArcDeg,
+                    out float rawMountCenterDeg,
+                    out float mountSweepDeg,
+                    out float rawEffectiveArcDeg,
                     out _);
+                ShieldMath.ResolveTurretArc(
+                    rawMountCenterDeg,
+                    rawMountCenterDeg,
+                    mountSweepDeg,
+                    rawEffectiveArcDeg,
+                    out unitMountCenterDeg,
+                    out unitEffectiveArcDeg);
             }
 
             panel.SelectedUnitIsFixedBarrier = isFixedBarrier;
-            panel.SelectedUnitIsTurretAddon = isTurretAddon;
             if (panel.QuickAimBar != null)
             {
                 panel.QuickAimBar.Visible = unit.ShieldDef.SupportsFocusMode;
@@ -630,26 +645,6 @@ namespace AegisEnergyShields.Client
                     }
                 }
             }
-            else if (isTurretAddon)
-            {
-                SetDynamicCaptionIfChanged(
-                    panel.RightTelemetryCaptionText,
-                    ref panel.CacheRightTelemetryCaption,
-                    GetLoc("shield.ui.mode", "Mode"),
-                    panel.TileCaptionBaseScale);
-
-                int metricKey = (4 << 24) | (unit.IsEnabled ? 1 : 0);
-                if (metricKey != panel.CacheRightMetricKey)
-                {
-                    panel.CacheRightMetricKey = metricKey;
-                    if (panel.CapValueText != null && GUIStyle.Font != null && !ReferenceEquals(panel.CapValueText.Font, GUIStyle.Font))
-                    {
-                        panel.CapValueText.Font = GUIStyle.Font;
-                    }
-                    string turretShieldLabel = GetLoc("shield.ui.turretshield", "Turret Shield");
-                    SetTextIfChanged(panel.CapValueText, ref panel.CacheCap, turretShieldLabel, unit.IsEnabled ? UiBlue : UiMutedWarm);
-                }
-            }
             else
             {
                 SetDynamicCaptionIfChanged(
@@ -725,12 +720,10 @@ namespace AegisEnergyShields.Client
                 panel.SecondaryValueText.TextColor = capBarCol;
             }
 
-            // Switches: Left adapts between Focus Mode (30°) on Cores, Turret Aimed on Weapon Turrets, and latched Fixed Barrier on EVA Retrofits
+            // Switches: Left adapts between Focus Mode (30°) on Cores and latched Fixed Barrier on EVA Retrofits
             string leftCaption = isFixedBarrier
                 ? GetLoc("shield.ui.fixedbarrier", "Fixed Barrier")
-                : (isTurretAddon
-                    ? GetLoc("shield.ui.aimedturret", "Turret Aimed")
-                    : GetLoc("shield.ui.focusmode", "Focus Mode (30°)"));
+                : GetLoc("shield.ui.focusmode", "Focus Mode (30°)");
             SetDynamicCaptionIfChanged(
                 panel.LeftSwitchCaptionText,
                 ref panel.CacheLeftSwitchCaption,
@@ -745,12 +738,6 @@ namespace AegisEnergyShields.Client
                     panel.FocusSwitch.Enabled = false;
                     panel.FocusSwitch.Selected = true;
                     SetLedState(panel.FocusLed, true);
-                }
-                else if (isTurretAddon)
-                {
-                    panel.FocusSwitch.Enabled = false;
-                    panel.FocusSwitch.Selected = false;
-                    SetLedState(panel.FocusLed, false);
                 }
                 else if (now >= panel.FocusLockUntil)
                 {
@@ -785,23 +772,6 @@ namespace AegisEnergyShields.Client
                 else if (panel.AimValueText != null && panel.AimValueText.TextColor != fixedCol)
                 {
                     panel.AimValueText.TextColor = fixedCol;
-                }
-            }
-            else if (isTurretAddon)
-            {
-                float turretDeg = ResolveLiveTurretBearingDeg(unit, unitMountCenterDeg);
-                panel.TurretAddonBearingDeg = turretDeg;
-                panel.LocalAimAngleDeg = turretDeg;
-                int deg = ((int)Math.Round(turretDeg)) % 360;
-                Color turretCol = unit.IsEnabled ? UiTextNormal : UiMutedWarm;
-                if (deg != panel.CacheAimDeg || panel.CacheAim == "--")
-                {
-                    panel.CacheAimDeg = deg;
-                    SetNumericTextIfChanged(panel.AimValueText, ref panel.CacheAim, $"{deg:D3}°", turretCol);
-                }
-                else if (panel.AimValueText != null && panel.AimValueText.TextColor != turretCol)
-                {
-                    panel.AimValueText.TextColor = turretCol;
                 }
             }
             else
@@ -851,28 +821,6 @@ namespace AegisEnergyShields.Client
                     {
                         SetNumericTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, crushVal, crushCol);
                     }
-                }
-            }
-            else if (isTurretAddon)
-            {
-                SetDynamicCaptionIfChanged(
-                    panel.ModeCaptionText,
-                    ref panel.CacheModeCaption,
-                    GetLoc("shield.ui.mode", "Mode"),
-                    panel.TileCaptionBaseScale);
-
-                int arcDeg = (int)Math.Round(Math.Clamp(unitEffectiveArcDeg, 1f, 360f));
-                int modeKey = (4 << 24) | ((unit.IsEnabled ? 1 : 0) << 16) | arcDeg;
-                if (modeKey != panel.CacheModeBadgeKey)
-                {
-                    panel.CacheModeBadgeKey = modeKey;
-                    if (panel.ExtraBadgeText != null && GUIStyle.Font != null && !ReferenceEquals(panel.ExtraBadgeText.Font, GUIStyle.Font))
-                    {
-                        panel.ExtraBadgeText.Font = GUIStyle.Font;
-                    }
-                    string degStr = arcDeg.ToString(CultureInfo.InvariantCulture);
-                    string badge = GetLocWithVar("shield.ui.aimeddeg", "[deg]", degStr, $"{degStr}° Aimed");
-                    SetTextIfChanged(panel.ExtraBadgeText, ref panel.CacheExtra, badge, unit.IsEnabled ? UiBlue : UiMutedWarm);
                 }
             }
             else if (isFixedBarrier)
@@ -1356,7 +1304,7 @@ namespace AegisEnergyShields.Client
 
         private static void HandleLeftConsoleSwitchClick(DiegeticPanel panel)
         {
-            if (panel.SelectedUnitIsFixedBarrier || panel.SelectedUnitIsTurretAddon) { return; }
+            if (panel.SelectedUnitIsFixedBarrier) { return; }
             ToggleConsoleOrShieldFlag(panel, ShieldControlOp.SetFocusMode, ref panel.FocusLockUntil);
         }
 

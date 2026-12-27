@@ -210,7 +210,11 @@ namespace AegisEnergyShields.Client
                         out float effectiveArcDeg,
                         out float localRadiusPx);
 
-                    Vector2 relTurretWorld = item.DrawPosition - transducerPos;
+                    Turret? weaponTurret = state.IsTurretAddon ? item.GetComponent<Turret>() : null;
+                    Vector2 turretWorldPos = weaponTurret != null
+                        ? new Vector2(weaponTurret.GetDrawPos().X, -weaponTurret.GetDrawPos().Y)
+                        : item.DrawPosition;
+                    Vector2 relTurretWorld = turretWorldPos - transducerPos;
                     Vector2 turretScreenPos = discCenter + new Vector2(relTurretWorld.X, -relTurretWorld.Y) * scale;
                     float sonarR = Math.Max(minTurretSonarR, localRadiusPx * scale);
 
@@ -221,26 +225,32 @@ namespace AegisEnergyShields.Client
 
                     float bandThick = Math.Clamp(sonarR * 0.14f, 3.5f, 6.5f);
                     float innerR = Math.Max(4f, sonarR - bandThick);
-                    float arcDeg = Math.Clamp(effectiveArcDeg, 10f, 359f);
-                    float facingDeg;
-                    if (state.IsTurretAddon && item.GetComponent<Turret>() is { } weaponTurret)
+                    float desiredFacingDeg;
+                    if (weaponTurret != null)
                     {
-                        // Weapon-mounted Bastion Shield aims directly along the live gun barrel (no artificial stop-margin shrink)
-                        facingDeg = ShieldMath.NormalizeAngleDeg(-MathHelper.ToDegrees(weaponTurret.BarrelRotation));
+                        desiredFacingDeg = -MathHelper.ToDegrees(weaponTurret.BarrelRotation);
                     }
                     else if (state.ShieldDef.SupportsSteering)
                     {
-                        facingDeg = ShieldMath.ClampTurretBearing(
-                            state.FacingAngleDeg,
-                            mountCenterDeg,
-                            mountSweepDeg,
-                            arcDeg,
-                            out _);
+                        desiredFacingDeg = state.FacingAngleDeg;
                     }
                     else
                     {
-                        facingDeg = ShieldMath.NormalizeAngleDeg(mountCenterDeg);
+                        desiredFacingDeg = mountCenterDeg;
                     }
+
+                    ShieldMath.ResolveTurretArc(
+                        desiredFacingDeg,
+                        mountCenterDeg,
+                        mountSweepDeg,
+                        effectiveArcDeg,
+                        out float facingDeg,
+                        out float arcDeg);
+                    if (arcDeg <= 0.5f)
+                    {
+                        continue;
+                    }
+                    arcDeg = Math.Clamp(arcDeg, 1f, 359f);
 
                     // Subtle dashed legal turret sweep reference arc + physical stop ticks (steerable turrets only)
                     if (state.ShieldDef.SupportsSteering && mountSweepDeg < 359f)

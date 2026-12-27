@@ -458,6 +458,36 @@ func trimAndFit(_ src: RGBAImage, targetW: Int, targetH: Int, pad: Int = 2, alig
     return RGBAImage.fromCGImage(outCG)
 }
 
+/// Exact-canvas high-quality resample preserving anchor coordinates (no trim/re-centering).
+func resizeExact(_ src: RGBAImage, width targetW: Int, height targetH: Int) -> RGBAImage {
+    guard let cg = src.toCGImage() else { return RGBAImage(width: targetW, height: targetH) }
+    var premul = [UInt8](repeating: 0, count: targetW * targetH * 4)
+    let cs = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+    guard let ctx = CGContext(data: &premul, width: targetW, height: targetH, bitsPerComponent: 8, bytesPerRow: targetW * 4, space: cs, bitmapInfo: bitmapInfo) else {
+        return RGBAImage(width: targetW, height: targetH)
+    }
+    ctx.interpolationQuality = .high
+    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+    guard let outCG = ctx.makeImage() else { return RGBAImage(width: targetW, height: targetH) }
+    return RGBAImage.fromCGImage(outCG)
+}
+
+/// Exact sub-rectangle crop in top-left pixel coordinates.
+func cropRect(_ src: RGBAImage, x: Int, y: Int, w: Int, h: Int) -> RGBAImage {
+    let x0 = max(0, min(src.width - 1, x))
+    let y0 = max(0, min(src.height - 1, y))
+    let cw = max(1, min(w, src.width - x0))
+    let ch = max(1, min(h, src.height - y0))
+    var out = RGBAImage(width: cw, height: ch)
+    for ry in 0..<ch {
+        let srcOff = ((y0 + ry) * src.width + x0) * 4
+        let dstOff = (ry * cw) * 4
+        out.data[dstOff..<(dstOff + cw * 4)] = src.data[srcOff..<(srcOff + cw * 4)]
+    }
+    return out
+}
+
 func rotate90CCW(_ src: RGBAImage) -> RGBAImage {
     let w = src.width, h = src.height
     var out = RGBAImage(width: h, height: w)
@@ -3069,10 +3099,8 @@ let sEmitLgBase    = fetch("subshield_emitter_large_base", hint: .magenta)
 let sEmitLgBarrel  = fetch("subshield_emitter_large_barrel", hint: .magenta)
 let sRetroSmall          = fetch("subshield_retrofit_small", hint: .magenta)
 let sRetroLarge          = fetch("subshield_retrofit_large", hint: .magenta)
-let sTurretSponsonSmall  = fetch("bastion_sponson_small", hint: .magenta)
-let sTurretHubSmall      = fetch("bastion_hub_small", hint: .magenta)
-let sTurretSponsonLarge  = fetch("bastion_sponson_large", hint: .magenta)
-let sTurretHubLarge      = fetch("bastion_hub_large", hint: .magenta)
+let sTurretMountSmall    = fetch("bastion_mount_collar_small", hint: .magenta)
+let sTurretMountLarge    = fetch("bastion_mount_collar_large", hint: .magenta)
 let sTurretModSmall      = fetch("bastion_turret_module_small", hint: .magenta)
 let sTurretModLarge      = fetch("bastion_turret_module_large", hint: .magenta)
 
@@ -3282,39 +3310,29 @@ blit(tLgBarrel,  into: &turAtlas, x: 704, y: 256); record("SubShieldTurrets.png"
 blit(tLgGlow,    into: &turAtlas, x: 0,   y: 640); record("SubShieldTurrets.png", "emitter_large_emissive", 0,   640, 256, 384)
 blit(tLgBaseDmg, into: &turAtlas, x: 256, y: 640); record("SubShieldTurrets.png", "emitter_large_damaged",  256, 640, 448, 384)
 
-// Turret-Mounted Bastion Shield Retrofit Attachments (packed strictly in unused SubShieldTurrets.png regions)
-// Small turret flanking sponson fin (single right-side fin, C# mirrors for left) + neutral-white emissive mask
-let (tSponSmBase, tSponSmGlow) = splitTurretAddonBaseAndWhiteEmissive(
-    trimAndFit(sTurretSponsonSmall, targetW: 96, targetH: 224, pad: 4)
+// Turret Attach-Point Bastion Shield Mount Collars (packed strictly in unused SubShieldTurrets.png regions)
+// Small turret symmetric hull-mount collar (320x128, exact 4:1 downsample preserving SwapOrigin anchor)
+let (tMountSmBase, tMountSmGlow) = splitTurretAddonBaseAndWhiteEmissive(
+    resizeExact(sTurretMountSmall, width: 320, height: 128)
 )
-blit(tSponSmBase, into: &turAtlas, x: 256, y: 0); record("SubShieldTurrets.png", "turret_sponson_small",          256, 0,   96,  224)
-blit(tSponSmGlow, into: &turAtlas, x: 928, y: 0); record("SubShieldTurrets.png", "turret_sponson_small_emissive", 928, 0,   96,  224)
+blit(tMountSmBase, into: &turAtlas, x: 704, y: 640); record("SubShieldTurrets.png", "turret_mount_small",          704, 640, 320, 128)
+blit(tMountSmGlow, into: &turAtlas, x: 704, y: 768); record("SubShieldTurrets.png", "turret_mount_small_emissive", 704, 768, 320, 128)
 
-// Heavy turret flanking sponson fin (single right-side fin, C# mirrors for left) + neutral-white emissive mask
-let (tSponLgBase, tSponLgGlow) = splitTurretAddonBaseAndWhiteEmissive(
-    trimAndFit(sTurretSponsonLarge, targetW: 128, targetH: 304, pad: 4)
+// Large turret symmetric hull-mount collar: split on full 512x152 so centerline emissive bloom is seamless,
+// then crop right half (x=256..511 -> 256x152) where x=0 is exact mirror centerline for FlipHorizontally left half.
+let (tMountLgFullBase, tMountLgFullGlow) = splitTurretAddonBaseAndWhiteEmissive(
+    resizeExact(sTurretMountLarge, width: 512, height: 152)
 )
-blit(tSponLgBase, into: &turAtlas, x: 448, y: 256); record("SubShieldTurrets.png", "turret_sponson_large",          448, 256, 128, 304)
-blit(tSponLgGlow, into: &turAtlas, x: 576, y: 256); record("SubShieldTurrets.png", "turret_sponson_large_emissive", 576, 256, 128, 304)
+let tMountLgHalfBase = cropRect(tMountLgFullBase, x: 256, y: 0, w: 256, h: 152)
+let tMountLgHalfGlow = cropRect(tMountLgFullGlow, x: 256, y: 0, w: 256, h: 152)
+blit(tMountLgHalfBase, into: &turAtlas, x: 448, y: 256); record("SubShieldTurrets.png", "turret_mount_large_half",          448, 256, 256, 152)
+blit(tMountLgHalfGlow, into: &turAtlas, x: 448, y: 408); record("SubShieldTurrets.png", "turret_mount_large_half_emissive", 448, 408, 256, 152)
 
 // Physical Holdable Retrofit Module world sprites (bastion_turret_module_small & bastion_turret_module_large)
 let tModSmWorld = trimAndFit(sTurretModSmall, targetW: 192, targetH: 80, pad: 2)
 let tModLgWorld = trimAndFit(sTurretModLarge, targetW: 240, targetH: 112, pad: 2)
 blit(tModSmWorld, into: &turAtlas, x: 448, y: 560); record("SubShieldTurrets.png", "bastion_turret_module_small",   448, 560, 192, 80)
 blit(tModLgWorld, into: &turAtlas, x: 704, y: 904); record("SubShieldTurrets.png", "bastion_turret_module_large",   704, 904, 240, 112)
-
-// Circular trunnion clamp hub caps (Small 96x96 & Heavy 144x144) + pure neutral-white LED/ring emissive masks
-let (tHubLgBase, tHubLgGlow) = splitTurretAddonBaseAndWhiteEmissive(
-    trimAndFit(sTurretHubLarge, targetW: 144, targetH: 144, pad: 2)
-)
-blit(tHubLgBase, into: &turAtlas, x: 704, y: 640); record("SubShieldTurrets.png", "turret_hub_large",          704, 640, 144, 144)
-blit(tHubLgGlow, into: &turAtlas, x: 864, y: 640); record("SubShieldTurrets.png", "turret_hub_large_emissive", 864, 640, 144, 144)
-
-let (tHubSmBase, tHubSmGlow) = splitTurretAddonBaseAndWhiteEmissive(
-    trimAndFit(sTurretHubSmall, targetW: 96, targetH: 96, pad: 2)
-)
-blit(tHubSmBase, into: &turAtlas, x: 704, y: 792); record("SubShieldTurrets.png", "turret_hub_small",          704, 792, 96,  96)
-blit(tHubSmGlow, into: &turAtlas, x: 808, y: 792); record("SubShieldTurrets.png", "turret_hub_small_emissive", 808, 792, 96,  96)
 
 turAtlas.savePNGOrExit(to: (outDir as NSString).appendingPathComponent("SubShieldTurrets.png"))
 

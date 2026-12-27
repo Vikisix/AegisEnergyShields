@@ -1318,6 +1318,8 @@ namespace AegisEnergyShields
             {
                 ShieldDefinitions.IdSubEmitterSmall,
                 ShieldDefinitions.IdSubEmitterLarge,
+                ShieldDefinitions.IdTurretShieldAddonSmall,
+                ShieldDefinitions.IdTurretShieldAddonLarge,
                 ShieldDefinitions.IdSubBreachSeal,
                 ShieldDefinitions.IdAegisDirectional,
                 ShieldDefinitions.IdHelios360,
@@ -1334,6 +1336,7 @@ namespace AegisEnergyShields
                     $"'{consoleExcluded[i]}' MUST NOT be managed by Bridge subshield_console");
             }
             Assert(!SubmarineShieldManager.IsConsoleManagedShield(null), "null ShieldDefinition must return false");
+            Assert(!SubmarineShieldManager.IsConsoleManageableShield(null), "null ShieldRuntimeState must return false");
 
             // Confirm GetConsoleTargetShields filters BOTH explicit linkedTo AND same-sub discovery
             using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
@@ -1352,24 +1355,49 @@ namespace AegisEnergyShields
             var emLarge = CreateTestItem(703, ShieldDefinitions.IdSubEmitterLarge, sub);
             var breach = CreateTestItem(704, ShieldDefinitions.IdSubBreachSeal, sub);
             var retSmall = CreateTestItem(705, ShieldDefinitions.IdSubRetrofitSmall, sub);
+            var turretAddon = CreateTestTaggedItem(706, "coilgun", "turret", "smallturret");
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(turretAddon, sub);
+            AttachMockTurret(turretAddon, new Vector2(180f, 360f));
 
-            ShieldStateStore.RegisterStateForTesting(core, new ShieldRuntimeState(core, coreDef));
-            ShieldStateStore.RegisterStateForTesting(emSmall, new ShieldRuntimeState(emSmall, emSmallDef));
-            ShieldStateStore.RegisterStateForTesting(emLarge, new ShieldRuntimeState(emLarge, emLargeDef));
-            ShieldStateStore.RegisterStateForTesting(breach, new ShieldRuntimeState(breach, breachDef));
-            ShieldStateStore.RegisterStateForTesting(retSmall, new ShieldRuntimeState(retSmall, retSmallDef));
+            var coreState = new ShieldRuntimeState(core, coreDef);
+            var emSmallState = new ShieldRuntimeState(emSmall, emSmallDef);
+            var emLargeState = new ShieldRuntimeState(emLarge, emLargeDef);
+            var breachState = new ShieldRuntimeState(breach, breachDef);
+            var retSmallState = new ShieldRuntimeState(retSmall, retSmallDef);
+
+            ShieldStateStore.RegisterStateForTesting(core, coreState);
+            ShieldStateStore.RegisterStateForTesting(emSmall, emSmallState);
+            ShieldStateStore.RegisterStateForTesting(emLarge, emLargeState);
+            ShieldStateStore.RegisterStateForTesting(breach, breachState);
+            ShieldStateStore.RegisterStateForTesting(retSmall, retSmallState);
+            var turretAddonState = ShieldStateStore.SetTurretAddonTier(turretAddon, TurretAddonTier.Small, resetHpToFull: true)!;
+
+            Assert(SubmarineShieldManager.IsConsoleManageableShield(coreState), "360 Core is console-manageable");
+            Assert(SubmarineShieldManager.IsConsoleManageableShield(retSmallState), "Fixed Retrofit is console-manageable");
+            Assert(!SubmarineShieldManager.IsConsoleManageableShield(emSmallState), "Legacy standalone turret emitter is NOT console-manageable");
+            Assert(!SubmarineShieldManager.IsConsoleManageableShield(emLargeState), "Legacy heavy turret emitter is NOT console-manageable");
+            Assert(!SubmarineShieldManager.IsConsoleManageableShield(turretAddonState), "Weapon turret Bastion add-on is NOT console-manageable");
+            Assert(!SubmarineShieldManager.IsConsoleManageableShield(breachState), "Breach-Seal is NOT console-manageable");
 
             var autoTargets = SubmarineShieldManager.GetConsoleTargetShields(console);
             Assert(autoTargets.Count == 2 && autoTargets[0].Item.ID == 701 && autoTargets[1].Item.ID == 705,
-                $"Auto-discovery must yield only Core + Retrofit (count={autoTargets.Count})");
+                $"Auto-discovery must yield only Core + Retrofit, excluding all turret shields (count={autoTargets.Count})");
 
-            // Even if a legacy sub explicitly links turrets & breach-seals to console, they stay excluded
+            // Even if a sub explicitly links turret add-ons, legacy turrets, or breach-seals to console, they stay excluded
             console.linkedTo.Add(emSmall);
             console.linkedTo.Add(emLarge);
+            console.linkedTo.Add(turretAddon);
             console.linkedTo.Add(breach);
             var filteredLinks = SubmarineShieldManager.GetConsoleTargetShields(console);
             Assert(filteredLinks.Count == 2 && filteredLinks[0].Item.ID == 701 && filteredLinks[1].Item.ID == 705,
-                "Legacy console links to turrets/breach-seals must be ignored cleanly");
+                "Explicit console links to turret shields/breach-seals must be ignored cleanly");
+
+            // Console control requests targeting turret add-ons must be strictly rejected
+            var mgr = new SubmarineShieldManager();
+            Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetEnabled, 1f, turretAddon.ID) && !turretAddonState.IsEnabled,
+                "Bridge console must reject SetEnabled on turret add-on (periscope-only activation)");
+            Assert(!mgr.HandleSubmarineControlRequest(console, ShieldControlOp.SetEnabled, 1f, null, turretAddon.ID) && !turretAddonState.IsEnabled,
+                "HandleSubmarineControlRequest from subshield_console must reject turret add-on toggle");
         }
 
         private static void TestPeriscopeHybridT3TapToggleHoldOverchargeAndButtonPulse()

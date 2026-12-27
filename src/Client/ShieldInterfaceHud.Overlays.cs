@@ -959,15 +959,26 @@ namespace AegisEnergyShields.Client
             Item? turret = _activeTurretItem;
             if (periscope == null || periscope.Removed || turret == null || turret.Removed) { return false; }
 
+            return TryTogglePeriscopeTurretShieldFromHotkey(periscope, turret, out _);
+        }
+
+        internal bool TryTogglePeriscopeTurretShieldFromHotkey(Item periscope, Item turret, out bool nextEnabled)
+        {
+            nextEnabled = false;
+            if (periscope == null || periscope.Removed || turret == null || turret.Removed) { return false; }
+
             var state = ShieldStateStore.GetOrCreate(turret);
             if (state == null || !state.IsTurretAddon) { return false; }
 
             double now = Timing.TotalTime;
-            bool curEnabled = now < _turretToggleLockUntil
+            bool sameActive = ReferenceEquals(_activeTurretItem, turret);
+            bool curEnabled = (sameActive && now < _turretToggleLockUntil)
                 ? _turretToggleOptimisticEnabled
                 : state.IsEnabled;
-            bool nextEnabled = !curEnabled;
+            nextEnabled = !curEnabled;
 
+            _activePeriscopeItem = periscope;
+            _activeTurretItem = turret;
             _turretToggleOptimisticEnabled = nextEnabled;
             _turretToggleLockUntil = now + SwitchPostClickGuardSec;
 
@@ -975,6 +986,17 @@ namespace AegisEnergyShields.Client
             SetLedState(_turretToggleLed, nextEnabled);
 
             return ShieldClientNet.SendPeriscopeTurretShieldToggle(periscope, turret, nextEnabled);
+        }
+
+        private static string FormatTurretAddonControlHint()
+        {
+            string keyLabel = ShieldDefinitions.GetTurretShieldToggleKeyDisplay();
+            if (!string.IsNullOrEmpty(keyLabel))
+            {
+                string tpl = GetLoc("shield.periscope.hint.addon", "[{key}] / Click: Toggle Shield");
+                return tpl.Replace("{key}", keyLabel, StringComparison.Ordinal);
+            }
+            return GetLoc("shield.periscope.hint.addon.clickonly", "Click: Toggle Shield");
         }
 
         private static Rectangle ComputeDockedTurretShieldPodRect(Turret turret, bool showNumeric)
@@ -1138,26 +1160,29 @@ namespace AegisEnergyShields.Client
                 _turretIntegrityBar.Color = stateColor;
             }
 
-            // Rich hover tooltip (exact HP/MaxHP, live +kW load, RMB / click hint) — integer-key cached
+            // Rich hover tooltip (exact HP/MaxHP, live +kW load, dynamic hotkey / click & rebind hint) — integer-key cached
             int hpInt = (int)Math.Round(state.CurrentHp);
             int maxHpInt = (int)Math.Round(state.MaxHp);
             int pctInt = (int)Math.Round(pct * 100f);
-            long tipKey = ((long)_locVersion << 44)
+            string turretKeyDisplay = ShieldDefinitions.GetTurretShieldToggleKeyDisplay();
+            int keyHash = string.IsNullOrEmpty(turretKeyDisplay) ? 0 : StringComparer.Ordinal.GetHashCode(turretKeyDisplay);
+            long tipKey = (((long)_locVersion << 44)
                 | ((long)(hpInt & 0x7FFF) << 29)
                 | ((long)(maxHpInt & 0x7FFF) << 14)
                 | ((long)(kwInt & 0x1FFF) << 1)
-                | (long)(displayEnabled ? 1 : 0);
+                | (long)(displayEnabled ? 1 : 0)) ^ ((long)keyHash << 1);
 
             if (tipKey != _turretPodCacheTipKey)
             {
                 _turretPodCacheTipKey = tipKey;
                 string kwUnit = GetLoc("kilowatt", "kW");
                 string title = GetLoc("shield.ui.turretaddon.suffix", "Bastion Shield");
-                string hint = GetLoc("shield.periscope.hint.addon", "RMB / Click: Toggle Shield");
+                string hint = FormatTurretAddonControlHint();
+                string rebindHint = GetLoc("shield.ui.rebindhint", "Rebind in Settings → Mod Settings");
                 string powerPart = displayEnabled && kwInt > 0
                     ? $" · +{kwInt.ToString("N0", CultureInfo.InvariantCulture)} {kwUnit}"
                     : string.Empty;
-                _turretPodCacheTipText = $"{title}: {hpInt.ToString("N0", CultureInfo.InvariantCulture)} / {maxHpInt.ToString("N0", CultureInfo.InvariantCulture)} ({pctInt}%){powerPart}\n{hint}";
+                _turretPodCacheTipText = $"{title}: {hpInt.ToString("N0", CultureInfo.InvariantCulture)} / {maxHpInt.ToString("N0", CultureInfo.InvariantCulture)} ({pctInt}%){powerPart}\n{hint}\n{rebindHint}";
 
                 _turretPodFrame.ToolTip = _turretPodCacheTipText;
                 if (_turretToggleButton != null) { _turretToggleButton.ToolTip = _turretPodCacheTipText; }
@@ -1191,7 +1216,7 @@ namespace AegisEnergyShields.Client
                     : 0f);
             if (hintAlpha <= 0.02f) { return; }
 
-            string hintText = GetLoc("shield.periscope.hint.addon", "RMB / Click: Toggle Shield");
+            string hintText = FormatTurretAddonControlHint();
             if (string.IsNullOrEmpty(hintText)) { return; }
 
             int maxHintW = Math.Max(_turretPodLastRect.Width + 40, 220);

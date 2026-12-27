@@ -9,8 +9,9 @@ using Microsoft.Xna.Framework.Input;
 namespace AegisEnergyShields.Client
 {
     /// <summary>
-    /// Client-side personal shield keyboard/mouse-side-button input controller, native Settings Escape
-    /// capture guard (<see cref="PluginHandleEscapeKeyDelegate"/>), and native equipped-slot tooltip
+    /// Client-side personal &amp; turret shield keyboard/mouse-button input controller, native Settings Escape
+    /// capture guard (<see cref="PluginHandleEscapeKeyDelegate"/>), native Settings -&gt; Controls keybind
+    /// shortcut footer, MP client-local settings persistence guard, and native equipped-slot tooltip
     /// enricher (<see cref="PluginItemSlotGetTooltipDelegate"/>).
     /// Dispatches all state changes through <see cref="ShieldClientNet.SendOrApplyControl"/> (zero new packets).
     /// </summary>
@@ -18,8 +19,14 @@ namespace AegisEnergyShields.Client
     {
         public static PersonalShieldInputController? Instance { get; private set; }
 
+        private const double TurretToggleDebounceSec = 0.25;
+
         private static ushort _pendingCrushConfirmItemId;
         private static double _pendingCrushConfirmUntil;
+        private static double _lastTurretToggleTime = -999.0;
+
+        private readonly List<WeakReference<GUIFrame>> _trackedControlsFooters =
+            new List<WeakReference<GUIFrame>>(4);
 
         private bool _initialized;
         private bool _escapeHookRegistered;
@@ -90,6 +97,8 @@ namespace AegisEnergyShields.Client
 
             ResetTransientState();
 
+            RegisterSettingsMenuPatches(harmony);
+
             ShieldEventHub.OnClientTick += HandleClientTick;
             ShieldEventHub.OnRoundStarted += HandleRoundBoundary;
             ShieldEventHub.OnRoundEnded += HandleRoundBoundary;
@@ -113,6 +122,7 @@ namespace AegisEnergyShields.Client
             ShieldEventHub.OnRoundEnded -= HandleRoundBoundary;
 
             DeregisterSimpleHooks();
+            DisposeControlsTabFooters();
             AegisKeyBindSetting.CancelActiveCapture();
             ResetTransientState();
 
@@ -126,6 +136,7 @@ namespace AegisEnergyShields.Client
         {
             _pendingCrushConfirmItemId = 0;
             _pendingCrushConfirmUntil = 0.0;
+            _lastTurretToggleTime = -999.0;
             LastUserShieldInteractionTime = -999.0;
         }
 
@@ -193,14 +204,20 @@ namespace AegisEnergyShields.Client
 
         private static bool HandleEscapeKeyHook()
         {
-            // Consumes Escape before GameMain.Update -> GUI.TogglePauseMenu() so cancelling key capture
-            // never dismisses SettingsMenu or the in-game Pause Menu.
-            return AegisKeyBindSetting.CancelActiveCapture();
+            // Consumes Escape ONLY while actively capturing on Settings -> Mod Settings so cancelling
+            // key capture never dismisses SettingsMenu/Pause Menu, while switching tabs cleanly drops
+            // any stale capture without swallowing Escape.
+            return AegisKeyBindSetting.CancelActiveCaptureIfOnModSettings();
         }
 
         private void HandleClientTick(float deltaTime)
         {
             if (!_initialized) { return; }
+
+            if (AegisKeyBindSetting.IsAnyCapturing && !AegisKeyBindSetting.IsModSettingsTabActive())
+            {
+                AegisKeyBindSetting.CancelActiveCapture();
+            }
 
             double now = Timing.TotalTime;
             if (_pendingCrushConfirmItemId != 0 && now > _pendingCrushConfirmUntil)
@@ -215,13 +232,20 @@ namespace AegisEnergyShields.Client
             }
 
             Character ch = controlled!;
-            bool inPoseLockingController = IsOperatingPoseLockingController(ch);
 
             // 1. Native FireMode toggles (PreviousFireMode=N / NextFireMode=M) for aegis_prosthetic_arm
             HandleProstheticArmFireModeInputs(ch, now);
 
-            // 2. Custom mod keybinds (skipped while seated at pose-locking controllers like AbyssalDrones console / periscopes)
-            if (inPoseLockingController)
+            // 2. While operating a Bastion-equipped turret controller (including modded periscopes without
+            //    <limbposition> / ControlCharacterPose), route dedicated TurretShieldToggleKey and skip
+            //    personal shield hotkeys cleanly.
+            if (TryResolveOperatedBastionTurret(ch, out Item? operatedPeriscope, out Item? operatedTurret))
+            {
+                TryHandleTurretShieldHotkey(operatedPeriscope!, operatedTurret!, now);
+                return;
+            }
+
+            if (IsOperatingPoseLockingController(ch))
             {
                 return;
             }
@@ -237,6 +261,396 @@ namespace AegisEnergyShields.Client
             {
                 HandleVanguardDischargeHotkey(ch, now);
             }
+        }
+
+        private static void TryHandleTurretShieldHotkey(Item periscope, Item turret, double now)
+        {
+            AegisKeyBindSetting? turretKey = ShieldDefinitions.TurretShieldToggleKeySetting;
+            if (turretKey == null || !turretKey.IsHit())
+            {
+                return;
+            }
+
+            if (_lastTurretToggleTime >= 0.0 &&
+                now >= _lastTurretToggleTime &&
+                (now - _lastTurretToggleTime) < TurretToggleDebounceSec)
+            {
+                return;
+            }
+
+            _lastTurretToggleTime = now;
+            bool dispatched;
+            bool nextEnabled = false;
+
+            var hud = ShieldInterfaceHud.Instance;
+            if (hud != null)
+            {
+                dispatched = hud.TryTogglePeriscopeTurretShieldFromHotkey(periscope, turret, out nextEnabled);
+            }
+            else
+            {
+                var state = ShieldStateStore.GetOrCreate(turret);
+                if (state == null || !state.IsTurretAddon) { return; }
+                nextEnabled = !state.IsEnabled;
+                dispatched = ShieldClientNet.SendPeriscopeTurretShieldToggle(periscope, turret, nextEnabled);
+            }
+
+            if (dispatched && !AegisShieldsMod.IsAuthoritative)
+            {
+                ShieldClientNet.PlayShieldEventSound(
+                    turret.ID,
+                    "ActivateToggle",
+                    turret.WorldPosition,
+                    0.72f,
+                    nextEnabled ? 1.06f : 0.86f);
+            }
+        }
+
+        private static bool TryResolveOperatedBastionTurret(
+            Character ch,
+            out Item? periscope,
+            out Item? turret)
+        {
+            if (TryResolveBastionTurretFromCandidate(ch.SelectedItem, out turret))
+            {
+                periscope = ch.SelectedItem;
+                return true;
+            }
+
+            if (TryResolveBastionTurretFromCandidate(ch.SelectedSecondaryItem, out turret))
+            {
+                periscope = ch.SelectedSecondaryItem;
+                return true;
+            }
+
+            periscope = null;
+            turret = null;
+            return false;
+        }
+
+        private static bool TryResolveBastionTurretFromCandidate(Item? item, out Item? turret)
+        {
+            turret = null;
+            if (item == null || item.Removed) { return false; }
+            if (item.GetComponent<Controller>() == null) { return false; }
+
+            Item? target = Patches.ExteriorMountPatches.ResolvePeriscopeTargetTurretSideEffectFree(item);
+            if (target != null && !target.Removed &&
+                target.GetComponent<Turret>() != null &&
+                ShieldStateStore.IsTurretShieldAddon(target))
+            {
+                turret = target;
+                return true;
+            }
+
+            return false;
+        }
+
+        // ---- SettingsMenu Harmony Postfixes (Controls Tab Shortcut, Capture Cleanup & MP Client Local Persistence) ----
+
+        internal static void RegisterSettingsMenuPatches(Harmony harmony)
+        {
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(SettingsMenu), nameof(SettingsMenu.CreateControlsTab), Type.EmptyTypes),
+                typeof(PersonalShieldInputController),
+                "PersonalShieldInputController: failed to locate SettingsMenu.CreateControlsTab().",
+                postfix: nameof(SettingsMenuCreateControlsTabPostfix));
+
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(SettingsMenu), nameof(SettingsMenu.ApplyInstalledModChanges), Type.EmptyTypes),
+                typeof(PersonalShieldInputController),
+                "PersonalShieldInputController: failed to locate SettingsMenu.ApplyInstalledModChanges().",
+                postfix: nameof(SettingsMenuApplyInstalledModChangesPostfix));
+
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(SettingsMenu), nameof(SettingsMenu.SelectTab), new[] { typeof(SettingsMenu.Tab) }),
+                typeof(PersonalShieldInputController),
+                "PersonalShieldInputController: failed to locate SettingsMenu.SelectTab(SettingsMenu.Tab).",
+                postfix: nameof(SettingsMenuSelectTabPostfix));
+
+            Patches.HarmonyTargetResolver.TryPatch(
+                harmony,
+                AccessTools.Method(typeof(SettingsMenu), nameof(SettingsMenu.Close), Type.EmptyTypes),
+                typeof(PersonalShieldInputController),
+                "PersonalShieldInputController: failed to locate SettingsMenu.Close().",
+                postfix: nameof(SettingsMenuClosePostfix));
+        }
+
+        private static void SettingsMenuSelectTabPostfix(SettingsMenu.Tab tab)
+        {
+            if (tab != SettingsMenu.Tab.ModSettings && AegisKeyBindSetting.IsAnyCapturing)
+            {
+                AegisKeyBindSetting.CancelActiveCapture();
+            }
+        }
+
+        private static void SettingsMenuClosePostfix()
+        {
+            if (AegisKeyBindSetting.IsAnyCapturing)
+            {
+                AegisKeyBindSetting.CancelActiveCapture();
+            }
+        }
+
+        private static void SettingsMenuApplyInstalledModChangesPostfix()
+        {
+            try
+            {
+                if (GameMain.Client != null)
+                {
+                    AegisKeyBindSetting.TryPersistClientLocalSettings(AegisServices.Settings);
+                }
+                ShieldDefinitions.RefreshSettings();
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"PersonalShieldInputController MP settings persist error: {ex.Message}");
+            }
+        }
+
+        private static void SettingsMenuCreateControlsTabPostfix(SettingsMenu __instance)
+        {
+            var inst = Instance;
+            if (inst == null || __instance == null) { return; }
+
+            try
+            {
+                inst.InjectControlsTabKeybindShortcut(__instance);
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"PersonalShieldInputController Controls tab shortcut error: {ex.Message}");
+            }
+        }
+
+        private void InjectControlsTabKeybindShortcut(SettingsMenu menu)
+        {
+            if (menu.tabContents == null ||
+                !menu.tabContents.TryGetValue(SettingsMenu.Tab.Controls, out var controlsEntry) ||
+                controlsEntry.Item2 == null)
+            {
+                return;
+            }
+
+            GUIFrame controlsFrame = controlsEntry.Item2;
+            GUILayoutGroup? centerLayout = controlsFrame.GetChild<GUILayoutGroup>();
+            if (centerLayout == null) { return; }
+
+            // Shrink keyMapList slightly so the Aegis shortcut bar fits cleanly above the Reset row with zero clipping
+            GUIListBox? keyMapList = centerLayout.GetChild<GUIListBox>();
+            if (keyMapList?.RectTransform != null && keyMapList.RectTransform.RelativeSize.Y > 0.62f)
+            {
+                keyMapList.RectTransform.RelativeSize = new Vector2(keyMapList.RectTransform.RelativeSize.X, 0.60f);
+            }
+
+            // Locate vanilla bottom Reset horizontal layout so we can keep it as the final child
+            GUILayoutGroup? resetRow = null;
+            foreach (GUIComponent child in centerLayout.Children)
+            {
+                if (child is GUILayoutGroup lg && lg.IsHorizontal)
+                {
+                    resetRow = lg;
+                }
+            }
+
+            var footerFrame = new GUIFrame(
+                new RectTransform(new Vector2(2.0f, 0.085f), centerLayout.RectTransform, Anchor.TopCenter)
+                {
+                    MinSize = new Point(0, Math.Max(36, GUI.IntScale(40f)))
+                },
+                style: "InnerFrameDark")
+            {
+                CanBeFocused = false
+            };
+
+            var row = new GUILayoutGroup(
+                new RectTransform(new Vector2(0.96f, 0.84f), footerFrame.RectTransform, Anchor.Center),
+                isHorizontal: true,
+                childAnchor: Anchor.CenterLeft)
+            {
+                Stretch = true,
+                AbsoluteSpacing = Math.Max(8, GUI.IntScale(10f)),
+                CanBeFocused = false
+            };
+
+            var textCol = new GUILayoutGroup(
+                new RectTransform(new Vector2(0.64f, 1.0f), row.RectTransform),
+                isHorizontal: false,
+                childAnchor: Anchor.CenterLeft)
+            {
+                Stretch = true,
+                AbsoluteSpacing = 1,
+                CanBeFocused = false
+            };
+
+            string headerText = ResolveLoc("shield.ui.controls.header", "Aegis Energy Shields Keybinds");
+            _ = new GUITextBlock(
+                new RectTransform(new Vector2(1.0f, 0.46f), textCol.RectTransform),
+                headerText,
+                font: GUIStyle.SmallFont ?? GUIStyle.Font,
+                textAlignment: Alignment.CenterLeft)
+            {
+                Padding = Vector4.Zero,
+                AutoScaleHorizontal = true,
+                CanBeFocused = false
+            };
+
+            var summaryBlock = new GUITextBlock(
+                new RectTransform(new Vector2(1.0f, 0.54f), textCol.RectTransform),
+                FormatControlsTabKeySummary(),
+                textColor: GUIStyle.TextColorNormal.Value * 0.88f,
+                font: GUIStyle.SmallFont ?? GUIStyle.Font,
+                textAlignment: Alignment.CenterLeft)
+            {
+                Padding = Vector4.Zero,
+                AutoScaleHorizontal = true,
+                CanBeFocused = false
+            };
+
+            summaryBlock.OnAddedToGUIUpdateList = comp =>
+            {
+                if (comp is GUITextBlock tb)
+                {
+                    string expected = FormatControlsTabKeySummary();
+                    if (!string.Equals(tb.Text?.SanitizedValue, expected, StringComparison.Ordinal))
+                    {
+                        tb.Text = expected;
+                    }
+                }
+            };
+
+            string btnText = ResolveLoc("shield.ui.controls.configure", "Configure in Mod Settings…");
+            var openBtn = new GUIButton(
+                new RectTransform(new Vector2(0.36f, 0.82f), row.RectTransform),
+                btnText,
+                Alignment.Center,
+                style: "GUIButtonSmall")
+            {
+                ClickSound = GUISoundType.Select
+            };
+            openBtn.OnClicked = (_, _) => NavigateToAegisModSettings();
+
+            if (resetRow?.RectTransform != null)
+            {
+                resetRow.RectTransform.SetAsLastChild();
+            }
+
+            centerLayout.Recalculate();
+            TrackControlsFooter(footerFrame);
+        }
+
+        private static string FormatControlsTabKeySummary()
+        {
+            string unbound = ResolveLoc("shield.ui.keybind.unbound", "Unbound");
+            string pKey = ShieldDefinitions.GetPersonalShieldToggleKeyDisplay();
+            string tKey = ShieldDefinitions.GetTurretShieldToggleKeyDisplay();
+            string dKey = ShieldDefinitions.GetVanguardDischargeKeyDisplay();
+
+            string tpl = ResolveLoc(
+                "shield.ui.controls.summary",
+                "Personal: [{personal}] · Turret: [{turret}] · Discharge: [{discharge}]");
+
+            return tpl
+                .Replace("{personal}", string.IsNullOrEmpty(pKey) ? unbound : pKey, StringComparison.Ordinal)
+                .Replace("{turret}", string.IsNullOrEmpty(tKey) ? unbound : tKey, StringComparison.Ordinal)
+                .Replace("{discharge}", string.IsNullOrEmpty(dKey) ? unbound : dKey, StringComparison.Ordinal);
+        }
+
+        private static bool NavigateToAegisModSettings()
+        {
+            try
+            {
+                SettingsMenu? menu = SettingsMenu.Instance;
+                if (menu == null) { return false; }
+
+                menu.SelectTab(SettingsMenu.Tab.ModSettings);
+
+                if (menu.tabContents != null &&
+                    menu.tabContents.TryGetValue(SettingsMenu.Tab.ModSettings, out var modEntry) &&
+                    modEntry.Item2 != null)
+                {
+                    TrySelectAegisInModSettingsTree(modEntry.Item2);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"NavigateToAegisModSettings failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static bool TrySelectAegisInModSettingsTree(GUIComponent root)
+        {
+            if (root == null) { return false; }
+
+            if (root is GUIListBox lb && lb.Content != null)
+            {
+                ContentPackage? ownPkg = AegisShieldsMod.OwnPackage ?? ShieldDefinitions.FindOwnContentPackage();
+                foreach (GUIComponent child in lb.Content.Children)
+                {
+                    if (child?.UserData is ContentPackage pkg)
+                    {
+                        bool match = (ownPkg != null && ReferenceEquals(pkg, ownPkg)) ||
+                                     pkg.NameMatches(ShieldDefinitions.ModDisplayName) ||
+                                     (pkg.Dir != null && pkg.Dir.IndexOf("AegisEnergyShields", StringComparison.OrdinalIgnoreCase) >= 0);
+                        if (match)
+                        {
+                            lb.Select(pkg, force: GUIListBox.Force.Yes);
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            if (root.Children != null)
+            {
+                foreach (GUIComponent child in root.Children)
+                {
+                    if (TrySelectAegisInModSettingsTree(child))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private void TrackControlsFooter(GUIFrame footer)
+        {
+            for (int i = _trackedControlsFooters.Count - 1; i >= 0; i--)
+            {
+                if (!_trackedControlsFooters[i].TryGetTarget(out _))
+                {
+                    _trackedControlsFooters.RemoveAt(i);
+                }
+            }
+            _trackedControlsFooters.Add(new WeakReference<GUIFrame>(footer));
+        }
+
+        private void DisposeControlsTabFooters()
+        {
+            for (int i = 0; i < _trackedControlsFooters.Count; i++)
+            {
+                if (_trackedControlsFooters[i].TryGetTarget(out GUIFrame? frame) && frame != null)
+                {
+                    AegisKeyBindSetting.ClearUiTreeCallbacks(frame);
+                    try
+                    {
+                        frame.ClearChildren();
+                        if (frame.RectTransform != null)
+                        {
+                            frame.RectTransform.Parent = null;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            _trackedControlsFooters.Clear();
         }
 
         private static bool CanProcessGameplayHotkeys(out Character? controlled)
@@ -581,19 +995,21 @@ namespace AegisEnergyShields.Client
 
             string append = $"\n‖color:gui.blue‖{statusLine}‖end‖";
 
-            string toggleKey = PersonalShieldManager.IsProstheticShieldDef(def)
+            bool isProsthetic = PersonalShieldManager.IsProstheticShieldDef(def);
+            string toggleKey = isProsthetic
                 ? GetProstheticArmKeyLabel(item, owner)
                 : (ReferenceEquals(PersonalShieldInputPolicy.ResolvePrimaryToggleTarget(owner), item)
                     ? ShieldDefinitions.GetPersonalShieldToggleKeyDisplay()
                     : string.Empty);
 
+            bool showedCustomKey = false;
             if (!string.IsNullOrEmpty(toggleKey))
             {
                 string toggleTemplate = ResolveLoc("shield.ui.slottip.toggle", "[{key}] Toggle shield");
                 string toggleLine = toggleTemplate
-                    .Replace("{key}", toggleKey, StringComparison.Ordinal)
-                    .Replace("[key]", toggleKey, StringComparison.Ordinal);
+                    .Replace("{key}", toggleKey, StringComparison.Ordinal);
                 append += $"\n‖color:gui.orange‖{toggleLine}‖end‖";
+                if (!isProsthetic) { showedCustomKey = true; }
             }
 
             if (def.PhaseDischargeRadiusPx > 0f)
@@ -603,10 +1019,16 @@ namespace AegisEnergyShields.Client
                 {
                     string dischargeTemplate = ResolveLoc("shield.ui.slottip.discharge", "[{key}] Phase Discharge");
                     string dischargeLine = dischargeTemplate
-                        .Replace("{key}", dischargeKey, StringComparison.Ordinal)
-                        .Replace("[key]", dischargeKey, StringComparison.Ordinal);
+                        .Replace("{key}", dischargeKey, StringComparison.Ordinal);
                     append += $"\n‖color:gui.orange‖{dischargeLine}‖end‖";
+                    showedCustomKey = true;
                 }
+            }
+
+            if (showedCustomKey)
+            {
+                string rebindHint = ResolveLoc("shield.ui.rebindhint", "Rebind in Settings → Mod Settings");
+                append += $"\n{rebindHint}";
             }
 
             existingTooltip = string.IsNullOrEmpty(existingTooltip?.Value)

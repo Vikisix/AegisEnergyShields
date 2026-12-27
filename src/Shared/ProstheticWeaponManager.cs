@@ -2258,10 +2258,15 @@ namespace AegisEnergyShields
                     var ownerSub = st.Item.Submarine;
                     if (ownerSub == null || ownerSub.Removed || IsFriendlySub(ownerSub, attacker)) { continue; }
 
-                    SubmarineShieldManager.GetTurretMountLimits(st, out _, out _, out float effectiveArcDeg, out float localRadiusPx);
+                    SubmarineShieldManager.GetTurretMountLimits(
+                        st, out float mountCenterDeg, out float mountSweepDeg, out float effectiveArcDeg, out float localRadiusPx);
+                    ShieldMath.ResolveTurretArc(
+                        st.FacingAngleDeg, mountCenterDeg, mountSweepDeg, effectiveArcDeg,
+                        out float resolvedFacingDeg, out float resolvedArcDeg);
+                    Vector2 turretOrigin = SubmarineShieldManager.GetTurretShieldOriginWorldPos(st.Item);
                     if (!ShieldMath.TryIntersectRayTurretArc(
-                        startWorld, unitDir, bestT, st.Item.WorldPosition, localRadiusPx,
-                        st.FacingAngleDeg, effectiveArcDeg, out Vector2 hitPos, out float distPx, out float hitAngleDeg))
+                        startWorld, unitDir, bestT, turretOrigin, localRadiusPx,
+                        resolvedFacingDeg, resolvedArcDeg, out Vector2 hitPos, out float distPx, out float hitAngleDeg))
                     {
                         continue;
                     }

@@ -520,15 +520,21 @@ namespace AegisEnergyShields.Client
                         SubmarineShieldManager.GetTurretMountLimits(
                             st,
                             out float mountCenterDeg,
-                            out _,
+                            out float mountSweepDeg,
                             out float effectiveArcDeg,
                             out float localRadiusPx);
 
+                        ShieldMath.ResolveTurretArc(
+                            mountCenterDeg,
+                            mountCenterDeg,
+                            mountSweepDeg,
+                            effectiveArcDeg,
+                            out float dirFacingDeg,
+                            out float resolvedArcDeg);
+                        if (resolvedArcDeg <= 0.5f) { continue; }
+
                         float localRxUi = Math.Clamp(localRadiusPx * uiScaleX, 14f, maxClipR);
                         float localRyUi = Math.Clamp(localRadiusPx * uiScaleY, 14f, maxClipR);
-                        float dirFacingDeg = st.IsTurretAddon
-                            ? ResolveLiveTurretBearingDeg(st, mountCenterDeg)
-                            : ShieldMath.NormalizeAngleDeg(mountCenterDeg);
 
                         DrawDirectionalOverlayOnDiagram(
                             sb,
@@ -537,7 +543,7 @@ namespace AegisEnergyShields.Client
                             localRxUi,
                             localRyUi,
                             dirFacingDeg,
-                            effectiveArcDeg,
+                            resolvedArcDeg,
                             now,
                             alphaScale,
                             highlightPin: isSelected);
@@ -557,7 +563,8 @@ namespace AegisEnergyShields.Client
                     }
                 }
 
-                // Pass 2: Faint read-only passive overlays for active non-console shields on this submarine
+                // Pass 2: Faint read-only passive overlays for active non-console turret shields on this submarine
+                // (weapon turret Bastion add-ons & legacy steerable turrets — operated exclusively from the turret periscope)
                 const float passiveTurretAlpha = 0.34f;
                 var allSubShields = ShieldStateStore.ActiveSubShields;
                 for (int i = 0; i < allSubShields.Count; i++)
@@ -565,17 +572,26 @@ namespace AegisEnergyShields.Client
                     var st = allSubShields[i];
                     if (st?.Item == null || st.Item.Removed || st.Item.ParentInventory != null) { continue; }
                     if (!ReferenceEquals(st.Item.Submarine, sub)) { continue; }
-                    if (SubmarineShieldManager.IsConsoleManagedShield(st.ShieldDef)) { continue; }
-                    if (st.ShieldDef.Category != ShieldCategory.SubmarineDirectional || !st.ShieldDef.SupportsSteering) { continue; }
+                    if (SubmarineShieldManager.IsConsoleManageableShield(st)) { continue; }
+                    if (st.ShieldDef.Category != ShieldCategory.SubmarineDirectional) { continue; }
                     if (!st.IsEnabled || ClientShieldDrawUtils.IsDetachedAttachable(st.Item)) { continue; }
 
                     Vector2 pinUi = parentUiRect.Location + MiniMap.ScaleRectToUI(st.Item, parentUiRect, worldBorders).Center;
                     SubmarineShieldManager.GetTurretMountLimits(
                         st,
-                        out _,
-                        out _,
+                        out float mountCenterDeg,
+                        out float mountSweepDeg,
                         out float effectiveArcDeg,
                         out float localRadiusPx);
+
+                    ResolveClampedTurretArc(
+                        st,
+                        mountCenterDeg,
+                        mountSweepDeg,
+                        effectiveArcDeg,
+                        out float resolvedFacingDeg,
+                        out float resolvedArcDeg);
+                    if (resolvedArcDeg <= 0.5f) { continue; }
 
                     float localRxUi = Math.Clamp(localRadiusPx * uiScaleX, 14f, maxClipR);
                     float localRyUi = Math.Clamp(localRadiusPx * uiScaleY, 14f, maxClipR);
@@ -586,8 +602,8 @@ namespace AegisEnergyShields.Client
                         pinUi,
                         localRxUi,
                         localRyUi,
-                        ShieldMath.NormalizeAngleDeg(st.FacingAngleDeg),
-                        effectiveArcDeg,
+                        resolvedFacingDeg,
+                        resolvedArcDeg,
                         now,
                         alphaScale: passiveTurretAlpha,
                         highlightPin: false);
@@ -1007,25 +1023,6 @@ namespace AegisEnergyShields.Client
                         backgroundPadding: 4,
                         font: font);
                 }
-            }
-            else if (panel.SelectedUnitIsTurretAddon)
-            {
-                int deg = ((int)Math.Round(ShieldMath.NormalizeAngleDeg(panel.TurretAddonBearingDeg))) % 360;
-                if (panel.CacheDiagramCaptionMode != 2 || panel.CacheDiagramCaptionDeg != deg)
-                {
-                    panel.CacheDiagramCaptionMode = 2;
-                    panel.CacheDiagramCaptionDeg = deg;
-                    panel.CacheDiagramCaptionText = $"{GetLoc("shield.ui.turretshield", "Turret Shield")} · {deg:D3}°";
-                }
-                Vector2 turretSz = font.MeasureString(panel.CacheDiagramCaptionText);
-                GUI.DrawString(
-                    sb,
-                    new Vector2(clipRect.Left + inset, clipRect.Bottom - turretSz.Y - inset),
-                    panel.CacheDiagramCaptionText,
-                    UiBlue,
-                    backgroundColor: Color.Black * 0.75f,
-                    backgroundPadding: 4,
-                    font: font);
             }
             else if (panel.SelectedUnitIsFixedBarrier)
             {

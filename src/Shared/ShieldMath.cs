@@ -1465,6 +1465,229 @@ namespace AegisEnergyShields
             return desired;
         }
 
+        /// <summary>
+        /// Single source of truth resolving a turret directional shield's world-space arc center and effective
+        /// angular span strictly inside its legal exterior corridor
+        /// <c>[corridorCenterDeg - corridorSweepDeg/2, corridorCenterDeg + corridorSweepDeg/2]</c>.
+        /// Uses Option A edge-clamping (sliding the arc center inward near physical stops while keeping full
+        /// <c>min(desiredArcDeg, corridorSweepDeg)</c> angular coverage) so world rendering, sonar, console minimap,
+        /// projectile/hitscan interception, explosions, and rim repulsion agree to the exact degree and never enter the hull.
+        /// </summary>
+        public static void ResolveTurretArc(
+            float desiredFacingDeg,
+            float corridorCenterDeg,
+            float corridorSweepDeg,
+            float desiredArcDeg,
+            out float resolvedCenterDeg,
+            out float resolvedArcDeg)
+        {
+            float safeSweep = float.IsFinite(corridorSweepDeg) ? Math.Clamp(corridorSweepDeg, 10f, 360f) : 180f;
+            float safeDesiredArc = float.IsFinite(desiredArcDeg) ? Math.Clamp(desiredArcDeg, 5f, 360f) : 90f;
+            resolvedArcDeg = ComputeEffectiveTurretArc(safeDesiredArc, safeSweep);
+            resolvedCenterDeg = ClampTurretBearing(
+                desiredFacingDeg,
+                corridorCenterDeg,
+                safeSweep,
+                resolvedArcDeg,
+                out _);
+        }
+
+        private static bool DoesRaySegmentIntersectHullRects(
+            Vector2 origin,
+            float angleDeg,
+            float innerRadiusPx,
+            float outerRadiusPx,
+            ReadOnlySpan<Rectangle> hullRectsSubLocal)
+        {
+            float rad = NormalizeAngleDeg(angleDeg) * DegToRad;
+            (float dy, float dx) = MathF.SinCos(rad);
+
+            for (int i = 0; i < hullRectsSubLocal.Length; i++)
+            {
+                Rectangle rect = hullRectsSubLocal[i];
+                if (rect.Width <= 0 || rect.Height <= 0) { continue; }
+
+                // Barotrauma Hull.Rect convention (+X right, +Y up): X=minX, Y=maxY (top), extends down to Y-Height.
+                float minX = rect.X;
+                float maxX = rect.X + rect.Width;
+                float maxY = rect.Y;
+                float minY = rect.Y - rect.Height;
+
+                float tMin = innerRadiusPx;
+                float tMax = outerRadiusPx;
+
+                if (MathF.Abs(dx) < 1e-6f)
+                {
+                    if (origin.X < minX || origin.X > maxX) { continue; }
+                }
+                else
+                {
+                    float invX = 1f / dx;
+                    float tx0 = (minX - origin.X) * invX;
+                    float tx1 = (maxX - origin.X) * invX;
+                    if (tx0 > tx1) { (tx0, tx1) = (tx1, tx0); }
+                    if (tx0 > tMin) { tMin = tx0; }
+                    if (tx1 < tMax) { tMax = tx1; }
+                    if (tMin > tMax) { continue; }
+                }
+
+                if (MathF.Abs(dy) < 1e-6f)
+                {
+                    if (origin.Y < minY || origin.Y > maxY) { continue; }
+                }
+                else
+                {
+                    float invY = 1f / dy;
+                    float ty0 = (minY - origin.Y) * invY;
+                    float ty1 = (maxY - origin.Y) * invY;
+                    if (ty0 > ty1) { (ty0, ty1) = (ty1, ty0); }
+                    if (ty0 > tMin) { tMin = ty0; }
+                    if (ty1 < tMax) { tMax = ty1; }
+                    if (tMin > tMax) { continue; }
+                }
+
+                if (tMin <= tMax)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Narrows a directional shield's exterior angular corridor
+        /// <c>[mountCenterDeg - mountSweepDeg/2, mountCenterDeg + mountSweepDeg/2]</c> against submarine-local
+        /// interior <see cref="Hull"/> rectangles (Barotrauma convention: <c>X=minX, Y=maxY, Width, Height</c>, +Y up).
+        /// Sweeps outward from <paramref name="mountCenterDeg"/> in both <c>+</c> (CCW) and <c>-</c> (CW) directions
+        /// at 1° increments across the radial arc band <c>[innerRadiusPx, outerRadiusPx]</c> and stops before entering
+        /// any interior room rectangle. Exact no-op on vanilla submarines where <c>Turret.RotationLimits</c> already
+        /// clear all hulls; protects custom workshop submarines with overly wide limits and fixed EVA retrofits bolted
+        /// adjacent to concave hull structures.
+        /// </summary>
+        public static void ComputeHullSafeAngularCorridor(
+            Vector2 originSubLocal,
+            float innerRadiusPx,
+            float outerRadiusPx,
+            float mountCenterDeg,
+            float mountSweepDeg,
+            ReadOnlySpan<Rectangle> hullRectsSubLocal,
+            out float safeCenterDeg,
+            out float safeSweepDeg)
+        {
+            float center = NormalizeAngleDeg(mountCenterDeg);
+            float sweep = float.IsFinite(mountSweepDeg) ? Math.Clamp(mountSweepDeg, 10f, 360f) : 180f;
+            safeCenterDeg = center;
+            safeSweepDeg = sweep;
+
+            if (!IsFiniteVec(originSubLocal) || hullRectsSubLocal.Length == 0 ||
+                !float.IsFinite(outerRadiusPx) || outerRadiusPx <= Epsilon)
+            {
+                return;
+            }
+
+            float rOut = Math.Max(1f, outerRadiusPx);
+            float rIn = float.IsFinite(innerRadiusPx) ? Math.Clamp(innerRadiusPx, 1f, rOut) : rOut;
+            float halfSweep = sweep * 0.5f;
+            int maxSteps = (int)MathF.Floor(halfSweep);
+
+            if (!DoesRaySegmentIntersectHullRects(originSubLocal, center, rIn, rOut, hullRectsSubLocal))
+            {
+                float posLimit = 0f;
+                bool hitPos = false;
+                for (int step = 1; step <= maxSteps; step++)
+                {
+                    if (DoesRaySegmentIntersectHullRects(originSubLocal, center + step, rIn, rOut, hullRectsSubLocal))
+                    {
+                        hitPos = true;
+                        break;
+                    }
+                    posLimit = step;
+                }
+                if (!hitPos && halfSweep > maxSteps + 1e-3f)
+                {
+                    if (!DoesRaySegmentIntersectHullRects(originSubLocal, center + halfSweep, rIn, rOut, hullRectsSubLocal))
+                    {
+                        posLimit = halfSweep;
+                    }
+                    else
+                    {
+                        hitPos = true;
+                    }
+                }
+
+                float negLimit = 0f;
+                bool hitNeg = false;
+                for (int step = 1; step <= maxSteps; step++)
+                {
+                    if (DoesRaySegmentIntersectHullRects(originSubLocal, center - step, rIn, rOut, hullRectsSubLocal))
+                    {
+                        hitNeg = true;
+                        break;
+                    }
+                    negLimit = -step;
+                }
+                if (!hitNeg && halfSweep > maxSteps + 1e-3f)
+                {
+                    if (!DoesRaySegmentIntersectHullRects(originSubLocal, center - halfSweep, rIn, rOut, hullRectsSubLocal))
+                    {
+                        negLimit = -halfSweep;
+                    }
+                    else
+                    {
+                        hitNeg = true;
+                    }
+                }
+
+                if (!hitPos && !hitNeg)
+                {
+                    return;
+                }
+
+                float rawSpan = posLimit - negLimit;
+                float midOffset = 0.5f * (negLimit + posLimit);
+                safeCenterDeg = NormalizeAngleDeg(center + midOffset);
+                safeSweepDeg = Math.Clamp(rawSpan, 10f, sweep);
+                return;
+            }
+
+            // Fallback when mountCenterDeg itself intersects a hull overhang: select the widest contiguous clear run.
+            bool inRun = false;
+            int runStart = 0;
+            int bestStart = 0;
+            int bestEnd = 0;
+            int bestLen = -1;
+            for (int step = -maxSteps; step <= maxSteps; step++)
+            {
+                bool clear = !DoesRaySegmentIntersectHullRects(originSubLocal, center + step, rIn, rOut, hullRectsSubLocal);
+                if (clear)
+                {
+                    if (!inRun)
+                    {
+                        inRun = true;
+                        runStart = step;
+                    }
+                    int len = step - runStart;
+                    if (len > bestLen)
+                    {
+                        bestLen = len;
+                        bestStart = runStart;
+                        bestEnd = step;
+                    }
+                }
+                else
+                {
+                    inRun = false;
+                }
+            }
+
+            if (bestLen >= 10)
+            {
+                safeCenterDeg = NormalizeAngleDeg(center + 0.5f * (bestStart + bestEnd));
+                safeSweepDeg = Math.Clamp((float)bestLen, 10f, sweep);
+            }
+        }
+
         /// <summary>Mirrors a Barotrauma world CCW bearing horizontally across the vertical axis (for <c>Submarine.FlipX</c>).</summary>
         public static float MirrorAngleHorizontalDeg(float worldDeg)
         {

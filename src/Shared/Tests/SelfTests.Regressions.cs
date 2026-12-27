@@ -82,14 +82,16 @@ namespace AegisEnergyShields
             runCase("ScopeB2_ClientHudStacker_MpLockoutDisplay_And_AccessibilityPalettes", ScopeB2_ClientHudStacker_MpLockoutDisplay_And_AccessibilityPalettes);
             runCase("ScopeB2_BarotraumaUiAuthenticity_PureBars_Meters_And_SlimStrips", ScopeB2_BarotraumaUiAuthenticity_PureBars_Meters_And_SlimStrips);
 
-            // Group H: Turret-Mounted Bastion Shield Add-on Retrofit Suite (7 tests — total 154 tests)
+            // Group H: Turret-Mounted Bastion Shield Add-on, Inline-Cap Load Fix & Hull-Safe Turret Geometry Suite (9 tests)
             runCase("TurretAddon_DefinitionsAndClassifier_VanillaDlcModdedAndExclusions", TurretAddon_DefinitionsAndClassifier_VanillaDlcModdedAndExclusions);
             runCase("TurretAddon_StateStoreInstallDetach_XmlPersistence_And_EventHub", TurretAddon_StateStoreInstallDetach_XmlPersistence_And_EventHub);
             runCase("TurretAddon_NetFlagsBits14To15_PacketRoundTrip_And_ControlOpcodes", TurretAddon_NetFlagsBits14To15_PacketRoundTrip_And_ControlOpcodes);
-            runCase("TurretAddon_SupercapacitorPowerMath_And_PeriscopeRmbToggle", TurretAddon_SupercapacitorPowerMath_And_PeriscopeRmbToggle);
+            runCase("TurretAddon_SupercapacitorPowerMath_And_ClampedSyncGeometry", TurretAddon_SupercapacitorPowerMath_And_ClampedSyncGeometry);
             runCase("TurretAddon_ExteriorMountInstallAndWrenchDetachRules", TurretAddon_ExteriorMountInstallAndWrenchDetachRules);
             runCase("TurretAddon_ShipyardUnlockAndRefund_And_PeriscopeAuth", TurretAddon_ShipyardUnlockAndRefund_And_PeriscopeAuth);
-            runCase("TurretAddon_BridgeConsoleIntegration_PowerOnlyAndRestrictions", TurretAddon_BridgeConsoleIntegration_PowerOnlyAndRestrictions);
+            runCase("TurretAddon_ConsoleExclusion_And_PeriscopeOnlyActivation", TurretAddon_ConsoleExclusion_And_PeriscopeOnlyActivation);
+            runCase("TurretGeometry_ResolveTurretArc_And_HullSafeCorridor", TestResolveTurretArcAndHullSafeCorridor);
+            runCase("Issue1_InlineCapVoltageZeroLoadAssertion_BrownoutLatch_And_LinkedFallback", Issue1_InlineCapVoltageZeroLoadAssertion_BrownoutLatch_And_LinkedFallback);
         }
 
         // =========================================================================
@@ -3802,7 +3804,7 @@ namespace AegisEnergyShields
             }
         }
 
-        private static void TurretAddon_SupercapacitorPowerMath_And_PeriscopeRmbToggle()
+        private static void TurretAddon_SupercapacitorPowerMath_And_ClampedSyncGeometry()
         {
             // 1. Supercapacitor 10% efficiency scaling vs direct grid / high-efficiency battery
             AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(400f, 0.10f, true), 40f, 1e-3f,
@@ -3824,27 +3826,36 @@ namespace AegisEnergyShields
             AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(float.NaN, 0.10f, true), 0f, 1e-3f, "NaN load -> 0");
             AssertNear(SubmarineShieldManager.ComputeTurretGridPowerDrawKw(float.PositiveInfinity, 0.10f, true), 0f, 1e-3f, "+Inf load -> 0");
 
-            // 2. Rising-edge debounced Periscope RMB toggle state machine
-            bool prevHeld = false;
-            double lastToggle = -999.0;
-            Assert(!SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, false, 10.0),
-                "Unpressed RMB must not toggle");
-            Assert(SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, true, 10.0),
-                "Fresh RMB press toggles ON");
-            Assert(!SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, true, 10.05),
-                "Holding RMB continuously must NOT re-toggle");
-            Assert(!SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, false, 10.10),
-                "Releasing RMB must NOT toggle");
-            Assert(!SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, true, 10.20),
-                "Rapid re-press within 0.25 s debounce must NOT toggle");
-            Assert(!SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, false, 10.22),
-                "Release after debounced press");
-            Assert(SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, true, 10.30),
-                "Re-press after >= 0.25 s cooldown toggles cleanly");
-            // Clock wrap/reset safety (now < lastToggleTime)
-            prevHeld = false;
-            Assert(SubmarineShieldManager.StepPeriscopeRmbToggle(ref prevHeld, ref lastToggle, true, 1.0),
-                "Clock reset (now < lastToggleTime) recovers cleanly and allows fresh toggle");
+            // 2. SyncTurretAddonGeometry edge-clamps BarrelRotation strictly inside RotationLimits (Issue #2)
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+            var sub = CreateTestSubmarine();
+            var coilgun = CreateTestTaggedItem(7351, "coilgun", "turret", "smallturret");
+            typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(coilgun, sub);
+            var turret = AttachMockTurret(coilgun, new Vector2(180f, 360f));
+            var st = ShieldStateStore.SetTurretAddonTier(coilgun, TurretAddonTier.Small, resetHpToFull: true)!;
+
+            // Aim horizontally right at 0 rad (0 deg world = dorsal roof stop):
+            // 75 deg arc MUST edge-clamp to 37.5 deg ([0..75]) so it never dips below 0 deg into the hull!
+            typeof(Turret).GetField("barrelRotation", TestInstFlags)?.SetValue(turret, 0f);
+            SubmarineShieldManager.SyncTurretAddonGeometry(st, turret);
+            AssertNear(st.MountCenterDeg, 90f, 0.01f, "Dorsal coilgun MountCenterDeg == 90");
+            AssertNear(st.MountSweepDeg, 180f, 0.01f, "Dorsal coilgun MountSweepDeg == 180");
+            AssertNear(st.FacingAngleDeg, 37.5f, 0.01f, "Horizontal 0 deg aim edge-clamps Small 75 deg addon to 37.5 deg");
+
+            // Aim straight up (-pi/2 rad = 90 deg world) -> un-clamped center 90 deg
+            typeof(Turret).GetField("barrelRotation", TestInstFlags)?.SetValue(turret, -MathHelper.PiOver2);
+            SubmarineShieldManager.SyncTurretAddonGeometry(st, turret);
+            AssertNear(st.FacingAngleDeg, 90f, 0.01f, "Straight-up dorsal aim keeps 90 deg bearing");
+
+            // Aim horizontally left (-pi rad = 180 deg world) -> edge-clamps to 142.5 deg ([105..180])
+            typeof(Turret).GetField("barrelRotation", TestInstFlags)?.SetValue(turret, -MathHelper.Pi);
+            SubmarineShieldManager.SyncTurretAddonGeometry(st, turret);
+            AssertNear(st.FacingAngleDeg, 142.5f, 0.01f, "Horizontal 180 deg aim edge-clamps Small 75 deg addon to 142.5 deg");
+
+            // Unified pivot helper returns finite fallback for uninitialized mock turret without throwing
+            Vector2 mockPivot = SubmarineShieldManager.GetTurretShieldOriginWorldPos(coilgun, turret);
+            Assert(float.IsFinite(mockPivot.X) && float.IsFinite(mockPivot.Y), "GetTurretShieldOriginWorldPos returns finite coords");
+            Assert(SubmarineShieldManager.GetTurretShieldOriginWorldPos(null) == Vector2.Zero, "Null item returns Vector2.Zero");
         }
 
         private static void TurretAddon_ExteriorMountInstallAndWrenchDetachRules()
@@ -3996,50 +4007,267 @@ namespace AegisEnergyShields
                 "Periscope cannot toggle shield on unequipped turret");
         }
 
-        private static void TurretAddon_BridgeConsoleIntegration_PowerOnlyAndRestrictions()
+        private static void TurretAddon_ConsoleExclusion_And_PeriscopeOnlyActivation()
         {
             using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
 
-            // 1. IsConsoleManagedShield includes turret add-ons, excludes legacy standalone emitters & breach-seals
-            Assert(SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdTurretShieldAddonSmall)),
-                "aegis_turret_addon_small must be console-managed");
-            Assert(SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdTurretShieldAddonLarge)),
-                "aegis_turret_addon_large must be console-managed");
+            // 1. IsConsoleManagedShield & IsConsoleManageableShield strictly exclude ALL turret shields
+            Assert(!SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdTurretShieldAddonSmall)),
+                "aegis_turret_addon_small must NOT be console-managed (activated strictly from turret periscope)");
+            Assert(!SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdTurretShieldAddonLarge)),
+                "aegis_turret_addon_large must NOT be console-managed (activated strictly from turret periscope)");
             Assert(!SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdSubEmitterSmall)),
                 "Legacy subshield_emitter_small remains Periscope-only");
             Assert(!SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdSubEmitterLarge)),
                 "Legacy subshield_emitter_large remains Periscope-only");
+            Assert(SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdSubCore360)),
+                "360 Core remains console-managed");
+            Assert(SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdSubPhaseEmp)),
+                "Phase-EMP Heavy Core remains console-managed");
+            Assert(SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdSubRetrofitSmall)),
+                "Fixed Small Retrofit remains console-managed");
+            Assert(SubmarineShieldManager.IsConsoleManagedShield(RequireDef(ShieldDefinitions.IdSubRetrofitLarge)),
+                "Fixed Large Retrofit remains console-managed");
 
-            // 2. Console target discovery & Power-only command filtering
+            // 2. Console target discovery excludes turret add-ons (both auto-discovery & explicit linkedTo)
             var sub = CreateTestSubmarine();
             var console = CreateTestItem(7600, ShieldDefinitions.IdSubConsole, sub);
             var core = CreateTestItem(7601, ShieldDefinitions.IdSubCore360, sub);
+            var retrofit = CreateTestItem(7603, ShieldDefinitions.IdSubRetrofitSmall, sub);
+            AttachMockHoldable(retrofit, attachable: true, attached: true);
             var coilgun = CreateTestTaggedItem(7602, "coilgun", "turret", "smallturret");
             typeof(Entity).GetField("<Submarine>k__BackingField", TestInstFlags)?.SetValue(coilgun, sub);
             AttachMockTurret(coilgun, new Vector2(180f, 360f));
 
-            ShieldStateStore.RegisterStateForTesting(core, new ShieldRuntimeState(core, RequireDef(ShieldDefinitions.IdSubCore360)));
+            var coreState = new ShieldRuntimeState(core, RequireDef(ShieldDefinitions.IdSubCore360));
+            var retrofitState = new ShieldRuntimeState(retrofit, RequireDef(ShieldDefinitions.IdSubRetrofitSmall));
+            ShieldStateStore.RegisterStateForTesting(core, coreState);
+            ShieldStateStore.RegisterStateForTesting(retrofit, retrofitState);
             var addonState = ShieldStateStore.SetTurretAddonTier(coilgun, TurretAddonTier.Small, resetHpToFull: true)!;
             addonState.FacingAngleDeg = 90f;
 
-            var targets = SubmarineShieldManager.GetConsoleTargetShields(console);
-            Assert(targets.Count == 2 && targets[0].Item.ID == core.ID && targets[1].Item.ID == coilgun.ID,
-                $"Console discovers Core (7601) and equipped Turret Add-on (7602) in deterministic order (got count={targets.Count})");
+            Assert(SubmarineShieldManager.IsConsoleManageableShield(coreState), "Core state is console-manageable");
+            Assert(SubmarineShieldManager.IsConsoleManageableShield(retrofitState), "Fixed retrofit state is console-manageable");
+            Assert(!SubmarineShieldManager.IsConsoleManageableShield(addonState), "Turret addon state is NOT console-manageable");
 
+            // Any item carrying a Turret component is excluded even if paired with a non-turret ShieldDefinition
+            var rogueTurret = CreateTestTaggedItem(7604, ShieldDefinitions.IdSubRetrofitSmall, "turret");
+            AttachMockTurret(rogueTurret, new Vector2(180f, 360f));
+            var rogueState = new ShieldRuntimeState(rogueTurret, RequireDef(ShieldDefinitions.IdSubRetrofitSmall));
+            Assert(!SubmarineShieldManager.IsConsoleManageableShield(rogueState),
+                "Any shield state attached to an Item with a Turret component must be excluded from console");
+
+            var targets = SubmarineShieldManager.GetConsoleTargetShields(console);
+            Assert(targets.Count == 2 && targets[0].Item.ID == core.ID && targets[1].Item.ID == retrofit.ID,
+                $"Console must list ONLY Core (7601) and Fixed Retrofit (7603), excluding turret add-on (got count={targets.Count})");
+
+            console.linkedTo.Add(coilgun);
+            var linkedTargets = SubmarineShieldManager.GetConsoleTargetShields(console);
+            Assert(linkedTargets.Count == 2 && linkedTargets[0].Item.ID == core.ID && linkedTargets[1].Item.ID == retrofit.ID,
+                "Explicitly linking a shielded turret to subshield_console must still exclude it from console targets");
+
+            // 3. All Bridge Console control commands targeting a turret add-on are strictly rejected,
+            //    while non-turret Core control and Periscope activation remain intact.
             var mgr = new SubmarineShieldManager();
             Assert(!addonState.IsEnabled, "Turret addon starts OFF");
-            Assert(mgr.HandleConsoleControl(console, ShieldControlOp.SetEnabled, 1f, coilgun.ID) && addonState.IsEnabled,
-                "Bridge Console SetEnabled(1) turns turret addon ON");
+            Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetEnabled, 1f, coilgun.ID) && !addonState.IsEnabled,
+                "Bridge Console must reject SetEnabled(1) on turret addon");
+            Assert(!mgr.HandleSubmarineControlRequest(console, ShieldControlOp.SetEnabled, 1f, null, coilgun.ID) && !addonState.IsEnabled,
+                "HandleSubmarineControlRequest from subshield_console must reject turret addon toggle");
             Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFocusMode, 1f, coilgun.ID) && !addonState.FocusMode,
                 "Bridge Console rejects SetFocusMode on turret addon");
             Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetOvercharge, 1f, coilgun.ID) && !addonState.OverchargeMode,
                 "Bridge Console rejects SetOvercharge on turret addon");
             Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFacingAngle, 215f, coilgun.ID) && MathF.Abs(addonState.FacingAngleDeg - 90f) < 1e-3f,
-                "Bridge Console rejects SetFacingAngle on turret addon (aimed strictly by turret barrel)");
+                "Bridge Console rejects SetFacingAngle on turret addon");
             Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetFixedMode, 1f, coilgun.ID) && !addonState.FixedMode,
                 "Bridge Console rejects SetFixedMode on turret addon");
-            Assert(mgr.HandleConsoleControl(console, ShieldControlOp.SetEnabled, 0f, coilgun.ID) && !addonState.IsEnabled,
-                "Bridge Console SetEnabled(0) turns turret addon OFF");
+            Assert(!mgr.HandleConsoleControl(console, ShieldControlOp.SetRechargeRate, 0.5f, coilgun.ID),
+                "Bridge Console rejects SetRechargeRate on turret addon");
+
+            // Core remains 100% manageable from console
+            Assert(mgr.HandleConsoleControl(console, ShieldControlOp.SetEnabled, 1f, core.ID) && coreState.IsEnabled,
+                "Bridge Console SetEnabled(1) still turns 360 Core ON");
+            Assert(mgr.HandleConsoleControl(console, ShieldControlOp.SetEnabled, 0f, core.ID) && !coreState.IsEnabled,
+                "Bridge Console SetEnabled(0) still turns 360 Core OFF");
+        }
+
+        private static void Issue1_InlineCapVoltageZeroLoadAssertion_BrownoutLatch_And_LinkedFallback()
+        {
+            using var scope = BeginIsolatedCombatAndHubScope(resetStateStore: true);
+
+            // 1. Pure ComputeAssertedGridLoadKw matrix:
+            // Non-turret shield at hasPower=false (Voltage=0 behind inline capacitor or relay) MUST assert non-zero load
+            AssertNear(
+                SubmarineShieldManager.ComputeAssertedGridLoadKw(240f, hasPower: false, isTurretAddon: false, hasTurretConnectedCap: false, turretCapEfficiency: 1f),
+                240f, 1e-3f,
+                "Inline-cap/relay non-turret shield at Voltage=0 (hasPower=false) must assert soft-start load > 0");
+            AssertNear(
+                SubmarineShieldManager.ComputeAssertedGridLoadKw(1200f, hasPower: true, isTurretAddon: false, hasTurretConnectedCap: false, turretCapEfficiency: 1f),
+                1200f, 1e-3f,
+                "Powered non-turret shield asserts full sustain load");
+
+            // Direct-grid turret add-on (no supercap) at hasPower=false MUST assert non-zero load so relays energize
+            AssertNear(
+                SubmarineShieldManager.ComputeAssertedGridLoadKw(400f, hasPower: false, isTurretAddon: true, hasTurretConnectedCap: false, turretCapEfficiency: 1f),
+                400f, 1e-3f,
+                "Direct-grid turret addon at hasPower=false asserts full load");
+
+            // Supercapacitor-fed turret add-on while brownout-latched (hasPower=false) MUST report 0 kW so cap can recharge
+            AssertNear(
+                SubmarineShieldManager.ComputeAssertedGridLoadKw(400f, hasPower: false, isTurretAddon: true, hasTurretConnectedCap: true, turretCapEfficiency: 0.10f),
+                0f, 1e-3f,
+                "Brownout-latched supercap turret addon (hasPower=false) suppresses grid load to 0 kW");
+
+            // Supercapacitor-fed turret add-on while powered (hasPower=true) reports cap-efficiency-scaled load
+            AssertNear(
+                SubmarineShieldManager.ComputeAssertedGridLoadKw(400f, hasPower: true, isTurretAddon: true, hasTurretConnectedCap: true, turretCapEfficiency: 0.10f),
+                40f, 1e-3f,
+                "Powered supercap turret addon asserts 40 kW cap-side load");
+
+            // Linked-capacitor backup brownout fallback sets gridKw=0 upstream -> asserted load stays 0 kW
+            AssertNear(
+                SubmarineShieldManager.ComputeAssertedGridLoadKw(0f, hasPower: true, isTurretAddon: false, hasTurretConnectedCap: false, turretCapEfficiency: 1f),
+                0f, 1e-3f,
+                "Linked-capacitor brownout fallback (gridKw=0) drops grid load to 0 kW");
+
+            // 2. End-to-end TickSubShield test on isolated 0V grid (no deadlock!) AND linked-cap brownout fallback (0 kW)
+            var prevInst = SubmarineShieldManager.Instance;
+            var mgr = new SubmarineShieldManager();
+            typeof(SubmarineShieldManager).GetProperty(nameof(SubmarineShieldManager.Instance))!.SetValue(null, mgr);
+            try
+            {
+                MethodInfo? tickSub = typeof(SubmarineShieldManager).GetMethod("TickSubShield", TestInstFlags);
+                MethodInfo? poweredPostfix = typeof(SubmarineShieldManager).GetMethod("PoweredGetConsumptionPostfix", TestStaticNonPubFlags);
+                var liveDemandDict = typeof(SubmarineShieldManager).GetField("_livePowerDemandKw", TestInstFlags)?.GetValue(mgr)
+                    as Dictionary<Item, float>;
+                Assert(tickSub != null && poweredPostfix != null && liveDemandDict != null,
+                    "SubmarineShieldManager TickSubShield / PoweredGetConsumptionPostfix / _livePowerDemandKw exist");
+
+                var sub = CreateTestSubmarine(CharacterTeamType.Team1);
+                var baseCoreDef = RequireDef(ShieldDefinitions.IdSubCore360);
+                var coreNoWearDef = new ShieldDefinition
+                {
+                    Identifier = baseCoreDef.Identifier,
+                    Category = baseCoreDef.Category,
+                    MaxHp = baseCoreDef.MaxHp,
+                    ArcWidthDegrees = baseCoreDef.ArcWidthDegrees,
+                    RechargeDelay = baseCoreDef.RechargeDelay,
+                    CollapseLockout = baseCoreDef.CollapseLockout,
+                    EmpLockoutDuration = baseCoreDef.EmpLockoutDuration,
+                    RechargeRate = baseCoreDef.RechargeRate,
+                    IdlePowerConsumptionKw = baseCoreDef.IdlePowerConsumptionKw,
+                    MaxRechargePowerKw = baseCoreDef.MaxRechargePowerKw,
+                    ActiveWearPerSec = 0f,
+                    SupportsFocusMode = baseCoreDef.SupportsFocusMode,
+                    SupportsOvercharge = baseCoreDef.SupportsOvercharge,
+                    FocusPowerMultiplier = baseCoreDef.FocusPowerMultiplier,
+                    EmpMultiplier = baseCoreDef.EmpMultiplier,
+                    EnergyMultiplier = baseCoreDef.EnergyMultiplier
+                };
+
+                // Case A: Enabled 360 Core on 0V grid (e.g. behind a RelayComponent before load energizes it)
+                var coreItem = CreateTestItem(7701, ShieldDefinitions.IdSubCore360, sub);
+                var corePowered = (Powered)RuntimeHelpers.GetUninitializedObject(typeof(Powered));
+                var coreConn = (Connection)RuntimeHelpers.GetUninitializedObject(typeof(Connection));
+                FieldInfo? gridField = typeof(Connection).GetField("Grid", TestInstFlags)
+                    ?? typeof(Connection).GetField("grid", TestInstFlags);
+                Assert(gridField != null, "Connection.Grid field exists");
+                object zeroGrid = RuntimeHelpers.GetUninitializedObject(gridField!.FieldType);
+                gridField.FieldType.GetField("<Voltage>k__BackingField", TestInstFlags)?.SetValue(zeroGrid, 0f);
+                gridField.FieldType.GetField("Voltage", TestInstFlags)?.SetValue(zeroGrid, 0f);
+                gridField.SetValue(coreConn, zeroGrid);
+                typeof(ItemComponent).GetField("isActive", TestInstFlags)?.SetValue(corePowered, true);
+                typeof(Powered).GetField("powerIn", TestInstFlags)?.SetValue(corePowered, coreConn);
+                typeof(Powered).GetField("minVoltage", TestInstFlags)?.SetValue(corePowered, 0.5f);
+                typeof(Powered).GetField("powerConsumption", TestInstFlags)?.SetValue(corePowered, 1200f);
+                RegisterMockComponent(coreItem, corePowered);
+
+                var coreState = new ShieldRuntimeState(coreItem, coreNoWearDef)
+                {
+                    IsEnabled = true,
+                    HasPower = false
+                };
+                ShieldStateStore.RegisterStateForTesting(coreItem, coreState);
+
+                tickSub!.Invoke(mgr, new object[] { coreState, 0.05f, 100.0, false });
+                Assert(liveDemandDict!.TryGetValue(coreItem, out float assertedKw) && assertedKw >= 200f,
+                    $"Enabled 360 Core at Voltage=0 MUST assert non-zero soft-start grid load (got {assertedKw:F1} kW)");
+
+                object?[] postfixArgs = { corePowered, coreConn, 0f };
+                poweredPostfix!.Invoke(null, postfixArgs);
+                float reportedKw = (float)postfixArgs[2]!;
+                AssertNear(reportedKw, assertedKw, 0.1f,
+                    "PoweredGetConsumptionPostfix reports non-zero load on powerIn so inline capacitor/relay energizes");
+
+                // Case B: Inline-capacitor cold-start (prev load == 0, inlineCap charged, 0V grid) avoids 1-frame LowVoltage blip AND asserts load
+                var inlineCore = CreateTestItem(7704, ShieldDefinitions.IdSubCore360, sub);
+                var inlinePowered = (Powered)RuntimeHelpers.GetUninitializedObject(typeof(Powered));
+                typeof(ItemComponent).GetField("isActive", TestInstFlags)?.SetValue(inlinePowered, true);
+                typeof(Powered).GetField("powerIn", TestInstFlags)?.SetValue(inlinePowered, coreConn);
+                typeof(Powered).GetField("minVoltage", TestInstFlags)?.SetValue(inlinePowered, 0.5f);
+                typeof(Powered).GetField("powerConsumption", TestInstFlags)?.SetValue(inlinePowered, 1200f);
+                RegisterMockComponent(inlineCore, inlinePowered);
+
+                var inlineCapItem = CreateTestItem(7705, ShieldDefinitions.IdSubCapacitor, sub);
+                typeof(Item).GetField("statManager", TestInstFlags)?.SetValue(inlineCapItem, new ItemStatManager(inlineCapItem));
+                var inlinePc = (PowerContainer)RuntimeHelpers.GetUninitializedObject(typeof(PowerContainer));
+                typeof(PowerContainer).GetField("capacity", TestInstFlags)?.SetValue(inlinePc, 900f);
+                typeof(PowerContainer).GetField("adjustedCapacity", TestInstFlags)?.SetValue(inlinePc, 900f);
+                typeof(PowerContainer).GetField("charge", TestInstFlags)?.SetValue(inlinePc, 900f);
+                RegisterMockComponent(inlineCapItem, inlinePc);
+
+                var capCacheField = typeof(SubmarineShieldManager).GetField("_capacitorCache", TestInstFlags);
+                Type? capBindingType = typeof(SubmarineShieldManager).GetNestedType("CapacitorBinding", BindingFlags.NonPublic);
+                Assert(capCacheField != null && capBindingType != null, "CapacitorBinding cache internals exist");
+                object bindingObj = Activator.CreateInstance(capBindingType!)!;
+                capBindingType!.GetField("InlineCap", TestInstFlags)!.SetValue(bindingObj, inlinePc);
+                var capCacheDict = capCacheField!.GetValue(mgr)!;
+                capCacheDict.GetType().GetMethod("set_Item")!.Invoke(capCacheDict, new object[] { inlineCore, bindingObj });
+
+                var inlineState = new ShieldRuntimeState(inlineCore, coreNoWearDef) { IsEnabled = true };
+                ShieldStateStore.RegisterStateForTesting(inlineCore, inlineState);
+
+                tickSub.Invoke(mgr, new object[] { inlineState, 0.05f, 100.0, false });
+                Assert(inlineState.HasPower && inlineState.GetStatusKind() != ShieldStatusKind.LowVoltage,
+                    "Inline-capacitor cold start avoids 1-frame LowVoltage blip when inline capacitor has charge");
+                Assert(liveDemandDict.TryGetValue(inlineCore, out float inlineKw) && inlineKw >= 200f,
+                    $"Inline-capacitor cold start asserts non-zero load (got {inlineKw:F1} kW)");
+
+                // Case C: Linked-capacitor backup brownout fallback drops main-grid load to 0 kW cleanly
+                var backupCore = CreateTestItem(7702, ShieldDefinitions.IdSubCore360, sub);
+                var backupPowered = (Powered)RuntimeHelpers.GetUninitializedObject(typeof(Powered));
+                typeof(ItemComponent).GetField("isActive", TestInstFlags)?.SetValue(backupPowered, true);
+                typeof(Powered).GetField("powerIn", TestInstFlags)?.SetValue(backupPowered, coreConn);
+                typeof(Powered).GetField("minVoltage", TestInstFlags)?.SetValue(backupPowered, 0.5f);
+                typeof(Powered).GetField("powerConsumption", TestInstFlags)?.SetValue(backupPowered, 1200f);
+                RegisterMockComponent(backupCore, backupPowered);
+
+                var linkedCapItem = CreateTestItem(7703, ShieldDefinitions.IdSubCapacitor, sub);
+                typeof(Item).GetField("statManager", TestInstFlags)?.SetValue(linkedCapItem, new ItemStatManager(linkedCapItem));
+                var linkedPc = (PowerContainer)RuntimeHelpers.GetUninitializedObject(typeof(PowerContainer));
+                typeof(PowerContainer).GetField("capacity", TestInstFlags)?.SetValue(linkedPc, 900f);
+                typeof(PowerContainer).GetField("adjustedCapacity", TestInstFlags)?.SetValue(linkedPc, 900f);
+                typeof(PowerContainer).GetField("charge", TestInstFlags)?.SetValue(linkedPc, 450f);
+                RegisterMockComponent(linkedCapItem, linkedPc);
+                backupCore.linkedTo.Add(linkedCapItem);
+
+                var backupState = new ShieldRuntimeState(backupCore, coreNoWearDef)
+                {
+                    IsEnabled = true
+                };
+                ShieldStateStore.RegisterStateForTesting(backupCore, backupState);
+
+                tickSub.Invoke(mgr, new object[] { backupState, 0.05f, 100.0, false });
+                Assert(backupState.HasPower, "Linked-capacitor backup sustains shield during 0V grid brownout");
+                Assert(liveDemandDict.TryGetValue(backupCore, out float backupGridKw) && backupGridKw <= 0.01f,
+                    $"Linked-capacitor backup brownout fallback MUST drop main-grid load to 0 kW (got {backupGridKw:F2} kW)");
+                Assert(linkedPc.Charge < 450f, "Linked-capacitor backup draws charge to sustain shield during brownout");
+            }
+            finally
+            {
+                typeof(SubmarineShieldManager).GetProperty(nameof(SubmarineShieldManager.Instance))!.SetValue(null, prevInst);
+            }
         }
     }
 }

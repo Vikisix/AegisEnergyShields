@@ -1100,53 +1100,29 @@
       128,
       256
     ],
-    "turret_hub_large" : [
-      704,
-      640,
-      144,
-      144
-    ],
-    "turret_hub_large_emissive" : [
-      864,
-      640,
-      144,
-      144
-    ],
-    "turret_hub_small" : [
-      704,
-      792,
-      96,
-      96
-    ],
-    "turret_hub_small_emissive" : [
-      808,
-      792,
-      96,
-      96
-    ],
-    "turret_sponson_large" : [
+    "turret_mount_large_half" : [
       448,
       256,
-      128,
-      304
-    ],
-    "turret_sponson_large_emissive" : [
-      576,
       256,
-      128,
-      304
+      152
     ],
-    "turret_sponson_small" : [
+    "turret_mount_large_half_emissive" : [
+      448,
+      408,
       256,
-      0,
-      96,
-      224
+      152
     ],
-    "turret_sponson_small_emissive" : [
-      928,
-      0,
-      96,
-      224
+    "turret_mount_small" : [
+      704,
+      640,
+      320,
+      128
+    ],
+    "turret_mount_small_emissive" : [
+      704,
+      768,
+      320,
+      128
     ]
   }
 }

@@ -27,7 +27,7 @@ Keep all dynamic tokens **exact and untranslated** — Barotrauma and the plugin
 | Token Style | Examples | Meaning |
 |---|---|---|
 | Square-bracket tags | `[deg]`, `[level]`, `[pct]`, `[rate]`, `[meters]`, `[emp]`, `[wear]`, `[radius]`, `[scale]`, `[arc]` | Numeric values substituted by UI/HUD code |
-| Curly-brace format | `{0}` in `shield.ui.pressure.*`; `{key}`, `{item}`, `{hp}`, `{max}`, `{pct}`, `{bat}` in docked HUD & slot tooltip keys | Depth in meters (`6000m Seal`), bound hotkey labels, item names, and live HP/battery telemetry |
+| Curly-brace format | `{0}` in `shield.ui.pressure.*`; `{key}`, `{item}`, `{hp}`, `{max}`, `{pct}`, `{bat}`, `{action}`, `{personal}`, `{turret}`, `{discharge}` in HUD, keybind & slot tooltip keys | Depth in meters (`6000m Seal`), bound hotkey labels, item names, conflict warnings, and live HP/battery telemetry |
 | Keybind tokens | `[[select]]`, `[[aim]]`, `[[shoot]]` | Resolved automatically to the player's current keybindings |
 | XML escapes | `&amp;`, `&lt;`, `&gt;`, `\n` | Standard XML entities & explicit line breaks inside tutorial terminal strings |
 
@@ -40,9 +40,9 @@ Keep all dynamic tokens **exact and untranslated** — Barotrauma and the plugin
 - `connection.*` — `ConnectionPanel` wiring pin labels (keep short technical identifiers readable for sub builders).
 - `upgradecategory.*`, `upgradename.*`, `upgradedescription.*`, `weaponslotformat.*` — Outpost Shipyard upgrades & Customize slot headers.
 - `technologyname.*` / `technologydescription.*` — Optional Home & Harbor Research Tree nodes.
-- `shield.ui.*`, `shield.periscope.*`, `aegis.retrofit.hud.*` — Bridge Console, Periscope Gunner HUD, EVA Retrofit HUD, and the portrait-docked Personal Shield HUD strip — including HUD display mode labels (`shield.ui.hudmode.*`), keybind rebind prompts (`shield.ui.keybind.*`), docked click/depth-confirmation prompts (`shield.ui.clickorkey`, `shield.ui.clickonly`, `shield.ui.discharge.clickorkey`, `shield.ui.confirmoff.*`, `shield.ui.aimtag`, `shield.ui.interference.pip`), and equipped-slot tooltip lines (`shield.ui.slottip.*`). Keep button/badge labels concise so they fit neatly inside compact panels!
+- `shield.ui.*`, `shield.periscope.*`, `aegis.retrofit.hud.*` — Bridge Console, Periscope Gunner HUD, EVA Retrofit HUD, Controls-tab keybind shortcut (`shield.ui.controls.*`), and the portrait-docked Personal Shield HUD strip — including HUD display mode labels (`shield.ui.hudmode.*`), keybind rebind prompts & conflict warnings (`shield.ui.keybind.*`, `shield.ui.rebindhint`), docked click/depth-confirmation prompts (`shield.ui.clickorkey`, `shield.ui.clickonly`, `shield.ui.discharge.clickorkey`, `shield.ui.confirmoff.*`, `shield.ui.aimtag`, `shield.ui.interference.pip`), and equipped-slot tooltip lines (`shield.ui.slottip.*`). Keep button/badge labels concise so they fit neatly inside compact panels!
 - `aegis.tutorial.*` / `aegis.nav.*` — `AEV-01 Aegis Proving Ground` wall signs, nav buttons, and 4 station checklists.
-- `aegis.setting.*` — Native **Settings → Mods → Aegis Energy Shields** names and tooltips (`18` settings: `7` server-authoritative balance settings and `11` client-local visual/HUD/keybind preferences).
+- `aegis.setting.*` — Native **Settings → Mod Settings → Aegis Energy Shields** names and tooltips (`19` settings: `7` server-authoritative balance settings and `12` client-local visual/HUD/keybind preferences).
 
 ---
 

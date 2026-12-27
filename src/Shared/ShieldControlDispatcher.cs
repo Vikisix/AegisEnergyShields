@@ -339,6 +339,29 @@ namespace AegisEnergyShields
                 return CanCharacterControlTurretViaPeriscope(actor, item, targetTurretItem);
             }
 
+            if (item.Prefab != null &&
+                item.Prefab.Identifier.Value.Equals(ShieldDefinitions.IdSubConsole, StringComparison.OrdinalIgnoreCase))
+            {
+                if (targetItemId == 0)
+                {
+                    return false;
+                }
+                if (Entity.FindEntityByID(targetItemId) is Item consoleTarget)
+                {
+                    if (consoleTarget.Removed ||
+                        ShieldStateStore.IsTurretShieldAddon(consoleTarget) ||
+                        consoleTarget.GetComponent<Turret>() != null)
+                    {
+                        return false;
+                    }
+                    if (ShieldStateStore.TryGet(consoleTarget, out var consoleTargetState) &&
+                        !SubmarineShieldManager.IsConsoleManageableShield(consoleTargetState))
+                    {
+                        return false;
+                    }
+                }
+            }
+
             return CanCharacterControlItem(actor, item);
         }
 

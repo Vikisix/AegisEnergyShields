@@ -98,8 +98,6 @@ namespace AegisEnergyShields.Client
             public GUIFrame? PowerLoadTileFrame;
             public bool SelectedUnitIsFixedBarrier;
             public float FixedBarrierBearingDeg;
-            public bool SelectedUnitIsTurretAddon;
-            public float TurretAddonBearingDeg;
             public float TileCaptionBaseScale = 1.0f;
 
             // Dynamic console tile captions (relabelled cleanly when cycling Cores / Fixed Retrofits)
@@ -377,8 +375,6 @@ namespace AegisEnergyShields.Client
                 panel.IsDraggingAim = false;
                 panel.SelectedUnitIsFixedBarrier = false;
                 panel.FixedBarrierBearingDeg = 0f;
-                panel.SelectedUnitIsTurretAddon = false;
-                panel.TurretAddonBearingDeg = 0f;
                 panel.CachedSub = null;
                 panel.HasCachedDockedBorders = false;
                 panel.CachedDockedBorders = Rectangle.Empty;

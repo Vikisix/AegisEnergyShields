@@ -49,12 +49,6 @@ namespace AegisEnergyShields
             public int RefundAmount { get; init; }
         }
 
-        private struct TurretRmbToggleState
-        {
-            public bool AimHeld;
-            public double LastToggleTime;
-        }
-
         private readonly struct PendingTurretModuleReturn
         {
             public Submarine Submarine { get; init; }
@@ -111,10 +105,25 @@ namespace AegisEnergyShields
             }
         }
 
+        private sealed class CachedHullCorridor
+        {
+            public Submarine? Sub;
+            public Vector2 OriginSubLocal;
+            public float RawCenterDeg;
+            public float RawSweepDeg;
+            public float LocalRadiusPx;
+            public bool FlippedX;
+            public int HullCount;
+            public float SafeCenterDeg;
+            public float SafeSweepDeg;
+        }
+
         private static readonly ConditionalWeakTable<Item, ConsoleRuntimeState> _consoleStates =
             new ConditionalWeakTable<Item, ConsoleRuntimeState>();
         private static readonly ConditionalWeakTable<Item, CachedPoweredEntry> _primaryPoweredCache =
             new ConditionalWeakTable<Item, CachedPoweredEntry>();
+        private static readonly ConditionalWeakTable<Item, CachedHullCorridor> _hullCorridorCache =
+            new ConditionalWeakTable<Item, CachedHullCorridor>();
 
         // Reusable hot-path scratch buffers (with re-entrancy guards) to avoid per-hit / per-tick List allocations
         private static readonly List<ShieldRuntimeState> _activeShieldScratch = new List<ShieldRuntimeState>(8);
@@ -142,7 +151,6 @@ namespace AegisEnergyShields
         private const float LinkedCapacitorMinCharge = 0.01f;
         private const float TurretSmallAddonMinDifficulty = 15f;
         private const float TurretLargeAddonMinDifficulty = 35f;
-        private const double TurretRmbToggleDebounceSec = 0.25;
 
         private static readonly List<PendingTurretModuleReturn> _pendingTurretModuleReturns =
             new List<PendingTurretModuleReturn>(4);
@@ -170,7 +178,6 @@ namespace AegisEnergyShields
         private readonly Dictionary<ushort, (float AngleDeg, double HitTime)> _lastSubImpact =
             new Dictionary<ushort, (float, double)>();
         private readonly Dictionary<Item, PeriscopeTriggerState> _periscopeTriggerStates = new Dictionary<Item, PeriscopeTriggerState>();
-        private readonly Dictionary<Item, TurretRmbToggleState> _turretRmbStates = new Dictionary<Item, TurretRmbToggleState>();
         private readonly HashSet<Item> _turretBrownoutLatched = new HashSet<Item>();
 
         [ThreadStatic]
@@ -362,7 +369,6 @@ namespace AegisEnergyShields
             _coreEnableStartTime.Clear();
             _lastSubImpact.Clear();
             _periscopeTriggerStates.Clear();
-            _turretRmbStates.Clear();
             _turretBrownoutLatched.Clear();
             _activeSealedGapInRoomToOut = null;
             _activeCustomInterfaceServerActor = null;
@@ -389,6 +395,7 @@ namespace AegisEnergyShields
         {
             _consoleStates.Clear();
             _primaryPoweredCache.Clear();
+            _hullCorridorCache.Clear();
             _activeShieldScratch.Clear();
             _candidateScratch.Clear();
             _interceptScratchInUse = false;
@@ -408,14 +415,15 @@ namespace AegisEnergyShields
 
         internal static void ClearTurretAddonItemCaches(Item? item)
         {
+            if (item == null) { return; }
+            _hullCorridorCache.Remove(item);
             var mgr = Instance;
-            if (mgr == null || item == null) { return; }
+            if (mgr == null) { return; }
             mgr._livePowerDemandKw.Remove(item);
             mgr._capacitorCache.Remove(item);
             mgr._lastSyncedTelemetryKw.Remove(item);
             mgr._lastSyncedTelemetryCapPct.Remove(item);
             mgr._hitPulseUntil.Remove(item);
-            mgr._turretRmbStates.Remove(item);
             mgr._turretBrownoutLatched.Remove(item);
         }
 
@@ -598,6 +606,7 @@ namespace AegisEnergyShields
                     {
                         if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
                         {
+                            _hullCorridorCache.Remove(st.Item);
                             if (st.HasExplicitMountLimits)
                             {
                                 // Mount limits were set pre-flip: mirror MountCenterDeg and FacingAngleDeg horizontally.
@@ -701,6 +710,9 @@ namespace AegisEnergyShields
         internal static void HandleItemReplaced(Item? oldItem, Item? newItem)
         {
             if (oldItem == null || newItem == null) { return; }
+
+            _hullCorridorCache.Remove(oldItem);
+            _hullCorridorCache.Remove(newItem);
 
             try
             {
@@ -875,8 +887,156 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Synchronizes a turret-mounted Bastion shield's mount limits and live facing bearing directly from
-        /// the host weapon's <see cref="Turret.RotationLimits"/> and <see cref="Turret.BarrelRotation"/>.
+        /// Returns the unified world-space (+X right, +Y up) origin of a directional turret or retrofit shield.
+        /// For weapon turrets carrying an initialized <see cref="Turret"/> component, returns the exact barrel trunnion
+        /// world position (<see cref="Turret.GetTransformedBarrelWorldPosition"/>, the world-space mirror of client
+        /// <c>Turret.GetDrawPos()</c>) so rendered arcs and gameplay hitboxes share one pixel-accurate center on both
+        /// Client and DedicatedServer. Falls back cleanly to <c>item.WorldPosition</c> for non-turret emitters,
+        /// fixed retrofits, or uninitialized test mocks.
+        /// </summary>
+        public static Vector2 GetTurretShieldOriginWorldPos(Item? item, Turret? turret = null)
+        {
+            if (item == null || item.Removed) { return Vector2.Zero; }
+
+            Turret? t = turret ?? item.GetComponent<Turret>();
+            if (t != null &&
+                t.Item != null &&
+                item.Rect.Width > 0 &&
+                item.Rect.Height > 0 &&
+                (t.BarrelPos != Vector2.Zero || t.TransformedBarrelPos != Vector2.Zero))
+            {
+                try
+                {
+                    Vector2 worldPivot = t.GetTransformedBarrelWorldPosition();
+                    if (float.IsFinite(worldPivot.X) && float.IsFinite(worldPivot.Y))
+                    {
+                        return worldPivot;
+                    }
+                }
+                catch
+                {
+                    // Safe fallback when Turret internals are uninitialized in headless unit tests
+                }
+            }
+
+            return item.WorldPosition;
+        }
+
+        internal static void InvalidateHullCorridorCache(Item? item)
+        {
+            if (item != null)
+            {
+                _hullCorridorCache.Remove(item);
+            }
+        }
+
+        private static void ResolveHullSafeCorridor(
+            ShieldRuntimeState state,
+            float rawCenterDeg,
+            float rawSweepDeg,
+            float localRadiusPx,
+            Turret? hostTurret,
+            out float safeCenterDeg,
+            out float safeSweepDeg)
+        {
+            safeCenterDeg = ShieldMath.NormalizeAngleDeg(rawCenterDeg);
+            safeSweepDeg = float.IsFinite(rawSweepDeg) ? Math.Clamp(rawSweepDeg, 10f, 360f) : 180f;
+
+            Item? item = state.Item;
+            Submarine? sub = item?.Submarine;
+            var allHulls = Hull.HullList;
+            if (item == null || item.Removed || sub == null || sub.Removed || allHulls == null || allHulls.Count == 0)
+            {
+                return;
+            }
+
+            Vector2 originWorld = GetTurretShieldOriginWorldPos(item, hostTurret);
+            Vector2 originSubLocal = originWorld - sub.Position;
+            if (!float.IsFinite(originSubLocal.X) || !float.IsFinite(originSubLocal.Y))
+            {
+                return;
+            }
+
+            bool flippedX = sub.FlippedX;
+            int hullListCount = allHulls.Count;
+            if (_hullCorridorCache.TryGetValue(item, out var cached) &&
+                ReferenceEquals(cached.Sub, sub) &&
+                cached.FlippedX == flippedX &&
+                cached.HullCount == hullListCount &&
+                MathF.Abs(cached.RawCenterDeg - safeCenterDeg) <= 0.05f &&
+                MathF.Abs(cached.RawSweepDeg - safeSweepDeg) <= 0.05f &&
+                MathF.Abs(cached.LocalRadiusPx - localRadiusPx) <= 0.5f &&
+                Vector2.DistanceSquared(cached.OriginSubLocal, originSubLocal) <= 1.0f)
+            {
+                safeCenterDeg = cached.SafeCenterDeg;
+                safeSweepDeg = cached.SafeSweepDeg;
+                return;
+            }
+
+            int subHullCount = 0;
+            for (int i = 0; i < hullListCount; i++)
+            {
+                var h = allHulls[i];
+                if (h != null && !h.Removed && ReferenceEquals(h.Submarine, sub) && h.Rect.Width > 0 && h.Rect.Height > 0)
+                {
+                    subHullCount++;
+                }
+            }
+
+            if (subHullCount > 0)
+            {
+                Span<Rectangle> subHulls = subHullCount <= 64
+                    ? stackalloc Rectangle[subHullCount]
+                    : new Rectangle[subHullCount];
+                int idx = 0;
+                for (int i = 0; i < hullListCount && idx < subHullCount; i++)
+                {
+                    var h = allHulls[i];
+                    if (h != null && !h.Removed && ReferenceEquals(h.Submarine, sub) && h.Rect.Width > 0 && h.Rect.Height > 0)
+                    {
+                        subHulls[idx++] = h.Rect;
+                    }
+                }
+
+                bool isLarge = state.IsTurretAddon
+                    ? state.TurretAddon == TurretAddonTier.Large
+                    : (localRadiusPx >= 420f || (state.ShieldDef != null && state.ShieldDef.MaxHp >= 1500f));
+                float bandWidth = isLarge ? 48f : 34f;
+                float outerFeather = isLarge ? 24f : 18f;
+                float innerRadiusPx = Math.Max(24f, localRadiusPx - bandWidth);
+                float outerRadiusPx = localRadiusPx + outerFeather;
+
+                ShieldMath.ComputeHullSafeAngularCorridor(
+                    originSubLocal,
+                    innerRadiusPx,
+                    outerRadiusPx,
+                    safeCenterDeg,
+                    safeSweepDeg,
+                    subHulls.Slice(0, idx),
+                    out float narrowedCenterDeg,
+                    out float narrowedSweepDeg);
+
+                safeCenterDeg = narrowedCenterDeg;
+                safeSweepDeg = narrowedSweepDeg;
+            }
+
+            var entry = _hullCorridorCache.GetOrCreateValue(item);
+            entry.Sub = sub;
+            entry.OriginSubLocal = originSubLocal;
+            entry.RawCenterDeg = ShieldMath.NormalizeAngleDeg(rawCenterDeg);
+            entry.RawSweepDeg = float.IsFinite(rawSweepDeg) ? Math.Clamp(rawSweepDeg, 10f, 360f) : 180f;
+            entry.LocalRadiusPx = localRadiusPx;
+            entry.FlippedX = flippedX;
+            entry.HullCount = hullListCount;
+            entry.SafeCenterDeg = safeCenterDeg;
+            entry.SafeSweepDeg = safeSweepDeg;
+        }
+
+        /// <summary>
+        /// Synchronizes a turret-mounted Bastion shield's mount limits and live facing bearing from
+        /// the host weapon's <see cref="Turret.RotationLimits"/> and <see cref="Turret.BarrelRotation"/>,
+        /// edge-clamping the resolved arc strictly inside the exterior hull-safe corridor via
+        /// <see cref="ShieldMath.ResolveTurretArc"/> so neither gameplay hitboxes nor visuals enter the hull.
         /// Works identically on Singleplayer, Server, and Multiplayer clients (including post-<c>Submarine.FlipX</c>).
         /// </summary>
         public static void SyncTurretAddonGeometry(ShieldRuntimeState? state, Turret? turret)
@@ -900,13 +1060,30 @@ namespace AegisEnergyShields
             if (float.IsFinite(turret.BarrelRotation))
             {
                 float barrelWorldDeg = ShieldMath.NormalizeAngleDeg(-MathHelper.ToDegrees(turret.BarrelRotation));
-                state.FacingAngleDeg = barrelWorldDeg;
+                float localRadiusPx = GetTurretLocalRadiusPx(state.ShieldDef);
+                ResolveHullSafeCorridor(
+                    state,
+                    state.MountCenterDeg,
+                    state.MountSweepDeg,
+                    localRadiusPx,
+                    turret,
+                    out float safeCenterDeg,
+                    out float safeSweepDeg);
+                float desiredArcDeg = state.ShieldDef != null ? state.ShieldDef.ArcWidthDegrees : 75f;
+                ShieldMath.ResolveTurretArc(
+                    barrelWorldDeg,
+                    safeCenterDeg,
+                    safeSweepDeg,
+                    desiredArcDeg,
+                    out float resolvedCenterDeg,
+                    out _);
+                state.FacingAngleDeg = resolvedCenterDeg;
             }
         }
 
         /// <summary>
-        /// Resolves (and lazily caches) the physical mount center, legal sweep width, effective arc width,
-        /// and turret-local shield radius for <paramref name="state"/>.
+        /// Resolves (and lazily caches) the physical mount center, legal exterior hull-safe sweep width,
+        /// effective arc width, and turret-local shield radius for <paramref name="state"/>.
         /// For pre-placed turrets or legacy saves lacking explicit limits, derives outward orientation from the
         /// nearest outer hull structure normal (falling back to retrofit wall rotation or submarine radial vector).
         /// </summary>
@@ -929,9 +1106,10 @@ namespace AegisEnergyShields
             var def = state.ShieldDef;
             localRadiusPx = GetTurretLocalRadiusPx(def);
 
+            Turret? hostTurret = null;
             if (state.IsTurretAddon && state.Item != null && !state.Item.Removed)
             {
-                var hostTurret = state.Item.GetComponent<Turret>();
+                hostTurret = state.Item.GetComponent<Turret>();
                 if (hostTurret != null)
                 {
                     SyncTurretAddonGeometry(state, hostTurret);
@@ -1008,25 +1186,41 @@ namespace AegisEnergyShields
                 }
             }
 
-            mountCenterDeg = ShieldMath.NormalizeAngleDeg(state.MountCenterDeg);
+            float rawCenterDeg = ShieldMath.NormalizeAngleDeg(state.MountCenterDeg);
             if (fixedOnly)
             {
-                effectiveArcDeg = fixedArcDeg;
-                mountSweepDeg = fixedArcDeg;
-                if (Math.Abs(ShieldMath.DeltaAngleDeg(state.FacingAngleDeg, mountCenterDeg)) > 0.05f ||
+                if (Math.Abs(ShieldMath.DeltaAngleDeg(state.FacingAngleDeg, rawCenterDeg)) > 0.05f ||
                     Math.Abs(state.MountSweepDeg - fixedArcDeg) > 0.05f)
                 {
-                    state.FacingAngleDeg = mountCenterDeg;
+                    state.FacingAngleDeg = rawCenterDeg;
                     state.MountSweepDeg = fixedArcDeg;
                     if (AegisShieldsMod.IsAuthoritative)
                     {
                         state.MarkDirty();
                     }
                 }
+
+                ResolveHullSafeCorridor(
+                    state,
+                    rawCenterDeg,
+                    fixedArcDeg,
+                    localRadiusPx,
+                    hostTurret,
+                    out mountCenterDeg,
+                    out mountSweepDeg);
+                effectiveArcDeg = ShieldMath.ComputeEffectiveTurretArc(fixedArcDeg, mountSweepDeg);
                 return;
             }
 
-            mountSweepDeg = Math.Clamp(state.MountSweepDeg, 10f, 360f);
+            float rawSweepDeg = Math.Clamp(state.MountSweepDeg, 10f, 360f);
+            ResolveHullSafeCorridor(
+                state,
+                rawCenterDeg,
+                rawSweepDeg,
+                localRadiusPx,
+                hostTurret,
+                out mountCenterDeg,
+                out mountSweepDeg);
             effectiveArcDeg = ShieldMath.ComputeEffectiveTurretArc(def.ArcWidthDegrees, mountSweepDeg);
         }
 
@@ -1252,7 +1446,6 @@ namespace AegisEnergyShields
             PruneRemovedItemKeys(_lastToggleSignalTime);
             PruneRemovedItemKeys(_coreEnableStartTime);
             PruneRemovedItemKeys(_periscopeTriggerStates);
-            PruneRemovedItemKeys(_turretRmbStates);
             if (_turretBrownoutLatched.Count > 0)
             {
                 _staleItemScratch.Clear();
@@ -1487,7 +1680,6 @@ namespace AegisEnergyShields
             if (isTurretAddon && hostTurret != null)
             {
                 SyncTurretAddonGeometry(state, hostTurret);
-                StepTurretPeriscopeRmbToggle(state, hostTurret, now);
             }
 
             // Check mount validity: if holdable & attachable, must be attached (never active while carried/in crate)
@@ -1637,10 +1829,9 @@ namespace AegisEnergyShields
                 else
                 {
                     // Turret wired directly to a Reactor/Junction Box grid (no Supercapacitor):
-                    // allow 1-tick bootstrap when transitioning from 0 load so Powered.UpdatePower resolves real Voltage.
+                    // unconditional load assertion below energizes isolated capacitors/relays cleanly.
                     bool hasGrid = hostTurret.powerIn?.Grid != null;
-                    bool hadLoadLastTick = _livePowerDemandKw.TryGetValue(item, out float prevLoadKw) && prevLoadKw > 0.1f;
-                    gridPowered = hasGrid && (hostTurret.Voltage >= 0.4f || (!hadLoadLastTick && state.IsEnabled));
+                    gridPowered = hasGrid && hostTurret.Voltage >= 0.4f;
                 }
             }
             else
@@ -1651,7 +1842,16 @@ namespace AegisEnergyShields
                 }
                 state.LinkedCapacitorChargePct = capPct;
                 state.LastVoltage = powered != null ? powered.Voltage : 0f;
-                gridPowered = powered == null || powered.Voltage >= Math.Max(0.1f, powered.MinVoltage) || powered.HasPower;
+                bool prevZeroLoad = !_livePowerDemandKw.TryGetValue(item, out float prevLoadKw) || prevLoadKw <= 0.1f;
+                bool inlineCapColdStart = state.IsEnabled &&
+                                          prevZeroLoad &&
+                                          inlineCap != null &&
+                                          inlineCap.Charge > LinkedCapacitorMinCharge &&
+                                          powered?.powerIn?.Grid != null;
+                gridPowered = powered == null ||
+                              powered.Voltage >= Math.Max(0.1f, powered.MinVoltage) ||
+                              powered.HasPower ||
+                              inlineCapColdStart;
             }
 
             bool hasLinkedBackup = !isTurretAddon && linkedCap != null && linkedCap.Charge > LinkedCapacitorMinCharge;
@@ -1899,13 +2099,18 @@ namespace AegisEnergyShields
             }
 
             // Store dynamic grid demand for primary Powered / Turret GetCurrentPowerConsumption and UI telemetry.
+            // Unconditionally assert non-zero load for non-turret shields and direct-grid turret add-ons while enabled
+            // so isolated inline capacitors and relays (which output 0 kW at 0 load) energize cleanly without deadlocking
+            // at 0% Voltage. Only suppress load on !hasPower for supercapacitor-fed turret add-ons (brownout latch).
             // For turret-mounted Bastion shields wired to a 10%-efficiency vanilla Supercapacitor, scale the cap-side
             // grid load by cap efficiency (e.g. 400 kW reactor-equiv -> 40 kW cap-side -> 400 kW reactor recharge),
             // while reporting honest reactor-equivalent kW in state.LivePowerDemandKw.
-            float clampedGridKw = hasPower ? Math.Max(0f, gridKw) : 0f;
-            _livePowerDemandKw[item] = isTurretAddon
-                ? ComputeTurretGridPowerDrawKw(clampedGridKw, turretCapEfficiency, hasTurretConnectedCap)
-                : clampedGridKw;
+            _livePowerDemandKw[item] = ComputeAssertedGridLoadKw(
+                gridKw,
+                hasPower,
+                isTurretAddon,
+                hasTurretConnectedCap,
+                turretCapEfficiency);
             state.LivePowerDemandKw = hasPower ? Math.Max(0f, totalDemandKw) : 0f;
 
             CheckTelemetryDirtyAndNotify(state, hpOrTimerChanged);
@@ -1914,6 +2119,30 @@ namespace AegisEnergyShields
             {
                 EmitShieldOutputs(state, now, displayCap);
             }
+        }
+
+        /// <summary>
+        /// Pure grid-load assertion helper shared by <see cref="TickSubShield"/> and SelfTests:
+        /// only gates asserted load to <c>0</c> on <c>!hasPower</c> when a supercapacitor-fed turret add-on is
+        /// brownout-latched waiting to recharge. All non-turret shields (360° cores, fixed retrofits, breach-seals,
+        /// inline-capacitor/relay topologies) and direct-grid turret add-ons assert <c>max(0, gridKw)</c> unconditionally
+        /// so isolated capacitors and relays energize cleanly instead of deadlocking at 0% voltage.
+        /// (Linked-capacitor brownout fallback already sets <paramref name="gridKw"/> to <c>0</c> upstream.)
+        /// </summary>
+        public static float ComputeAssertedGridLoadKw(
+            float gridKw,
+            bool hasPower,
+            bool isTurretAddon,
+            bool hasTurretConnectedCap,
+            float turretCapEfficiency)
+        {
+            bool suppressGridLoadOnLoss = isTurretAddon && hasTurretConnectedCap && !hasPower;
+            float clampedGridKw = suppressGridLoadOnLoss
+                ? 0f
+                : (float.IsFinite(gridKw) ? Math.Max(0f, gridKw) : 0f);
+            return isTurretAddon
+                ? ComputeTurretGridPowerDrawKw(clampedGridKw, turretCapEfficiency, hasTurretConnectedCap)
+                : clampedGridKw;
         }
 
         /// <summary>
@@ -1937,111 +2166,6 @@ namespace AegisEnergyShields
                 return reactorEquivKw * connectedCapEfficiency;
             }
             return reactorEquivKw;
-        }
-
-        /// <summary>
-        /// Pure rising-edge debounced <c>RMB</c> (<see cref="InputType.Aim"/>) toggle state machine for human gunners
-        /// operating a Periscope attached to a Bastion-equipped weapon turret.
-        /// </summary>
-        public static bool StepPeriscopeRmbToggle(
-            ref bool prevAimHeld,
-            ref double lastToggleTime,
-            bool curAimHeld,
-            double now,
-            double debounceSec = TurretRmbToggleDebounceSec)
-        {
-            bool toggled = false;
-            double safeDebounce = double.IsFinite(debounceSec) && debounceSec >= 0.0 ? debounceSec : TurretRmbToggleDebounceSec;
-            if (curAimHeld && !prevAimHeld)
-            {
-                bool cooledDown = !double.IsFinite(lastToggleTime) ||
-                                  lastToggleTime < 0.0 ||
-                                  now < lastToggleTime ||
-                                  (now - lastToggleTime) >= safeDebounce;
-                if (cooledDown)
-                {
-                    lastToggleTime = now;
-                    toggled = true;
-                }
-            }
-            prevAimHeld = curAimHeld;
-            return toggled;
-        }
-
-        private void StepTurretPeriscopeRmbToggle(ShieldRuntimeState state, Turret turret, double now)
-        {
-            Character? humanOperator = FindHumanPeriscopeOperator(turret);
-            if (humanOperator == null)
-            {
-                if (_turretRmbStates.TryGetValue(state.Item, out var stale) && stale.AimHeld)
-                {
-                    stale.AimHeld = false;
-                    _turretRmbStates[state.Item] = stale;
-                }
-                return;
-            }
-
-            bool curAimHeld = humanOperator.IsKeyDown(InputType.Aim);
-            if (!_turretRmbStates.TryGetValue(state.Item, out var rmb))
-            {
-                rmb = new TurretRmbToggleState { AimHeld = false, LastToggleTime = -999.0 };
-            }
-
-            bool toggled = StepPeriscopeRmbToggle(ref rmb.AimHeld, ref rmb.LastToggleTime, curAimHeld, now, TurretRmbToggleDebounceSec);
-            _turretRmbStates[state.Item] = rmb;
-
-            if (toggled)
-            {
-                state.IsEnabled = !state.IsEnabled;
-                if (!state.IsEnabled)
-                {
-                    state.OverchargeMode = false;
-                }
-                EmitAuthoritativeToggleCue(state.Item);
-                state.MarkDirty();
-                ShieldEventHub.RaiseShieldStateChanged(state);
-                SyncConsolesOnSubmarine(state.Item.Submarine);
-            }
-        }
-
-        private static Character? FindHumanPeriscopeOperator(Turret turret)
-        {
-            Item? turretItem = turret?.Item;
-            if (turretItem == null || turretItem.Removed) { return null; }
-
-            Character? candidate = turret!.User;
-            if (IsHumanOperatingTurretPeriscope(candidate, turretItem))
-            {
-                return candidate;
-            }
-
-            // Fallback: scan live characters operating a Periscope targeting this turret
-            // (avoids Item.FindController()'s ImmutableArray<Identifier>? 9.0.0.0 signature on Server
-            // and handles frames before the gunner moves the mouse, including through relays).
-            var chars = Character.CharacterList;
-            if (chars != null)
-            {
-                for (int i = 0; i < chars.Count; i++)
-                {
-                    Character? ch = chars[i];
-                    if (IsHumanOperatingTurretPeriscope(ch, turretItem))
-                    {
-                        return ch;
-                    }
-                }
-            }
-
-            return null;
-        }
-
-        private static bool IsHumanOperatingTurretPeriscope(Character? ch, Item turretItem)
-        {
-            if (ch == null || ch.Removed || ch.IsDead || ch.IsIncapacitated || ch.IsBot) { return false; }
-            Item? sel = ch.SelectedItem ?? ch.SelectedSecondaryItem;
-            if (sel == null || sel.Removed) { return false; }
-            if (sel.GetComponent<Controller>() == null) { return false; }
-            Item? target = Patches.ExteriorMountPatches.ResolvePeriscopeTargetTurretSideEffectFree(sel);
-            return ReferenceEquals(target, turretItem);
         }
 
         private static void InspectTurretPowerFeed(
@@ -2968,9 +3092,20 @@ namespace AegisEnergyShields
 
                 if (st.ShieldDef.Category == ShieldCategory.SubmarineDirectional)
                 {
-                    Vector2 turretPos = st.Item.WorldPosition;
-                    float radius = GetTurretLocalRadiusPx(st.ShieldDef);
-                    GetTurretMountLimits(st, out _, out _, out float effectiveArc, out _);
+                    GetTurretMountLimits(
+                        st,
+                        out float mountCenterDeg,
+                        out float mountSweepDeg,
+                        out float effectiveArc,
+                        out float radius);
+                    ShieldMath.ResolveTurretArc(
+                        st.FacingAngleDeg,
+                        mountCenterDeg,
+                        mountSweepDeg,
+                        effectiveArc,
+                        out float resolvedFacingDeg,
+                        out float resolvedArcDeg);
+                    Vector2 turretPos = GetTurretShieldOriginWorldPos(st.Item);
                     float bandInner = Math.Min(90f, radius * 0.25f);
                     float minDistSq = Math.Max(10f, radius - bandInner);
                     minDistSq *= minDistSq;
@@ -2997,7 +3132,7 @@ namespace AegisEnergyShields
                         float dist = MathF.Sqrt(distSq);
                         Vector2 outNormal = dist > 1e-4f ? new Vector2(dx / dist, dy / dist) : Vector2.UnitY;
                         float bearing = ShieldMath.VectorToAngleDeg(outNormal);
-                        if (!ShieldMath.IsAngleInArc(bearing, st.FacingAngleDeg, effectiveArc)) { continue; }
+                        if (!ShieldMath.IsAngleInArc(bearing, resolvedFacingDeg, resolvedArcDeg)) { continue; }
 
                         Vector2 contactPoint = turretPos + outNormal * radius;
                         ProcessSubmarineRimContact(st, c, collider, subVel, contactPoint, outNormal, bearing, boost, stepDt, now);
@@ -3201,11 +3336,18 @@ namespace AegisEnergyShields
                 GetTurretMountLimits(
                     state,
                     out float mountCenterDeg,
-                    out _,
+                    out float mountSweepDeg,
                     out float effectiveArcDeg,
                     out float localRadiusPx);
+                ShieldMath.ResolveTurretArc(
+                    state.FacingAngleDeg,
+                    mountCenterDeg,
+                    mountSweepDeg,
+                    effectiveArcDeg,
+                    out float resolvedFacingDeg,
+                    out float resolvedArcDeg);
 
-                Vector2 turretPos = state.Item.WorldPosition;
+                Vector2 turretPos = GetTurretShieldOriginWorldPos(state.Item);
                 Vector2 angleRef = attackOrigin.HasValue && Vector2.DistanceSquared(attackOrigin.Value, turretPos) >= 1f
                     ? attackOrigin.Value - turretPos
                     : hitWorldPos - (turretPos - ShieldMath.AngleDegToVector(mountCenterDeg) * 60f);
@@ -3216,8 +3358,8 @@ namespace AegisEnergyShields
                 return ShieldMath.TryTestTurretLocalCoverage(
                     turretPos,
                     localRadiusPx,
-                    state.FacingAngleDeg,
-                    effectiveArcDeg,
+                    resolvedFacingDeg,
+                    resolvedArcDeg,
                     mountCenterDeg,
                     hitWorldPos,
                     attackOrigin,
@@ -4015,7 +4157,7 @@ namespace AegisEnergyShields
                     }
                 }
 
-                if (target == null || target.ShieldDef == null)
+                if (target == null || target.ShieldDef == null || !IsConsoleManageableShield(target))
                 {
                     return false;
                 }
@@ -4471,11 +4613,11 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Returns true ONLY for submarine shields managed by the Bridge <c>subshield_console</c>:
-        /// 360° Hull Cores (<c>subshield_core_360</c>, <c>subshield_phase_emp</c>), Fixed EVA Retrofit Barriers
-        /// (<c>subshield_retrofit_small/large</c>), and Turret-Mounted Bastion Shield Add-ons
-        /// (<c>aegis_turret_addon_small/large</c>, Power toggle only). Legacy standalone steerable Bastion Shield
-        /// Turrets remain Periscope-only, and Breach-Seal Projectors are toggled locally with 1 click (<c>[E]</c>).
+        /// Returns true ONLY for submarine shield definitions managed by the Bridge <c>subshield_console</c>:
+        /// 360° Hull Cores (<c>subshield_core_360</c>, <c>subshield_phase_emp</c>) and Fixed EVA Retrofit Barriers
+        /// (<c>subshield_retrofit_small/large</c>). Excludes ALL turret shields (both weapon turret Bastion Shield
+        /// Add-ons and legacy standalone Bastion Shield Turrets, which are activated strictly from their turret
+        /// periscope) and locally toggled Breach-Seal Projectors.
         /// </summary>
         public static bool IsConsoleManagedShield(ShieldDefinition? def)
         {
@@ -4486,10 +4628,27 @@ namespace AegisEnergyShields
                 case ShieldCategory.SubmarinePhaseEmp:
                     return true;
                 case ShieldCategory.SubmarineDirectional:
-                    return !def.SupportsSteering || ShieldDefinitions.IsTurretAddonDefinition(def);
+                    return !def.SupportsSteering && !ShieldDefinitions.IsTurretAddonDefinition(def);
                 default:
                     return false;
             }
+        }
+
+        /// <summary>
+        /// Returns true ONLY for runtime submarine shield instances manageable from the Bridge <c>subshield_console</c>
+        /// (360° Hull Cores, Phase-EMP Heavy Cores, and fixed hull-bolted EVA Retrofit Barriers).
+        /// Strictly excludes ALL turret shields — weapon turret Bastion Shield Add-ons (<see cref="ShieldRuntimeState.IsTurretAddon"/>),
+        /// any shield item carrying a <see cref="Turret"/> component, and steerable legacy turret emitters — so turret
+        /// shields are activated exclusively from the turret periscope.
+        /// </summary>
+        public static bool IsConsoleManageableShield(ShieldRuntimeState? state)
+        {
+            if (state?.ShieldDef == null || state.IsTurretAddon) { return false; }
+            if (state.Item != null && !state.Item.Removed && state.Item.GetComponent<Turret>() != null)
+            {
+                return false;
+            }
+            return IsConsoleManagedShield(state.ShieldDef);
         }
 
         /// <summary>
@@ -4558,7 +4717,7 @@ namespace AegisEnergyShields
                         ShieldDefinitions.TryGet(linkedItem, out var def) && IsConsoleManagedShield(def))
                     {
                         var st = ShieldStateStore.GetOrCreate(linkedItem);
-                        if (st != null && !results.Contains(st)) { results.Add(st); }
+                        if (st != null && IsConsoleManageableShield(st) && !results.Contains(st)) { results.Add(st); }
                     }
                 }
             }
@@ -4566,14 +4725,14 @@ namespace AegisEnergyShields
             if (results.Count == 0 && console.Submarine != null)
             {
                 // Fallback: control all installed console-managed shields on the same submarine/outpost
-                // (360° Cores + Fixed EVA Retrofits; excludes Periscope turrets, local Breach-Seals & unmounted spares)
+                // (360° Cores + Fixed EVA Retrofits; excludes ALL turret shields, local Breach-Seals & unmounted spares)
                 var sub = console.Submarine;
                 var all = ShieldStateStore.AllTrackedStates;
                 for (int i = 0; i < all.Count; i++)
                 {
                     var st = all[i];
                     if (st?.Item != null && !st.Item.Removed &&
-                        IsConsoleManagedShield(st.ShieldDef) &&
+                        IsConsoleManageableShield(st) &&
                         ReferenceEquals(st.Item.Submarine, sub) &&
                         IsMountedForConsoleDiscovery(st.Item))
                     {

@@ -260,7 +260,7 @@ namespace AegisEnergyShields
         private static void TestNativeSettingsSchemaAndClamp()
         {
             IReadOnlyList<ISetting> settings = ShieldDefinitions.CreateNativeSettings();
-            Assert(settings.Count == 18, $"Expected exactly 18 native settings, got {settings.Count}");
+            Assert(settings.Count == 19, $"Expected exactly 19 native settings, got {settings.Count}");
 
             var byId = new Dictionary<string, ISetting>(StringComparer.Ordinal);
             for (int i = 0; i < settings.Count; i++)
@@ -270,7 +270,7 @@ namespace AegisEnergyShields
                 byId[s.Identifier.Value] = s;
             }
 
-            Assert(byId.Count == 18, "All 18 native setting identifiers must be unique");
+            Assert(byId.Count == 19, "All 19 native setting identifiers must be unique");
 
             // Verify 4 ServerAuthority FloatSettings (slider mode, exact ranges, admin permission)
             (string id, float def, float min, float max, float step)[] serverFloatSpecs =
@@ -366,7 +366,7 @@ namespace AegisEnergyShields
                    overheadBars.SyncMode == SettingSyncMode.ClientPermissiveDesync,
                 "ShowOverheadShieldBars must default false with ClientPermissiveDesync");
 
-            // Verify 3 client-local NoSync personal HUD mode & rebindable keybind settings
+            // Verify 4 client-local NoSync personal/turret HUD mode & rebindable keybind settings
             var hudModeSetting = byId[ShieldDefinitions.SettingPersonalShieldHudMode] as AegisCycleStringSetting;
             Assert(hudModeSetting != null &&
                    hudModeSetting.DefaultValue == PersonalShieldHudModeUtil.ValueDockedCompact &&
@@ -382,6 +382,14 @@ namespace AegisEnergyShields
                    toggleKeySetting.SyncMode == SettingSyncMode.NoSync,
                 "PersonalShieldToggleKey must be AegisKeyBindSetting defaulting to F with NoSync");
 
+            var turretKeySetting = byId[ShieldDefinitions.SettingTurretShieldToggleKey] as AegisKeyBindSetting;
+            Assert(turretKeySetting != null &&
+                   turretKeySetting.DefaultValue == "F" &&
+                   turretKeySetting.GetDisplayLabel() == "F" &&
+                   !turretKeySetting.IsUnbound &&
+                   turretKeySetting.SyncMode == SettingSyncMode.NoSync,
+                "TurretShieldToggleKey must be AegisKeyBindSetting defaulting to F with NoSync");
+
             var dischargeKeySetting = byId[ShieldDefinitions.SettingVanguardDischargeKey] as AegisKeyBindSetting;
             Assert(dischargeKeySetting != null &&
                    dischargeKeySetting.DefaultValue == "K" &&
@@ -390,16 +398,23 @@ namespace AegisEnergyShields
                    dischargeKeySetting.SyncMode == SettingSyncMode.NoSync,
                 "VanguardDischargeKey must be AegisKeyBindSetting defaulting to K with NoSync");
 
-            // Fresh ShieldModSettings defaults keep Barotrauma diegetic UI flags off and Option 3 defaults active
+            Assert(toggleKeySetting!.IsMutuallyExclusiveWith(turretKeySetting) &&
+                   turretKeySetting!.IsMutuallyExclusiveWith(toggleKeySetting) &&
+                   !toggleKeySetting.IsMutuallyExclusiveWith(dischargeKeySetting) &&
+                   !turretKeySetting.IsMutuallyExclusiveWith(dischargeKeySetting),
+                "PersonalShieldToggleKey and TurretShieldToggleKey must be mutually exclusive with each other, but not with VanguardDischargeKey");
+
+            // Fresh ShieldModSettings defaults keep Barotrauma diegetic UI flags off and Option 3/4B defaults active
             var freshDefaults = new ShieldModSettings();
             Assert(!freshDefaults.ShowNumericReadouts && !freshDefaults.ShowOverheadShieldBars,
                 "Fresh ShieldModSettings must default ShowNumericReadouts and ShowOverheadShieldBars to false");
             Assert(freshDefaults.PersonalShieldHudMode == PersonalShieldHudMode.DockedCompact &&
                    freshDefaults.PersonalShieldToggleKey == "F" &&
+                   freshDefaults.TurretShieldToggleKey == "F" &&
                    freshDefaults.VanguardDischargeKey == "K",
-                "Fresh ShieldModSettings must default PersonalShieldHudMode=DockedCompact, ToggleKey=F, DischargeKey=K");
+                "Fresh ShieldModSettings must default PersonalShieldHudMode=DockedCompact, ToggleKey=F, TurretKey=F, DischargeKey=K");
 
-            TestPersonalHudModeAndKeyBindSettings(hudModeSetting!, toggleKeySetting!);
+            TestPersonalHudModeAndKeyBindSettings(hudModeSetting!, toggleKeySetting!, turretKeySetting!, dischargeKeySetting!);
             TestPersonalShieldInputPolicyAndCrushConfirm();
 
             // Non-finite + out-of-range sanitization (guards Barotrauma FloatSetting/IntSetting lack of clamping on Load/ReadMessage)
@@ -444,7 +459,9 @@ namespace AegisEnergyShields
 
         private static void TestPersonalHudModeAndKeyBindSettings(
             AegisCycleStringSetting hudModeSetting,
-            AegisKeyBindSetting toggleKeySetting)
+            AegisKeyBindSetting toggleKeySetting,
+            AegisKeyBindSetting turretKeySetting,
+            AegisKeyBindSetting dischargeKeySetting)
         {
             // 1. PersonalShieldHudModeUtil parsing, cycling, and serialization
             Assert(PersonalShieldHudModeUtil.Parse(null) == PersonalShieldHudMode.DockedCompact, "Null HUD mode defaults DockedCompact");
@@ -472,9 +489,12 @@ namespace AegisEnergyShields
             hudModeSetting.ReadMessage(modeRead);
             Assert(hudModeSetting.CurrentMode == PersonalShieldHudMode.Hidden, "CycleSetting WriteMessage/ReadMessage round-trip");
 
-            // 2. AegisKeyBindSetting parsing, normalization, formatting, XML & network round-trip
+            // 2. AegisKeyBindSetting parsing, normalization (incl. Mouse3/Mouse4/Mouse5), formatting, XML & network round-trip
             Assert(AegisKeyBindSetting.NormalizeValue("f") == "F", "Normalize lowercase f -> F");
             Assert(AegisKeyBindSetting.NormalizeValue("  k ") == "K", "Normalize trimmed k -> K");
+            Assert(AegisKeyBindSetting.NormalizeValue("MiddleMouse") == "Mouse3", "Normalize MiddleMouse -> Mouse3");
+            Assert(AegisKeyBindSetting.NormalizeValue("MMB") == "Mouse3", "Normalize MMB -> Mouse3");
+            Assert(AegisKeyBindSetting.NormalizeValue("MouseButton3") == "Mouse3", "Normalize MouseButton3 -> Mouse3");
             Assert(AegisKeyBindSetting.NormalizeValue("XButton1") == "Mouse4", "Normalize XButton1 -> Mouse4");
             Assert(AegisKeyBindSetting.NormalizeValue("MouseButton5") == "Mouse5", "Normalize MouseButton5 -> Mouse5");
             Assert(AegisKeyBindSetting.NormalizeValue("1") == "D1", "Normalize 1 -> D1");
@@ -484,11 +504,14 @@ namespace AegisEnergyShields
 
             Assert(AegisKeyBindSetting.FormatDisplayLabel("F") == "F", "Display F");
             Assert(AegisKeyBindSetting.FormatDisplayLabel("D1") == "1", "Display D1 -> 1");
+            Assert(AegisKeyBindSetting.FormatDisplayLabel("MiddleMouse") == "Mouse3", "Display MiddleMouse -> Mouse3");
             Assert(AegisKeyBindSetting.FormatDisplayLabel("XButton1") == "Mouse4", "Display XButton1 -> Mouse4");
             Assert(AegisKeyBindSetting.FormatDisplayLabel("OemTilde") == "~", "Display OemTilde -> ~");
             Assert(AegisKeyBindSetting.FormatDisplayLabel("None") == string.Empty, "Display None -> empty");
 
             Assert(AegisKeyBindSetting.TryParseBinding("F", out int vkF, out int mbF) && vkF == 'F' && mbF == 0, "Shared parse F");
+            Assert(AegisKeyBindSetting.TryParseBinding("Mouse3", out int vkM3, out int mb3) && vkM3 == 0 && mb3 == AegisKeyBindSetting.MouseButton3, "Shared parse Mouse3");
+            Assert(AegisKeyBindSetting.TryParseBinding("MMB", out int vkMmb, out int mbMmb) && vkMmb == 0 && mbMmb == AegisKeyBindSetting.MouseButton3, "Shared parse MMB -> Mouse3");
             Assert(AegisKeyBindSetting.TryParseBinding("Mouse4", out int vkM4, out int mb4) && vkM4 == 0 && mb4 == AegisKeyBindSetting.MouseButton4, "Shared parse Mouse4");
             Assert(AegisKeyBindSetting.TryParseBinding("XButton2", out int vkM5, out int mb5) && vkM5 == 0 && mb5 == AegisKeyBindSetting.MouseButton5, "Shared parse XButton2 -> Mouse5");
             Assert(!AegisKeyBindSetting.TryParseBinding("None", out int _, out int _), "Shared parse None returns false");
@@ -496,6 +519,8 @@ namespace AegisEnergyShields
 #if CLIENT
             Assert(AegisKeyBindSetting.TryParseBinding("F", out Microsoft.Xna.Framework.Input.Keys kF, out int cmbF) &&
                    kF == Microsoft.Xna.Framework.Input.Keys.F && cmbF == 0, "Client parse Keys.F");
+            Assert(AegisKeyBindSetting.TryParseBinding("MiddleMouse", out Microsoft.Xna.Framework.Input.Keys kM3, out int cmb3) &&
+                   kM3 == Microsoft.Xna.Framework.Input.Keys.None && cmb3 == AegisKeyBindSetting.MouseButton3, "Client parse MiddleMouse -> Mouse3");
             Assert(AegisKeyBindSetting.TryParseBinding("Mouse5", out Microsoft.Xna.Framework.Input.Keys kM5, out int cmb5) &&
                    kM5 == Microsoft.Xna.Framework.Input.Keys.None && cmb5 == AegisKeyBindSetting.MouseButton5, "Client parse Mouse5");
             Assert(!AegisKeyBindSetting.TryParseBinding("None", out Microsoft.Xna.Framework.Input.Keys _, out int _), "Client parse None returns false");
@@ -507,6 +532,17 @@ namespace AegisEnergyShields
                 "KeyBindSetting Load normalizes XButton1 -> Mouse4");
             toggleKeySetting.Save(keyEl);
             Assert(keyEl.Attribute("value")?.Value == "Mouse4", "KeyBindSetting Save writes Mouse4");
+
+            var turretKeyEl = new XElement("Setting");
+            turretKeySetting.Load(new XElement("Setting", new XAttribute("value", "MiddleMouse")));
+            Assert(turretKeySetting.Value == "Mouse3" && turretKeySetting.GetDisplayLabel() == "Mouse3" && !turretKeySetting.IsUnbound,
+                "TurretShieldToggleKey Load normalizes MiddleMouse -> Mouse3");
+            turretKeySetting.Save(turretKeyEl);
+            Assert(turretKeyEl.Attribute("value")?.Value == "Mouse3", "TurretShieldToggleKey Save writes Mouse3");
+
+            turretKeySetting.Load(new XElement("Setting", new XAttribute("value", "None")));
+            Assert(turretKeySetting.IsUnbound && turretKeySetting.GetDisplayLabel() == string.Empty,
+                "TurretShieldToggleKey None marks IsUnbound and empty display label");
 
             toggleKeySetting.Load(new XElement("Setting", new XAttribute("value", "None")));
             Assert(toggleKeySetting.IsUnbound && toggleKeySetting.GetDisplayLabel() == string.Empty,
@@ -522,6 +558,138 @@ namespace AegisEnergyShields
             Assert(toggleKeySetting.Value == "Mouse5", "KeyBindSetting WriteMessage/ReadMessage round-trip");
             Assert(!AegisKeyBindSetting.IsAnyCapturing && !AegisKeyBindSetting.CancelActiveCapture(),
                 "No active capture in headless test");
+
+            // 3. Conflict-detection matrix (mutually exclusive Personal/Turret allowed; Vanguard & vanilla collisions flagged)
+            var vanillaSample = new (string ActionName, string CanonicalBinding)[]
+            {
+                ("Use", "E"),
+                ("Command", "Mouse3"),
+                ("Ragdoll", "Space")
+            };
+
+            var siblingsDefaultF = new (string Identifier, string DisplayName, string Binding, bool MutuallyExclusive)[]
+            {
+                (ShieldDefinitions.SettingTurretShieldToggleKey, "Toggle Turret Shield Key", "F", true),
+                (ShieldDefinitions.SettingVanguardDischargeKey, "Vanguard Phase Discharge Key", "K", false)
+            };
+            Assert(AegisKeyBindSetting.EvaluateConflicts("F", ShieldDefinitions.SettingPersonalShieldToggleKey, siblingsDefaultF, vanillaSample).Count == 0,
+                "PersonalShieldToggleKey=F sharing F with mutually-exclusive TurretShieldToggleKey=F must report 0 conflicts");
+
+            var personalVsVanguard = AegisKeyBindSetting.EvaluateConflicts("K", ShieldDefinitions.SettingPersonalShieldToggleKey, siblingsDefaultF, vanillaSample);
+            Assert(personalVsVanguard.Count == 1 && !personalVsVanguard[0].IsVanilla && personalVsVanguard[0].ConflictingName.Contains("Vanguard"),
+                "PersonalShieldToggleKey colliding with VanguardDischargeKey must flag sibling conflict");
+
+            var turretSiblings = new (string Identifier, string DisplayName, string Binding, bool MutuallyExclusive)[]
+            {
+                (ShieldDefinitions.SettingPersonalShieldToggleKey, "Toggle Personal Shield Key", "F", true),
+                (ShieldDefinitions.SettingVanguardDischargeKey, "Vanguard Phase Discharge Key", "K", false)
+            };
+            var turretVsVanguard = AegisKeyBindSetting.EvaluateConflicts("K", ShieldDefinitions.SettingTurretShieldToggleKey, turretSiblings, vanillaSample);
+            Assert(turretVsVanguard.Count == 1 && !turretVsVanguard[0].IsVanilla,
+                "TurretShieldToggleKey colliding with VanguardDischargeKey must flag sibling conflict");
+
+            var vanillaKeyConflict = AegisKeyBindSetting.EvaluateConflicts("E", ShieldDefinitions.SettingPersonalShieldToggleKey, siblingsDefaultF, vanillaSample);
+            Assert(vanillaKeyConflict.Count == 1 && vanillaKeyConflict[0].IsVanilla && vanillaKeyConflict[0].ConflictingName == "Use",
+                "Binding to vanilla E (Use) must flag vanilla conflict");
+
+            var vanillaMouse3Conflict = AegisKeyBindSetting.EvaluateConflicts("MiddleMouse", ShieldDefinitions.SettingTurretShieldToggleKey, turretSiblings, vanillaSample);
+            Assert(vanillaMouse3Conflict.Count == 1 && vanillaMouse3Conflict[0].IsVanilla && vanillaMouse3Conflict[0].ConflictingName == "Command",
+                "Binding to MiddleMouse (Mouse3) must flag vanilla Command conflict");
+
+            Assert(AegisKeyBindSetting.EvaluateConflicts("None", ShieldDefinitions.SettingPersonalShieldToggleKey, siblingsDefaultF, vanillaSample).Count == 0,
+                "Unbound key must never report conflicts");
+
+            // 4. MP Client-local XML persistence preserving previously saved local ServerAuthority settings untouched
+            IReadOnlyList<ISetting> freshSet = ShieldDefinitions.CreateNativeSettings();
+            var freshById = new Dictionary<string, ISetting>(StringComparer.Ordinal);
+            for (int i = 0; i < freshSet.Count; i++) { freshById[freshSet[i].Identifier.Value] = freshSet[i]; }
+
+            // Simulate MP server pushing a live override onto ServerAuthority PersonalShieldHpScale (2.25f)
+            // while local disk XML previously held the player's local SP value (1.5)
+            ((FloatSetting)freshById[ShieldDefinitions.SettingPersonalShieldHpScale]).Value = 2.25f;
+            ((BooleanSetting)freshById[ShieldDefinitions.SettingShowSonarOverlay]).Value = false;
+            ((AegisKeyBindSetting)freshById[ShieldDefinitions.SettingPersonalShieldToggleKey]).Value = "Mouse4";
+            ((AegisKeyBindSetting)freshById[ShieldDefinitions.SettingTurretShieldToggleKey]).Value = "Mouse3";
+            ((AegisKeyBindSetting)freshById[ShieldDefinitions.SettingVanguardDischargeKey]).Value = "K"; // equals default -> omitted
+
+            var existingDiskXml = new XElement("Settings",
+                new XElement("Setting",
+                    new XAttribute("identifier", ShieldDefinitions.SettingPersonalShieldHpScale),
+                    new XAttribute("value", "1.5")),
+                new XElement("Setting",
+                    new XAttribute("identifier", ShieldDefinitions.SettingPersonalShieldToggleKey),
+                    new XAttribute("value", "G")),
+                new XElement("Setting",
+                    new XAttribute("identifier", ShieldDefinitions.SettingVanguardDischargeKey),
+                    new XAttribute("value", "J")));
+
+            string tempXmlPath = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(),
+                $"aegis_mp_settings_test_{Guid.NewGuid():N}.xml");
+            try
+            {
+                existingDiskXml.Save(tempXmlPath);
+                bool persisted = AegisKeyBindSetting.TryPersistClientLocalSettings(
+                    settingsService: null,
+                    overrideFilePath: tempXmlPath,
+                    overrideSettings: freshSet);
+                Assert(persisted && System.IO.File.Exists(tempXmlPath),
+                    "TryPersistClientLocalSettings must write merged settings XML cleanly");
+
+                XElement reloadedDoc = XElement.Load(tempXmlPath);
+                var reloadedEls = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
+                foreach (XElement el in reloadedDoc.Elements("Setting"))
+                {
+                    string? id = el.Attribute("identifier")?.Value;
+                    if (!string.IsNullOrWhiteSpace(id)) { reloadedEls[id] = el; }
+                }
+
+                Assert(reloadedEls.TryGetValue(ShieldDefinitions.SettingPersonalShieldHpScale, out var hpEl) &&
+                       hpEl.Attribute("value")?.Value == "1.5",
+                    "MP client-local save must preserve previously saved ServerAuthority disk value (1.5) instead of writing MP server override (2.25)");
+                Assert(reloadedEls.TryGetValue(ShieldDefinitions.SettingPersonalShieldToggleKey, out var pKeyEl) &&
+                       pKeyEl.Attribute("value")?.Value == "Mouse4",
+                    "MP client-local save must persist updated PersonalShieldToggleKey=Mouse4");
+                Assert(reloadedEls.TryGetValue(ShieldDefinitions.SettingTurretShieldToggleKey, out var tKeyEl) &&
+                       tKeyEl.Attribute("value")?.Value == "Mouse3",
+                    "MP client-local save must persist updated TurretShieldToggleKey=Mouse3");
+                Assert(reloadedEls.ContainsKey(ShieldDefinitions.SettingShowSonarOverlay),
+                    "MP client-local save must persist modified ClientPermissiveDesync ShowSonarOverlay=false");
+                Assert(!reloadedEls.ContainsKey(ShieldDefinitions.SettingVanguardDischargeKey),
+                    "MP client-local save must omit client-local settings reset back to DefaultValue");
+
+                // Round-trip load back into clean setting instances (mirrors Barotrauma SettingsService.Load())
+                IReadOnlyList<ISetting> loadedSet = ShieldDefinitions.CreateNativeSettings();
+                var loadedById = new Dictionary<string, ISetting>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < loadedSet.Count; i++) { loadedById[loadedSet[i].Identifier.Value] = loadedSet[i]; }
+                foreach (var kv in reloadedEls)
+                {
+                    if (loadedById.TryGetValue(kv.Key, out var targetSetting))
+                    {
+                        targetSetting.Load(kv.Value);
+                    }
+                }
+                AssertNear(((FloatSetting)loadedById[ShieldDefinitions.SettingPersonalShieldHpScale]).Value, 1.5f, 1e-4f,
+                    "Reloaded ServerAuthority setting retains preserved local value 1.5");
+                Assert(((AegisKeyBindSetting)loadedById[ShieldDefinitions.SettingPersonalShieldToggleKey]).Value == "Mouse4",
+                    "Reloaded PersonalShieldToggleKey == Mouse4");
+                Assert(((AegisKeyBindSetting)loadedById[ShieldDefinitions.SettingTurretShieldToggleKey]).Value == "Mouse3",
+                    "Reloaded TurretShieldToggleKey == Mouse3");
+                Assert(((AegisKeyBindSetting)loadedById[ShieldDefinitions.SettingVanguardDischargeKey]).Value == "K",
+                    "Reloaded omitted VanguardDischargeKey stays at default K");
+                Assert(!((BooleanSetting)loadedById[ShieldDefinitions.SettingShowSonarOverlay]).Value,
+                    "Reloaded ShowSonarOverlay == false");
+            }
+            finally
+            {
+                try { if (System.IO.File.Exists(tempXmlPath)) { System.IO.File.Delete(tempXmlPath); } } catch { }
+            }
+
+            // Restore test setting instances to defaults cleanly
+            hudModeSetting.ResetToDefault();
+            toggleKeySetting.ResetToDefault();
+            turretKeySetting.ResetToDefault();
+            dischargeKeySetting.ResetToDefault();
         }
 
         private static void TestPersonalShieldInputPolicyAndCrushConfirm()
@@ -881,6 +1049,7 @@ namespace AegisEnergyShields
             Assert(!ShieldStateStore.TryGet(dummyItem, out _), "Weak table empty after ResetAll");
             Assert(ShieldDefinitions.PersonalShieldHudModeSetting == null &&
                    ShieldDefinitions.PersonalShieldToggleKeySetting == null &&
+                   ShieldDefinitions.TurretShieldToggleKeySetting == null &&
                    ShieldDefinitions.VanguardDischargeKeySetting == null &&
                    !AegisKeyBindSetting.IsAnyCapturing,
                 "Custom keybind/HUD-mode settings and capture state must be cleared on ShieldDefinitions.Reset()");
@@ -1879,7 +2048,7 @@ namespace AegisEnergyShields
 #endif
 
 #if CLIENT
-            // 8. Client-only renderer, sonar & HUD hooks (9 distinct targets, 9 handlers)
+            // 8. Client-only renderer, sonar, HUD & settings hooks (13 distinct targets, 13 handlers)
             VerifyHook(
                 "LightManager.DebugDrawVertices(SpriteBatch)",
                 AccessTools.Method(typeof(LightManager), nameof(LightManager.DebugDrawVertices), new[] { typeof(SpriteBatch) }),
@@ -1925,9 +2094,29 @@ namespace AegisEnergyShields
                 Client.BlueprintShopTooltipPatch.FindItemPrefabGetTooltipMethod(),
                 typeof(Client.BlueprintShopTooltipPatch),
                 "ItemPrefabGetTooltipPostfix");
+            VerifyHook(
+                "SettingsMenu.CreateControlsTab()",
+                AccessTools.Method(typeof(SettingsMenu), nameof(SettingsMenu.CreateControlsTab), Type.EmptyTypes),
+                typeof(Client.PersonalShieldInputController),
+                "SettingsMenuCreateControlsTabPostfix");
+            VerifyHook(
+                "SettingsMenu.ApplyInstalledModChanges()",
+                AccessTools.Method(typeof(SettingsMenu), nameof(SettingsMenu.ApplyInstalledModChanges), Type.EmptyTypes),
+                typeof(Client.PersonalShieldInputController),
+                "SettingsMenuApplyInstalledModChangesPostfix");
+            VerifyHook(
+                "SettingsMenu.SelectTab(SettingsMenu.Tab)",
+                AccessTools.Method(typeof(SettingsMenu), nameof(SettingsMenu.SelectTab), new[] { typeof(SettingsMenu.Tab) }),
+                typeof(Client.PersonalShieldInputController),
+                "SettingsMenuSelectTabPostfix");
+            VerifyHook(
+                "SettingsMenu.Close()",
+                AccessTools.Method(typeof(SettingsMenu), nameof(SettingsMenu.Close), Type.EmptyTypes),
+                typeof(Client.PersonalShieldInputController),
+                "SettingsMenuClosePostfix");
 
-            Assert(distinctTargets.Count == 57, $"Expected 57 distinct Client Harmony target methods, validated {distinctTargets.Count}");
-            Assert(totalHandlersValidated == 71, $"Expected 71 Client Harmony patch handlers, validated {totalHandlersValidated}");
+            Assert(distinctTargets.Count == 61, $"Expected 61 distinct Client Harmony target methods, validated {distinctTargets.Count}");
+            Assert(totalHandlersValidated == 75, $"Expected 75 Client Harmony patch handlers, validated {totalHandlersValidated}");
 #else
             Assert(distinctTargets.Count == 49, $"Expected 49 distinct Server Harmony target methods, validated {distinctTargets.Count}");
             Assert(totalHandlersValidated == 64, $"Expected 64 Server Harmony patch handlers, validated {totalHandlersValidated}");

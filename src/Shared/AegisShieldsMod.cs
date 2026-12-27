@@ -361,6 +361,7 @@ namespace AegisEnergyShields
                 Client.ShieldInterfaceHud.RegisterPatches(harmony);
                 Client.BlueprintShopTooltipPatch.Register(harmony);
                 Client.TurretShieldShipyardPatch.Register(harmony);
+                Client.PersonalShieldInputController.RegisterSettingsMenuPatches(harmony);
 #endif
 
                 patchedMethodCount = harmony.GetPatchedMethods().Count();

@@ -211,14 +211,10 @@ RUNTIME_WHITELISTED_CELLS: dict[str, set[str]] = {
     "SubShieldTurrets.png": {
         "emitter_small_barrel",
         "emitter_large_barrel",
-        "turret_sponson_small",
-        "turret_sponson_small_emissive",
-        "turret_hub_small",
-        "turret_hub_small_emissive",
-        "turret_sponson_large",
-        "turret_sponson_large_emissive",
-        "turret_hub_large",
-        "turret_hub_large_emissive",
+        "turret_mount_small",
+        "turret_mount_small_emissive",
+        "turret_mount_large_half",
+        "turret_mount_large_half_emissive",
     },
     "AegisUIAtlas.png": {"fx_hit_ripple", "fx_glow_flare"},
     "hex_grid.png": {"hex_grid_tile"},
@@ -998,10 +994,11 @@ def validate_turret_addon_sprites(
     errors: list[str],
 ) -> None:
     """
-    Regression guards for Turret-Mounted Bastion Shield Retrofit cells in SubShieldTurrets.png:
+    Regression guards for Turret Attach-Point Bastion Shield Mount Collars in SubShieldTurrets.png:
     - Pairwise non-overlap check across ALL manifest cells in SubShieldTurrets.png.
-    - Unpowered base sprites (sponsons & hubs) must have zero baked bright cyan glow left.
-    - Emissive masks (sponsons & hubs) must be crisp pure neutral-white (|R-G|<5, |G-B|<5, meanLuma>=245)
+    - Unpowered mount collar base sprites (small full + large right-half) must have zero baked bright cyan glow left.
+    - Large right-half collar must have solid opaque pixels flush along x=0 centerline so horizontal mirroring has zero seam gap.
+    - Emissive masks must be crisp pure neutral-white (|R-G|<5, |G-B|<5, meanLuma>=245)
       for dynamic ApplyBaroHardlightPalette tinting without cyan contamination.
     """
     if not tur_manifest:
@@ -1018,20 +1015,25 @@ def validate_turret_addon_sprites(
                     f"SubShieldTurrets.png cell overlap: {k1} {(x1, y1, w1, h1)} overlaps {k2} {(x2, y2, w2, h2)}"
                 )
 
-    for base_key in (
-        "turret_sponson_small",
-        "turret_sponson_large",
-        "turret_hub_small",
-        "turret_hub_large",
+    for base_key, exp_w, exp_h in (
+        ("turret_mount_small", 320, 128),
+        ("turret_mount_large_half", 256, 152),
     ):
         raw = tur_manifest.get(base_key)
         if raw is None:
             errors.append(f"Turret addon regression: missing base cell '{base_key}'")
             continue
         rx, ry, rw, rh = (int(v) for v in raw)
+        if rw != exp_w or rh != exp_h:
+            errors.append(
+                f"Turret addon regression ({base_key}): expected size ({exp_w},{exp_h}), got ({rw},{rh})"
+            )
         baked_cyan = 0
+        seam_opaque_x0 = 0
         for y in range(ry, ry + rh):
             row = (y * atlas_w + rx) * 4
+            if pixels[row + 3] >= 200:
+                seam_opaque_x0 += 1
             for x in range(rw):
                 idx = row + x * 4
                 r, g, b, a = pixels[idx], pixels[idx + 1], pixels[idx + 2], pixels[idx + 3]
@@ -1042,18 +1044,25 @@ def validate_turret_addon_sprites(
                 f"Turret addon regression ({base_key}): found {baked_cyan} baked bright cyan pixels "
                 "(unpowered base lenses/slits must be darkened smoked slate glass)"
             )
+        if base_key == "turret_mount_large_half" and seam_opaque_x0 < 20:
+            errors.append(
+                f"Turret addon regression ({base_key}): left mirror edge x=0 has only {seam_opaque_x0} opaque px (< 20); "
+                "centerline plinth must sit flush at x=0 for seamless horizontal mirroring"
+            )
 
-    for em_key in (
-        "turret_sponson_small_emissive",
-        "turret_sponson_large_emissive",
-        "turret_hub_small_emissive",
-        "turret_hub_large_emissive",
+    for em_key, exp_w, exp_h in (
+        ("turret_mount_small_emissive", 320, 128),
+        ("turret_mount_large_half_emissive", 256, 152),
     ):
         raw = tur_manifest.get(em_key)
         if raw is None:
             errors.append(f"Turret addon regression: missing emissive cell '{em_key}'")
             continue
         rx, ry, rw, rh = (int(v) for v in raw)
+        if rw != exp_w or rh != exp_h:
+            errors.append(
+                f"Turret addon regression ({em_key}): expected size ({exp_w},{exp_h}), got ({rw},{rh})"
+            )
         lit = 0
         sum_r = sum_g = sum_b = 0.0
         for y in range(ry, ry + rh):
@@ -1314,7 +1323,7 @@ def main() -> int:
             )
             tur_errs = len(errors) - prev_tur_err_count
             tur_status = "OK" if tur_errs == 0 else f"FAIL ({tur_errs} error(s))"
-            print(f"  [{tur_status}] Turret-Mounted Bastion Shield non-overlap & neutral-white emissive checks (10 new cells).")
+            print(f"  [{tur_status}] Turret-Mounted Bastion Shield attach-point collar checks (4 collar cells).")
 
     # 2f. Bespoke Capacitor Overhaul upgrade medallion check in AegisUIAtlas.png (384,384,128,128)
     if "AegisUIAtlas.png" in loaded_pngs:

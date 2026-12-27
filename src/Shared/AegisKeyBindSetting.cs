@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Xml.Linq;
 using Barotrauma.Networking;
 using Barotrauma.Plugins;
@@ -94,7 +95,7 @@ namespace AegisEnergyShields
 
     /// <summary>
     /// Client-local <see cref="SettingSyncMode.NoSync"/> string setting cycling through
-    /// <see cref="PersonalShieldHudMode"/> values via a native click-to-cycle button in Settings -&gt; Mods.
+    /// <see cref="PersonalShieldHudMode"/> values via a native click-to-cycle button in Settings -&gt; Mod Settings.
     /// </summary>
     public sealed class AegisCycleStringSetting : BaseSetting<string>
     {
@@ -154,7 +155,12 @@ namespace AegisEnergyShields
         {
             PendingValue = NormalizeModeValue(PendingValue);
             base.Apply();
+            ShieldDefinitions.RefreshSettings();
 #if CLIENT
+            if (GameMain.Client != null)
+            {
+                AegisKeyBindSetting.TryPersistClientLocalSettings(AegisServices.Settings);
+            }
             RefreshButtonVisual();
 #endif
         }
@@ -174,7 +180,12 @@ namespace AegisEnergyShields
             string normalized = NormalizeModeValue(DefaultValue);
             Value = normalized;
             PendingValue = normalized;
+            ShieldDefinitions.RefreshSettings();
 #if CLIENT
+            if (GUI.SettingsMenuOpen && SettingsMenu.Instance != null)
+            {
+                AegisKeyBindSetting.TryPersistClientLocalSettings(AegisServices.Settings);
+            }
             RefreshButtonVisual();
 #endif
         }
@@ -281,15 +292,34 @@ namespace AegisEnergyShields
     }
 
     /// <summary>
-    /// Client-local <see cref="SettingSyncMode.NoSync"/> rebindable key/mouse-side-button setting
+    /// Describes a binding collision between an <see cref="AegisKeyBindSetting"/> and either a vanilla
+    /// Barotrauma keybind or a non-mutually-exclusive sibling Aegis keybind.
+    /// </summary>
+    public readonly struct KeyBindConflict
+    {
+        public readonly bool IsVanilla;
+        public readonly string ConflictingName;
+
+        public KeyBindConflict(bool isVanilla, string conflictingName)
+        {
+            IsVanilla = isVanilla;
+            ConflictingName = conflictingName ?? string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Client-local <see cref="SettingSyncMode.NoSync"/> rebindable key/mouse-button setting
     /// (<see cref="BaseSetting{T}"/> over <see cref="string"/> for <c>IEquatable&lt;string&gt;</c> and
     /// OS-independent Server DLL compilation without <c>MonoGame.Framework</c>).
-    /// Renders a native click-to-capture keybind button inside Barotrauma's Settings -&gt; Mods panel.
+    /// Renders a native click-to-capture keybind button inside Barotrauma's Settings -&gt; Mod Settings panel,
+    /// supports keyboard keys plus <c>Mouse3</c>/<c>Mouse4</c>/<c>Mouse5</c>, detects vanilla and sibling
+    /// conflicts, and persists client-local preferences cleanly in both Singleplayer and Multiplayer.
     /// </summary>
     public sealed class AegisKeyBindSetting : BaseSetting<string>
     {
         public const string UnboundValue = "None";
         public const int MouseButtonNone = 0;
+        public const int MouseButton3 = 3;
         public const int MouseButton4 = 4;
         public const int MouseButton5 = 5;
 
@@ -318,10 +348,26 @@ namespace AegisEnergyShields
         public LocalizedString Label { get; set; }
         public LocalizedString ToolTip { get; set; }
 
+        /// <summary>
+        /// Setting identifiers whose gameplay context is mutually exclusive with this setting
+        /// (e.g., on-foot <c>PersonalShieldToggleKey</c> vs periscope <c>TurretShieldToggleKey</c>),
+        /// allowing them to share the same key without triggering a sibling conflict warning.
+        /// </summary>
+        public HashSet<string> MutuallyExclusiveIdentifiers { get; } =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
 #if CLIENT
         private GUIButton? _bindButton;
         private GUICustomComponent? _capturePoller;
         private bool _captureStartedThisFrame;
+        private Color _defaultBtnColor;
+        private Color _defaultBtnTextColor;
+        private Color _defaultBtnOutlineColor;
+        private bool _hasDefaultBtnColors;
+        private int _cachedConflictHash = int.MinValue;
+        private bool _cachedHasConflict;
+        private string _cachedConflictTooltip = string.Empty;
+        private string? _appliedBtnTooltip;
 #endif
 
         public AegisKeyBindSetting(
@@ -346,9 +392,16 @@ namespace AegisEnergyShields
 
         public string GetDisplayLabel() => FormatDisplayLabel(Value);
 
+        public bool IsMutuallyExclusiveWith(AegisKeyBindSetting? other)
+        {
+            if (other == null) { return false; }
+            return MutuallyExclusiveIdentifiers.Contains(other.Identifier.Value) ||
+                   other.MutuallyExclusiveIdentifiers.Contains(Identifier.Value);
+        }
+
         /// <summary>
-        /// Cancels any active keybind capture in Settings -&gt; Mods.
-        /// Returns <c>true</c> if a capture was active and cancelled (consumed by <c>PluginHandleEscapeKeyDelegate</c>).
+        /// Cancels any active keybind capture in Settings -&gt; Mod Settings.
+        /// Returns <c>true</c> if a capture was active and cancelled.
         /// </summary>
         public static bool CancelActiveCapture()
         {
@@ -364,6 +417,288 @@ namespace AegisEnergyShields
             active.RefreshButtonVisual();
 #endif
             return true;
+        }
+
+        /// <summary>
+        /// Cancels any active capture and returns <c>true</c> ONLY if the user is still viewing
+        /// Settings -&gt; Mod Settings (so <c>PluginHandleEscapeKeyDelegate</c> consumes <c>Esc</c>
+        /// while actively capturing, without swallowing <c>Esc</c> after switching away to another tab).
+        /// </summary>
+        public static bool CancelActiveCaptureIfOnModSettings()
+        {
+            if (_activeCapture == null)
+            {
+                return false;
+            }
+
+#if CLIENT
+            bool stillOnModSettings = IsModSettingsTabActive();
+            CancelActiveCapture();
+            return stillOnModSettings;
+#else
+            return CancelActiveCapture();
+#endif
+        }
+
+#if CLIENT
+        internal static bool IsModSettingsTabActive()
+        {
+            try
+            {
+                return GUI.SettingsMenuOpen &&
+                       SettingsMenu.Instance != null &&
+                       SettingsMenu.Instance.CurrentTab == SettingsMenu.Tab.ModSettings;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void RefreshAllTrackedButtonVisuals()
+        {
+            for (int i = TrackedKeySettings.Count - 1; i >= 0; i--)
+            {
+                if (!TrackedKeySettings[i].TryGetTarget(out var setting) || setting == null)
+                {
+                    TrackedKeySettings.RemoveAt(i);
+                    continue;
+                }
+                setting._cachedConflictHash = int.MinValue;
+                setting.RefreshButtonVisual();
+            }
+        }
+#endif
+
+        /// <summary>
+        /// Pure testable conflict evaluator checking <paramref name="rawBinding"/> against sibling Aegis
+        /// keybinds (respecting <c>MutuallyExclusive</c> context pairs) and vanilla Barotrauma bindings.
+        /// </summary>
+        public static List<KeyBindConflict> EvaluateConflicts(
+            string? rawBinding,
+            string? selfIdentifier,
+            IEnumerable<(string Identifier, string DisplayName, string Binding, bool MutuallyExclusive)>? siblingBindings,
+            IEnumerable<(string ActionName, string CanonicalBinding)>? vanillaBindings = null)
+        {
+            var results = new List<KeyBindConflict>();
+            string normalized = NormalizeValue(rawBinding);
+            if (normalized.Equals(UnboundValue, StringComparison.OrdinalIgnoreCase))
+            {
+                return results;
+            }
+
+            if (siblingBindings != null)
+            {
+                foreach (var sib in siblingBindings)
+                {
+                    if (sib.MutuallyExclusive) { continue; }
+                    if (!string.IsNullOrEmpty(selfIdentifier) &&
+                        string.Equals(sib.Identifier, selfIdentifier, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    string sibNorm = NormalizeValue(sib.Binding);
+                    if (!sibNorm.Equals(UnboundValue, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(sibNorm, normalized, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string name = !string.IsNullOrWhiteSpace(sib.DisplayName) ? sib.DisplayName : sib.Identifier;
+                        results.Add(new KeyBindConflict(isVanilla: false, name));
+                    }
+                }
+            }
+
+            if (vanillaBindings != null)
+            {
+                HashSet<string>? seenActions = null;
+                foreach (var vb in vanillaBindings)
+                {
+                    string vanNorm = NormalizeValue(vb.CanonicalBinding);
+                    if (!vanNorm.Equals(UnboundValue, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(vanNorm, normalized, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string actionName = vb.ActionName ?? string.Empty;
+                        if (string.IsNullOrWhiteSpace(actionName)) { continue; }
+                        seenActions ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        if (seenActions.Add(actionName))
+                        {
+                            results.Add(new KeyBindConflict(isVanilla: true, actionName));
+                        }
+                    }
+                }
+            }
+
+            return results;
+        }
+
+        /// <summary>
+        /// Resolves Barotrauma's native per-mod XML settings path
+        /// (<c>&lt;SaveFolder&gt;/&lt;SanitizedModName&gt;Settings.xml</c>) matching <c>SettingsService.settingsFilePath</c>.
+        /// </summary>
+        public static string? ResolveSettingsFilePath(ISettingsService? settingsService)
+        {
+            if (settingsService == null) { return null; }
+            try
+            {
+                string? saveFolder = settingsService.SaveFolder;
+                if (string.IsNullOrWhiteSpace(saveFolder)) { return null; }
+                string trimmed = saveFolder.TrimEnd(
+                    System.IO.Path.DirectorySeparatorChar,
+                    System.IO.Path.AltDirectorySeparatorChar);
+                string leaf = System.IO.Path.GetFileName(trimmed);
+                if (string.IsNullOrWhiteSpace(leaf))
+                {
+                    leaf = settingsService.ContentPackage?.Name ?? ShieldDefinitions.ModDisplayName;
+                }
+                return System.IO.Path.Combine(saveFolder, leaf + "Settings.xml");
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Pure XML merge preserving all previously saved local <see cref="SettingSyncMode.ServerAuthority"/>
+        /// elements (never overwriting disk with live MP server overrides) while updating all client-local
+        /// (<see cref="SettingSyncMode.NoSync"/> and <see cref="SettingSyncMode.ClientPermissiveDesync"/>)
+        /// entries in exact Barotrauma <c>SettingsService</c> XML format.
+        /// </summary>
+        public static XElement MergeClientLocalSettingsXml(
+            XElement? existingRoot,
+            IEnumerable<ISetting>? registeredSettings)
+        {
+            var merged = new XElement("Settings");
+            if (registeredSettings == null)
+            {
+                if (existingRoot != null)
+                {
+                    foreach (XElement child in existingRoot.Elements())
+                    {
+                        merged.Add(new XElement(child));
+                    }
+                }
+                return merged;
+            }
+
+            var settingsList = new List<ISetting>();
+            var byId = new Dictionary<string, ISetting>(StringComparer.OrdinalIgnoreCase);
+            foreach (ISetting setting in registeredSettings)
+            {
+                if (setting == null || setting.Identifier.IsEmpty) { continue; }
+                settingsList.Add(setting);
+                byId[setting.Identifier.Value] = setting;
+            }
+
+            // 1. Preserve existing disk entries for ServerAuthority settings (and any unknown/legacy entries)
+            if (existingRoot != null)
+            {
+                var preservedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (XElement el in existingRoot.Elements())
+                {
+                    if (!el.Name.LocalName.Equals("Setting", StringComparison.OrdinalIgnoreCase))
+                    {
+                        merged.Add(new XElement(el));
+                        continue;
+                    }
+
+                    string? id = el.Attribute("identifier")?.Value;
+                    if (string.IsNullOrWhiteSpace(id)) { continue; }
+
+                    if (byId.TryGetValue(id, out ISetting? matched))
+                    {
+                        if (matched.SyncMode == SettingSyncMode.ServerAuthority && preservedIds.Add(id))
+                        {
+                            merged.Add(new XElement(el));
+                        }
+                        // Client-local (NoSync / ClientPermissiveDesync) entries are regenerated below
+                    }
+                    else if (preservedIds.Add(id))
+                    {
+                        merged.Add(new XElement(el));
+                    }
+                }
+            }
+
+            // 2. Write all non-default client-local (NoSync + ClientPermissiveDesync) settings
+            for (int i = 0; i < settingsList.Count; i++)
+            {
+                ISetting setting = settingsList[i];
+                if (setting.SyncMode == SettingSyncMode.ServerAuthority) { continue; }
+                if (!setting.ShouldSave()) { continue; }
+
+                var settingEl = new XElement("Setting", new XAttribute("identifier", setting.Identifier.Value));
+                setting.Save(settingEl);
+                merged.Add(settingEl);
+            }
+
+            return merged;
+        }
+
+        /// <summary>
+        /// Safely persists all client-local (<see cref="SettingSyncMode.NoSync"/> /
+        /// <see cref="SettingSyncMode.ClientPermissiveDesync"/>) settings to Barotrauma's native per-mod
+        /// XML file without touching previously saved <see cref="SettingSyncMode.ServerAuthority"/> entries.
+        /// Works around Barotrauma's <c>SettingsMenu.ApplyInstalledModChanges</c> skipping
+        /// <c>SettingsService.Save()</c> while connected as a Multiplayer client, and ensures Mod Settings
+        /// Reset-to-Default persists across restarts.
+        /// </summary>
+        public static bool TryPersistClientLocalSettings(
+            ISettingsService? settingsService,
+            string? overrideFilePath = null,
+            IEnumerable<ISetting>? overrideSettings = null)
+        {
+            string? filePath = !string.IsNullOrWhiteSpace(overrideFilePath)
+                ? overrideFilePath
+                : ResolveSettingsFilePath(settingsService);
+            IEnumerable<ISetting>? settings = overrideSettings ?? settingsService?.RegisteredSettings;
+
+            if (string.IsNullOrWhiteSpace(filePath) || settings == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                XElement? existing = null;
+                if (System.IO.File.Exists(filePath))
+                {
+                    try
+                    {
+                        existing = XElement.Load(filePath);
+                    }
+                    catch
+                    {
+                        existing = null;
+                    }
+                }
+
+                XElement merged = MergeClientLocalSettingsXml(existing, settings);
+
+                string? dir = System.IO.Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    System.IO.Directory.CreateDirectory(dir);
+                }
+
+                string tmpPath = filePath + ".tmp";
+                try
+                {
+                    merged.Save(tmpPath);
+                    System.IO.File.Move(tmpPath, filePath, overwrite: true);
+                }
+                catch
+                {
+                    try { if (System.IO.File.Exists(tmpPath)) { System.IO.File.Delete(tmpPath); } } catch { }
+                    merged.Save(filePath);
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AegisShieldsMod.LogWarning($"Failed to persist client-local Aegis settings: {ex.Message}");
+                return false;
+            }
         }
 
         /// <summary>
@@ -425,7 +760,7 @@ namespace AegisEnergyShields
 
         /// <summary>
         /// Shared platform-independent binding parser returning an XNA virtual key code (<paramref name="keyCode"/>)
-        /// or side mouse button (<see cref="MouseButton4"/> / <see cref="MouseButton5"/>).
+        /// or mouse button (<see cref="MouseButton3"/> / <see cref="MouseButton4"/> / <see cref="MouseButton5"/>).
         /// Returns <c>false</c> for <c>"None"</c>, empty strings, <c>Escape</c>, or unrecognized tokens.
         /// </summary>
         public static bool TryParseBinding(string? raw, out int keyCode, out int mouseButton)
@@ -445,6 +780,15 @@ namespace AegisEnergyShields
                 trimmed.Equals("Esc", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
+            }
+
+            if (trimmed.Equals("Mouse3", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Equals("MouseButton3", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Equals("MiddleMouse", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Equals("MMB", StringComparison.OrdinalIgnoreCase))
+            {
+                mouseButton = MouseButton3;
+                return true;
             }
 
             if (trimmed.Equals("Mouse4", StringComparison.OrdinalIgnoreCase) ||
@@ -474,8 +818,8 @@ namespace AegisEnergyShields
 
 #if CLIENT
         /// <summary>
-        /// Client-side binding parser outputting a MonoGame <see cref="Keys"/> value or side mouse button
-        /// (<see cref="MouseButton4"/> / <see cref="MouseButton5"/>).
+        /// Client-side binding parser outputting a MonoGame <see cref="Keys"/> value or mouse button
+        /// (<see cref="MouseButton3"/> / <see cref="MouseButton4"/> / <see cref="MouseButton5"/>).
         /// </summary>
         public static bool TryParseBinding(string? raw, out Keys key, out int mouseButton)
         {
@@ -516,7 +860,7 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Returns <c>true</c> on the rising-edge frame this setting's bound key or side mouse button is pressed.
+        /// Returns <c>true</c> on the rising-edge frame this setting's bound key or mouse button is pressed.
         /// </summary>
         public bool IsHit()
         {
@@ -525,6 +869,10 @@ namespace AegisEnergyShields
                 return false;
             }
 
+            if (mouseButton == MouseButton3)
+            {
+                return PlayerInput.MidButtonClicked();
+            }
             if (mouseButton == MouseButton4)
             {
                 return PlayerInput.Mouse4ButtonClicked();
@@ -539,7 +887,8 @@ namespace AegisEnergyShields
 
         /// <summary>
         /// Normalizes any raw key/mouse-button string into its canonical stored form
-        /// (e.g. <c>"f"</c> -&gt; <c>"F"</c>, <c>"XButton1"</c> -&gt; <c>"Mouse4"</c>, invalid/<c>"Escape"</c>/empty -&gt; <c>"None"</c>).
+        /// (e.g. <c>"f"</c> -&gt; <c>"F"</c>, <c>"MiddleMouse"</c> -&gt; <c>"Mouse3"</c>,
+        /// <c>"XButton1"</c> -&gt; <c>"Mouse4"</c>, invalid/<c>"Escape"</c>/empty -&gt; <c>"None"</c>).
         /// </summary>
         public static string NormalizeValue(string? raw)
         {
@@ -555,6 +904,14 @@ namespace AegisEnergyShields
                 trimmed.Equals("Esc", StringComparison.OrdinalIgnoreCase))
             {
                 return UnboundValue;
+            }
+
+            if (trimmed.Equals("Mouse3", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Equals("MouseButton3", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Equals("MiddleMouse", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Equals("MMB", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Mouse3";
             }
 
             if (trimmed.Equals("Mouse4", StringComparison.OrdinalIgnoreCase) ||
@@ -599,6 +956,10 @@ namespace AegisEnergyShields
             if (normalized.Equals(UnboundValue, StringComparison.OrdinalIgnoreCase))
             {
                 return string.Empty;
+            }
+            if (normalized.Equals("Mouse3", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Mouse3";
             }
             if (normalized.Equals("Mouse4", StringComparison.OrdinalIgnoreCase))
             {
@@ -648,8 +1009,13 @@ namespace AegisEnergyShields
             }
             PendingValue = NormalizeValue(PendingValue);
             base.Apply();
+            ShieldDefinitions.RefreshSettings();
 #if CLIENT
-            RefreshButtonVisual();
+            if (GameMain.Client != null)
+            {
+                TryPersistClientLocalSettings(AegisServices.Settings);
+            }
+            RefreshAllTrackedButtonVisuals();
 #endif
         }
 
@@ -662,7 +1028,7 @@ namespace AegisEnergyShields
             base.Revert();
             PendingValue = NormalizeValue(Value);
 #if CLIENT
-            RefreshButtonVisual();
+            RefreshAllTrackedButtonVisuals();
 #endif
         }
 
@@ -676,8 +1042,13 @@ namespace AegisEnergyShields
             string normalized = NormalizeValue(DefaultValue);
             Value = normalized;
             PendingValue = normalized;
+            ShieldDefinitions.RefreshSettings();
 #if CLIENT
-            RefreshButtonVisual();
+            if (GUI.SettingsMenuOpen && SettingsMenu.Instance != null)
+            {
+                TryPersistClientLocalSettings(AegisServices.Settings);
+            }
+            RefreshAllTrackedButtonVisuals();
 #endif
         }
 
@@ -714,17 +1085,21 @@ namespace AegisEnergyShields
 
             var btn = new GUIButton(
                 new RectTransform(new Vector2(1.0f, 0.60f), layout.RectTransform),
-                FormatButtonText(),
+                FormatButtonText(hasConflict: false),
                 Alignment.Center,
                 style: "GUIButtonSmall")
             {
                 ClickSound = GUISoundType.Select
             };
 
-            string unbindHint = ResolveLoc("shield.ui.keybind.unbindtip", "Right-click to clear binding");
-            btn.ToolTip = !string.IsNullOrEmpty(ToolTip?.Value)
-                ? $"{ToolTip.Value}\n{unbindHint}"
-                : unbindHint;
+            _defaultBtnColor = btn.Color;
+            _defaultBtnTextColor = btn.TextColor;
+            _defaultBtnOutlineColor = btn.OutlineColor;
+            _hasDefaultBtnColors = true;
+            _cachedConflictHash = int.MinValue;
+            _cachedHasConflict = false;
+            _cachedConflictTooltip = string.Empty;
+            _appliedBtnTooltip = null;
 
             btn.OnClicked = (_, _) =>
             {
@@ -765,7 +1140,7 @@ namespace AegisEnergyShields
         {
             if (_bindButton == null) { return; }
 
-            if (!GUI.SettingsMenuOpen)
+            if (!IsModSettingsTabActive())
             {
                 if (ReferenceEquals(_activeCapture, this))
                 {
@@ -785,7 +1160,7 @@ namespace AegisEnergyShields
                     CancelActiveCapture();
                 }
                 PendingValue = UnboundValue;
-                RefreshButtonVisual();
+                RefreshAllTrackedButtonVisuals();
                 return;
             }
 
@@ -812,6 +1187,12 @@ namespace AegisEnergyShields
                 (GUI.MouseOn == null || (!ReferenceEquals(GUI.MouseOn, _bindButton) && !_bindButton.IsParentOf(GUI.MouseOn, recursive: true))))
             {
                 CancelActiveCapture();
+                return;
+            }
+
+            if (PlayerInput.MidButtonClicked())
+            {
+                CommitCapturedBinding("Mouse3");
                 return;
             }
 
@@ -856,10 +1237,10 @@ namespace AegisEnergyShields
             _activeCapture = null;
             _captureStartedThisFrame = false;
             PendingValue = NormalizeValue(canonicalValue);
-            RefreshButtonVisual();
+            RefreshAllTrackedButtonVisuals();
         }
 
-        private string FormatButtonText()
+        private string FormatButtonText(bool hasConflict)
         {
             if (ReferenceEquals(_activeCapture, this))
             {
@@ -867,17 +1248,224 @@ namespace AegisEnergyShields
             }
 
             string display = FormatDisplayLabel(PendingValue);
-            return string.IsNullOrEmpty(display)
-                ? ResolveLoc("shield.ui.keybind.unbound", "Unbound")
-                : display;
+            if (string.IsNullOrEmpty(display))
+            {
+                return ResolveLoc("shield.ui.keybind.unbound", "Unbound");
+            }
+            return hasConflict ? $"{display} (!)" : display;
+        }
+
+        private static bool TryConvertKeyOrMouseToCanonical(KeyOrMouse km, out string canonical)
+        {
+            canonical = UnboundValue;
+            if (km is null) { return false; }
+
+            if (km.MouseButton == MouseButton.MiddleMouse)
+            {
+                canonical = "Mouse3";
+                return true;
+            }
+            if (km.MouseButton == MouseButton.MouseButton4)
+            {
+                canonical = "Mouse4";
+                return true;
+            }
+            if (km.MouseButton == MouseButton.MouseButton5)
+            {
+                canonical = "Mouse5";
+                return true;
+            }
+            if (km.MouseButton == MouseButton.None && km.Key != Keys.None)
+            {
+                string norm = NormalizeValue(km.Key.ToString());
+                if (!norm.Equals(UnboundValue, StringComparison.OrdinalIgnoreCase))
+                {
+                    canonical = norm;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static string ResolveVanillaInventorySlotLabel(int oneBasedIndex)
+        {
+            try
+            {
+                string vanillaKey = "inventoryslotkeybind";
+                string val = TextManager
+                    .GetWithVariable(vanillaKey, "[slotnumber]", (LocalizedString)oneBasedIndex.ToString())
+                    .Fallback($"Inventory Slot {oneBasedIndex}").Value;
+                if (!string.IsNullOrWhiteSpace(val))
+                {
+                    return val;
+                }
+            }
+            catch { }
+            return $"Inventory Slot {oneBasedIndex}";
+        }
+
+        private static int ComputeLiveConflictFingerprint(string pendingNormalized)
+        {
+            unchecked
+            {
+                int h = StringComparer.OrdinalIgnoreCase.GetHashCode(pendingNormalized);
+                for (int i = 0; i < TrackedKeySettings.Count; i++)
+                {
+                    if (TrackedKeySettings[i].TryGetTarget(out var s) && s != null)
+                    {
+                        string sp = NormalizeValue(s.PendingValue);
+                        h = (h * 397) ^ StringComparer.OrdinalIgnoreCase.GetHashCode(s.Identifier.Value);
+                        h = (h * 397) ^ StringComparer.OrdinalIgnoreCase.GetHashCode(sp);
+                    }
+                }
+                try
+                {
+                    var keyMap = GameSettings.CurrentConfig.KeyMap.Bindings;
+                    if (keyMap != null)
+                    {
+                        foreach (var kv in keyMap)
+                        {
+                            if (TryConvertKeyOrMouseToCanonical(kv.Value, out string can) &&
+                                string.Equals(can, pendingNormalized, StringComparison.OrdinalIgnoreCase))
+                            {
+                                h = (h * 397) ^ ((int)kv.Key + 17);
+                            }
+                        }
+                    }
+                    var invMap = GameSettings.CurrentConfig.InventoryKeyMap.Bindings;
+                    if (!invMap.IsDefault)
+                    {
+                        for (int i = 0; i < invMap.Length; i++)
+                        {
+                            if (TryConvertKeyOrMouseToCanonical(invMap[i], out string can) &&
+                                string.Equals(can, pendingNormalized, StringComparison.OrdinalIgnoreCase))
+                            {
+                                h = (h * 397) ^ (1000 + i);
+                            }
+                        }
+                    }
+                }
+                catch { }
+                return h;
+            }
+        }
+
+        private void RefreshConflictCache()
+        {
+            string pendingNorm = NormalizeValue(PendingValue);
+            int fp = ComputeLiveConflictFingerprint(pendingNorm);
+            if (fp == _cachedConflictHash) { return; }
+            _cachedConflictHash = fp;
+
+            if (pendingNorm.Equals(UnboundValue, StringComparison.OrdinalIgnoreCase))
+            {
+                _cachedHasConflict = false;
+                _cachedConflictTooltip = BuildButtonTooltip(null);
+                return;
+            }
+
+            var siblings = new List<(string Identifier, string DisplayName, string Binding, bool MutuallyExclusive)>(TrackedKeySettings.Count);
+            for (int i = 0; i < TrackedKeySettings.Count; i++)
+            {
+                if (!TrackedKeySettings[i].TryGetTarget(out var other) || other == null || ReferenceEquals(other, this))
+                {
+                    continue;
+                }
+                string otherName = !string.IsNullOrWhiteSpace(other.Label?.Value)
+                    ? other.Label!.Value
+                    : other.Identifier.Value;
+                siblings.Add((other.Identifier.Value, otherName, other.PendingValue, IsMutuallyExclusiveWith(other)));
+            }
+
+            var vanilla = new List<(string ActionName, string CanonicalBinding)>();
+            try
+            {
+                var keyMap = GameSettings.CurrentConfig.KeyMap.Bindings;
+                if (keyMap != null)
+                {
+                    foreach (var kv in keyMap)
+                    {
+                        if (!TryConvertKeyOrMouseToCanonical(kv.Value, out string can)) { continue; }
+                        string actionLabel = ResolveLoc($"inputtype.{kv.Key}", kv.Key.ToString());
+                        vanilla.Add((actionLabel, can));
+                    }
+                }
+                var invMap = GameSettings.CurrentConfig.InventoryKeyMap.Bindings;
+                if (!invMap.IsDefault)
+                {
+                    for (int i = 0; i < invMap.Length; i++)
+                    {
+                        if (!TryConvertKeyOrMouseToCanonical(invMap[i], out string can)) { continue; }
+                        vanilla.Add((ResolveVanillaInventorySlotLabel(i + 1), can));
+                    }
+                }
+            }
+            catch { }
+
+            List<KeyBindConflict> conflicts = EvaluateConflicts(pendingNorm, Identifier.Value, siblings, vanilla);
+            _cachedHasConflict = conflicts.Count > 0;
+            _cachedConflictTooltip = BuildButtonTooltip(conflicts);
+        }
+
+        private string BuildButtonTooltip(List<KeyBindConflict>? conflicts)
+        {
+            var sb = new StringBuilder(160);
+            if (!string.IsNullOrEmpty(ToolTip?.Value))
+            {
+                sb.Append(ToolTip.Value).Append('\n');
+            }
+            sb.Append(ResolveLoc("shield.ui.keybind.unbindtip", "Right-click to clear binding"));
+
+            if (conflicts != null && conflicts.Count > 0)
+            {
+                string vanillaTpl = ResolveLoc("shield.ui.keybind.conflict.vanilla", "Warning: conflicts with vanilla {action}");
+                string siblingTpl = ResolveLoc("shield.ui.keybind.conflict.sibling", "Warning: conflicts with {action}");
+                for (int i = 0; i < conflicts.Count; i++)
+                {
+                    var c = conflicts[i];
+                    string line = (c.IsVanilla ? vanillaTpl : siblingTpl)
+                        .Replace("{action}", c.ConflictingName, StringComparison.Ordinal);
+                    sb.Append('\n').Append(line);
+                }
+            }
+            return sb.ToString();
         }
 
         private void RefreshButtonVisual()
         {
             if (_bindButton == null) { return; }
+
+            bool capturing = ReferenceEquals(_activeCapture, this);
+            RefreshConflictCache();
+            bool showConflict = !capturing && _cachedHasConflict;
+
             _bindButton.Enabled = CanClientEdit;
-            _bindButton.Selected = ReferenceEquals(_activeCapture, this);
-            string expected = FormatButtonText();
+            _bindButton.Selected = capturing;
+
+            if (_hasDefaultBtnColors)
+            {
+                if (showConflict)
+                {
+                    Color warn = GUIStyle.Orange.Value;
+                    _bindButton.Color = warn;
+                    _bindButton.TextColor = warn;
+                    _bindButton.OutlineColor = warn;
+                }
+                else
+                {
+                    _bindButton.Color = _defaultBtnColor;
+                    _bindButton.TextColor = _defaultBtnTextColor;
+                    _bindButton.OutlineColor = _defaultBtnOutlineColor;
+                }
+            }
+
+            if (!string.Equals(_appliedBtnTooltip, _cachedConflictTooltip, StringComparison.Ordinal))
+            {
+                _appliedBtnTooltip = _cachedConflictTooltip;
+                _bindButton.ToolTip = _cachedConflictTooltip;
+            }
+
+            string expected = FormatButtonText(showConflict);
             if (_bindButton.Text.Value != expected)
             {
                 _bindButton.Text = expected;
@@ -927,6 +1515,11 @@ namespace AegisEnergyShields
 
 #if CLIENT
             _captureStartedThisFrame = false;
+            _hasDefaultBtnColors = false;
+            _cachedConflictHash = int.MinValue;
+            _cachedHasConflict = false;
+            _cachedConflictTooltip = string.Empty;
+            _appliedBtnTooltip = null;
             if (_bindButton != null)
             {
                 _bindButton.OnClicked = null;

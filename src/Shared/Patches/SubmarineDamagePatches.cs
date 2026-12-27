@@ -674,16 +674,20 @@ namespace AegisEnergyShields.Patches
                     if (st?.Item == null || st.Item.Removed || !st.IsOperational) { continue; }
                     if (st.ShieldDef.Category != ShieldCategory.SubmarineDirectional || !ReferenceEquals(st.Item.Submarine, sub)) { continue; }
 
-                    SubmarineShieldManager.GetTurretMountLimits(st, out float mountCenterDeg, out _, out float effectiveArcDeg, out float localRadiusPx);
-                    Vector2 turretPos = st.Item.WorldPosition;
+                    SubmarineShieldManager.GetTurretMountLimits(
+                        st, out float mountCenterDeg, out float mountSweepDeg, out float effectiveArcDeg, out float localRadiusPx);
+                    ShieldMath.ResolveTurretArc(
+                        st.FacingAngleDeg, mountCenterDeg, mountSweepDeg, effectiveArcDeg,
+                        out float resolvedFacingDeg, out float resolvedArcDeg);
+                    Vector2 turretPos = SubmarineShieldManager.GetTurretShieldOriginWorldPos(st.Item);
                     Vector2 deltaFromTurret = worldPosition - turretPos;
                     float distToTurret = deltaFromTurret.Length();
                     if (distToTurret > localRadiusPx + range) { continue; }
 
-                    float angleToBlast = distToTurret > 1f ? ShieldMath.VectorToAngleDeg(deltaFromTurret) : st.FacingAngleDeg;
-                    if (distToTurret > 1f && !ShieldMath.IsAngleInArc(angleToBlast, st.FacingAngleDeg, effectiveArcDeg)) { continue; }
+                    float angleToBlast = distToTurret > 1f ? ShieldMath.VectorToAngleDeg(deltaFromTurret) : resolvedFacingDeg;
+                    if (distToTurret > 1f && !ShieldMath.IsAngleInArc(angleToBlast, resolvedFacingDeg, resolvedArcDeg)) { continue; }
 
-                    Vector2 dirFromTurret = distToTurret > 1f ? deltaFromTurret / distToTurret : ShieldMath.AngleDegToVector(st.FacingAngleDeg);
+                    Vector2 dirFromTurret = distToTurret > 1f ? deltaFromTurret / distToTurret : ShieldMath.AngleDegToVector(resolvedFacingDeg);
                     Vector2 turretBoundaryPt = distToTurret <= localRadiusPx ? worldPosition : (turretPos + dirFromTurret * localRadiusPx);
                     float turretFalloff = Math.Clamp(1f - (Math.Max(0f, distToTurret - localRadiusPx) / Math.Max(1f, range)) * 0.75f, 0.25f, 1.0f);
 
@@ -693,7 +697,7 @@ namespace AegisEnergyShields.Patches
                         turretEngaged = true;
                         turretRemainingRatio *= res.OverflowRatio;
                         // Never grant full-submarine blast immunity on a narrow 90°-105° turret cone (blast spills outside cone!)
-                        if (effectiveArcDeg >= 359.5f && distToTurret + range <= localRadiusPx) { anyTurretFullyContainsBlast = true; }
+                        if (resolvedArcDeg >= 359.5f && distToTurret + range <= localRadiusPx) { anyTurretFullyContainsBlast = true; }
                         minFullTurretSpillDist = Math.Min(minFullTurretSpillDist, Math.Max(0f, localRadiusPx - distToTurret));
 
                         subTurretRecords ??= new List<TurretBlastRecord>(2);
@@ -702,8 +706,8 @@ namespace AegisEnergyShields.Patches
                             Submarine = sub,
                             TurretPos = turretPos,
                             RadiusPx = localRadiusPx,
-                            FacingDeg = st.FacingAngleDeg,
-                            EffectiveArcDeg = effectiveArcDeg,
+                            FacingDeg = resolvedFacingDeg,
+                            EffectiveArcDeg = resolvedArcDeg,
                             MountCenterDeg = mountCenterDeg,
                             OverflowRatio = 1.0f
                         });
@@ -1486,8 +1490,9 @@ namespace AegisEnergyShields.Patches
             Vector2 outward;
             if (shield.ShieldDef.Category == ShieldCategory.SubmarineDirectional && shield.Item != null && !shield.Item.Removed)
             {
-                outward = attacker.WorldPosition - shield.Item.WorldPosition;
-                if (outward.LengthSquared() < 1f) { outward = hitWorldPos - shield.Item.WorldPosition; }
+                Vector2 turretOrigin = SubmarineShieldManager.GetTurretShieldOriginWorldPos(shield.Item);
+                outward = attacker.WorldPosition - turretOrigin;
+                if (outward.LengthSquared() < 1f) { outward = hitWorldPos - turretOrigin; }
                 outward = outward.LengthSquared() >= 1f ? Vector2.Normalize(outward) : Vector2.UnitY;
             }
             else if (ShieldMath.TryGetSubmarineRoundedBox(sub, ShieldDefinitions.Settings.OuterEnvelopePaddingPx, out ShieldMath.SubmarineEnvelope env))

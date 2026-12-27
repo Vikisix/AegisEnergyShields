@@ -212,9 +212,10 @@ namespace AegisEnergyShields
         public bool ShowNumericReadouts { get; set; } = false;
         public bool ShowOverheadShieldBars { get; set; } = false;
 
-        // Client-local NoSync personal HUD & keybind preferences
+        // Client-local NoSync personal/turret HUD & keybind preferences
         public PersonalShieldHudMode PersonalShieldHudMode { get; set; } = PersonalShieldHudMode.DockedCompact;
         public string PersonalShieldToggleKey { get; set; } = "F";
+        public string TurretShieldToggleKey { get; set; } = "F";
         public string VanguardDischargeKey { get; set; } = "K";
     }
 
@@ -247,6 +248,7 @@ namespace AegisEnergyShields
         public const string SettingShowOverheadShieldBars = "ShowOverheadShieldBars";
         public const string SettingPersonalShieldHudMode = "PersonalShieldHudMode";
         public const string SettingPersonalShieldToggleKey = "PersonalShieldToggleKey";
+        public const string SettingTurretShieldToggleKey = "TurretShieldToggleKey";
         public const string SettingVanguardDischargeKey = "VanguardDischargeKey";
 
         // Canonical Personal Shield identifiers
@@ -464,10 +466,12 @@ namespace AegisEnergyShields
         private static BooleanSetting? _settingShowOverheadShieldBars;
         private static AegisCycleStringSetting? _settingPersonalShieldHudMode;
         private static AegisKeyBindSetting? _settingPersonalShieldToggleKey;
+        private static AegisKeyBindSetting? _settingTurretShieldToggleKey;
         private static AegisKeyBindSetting? _settingVanguardDischargeKey;
 
         public static AegisCycleStringSetting? PersonalShieldHudModeSetting => _settingPersonalShieldHudMode;
         public static AegisKeyBindSetting? PersonalShieldToggleKeySetting => _settingPersonalShieldToggleKey;
+        public static AegisKeyBindSetting? TurretShieldToggleKeySetting => _settingTurretShieldToggleKey;
         public static AegisKeyBindSetting? VanguardDischargeKeySetting => _settingVanguardDischargeKey;
 
         public static PersonalShieldHudMode GetPersonalShieldHudMode()
@@ -486,6 +490,15 @@ namespace AegisEnergyShields
                 return _settingPersonalShieldToggleKey.GetDisplayLabel();
             }
             return AegisKeyBindSetting.FormatDisplayLabel(Settings != null ? Settings.PersonalShieldToggleKey : "F");
+        }
+
+        public static string GetTurretShieldToggleKeyDisplay()
+        {
+            if (_settingTurretShieldToggleKey != null)
+            {
+                return _settingTurretShieldToggleKey.GetDisplayLabel();
+            }
+            return AegisKeyBindSetting.FormatDisplayLabel(Settings != null ? Settings.TurretShieldToggleKey : "F");
         }
 
         public static string GetVanguardDischargeKeyDisplay()
@@ -647,6 +660,7 @@ namespace AegisEnergyShields
             private readonly BooleanSetting? _sOverheadBars;
             private readonly AegisCycleStringSetting? _sPersonalHudMode;
             private readonly AegisKeyBindSetting? _sPersonalToggleKey;
+            private readonly AegisKeyBindSetting? _sTurretToggleKey;
             private readonly AegisKeyBindSetting? _sVanguardDischargeKey;
 
             internal IsolatedTestScope(bool active)
@@ -681,6 +695,7 @@ namespace AegisEnergyShields
                 _sOverheadBars = _settingShowOverheadShieldBars;
                 _sPersonalHudMode = _settingPersonalShieldHudMode;
                 _sPersonalToggleKey = _settingPersonalShieldToggleKey;
+                _sTurretToggleKey = _settingTurretShieldToggleKey;
                 _sVanguardDischargeKey = _settingVanguardDischargeKey;
 
                 Definitions = new Dictionary<string, ShieldDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -730,6 +745,7 @@ namespace AegisEnergyShields
                 _settingShowOverheadShieldBars = _sOverheadBars;
                 _settingPersonalShieldHudMode = _sPersonalHudMode;
                 _settingPersonalShieldToggleKey = _sPersonalToggleKey;
+                _settingTurretShieldToggleKey = _sTurretToggleKey;
                 _settingVanguardDischargeKey = _sVanguardDischargeKey;
             }
         }
@@ -737,93 +753,108 @@ namespace AegisEnergyShields
         internal static IsolatedTestScope BeginIsolatedTestScope() => new IsolatedTestScope(true);
 
         /// <summary>
-        /// Constructs the 18 native Barotrauma <see cref="ISetting"/> instances for Aegis Energy Shields
+        /// Constructs the 19 native Barotrauma <see cref="ISetting"/> instances for Aegis Energy Shields
         /// (7 server-authoritative gameplay settings + 8 client-local UI/audio/accessibility settings +
-        /// 3 client-local <see cref="SettingSyncMode.NoSync"/> personal HUD mode &amp; keybind settings)
+        /// 4 client-local <see cref="SettingSyncMode.NoSync"/> HUD mode &amp; keybind settings)
         /// with explicit UI visibility (<c>ShowInUI = true</c>), slider mode on floats (<c>UseSlider = true</c>),
         /// localized labels/tooltips, and dedicated-server admin edit permissions (<c>ManageSettings</c>).
         /// </summary>
-        public static IReadOnlyList<ISetting> CreateNativeSettings() => new ISetting[]
+        public static IReadOnlyList<ISetting> CreateNativeSettings()
         {
-            CreateFloatSetting(
-                SettingPersonalShieldHpScale, 1.0f, 0.25f, 3.0f, 0.05f,
-                "aegis.setting.personalshieldhpscale.name", "Personal Shield HP Scale",
-                "aegis.setting.personalshieldhpscale.tooltip", "Multiplier applied to all personal energy shield and Sanctuary Dome HP pools."),
-            CreateFloatSetting(
-                SettingSubShieldHpScale, 1.0f, 0.25f, 3.0f, 0.05f,
-                "aegis.setting.subshieldhpscale.name", "Submarine Shield HP Scale",
-                "aegis.setting.subshieldhpscale.tooltip", "Multiplier applied to all submarine and outpost hull shield HP pools."),
-            CreateFloatSetting(
-                SettingSubShieldPowerScale, 1.0f, 0.25f, 3.0f, 0.05f,
-                "aegis.setting.subshieldpowerscale.name", "Submarine Shield Power Scale",
-                "aegis.setting.subshieldpowerscale.tooltip", "Multiplier applied to submarine shield idle and recharge electrical kW draw."),
-            CreateFloatSetting(
-                SettingEmpDamageMultiplier, 3.5f, 1.0f, 8.0f, 0.25f,
-                "aegis.setting.empdamagemultiplier.name", "EMP Damage Multiplier",
-                "aegis.setting.empdamagemultiplier.tooltip", "Global multiplier applied to EMP damage dealt to standard energy shields."),
-            CreateIntSetting(
-                SettingOuterEnvelopePaddingPx, 50, 20, 200, 10,
-                "aegis.setting.outerenvelopepaddingpx.name", "Outer Envelope Padding (px)",
-                "aegis.setting.outerenvelopepaddingpx.tooltip", "Distance in pixels that the conformal submarine shield envelope extends beyond the outer hull."),
-            CreateIntSetting(
-                SettingCrushDepthBufferMeters, 500, 0, 1500, 50,
-                "aegis.setting.crushdepthbuffermeters.name", "Crush Depth Buffer (m)",
-                "aegis.setting.crushdepthbuffermeters.tooltip", "Base emergency depth buffer in meters in 360 mode (0.60x on Base Core, 1.00x on Heavy Core)."),
-            CreateBoolSetting(
-                SettingAllowDouble360Stacking, false, SettingSyncMode.ServerAuthority, requireAdmin: true,
-                "aegis.setting.allowdouble360stacking.name", "Allow Double-360 Shield Stacking",
-                "aegis.setting.allowdouble360stacking.tooltip", "If enabled, wearing both a Helios-360 Belt and a Vanguard Phase Harness will allow both 360-degree personal shields to operate simultaneously."),
-            CreateBoolSetting(
-                SettingShowSonarOverlay, true, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
-                "aegis.setting.showsonaroverlay.name", "Show Shield Sonar Overlay",
-                "aegis.setting.showsonaroverlay.tooltip", "Draws live submarine shield arcs and charge health on navigation sonar monitors."),
-            CreateFloatSetting(
-                SettingShieldVfxOpacity, 1.0f, 0.3f, 1.5f, 0.05f,
-                "aegis.setting.shieldvfxopacity.name", "Shield VFX Opacity",
-                "aegis.setting.shieldvfxopacity.tooltip", "Scales the visibility and brightness of personal, dome, and submarine shield visual overlays.",
-                SettingSyncMode.ClientPermissiveDesync, requireAdmin: false, FormatPercent),
-            CreateFloatSetting(
-                SettingScreenBreakFlashIntensity, 1.0f, 0.0f, 1.0f, 0.05f,
-                "aegis.setting.screenbreakflashintensity.name", "Screen Break Flash Intensity",
-                "aegis.setting.screenbreakflashintensity.tooltip", "Controls the intensity of peripheral crimson/violet screen flashes when your shield collapses (0% disables flashes).",
-                SettingSyncMode.ClientPermissiveDesync, requireAdmin: false, FormatPercent),
-            CreateFloatSetting(
-                SettingShieldAudioVolume, 1.0f, 0.0f, 1.5f, 0.05f,
-                "aegis.setting.shieldaudiovolume.name", "Shield Audio Volume",
-                "aegis.setting.shieldaudiovolume.tooltip", "Master volume multiplier for all Aegis shield impacts, toggles, alarms, and ambient hums.",
-                SettingSyncMode.ClientPermissiveDesync, requireAdmin: false, FormatPercent),
-            CreateBoolSetting(
-                SettingEnableAmbientHum, true, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
-                "aegis.setting.enableambienthum.name", "Enable Ambient Shield Hum",
-                "aegis.setting.enableambienthum.tooltip", "Plays subtle spatial looping hums near active submarine cores and Sanctuary Domes, plus low-shield warnings."),
-            CreateBoolSetting(
-                SettingColorblindSafeMode, false, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
-                "aegis.setting.colorblindsafemode.name", "Colorblind-Safe Shield Palette",
-                "aegis.setting.colorblindsafemode.tooltip", "Switches shield health states, EMP warnings, and HUD/sonar indicators to an Okabe-Ito deuteranopia/protanopia-safe palette."),
-            CreateBoolSetting(
-                SettingShowNumericReadouts, false, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
-                "aegis.setting.shownumericreadouts.name", "Show Numeric Shield HP Readouts",
-                "aegis.setting.shownumericreadouts.tooltip", "Displays raw HP numbers on personal shield strips, periscope bars, and consoles instead of Barotrauma-style visual bars (exact values always appear in hover tooltips)."),
-            CreateBoolSetting(
-                SettingShowOverheadShieldBars, false, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
-                "aegis.setting.showoverheadshieldbars.name", "Show Overhead Personal Shield Bars",
-                "aegis.setting.showoverheadshieldbars.tooltip", "Displays floating world-space shield progress bars above the controlled character in addition to the diegetic hardlight aura and personal HUD strip."),
-            new AegisCycleStringSetting(
-                new Identifier(SettingPersonalShieldHudMode),
-                PersonalShieldHudModeUtil.ValueDockedCompact,
-                GetLocalizedOrFallback("aegis.setting.personalshieldhudmode.name", "Personal Shield HUD Mode"),
-                GetLocalizedOrFallback("aegis.setting.personalshieldhudmode.tooltip", "Controls how the personal shield HUD bar displays above your health bar: Docked Compact, Auto-Hide When Nominal, or Hidden (Hotkeys Only).")),
-            new AegisKeyBindSetting(
+            var personalToggle = new AegisKeyBindSetting(
                 new Identifier(SettingPersonalShieldToggleKey),
                 "F",
                 GetLocalizedOrFallback("aegis.setting.personalshieldtogglekey.name", "Toggle Personal Shield Key"),
-                GetLocalizedOrFallback("aegis.setting.personalshieldtogglekey.tooltip", "Hotkey to toggle your active 360° personal shield (or held Buckler) without pulling mouse aim off targets. Right-click to unbind.")),
-            new AegisKeyBindSetting(
+                GetLocalizedOrFallback("aegis.setting.personalshieldtogglekey.tooltip", "Keyboard or Mouse3/Mouse4/Mouse5 binding to toggle your active 360° personal shield (or held Buckler) without moving aim off targets. Right-click to unbind."));
+            var turretToggle = new AegisKeyBindSetting(
+                new Identifier(SettingTurretShieldToggleKey),
+                "F",
+                GetLocalizedOrFallback("aegis.setting.turretshieldtogglekey.name", "Toggle Turret Shield Key"),
+                GetLocalizedOrFallback("aegis.setting.turretshieldtogglekey.tooltip", "Keyboard or Mouse3/Mouse4/Mouse5 binding to toggle a Bastion turret shield while operating its Periscope (can share the personal shield key since contexts never overlap). Right-click to unbind."));
+            personalToggle.MutuallyExclusiveIdentifiers.Add(SettingTurretShieldToggleKey);
+            turretToggle.MutuallyExclusiveIdentifiers.Add(SettingPersonalShieldToggleKey);
+
+            var vanguardDischarge = new AegisKeyBindSetting(
                 new Identifier(SettingVanguardDischargeKey),
                 "K",
                 GetLocalizedOrFallback("aegis.setting.vanguarddischargekey.name", "Vanguard Phase Discharge Key"),
-                GetLocalizedOrFallback("aegis.setting.vanguarddischargekey.tooltip", "Hotkey to trigger the Vanguard Phase-Capacitor Harness radial stun discharge when Phase Charge is at least 35%. Right-click to unbind."))
-        };
+                GetLocalizedOrFallback("aegis.setting.vanguarddischargekey.tooltip", "Keyboard or Mouse3/Mouse4/Mouse5 binding to trigger the Vanguard Phase-Capacitor Harness radial stun discharge when Phase Charge is at least 35%. Right-click to unbind."));
+
+            return new ISetting[]
+            {
+                CreateFloatSetting(
+                    SettingPersonalShieldHpScale, 1.0f, 0.25f, 3.0f, 0.05f,
+                    "aegis.setting.personalshieldhpscale.name", "Personal Shield HP Scale",
+                    "aegis.setting.personalshieldhpscale.tooltip", "Multiplier applied to all personal energy shield and Sanctuary Dome HP pools."),
+                CreateFloatSetting(
+                    SettingSubShieldHpScale, 1.0f, 0.25f, 3.0f, 0.05f,
+                    "aegis.setting.subshieldhpscale.name", "Submarine Shield HP Scale",
+                    "aegis.setting.subshieldhpscale.tooltip", "Multiplier applied to all submarine and outpost hull shield HP pools."),
+                CreateFloatSetting(
+                    SettingSubShieldPowerScale, 1.0f, 0.25f, 3.0f, 0.05f,
+                    "aegis.setting.subshieldpowerscale.name", "Submarine Shield Power Scale",
+                    "aegis.setting.subshieldpowerscale.tooltip", "Multiplier applied to submarine shield idle and recharge electrical kW draw."),
+                CreateFloatSetting(
+                    SettingEmpDamageMultiplier, 3.5f, 1.0f, 8.0f, 0.25f,
+                    "aegis.setting.empdamagemultiplier.name", "EMP Damage Multiplier",
+                    "aegis.setting.empdamagemultiplier.tooltip", "Global multiplier applied to EMP damage dealt to standard energy shields."),
+                CreateIntSetting(
+                    SettingOuterEnvelopePaddingPx, 50, 20, 200, 10,
+                    "aegis.setting.outerenvelopepaddingpx.name", "Outer Envelope Padding (px)",
+                    "aegis.setting.outerenvelopepaddingpx.tooltip", "Distance in pixels that the conformal submarine shield envelope extends beyond the outer hull."),
+                CreateIntSetting(
+                    SettingCrushDepthBufferMeters, 500, 0, 1500, 50,
+                    "aegis.setting.crushdepthbuffermeters.name", "Crush Depth Buffer (m)",
+                    "aegis.setting.crushdepthbuffermeters.tooltip", "Base emergency depth buffer in meters in 360 mode (0.60x on Base Core, 1.00x on Heavy Core)."),
+                CreateBoolSetting(
+                    SettingAllowDouble360Stacking, false, SettingSyncMode.ServerAuthority, requireAdmin: true,
+                    "aegis.setting.allowdouble360stacking.name", "Allow Double-360 Shield Stacking",
+                    "aegis.setting.allowdouble360stacking.tooltip", "If enabled, wearing both a Helios-360 Belt and a Vanguard Phase Harness will allow both 360-degree personal shields to operate simultaneously."),
+                CreateBoolSetting(
+                    SettingShowSonarOverlay, true, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
+                    "aegis.setting.showsonaroverlay.name", "Show Shield Sonar Overlay",
+                    "aegis.setting.showsonaroverlay.tooltip", "Draws live submarine shield arcs and charge health on navigation sonar monitors."),
+                CreateFloatSetting(
+                    SettingShieldVfxOpacity, 1.0f, 0.3f, 1.5f, 0.05f,
+                    "aegis.setting.shieldvfxopacity.name", "Shield VFX Opacity",
+                    "aegis.setting.shieldvfxopacity.tooltip", "Scales the visibility and brightness of personal, dome, and submarine shield visual overlays.",
+                    SettingSyncMode.ClientPermissiveDesync, requireAdmin: false, FormatPercent),
+                CreateFloatSetting(
+                    SettingScreenBreakFlashIntensity, 1.0f, 0.0f, 1.0f, 0.05f,
+                    "aegis.setting.screenbreakflashintensity.name", "Screen Break Flash Intensity",
+                    "aegis.setting.screenbreakflashintensity.tooltip", "Controls the intensity of peripheral crimson/violet screen flashes when your shield collapses (0% disables flashes).",
+                    SettingSyncMode.ClientPermissiveDesync, requireAdmin: false, FormatPercent),
+                CreateFloatSetting(
+                    SettingShieldAudioVolume, 1.0f, 0.0f, 1.5f, 0.05f,
+                    "aegis.setting.shieldaudiovolume.name", "Shield Audio Volume",
+                    "aegis.setting.shieldaudiovolume.tooltip", "Master volume multiplier for all Aegis shield impacts, toggles, alarms, and ambient hums.",
+                    SettingSyncMode.ClientPermissiveDesync, requireAdmin: false, FormatPercent),
+                CreateBoolSetting(
+                    SettingEnableAmbientHum, true, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
+                    "aegis.setting.enableambienthum.name", "Enable Ambient Shield Hum",
+                    "aegis.setting.enableambienthum.tooltip", "Plays subtle spatial looping hums near active submarine cores and Sanctuary Domes, plus low-shield warnings."),
+                CreateBoolSetting(
+                    SettingColorblindSafeMode, false, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
+                    "aegis.setting.colorblindsafemode.name", "Colorblind-Safe Shield Palette",
+                    "aegis.setting.colorblindsafemode.tooltip", "Switches shield health states, EMP warnings, and HUD/sonar indicators to an Okabe-Ito deuteranopia/protanopia-safe palette."),
+                CreateBoolSetting(
+                    SettingShowNumericReadouts, false, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
+                    "aegis.setting.shownumericreadouts.name", "Show Numeric Shield HP Readouts",
+                    "aegis.setting.shownumericreadouts.tooltip", "Displays raw HP numbers on personal shield strips, periscope bars, and consoles instead of Barotrauma-style visual bars (exact values always appear in hover tooltips)."),
+                CreateBoolSetting(
+                    SettingShowOverheadShieldBars, false, SettingSyncMode.ClientPermissiveDesync, requireAdmin: false,
+                    "aegis.setting.showoverheadshieldbars.name", "Show Overhead Personal Shield Bars",
+                    "aegis.setting.showoverheadshieldbars.tooltip", "Displays floating world-space shield progress bars above the controlled character in addition to the diegetic hardlight aura and personal HUD strip."),
+                new AegisCycleStringSetting(
+                    new Identifier(SettingPersonalShieldHudMode),
+                    PersonalShieldHudModeUtil.ValueDockedCompact,
+                    GetLocalizedOrFallback("aegis.setting.personalshieldhudmode.name", "Personal Shield HUD Mode"),
+                    GetLocalizedOrFallback("aegis.setting.personalshieldhudmode.tooltip", "Controls how the personal shield HUD bar displays above your health bar: Docked Compact, Auto-Hide When Nominal, or Hidden (Hotkeys Only).")),
+                personalToggle,
+                turretToggle,
+                vanguardDischarge
+            };
+        }
 
         private static FloatSetting CreateFloatSetting(
             string id, float defaultValue, float min, float max, float step,
@@ -880,7 +911,7 @@ namespace AegisEnergyShields
         }
 
         /// <summary>
-        /// Registers all 18 Aegis Energy Shields settings with Barotrauma's native <see cref="ISettingsService"/>.
+        /// Registers all 19 Aegis Energy Shields settings with Barotrauma's native <see cref="ISettingsService"/>.
         /// Must be called from <see cref="IBarotraumaPlugin.Init"/> so <c>PluginInfoFile.FinalizeLoad()</c>
         /// populates persisted values automatically.
         /// </summary>
@@ -906,7 +937,8 @@ namespace AegisEnergyShields
             _settingShowOverheadShieldBars = created[14] as BooleanSetting;
             _settingPersonalShieldHudMode = created[15] as AegisCycleStringSetting;
             _settingPersonalShieldToggleKey = created[16] as AegisKeyBindSetting;
-            _settingVanguardDischargeKey = created[17] as AegisKeyBindSetting;
+            _settingTurretShieldToggleKey = created[17] as AegisKeyBindSetting;
+            _settingVanguardDischargeKey = created[18] as AegisKeyBindSetting;
 
             if (settingsService != null)
             {
@@ -947,6 +979,7 @@ namespace AegisEnergyShields
             bool showOverheadBars = ReadNativeSetting(_settingShowOverheadShieldBars, SettingShowOverheadShieldBars, defaults.ShowOverheadShieldBars, static s => s.Value);
             string hudModeRaw = ReadNativeSetting(_settingPersonalShieldHudMode, SettingPersonalShieldHudMode, PersonalShieldHudModeUtil.ValueDockedCompact, static s => s.Value);
             string toggleKeyRaw = ReadNativeSetting(_settingPersonalShieldToggleKey, SettingPersonalShieldToggleKey, defaults.PersonalShieldToggleKey, static s => s.Value);
+            string turretToggleKeyRaw = ReadNativeSetting(_settingTurretShieldToggleKey, SettingTurretShieldToggleKey, defaults.TurretShieldToggleKey, static s => s.Value);
             string dischargeKeyRaw = ReadNativeSetting(_settingVanguardDischargeKey, SettingVanguardDischargeKey, defaults.VanguardDischargeKey, static s => s.Value);
 
             var target = Settings ?? (Settings = new ShieldModSettings());
@@ -967,6 +1000,7 @@ namespace AegisEnergyShields
             target.ShowOverheadShieldBars = showOverheadBars;
             target.PersonalShieldHudMode = PersonalShieldHudModeUtil.Parse(hudModeRaw);
             target.PersonalShieldToggleKey = AegisKeyBindSetting.NormalizeValue(toggleKeyRaw);
+            target.TurretShieldToggleKey = AegisKeyBindSetting.NormalizeValue(turretToggleKeyRaw);
             target.VanguardDischargeKey = AegisKeyBindSetting.NormalizeValue(dischargeKeyRaw);
         }
 
@@ -1403,6 +1437,7 @@ namespace AegisEnergyShields
             AegisKeyBindSetting.DisposeAllUi();
             _settingPersonalShieldHudMode = null;
             _settingPersonalShieldToggleKey = null;
+            _settingTurretShieldToggleKey = null;
             _settingVanguardDischargeKey = null;
         }
 
